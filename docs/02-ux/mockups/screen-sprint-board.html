@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 스프린트 보드 (핸드오프 목업)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   Waggle 목업 — 스프린트 보드 (screen-sprint-board.html)
+
+   이 화면을 지배하는 스파인 섹션:
+   · DESIGN.md
+       - Colors: 상태 4색(할 일/진행 중/리뷰/완료 좌변 바), 블로킹은 danger + 아이콘 + 텍스트,
+                 AI 초안 바이올렛(미확정 산출물 전용), 앰버는 주 버튼·활성 내비만
+       - Typography: 보드 카드 제목 body-sm(13px), ID·근거는 JetBrains Mono(mono-sm 11px)
+       - Layout & Spacing: 고밀도 서피스 = 컴팩트 밀도(pad-card-dense 8px / row-gap-dense 4px),
+                           보드는 가용 폭을 다 쓴다(읽기 폭 제한 미적용)
+       - Elevation & Depth: 정적 카드 그림자 금지, 부유 요소(토스트)만 shadow-float
+       - Shapes: AI 초안 카드만 파선 테두리(이중 부호화)
+       - Components: work-item-card / ai-draft-card / ai-draft-badge / provenance-chip /
+                     job-status-chip / offline-badge / button-primary·secondary·ghost
+   · EXPERIENCE.md
+       - Information Architecture #1 스프린트 보드(FR-6/7/8), 상단 바 크롬(잡 인디케이터·노티 벨)
+       - AI Trust & Provenance: 초안/확정 이분법, 출처는 1급 시민(근거 없음 명시),
+                                검토 형식화 방지(일괄 승인은 "모두 펼쳐 검토" 후 활성)
+       - Background Jobs & Notifications: 무간섭 원칙(화면 전환·전면 스피너 없음, 비침습 토스트 1회)
+       - Component Patterns: work-item-card / ai-draft-card / ai-draft-badge / provenance-chip /
+                             job-status-chip / offline-badge / button-primary
+       - State Patterns: 스프린트 보드 행 — offline-degraded 셀(마지막 동기화본 + 로컬 큐잉)
+       - Interaction Primitives: 구조 필터 칩(담당자/상태/라벨/스프린트), 일괄/개별 승인, 키보드 규율
+       - Key Flows UJ-2 4~6단계(분해 초안 도착 → 모두 펼쳐 검토 → 수정·폐기·일괄 승인)
+
+   규칙: tokens.css의 변수·클래스는 재정의하지 않는다.
+         이 파일의 CSS는 (a) 페이지 레이아웃, (b) `sb-` 접두 페이지 클래스만 정의한다.
+   v1.x 비렌더: 전이 제안 배지(FR-10), 킥오프/포커/회고 파티(FR-13~15), 프레즌스 아바타(FR-21).
+   ============================================================ */
+
+/* --- 페이지 대지(핸드오프 크롬 — 제품 UI 아님) --- */
+.page-wrap { padding: var(--s-8) var(--s-6) var(--s-10); background: var(--c-surface-sunken); min-height: 100vh; }
+.page-lede { max-width: 1440px; margin: 0 auto var(--s-6); }
+.page-lede h1 { margin: 0 0 var(--s-2); font-size: var(--t-display-size); font-weight: var(--t-display-weight); letter-spacing: var(--t-display-ls); }
+.page-lede p { margin: 0; max-width: 72ch; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+/* --- 스펙 노트 --- */
+.spec-note { max-width: 1440px; margin: var(--s-8) auto 0; padding: var(--s-6); }
+.spec-grid { display: grid; grid-template-columns: 170px 1fr; gap: var(--s-3) var(--s-5); margin-top: var(--s-4); }
+.spec-k { font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); padding-top: 2px; }
+.spec-v { font-size: var(--t-body-sm-size); color: var(--c-ink-primary); }
+.spec-v ul { margin: 0; padding-left: 1.15em; display: flex; flex-direction: column; gap: 5px; }
+.spec-v code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.spec-rule { border: 0; border-top: 1px solid var(--c-border); margin: var(--s-4) 0 0; }
+
+/* --- 앱 셸 내부 요소 기본 여백 정규화(컴팩트 밀도 계약 유지 — 컴포넌트 클래스는 미수정) --- */
+.app h1, .app h2:not(.section-title), .app h3, .app h4,
+.app p:not(.sub), .app pre, .app ol, .app ul, .app dl, .app dd { margin: 0; }
+.chip-link { text-decoration: none; }
+
+/* --- 보드 레이아웃 --- */
+.sb-frame-rel { position: relative; }
+.sb-board { display: flex; flex-direction: column; gap: var(--s-3); }
+.sb-toolbar { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.sb-filter { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-sm); color: var(--c-ink-secondary); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+.sb-filter .caret { opacity: .7; }
+.sb-toolbar .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+.sb-progress { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+.sb-cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-3); align-items: start; }
+.sb-col { background: var(--c-surface-sunken); border-radius: var(--r-md); padding: var(--s-pad-card-dense); display: flex; flex-direction: column; gap: var(--s-2); min-height: 220px; }
+.sb-col-head { display: flex; align-items: baseline; gap: var(--s-2); padding: 2px var(--s-1) 0; }
+.sb-col-name { font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.sb-col-count { font-size: var(--t-label-size); color: var(--c-ink-secondary); margin-left: auto; }
+.sb-who { font-size: var(--t-caption-size); color: var(--c-ink-secondary); margin-left: auto; }
+.sb-who + .wic-assignee { margin-left: 0; }
+.sb-rel { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.sb-local-note { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* --- AI 분해 초안 (승인 전 — 백로그 미진입) --- */
+.sb-draft { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-pad-card); display: flex; flex-direction: column; gap: var(--s-3); }
+.sb-draft-head { display: flex; align-items: flex-start; gap: var(--s-3); flex-wrap: wrap; }
+.sb-draft-head p { margin: 2px 0 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); max-width: 72ch; }
+.sb-draft-head .job { margin-left: auto; }
+.sb-epic-id { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); font-weight: 400; }
+
+.sb-bulk { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-2) var(--s-3); background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.sb-bulk label { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sb-bulk .hint { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sb-bulk .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+.sb-check { width: 15px; height: 15px; margin: 0; accent-color: var(--c-accent); }
+
+.sb-draft-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); align-items: start; }
+.sb-prov { display: flex; align-items: center; gap: var(--s-1); flex-wrap: wrap; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.sb-adc-note { font-size: var(--t-caption-size); color: var(--c-ink-secondary); margin: 0; }
+.sb-adc-detail { margin: 0; padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-sm); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sb-adc-detail ul { margin: var(--s-1) 0 0; padding-left: 1.15em; display: flex; flex-direction: column; gap: 3px; }
+.sb-adc-more { border: 1px dashed var(--c-border-strong); border-radius: var(--r-md); padding: var(--s-pad-card); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s-2); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+/* --- 오프라인 저하 --- */
+.sb-offline-bar { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); flex-wrap: wrap; background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.sb-offline-bar .msg { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sb-offline-bar .sync { font-size: var(--t-caption-size); color: var(--c-ink-muted); }
+.sb-offline-bar .end { margin-left: auto; }
+.sb-blocked-action { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.sb-blocked-action .why { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+/* --- 비침습 토스트(부유 요소 — 그림자 허용) --- */
+.sb-toast-slot { position: absolute; right: var(--s-5); bottom: var(--s-5); z-index: 2; }
+
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+svg { display: block; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+
+<header class="page-lede">
+  <h1>스프린트 보드 — 화면 목업</h1>
+  <p>일상 동선의 홈. 세 가지 상태(활성 칸반 · AI 분해 초안 도착 · 오프라인 저하)를 문서 허브와 완전히 동일한 앱 크롬 위에 렌더했습니다. 스파인(DESIGN.md · EXPERIENCE.md)이 계약이고 이 목업은 삽화입니다 — 충돌 시 스파인이 이깁니다.</p>
+</header>
+
+<!-- ============================================================
+     상태 1 — 활성 스프린트 칸반 (기본 상태)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 1 — 활성 스프린트 칸반 (기본 상태)</h2>
+  <p>컬럼 4종, 컴팩트 밀도(카드 패딩 8px). 카드 좌변 2px 바는 상태 4색이며 상태를 색 단독으로 전달하지 않습니다. <code style="font-family:var(--font-mono)">WGL-151</code>은 금지 아이콘 + "블로킹됨" 텍스트 + 상대 워크 아이템 링크의 삼중 표기로 블로킹을 드러냅니다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/board</span>
+  </div>
+
+  <div class="app">
+    <!-- ── 좌측 글로벌 내비게이션 레일 (두 화면 공통 크롬) ── -->
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (두 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>스프린트 14</h1>
+            <p class="sub">2026-08-10 – 08-23 · 8일차 · 잔여 8일</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button">워크 아이템 추가</button>
+            <button class="btn btn-primary" type="button">AI 분해 실행</button>
+          </div>
+        </div>
+
+        <div class="sb-board">
+          <div class="sb-toolbar">
+            <span class="sb-filter">담당자: 전체 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="sb-filter">상태: 전체 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="sb-filter">라벨: 전체 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="sb-filter">스프린트: 14 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="end"><span class="sb-progress">워크 아이템 8 · 23포인트 중 5포인트 완료 · 블로킹 1건</span></span>
+          </div>
+
+          <div class="sb-cols">
+
+            <!-- 할 일 -->
+            <section class="sb-col" aria-label="할 일, 워크 아이템 3">
+              <div class="sb-col-head"><span class="sb-col-name">할 일</span><span class="sb-col-count">3</span></div>
+
+              <article class="work-item-card is-todo">
+                <h3 class="wic-title">노티 수신함 읽음·처리 상태</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-145</span>
+                  <span class="wic-points">3pt</span>
+                  <span class="tag">프론트</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">태오</span><span class="wic-assignee" aria-hidden="true">태</span>
+                </div>
+              </article>
+
+              <!-- 블로킹: danger 색 + 금지 아이콘 + "블로킹됨" 텍스트 + 상대 아이템 링크 -->
+              <article class="work-item-card is-blocked">
+                <h3 class="wic-title">잡 취소 연쇄 중단</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-151</span>
+                  <span class="wic-points">2pt</span>
+                  <span class="tag">백엔드</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="blocked-flag">
+                    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5.4"/><path d="M3.2 10.8 10.8 3.2"/></svg>
+                    블로킹됨
+                  </span>
+                  <a class="sb-rel" href="#WGL-142" aria-label="블로킹 원인 워크 아이템 WGL-142 열기">WGL-142</a>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span>
+                </div>
+              </article>
+
+              <article class="work-item-card is-todo">
+                <h3 class="wic-title">감사 로그 필터 테이블</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-153</span>
+                  <span class="wic-points">3pt</span>
+                  <span class="tag">백엔드</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">미배정</span>
+                </div>
+              </article>
+            </section>
+
+            <!-- 진행 중 -->
+            <section class="sb-col" aria-label="진행 중, 워크 아이템 2">
+              <div class="sb-col-head"><span class="sb-col-name">진행 중</span><span class="sb-col-count">2</span></div>
+
+              <article class="work-item-card is-running" id="WGL-142">
+                <h3 class="wic-title">컨텍스트 번들 내보내기 API</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-142</span>
+                  <span class="wic-points">5pt</span>
+                  <span class="tag">백엔드</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span>
+                </div>
+              </article>
+
+              <article class="work-item-card is-running">
+                <h3 class="wic-title">캘린더 회의–워크 아이템 연결</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-152</span>
+                  <span class="wic-points">2pt</span>
+                  <span class="tag">프론트</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">민아</span><span class="wic-assignee" aria-hidden="true">민</span>
+                </div>
+              </article>
+            </section>
+
+            <!-- 리뷰 -->
+            <section class="sb-col" aria-label="리뷰, 워크 아이템 1">
+              <div class="sb-col-head"><span class="sb-col-name">리뷰</span><span class="sb-col-count">1</span></div>
+
+              <article class="work-item-card is-review">
+                <h3 class="wic-title">팀 문서 승격 게이트</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-138</span>
+                  <span class="wic-points">3pt</span>
+                  <span class="tag">백엔드</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">수진</span><span class="wic-assignee" aria-hidden="true">수</span>
+                </div>
+              </article>
+            </section>
+
+            <!-- 완료 -->
+            <section class="sb-col" aria-label="완료, 워크 아이템 2">
+              <div class="sb-col-head"><span class="sb-col-name">완료</span><span class="sb-col-count">2</span></div>
+
+              <article class="work-item-card is-done">
+                <h3 class="wic-title">팀 문서 버전 이력 API</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-133</span>
+                  <span class="wic-points">3pt</span>
+                  <span class="tag">백엔드</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span>
+                </div>
+              </article>
+
+              <article class="work-item-card is-done">
+                <h3 class="wic-title">노티 벨 카운트 집계</h3>
+                <div class="wic-meta">
+                  <span class="wic-id">WGL-134</span>
+                  <span class="wic-points">2pt</span>
+                  <span class="tag">프론트</span>
+                </div>
+                <div class="wic-meta">
+                  <span class="sb-who">태오</span><span class="wic-assignee" aria-hidden="true">태</span>
+                </div>
+              </article>
+            </section>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 2 — AI 분해 초안 도착 (UJ-2 4~6단계)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 2 — AI 분해 초안 도착 (UJ-2 4~6단계)</h2>
+  <p>잡 #1042가 백그라운드로 끝나고 초안 6건이 도착했습니다. 화면은 전환되지 않았고 포커스도 옮기지 않습니다 — 비침습 토스트 1회와 노티 벨 카운트가 전부입니다. 초안은 파선·바이올렛으로 컬럼과 분리되어 있으며, 승인 전에는 백로그·컬럼에 들어가지 않습니다. 일괄 승인은 "모두 펼쳐 검토" 전까지 비활성이고, 승인·수정·폐기는 같은 깊이로 노출됩니다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/board?epic=WGL-120</span>
+  </div>
+
+  <div class="sb-frame-rel">
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>스프린트 14</h1>
+            <p class="sub">2026-08-10 – 08-23 · 8일차 · 잔여 8일</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button">워크 아이템 추가</button>
+          </div>
+        </div>
+
+        <div class="sb-board">
+
+          <!-- AI 분해 초안: 승인 전 산출물 — 컬럼·백로그와 분리 -->
+          <section class="sb-draft" aria-labelledby="sb-draft-h">
+            <div class="sb-draft-head">
+              <div>
+                <h2 class="section-title" id="sb-draft-h">AI 분해 초안 6건 — 에픽 「MCP 컨텍스트 서버」 <span class="sb-epic-id">WGL-120</span></h2>
+                <p>승인 전에는 백로그에 들어가지 않습니다. 각 초안의 수정·폐기는 승인과 같은 깊이로 제공됩니다.</p>
+              </div>
+              <span class="job job-status-chip is-done">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 6.3 2.6 2.6L10 3.4"/></svg>
+                잡 #1042 완료
+              </span>
+            </div>
+
+            <!-- 일괄 바: 다중 선택 + 일괄 승인(비활성) — 검토 형식화 방지 -->
+            <div class="sb-bulk">
+              <label for="sb-bulk-all"><input class="sb-check" type="checkbox" id="sb-bulk-all">전체 선택</label>
+              <span class="hint">선택 0 / 6 · 펼쳐 검토 1 / 6</span>
+              <span class="end">
+                <button class="btn btn-secondary" type="button">모두 펼쳐 검토</button>
+                <button class="btn btn-primary" type="button" aria-disabled="true" aria-describedby="sb-bulk-why">일괄 승인</button>
+                <span class="hint" id="sb-bulk-why">모두 펼쳐 검토가 필요합니다.</span>
+              </span>
+            </div>
+
+            <div class="sb-draft-grid">
+
+              <!-- 초안 1 — 근거 2형(문서 앵커 + 유사 완료 스토리) -->
+              <article class="ai-draft-card" aria-labelledby="adc-1">
+                <div class="adc-head">
+                  <input class="sb-check" type="checkbox" aria-label="초안 선택: 번들 캐시 무효화 규칙 구현">
+                  <span class="ai-draft-badge">
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.2 7.3 4.7 10.8 6 7.3 7.3 6 10.8 4.7 7.3 1.2 6 4.7 4.7z"/></svg>
+                    AI 초안
+                  </span>
+                  <span class="tag">백엔드</span>
+                </div>
+                <h3 class="adc-title" id="adc-1">번들 캐시 무효화 규칙 구현</h3>
+                <div class="sb-prov">
+                  <span>근거</span>
+                  <a class="provenance-chip" href="#doc-adr-4-2"><span class="pc-kind" aria-hidden="true">문서</span>아키텍처 결정 기록 §4.2</a>
+                  <a class="provenance-chip" href="#WGL-88"><span class="pc-kind" aria-hidden="true">유사</span>WGL-88</a>
+                </div>
+                <p class="sb-adc-note">접힘 — 본문·수용 기준은 펼쳐서 검토합니다.</p>
+                <div class="adc-actions">
+                  <button class="btn btn-secondary" type="button">승인</button>
+                  <button class="btn btn-secondary" type="button">수정</button>
+                  <button class="btn btn-secondary" type="button">폐기</button>
+                  <button class="btn btn-ghost" type="button">펼쳐 검토</button>
+                </div>
+              </article>
+
+              <!-- 초안 2 — 펼쳐 검토 완료 상태 -->
+              <article class="ai-draft-card" aria-labelledby="adc-2">
+                <div class="adc-head">
+                  <input class="sb-check" type="checkbox" aria-label="초안 선택: 승격 큐 알림 배지 연결">
+                  <span class="ai-draft-badge">
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.2 7.3 4.7 10.8 6 7.3 7.3 6 10.8 4.7 7.3 1.2 6 4.7 4.7z"/></svg>
+                    AI 초안
+                  </span>
+                  <span class="tag">프론트</span>
+                </div>
+                <h3 class="adc-title" id="adc-2">승격 큐 알림 배지 연결</h3>
+                <div class="sb-prov">
+                  <span>근거</span>
+                  <a class="provenance-chip" href="#doc-policy-2-1"><span class="pc-kind" aria-hidden="true">문서</span>컨텍스트 계약 정책 §2.1</a>
+                </div>
+                <div class="sb-adc-detail">
+                  <strong>수용 기준</strong>
+                  <ul>
+                    <li>승격 요청이 도착하면 문서 허브 탭에 대기 건수가 표시됩니다.</li>
+                    <li>처리 필요 노티는 처리 전까지 수신함 상단에 고정됩니다.</li>
+                    <li>처리 완료 시 배지가 즉시 갱신됩니다.</li>
+                  </ul>
+                </div>
+                <p class="sb-adc-note">펼쳐 검토 완료 — 승인하면 백로그에 진입하고 초안 표시가 제거됩니다.</p>
+                <div class="adc-actions">
+                  <button class="btn btn-secondary" type="button">승인</button>
+                  <button class="btn btn-secondary" type="button">수정</button>
+                  <button class="btn btn-secondary" type="button">폐기</button>
+                </div>
+              </article>
+
+              <!-- 초안 3 — 근거 없음(부재를 숨기지 않음) -->
+              <article class="ai-draft-card" aria-labelledby="adc-3">
+                <div class="adc-head">
+                  <input class="sb-check" type="checkbox" aria-label="초안 선택: 번들 내보내기 회귀 시나리오">
+                  <span class="ai-draft-badge">
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.2 7.3 4.7 10.8 6 7.3 7.3 6 10.8 4.7 7.3 1.2 6 4.7 4.7z"/></svg>
+                    AI 초안
+                  </span>
+                  <span class="tag">QA</span>
+                </div>
+                <h3 class="adc-title" id="adc-3">번들 내보내기 회귀 시나리오</h3>
+                <div class="sb-prov">
+                  <span class="provenance-chip is-none">AI 초안 — 근거 없음</span>
+                </div>
+                <p class="sb-adc-note">접힘 — 참조한 팀 문서와 유사 스토리가 없습니다. 승인 전 근거를 직접 확인하십시오.</p>
+                <div class="adc-actions">
+                  <button class="btn btn-secondary" type="button">승인</button>
+                  <button class="btn btn-secondary" type="button">수정</button>
+                  <button class="btn btn-secondary" type="button">폐기</button>
+                  <button class="btn btn-ghost" type="button">펼쳐 검토</button>
+                </div>
+              </article>
+
+            </div>
+
+            <div class="sb-adc-more">
+              <span>초안 3건이 더 있습니다 — 백엔드 2 · QA 1.</span>
+              <button class="btn btn-ghost" type="button">나머지 3건 보기</button>
+            </div>
+          </section>
+
+          <!-- 컬럼은 그대로 — 초안은 아직 백로그에 진입하지 않았다 -->
+          <div class="sb-cols">
+            <section class="sb-col" aria-label="할 일, 워크 아이템 3">
+              <div class="sb-col-head"><span class="sb-col-name">할 일</span><span class="sb-col-count">3</span></div>
+              <article class="work-item-card is-todo">
+                <h3 class="wic-title">노티 수신함 읽음·처리 상태</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-145</span><span class="wic-points">3pt</span><span class="tag">프론트</span></div>
+                <div class="wic-meta"><span class="sb-who">태오</span><span class="wic-assignee" aria-hidden="true">태</span></div>
+              </article>
+              <article class="work-item-card is-blocked">
+                <h3 class="wic-title">잡 취소 연쇄 중단</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-151</span><span class="wic-points">2pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta">
+                  <span class="blocked-flag">
+                    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5.4"/><path d="M3.2 10.8 10.8 3.2"/></svg>
+                    블로킹됨
+                  </span>
+                  <a class="sb-rel" href="#WGL-142" aria-label="블로킹 원인 워크 아이템 WGL-142 열기">WGL-142</a>
+                </div>
+                <div class="wic-meta"><span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span></div>
+              </article>
+              <article class="work-item-card is-todo">
+                <h3 class="wic-title">감사 로그 필터 테이블</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-153</span><span class="wic-points">3pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">미배정</span></div>
+              </article>
+            </section>
+
+            <section class="sb-col" aria-label="진행 중, 워크 아이템 2">
+              <div class="sb-col-head"><span class="sb-col-name">진행 중</span><span class="sb-col-count">2</span></div>
+              <article class="work-item-card is-running">
+                <h3 class="wic-title">컨텍스트 번들 내보내기 API</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-142</span><span class="wic-points">5pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span></div>
+              </article>
+              <article class="work-item-card is-running">
+                <h3 class="wic-title">캘린더 회의–워크 아이템 연결</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-152</span><span class="wic-points">2pt</span><span class="tag">프론트</span></div>
+                <div class="wic-meta"><span class="sb-who">민아</span><span class="wic-assignee" aria-hidden="true">민</span></div>
+              </article>
+            </section>
+
+            <section class="sb-col" aria-label="리뷰, 워크 아이템 1">
+              <div class="sb-col-head"><span class="sb-col-name">리뷰</span><span class="sb-col-count">1</span></div>
+              <article class="work-item-card is-review">
+                <h3 class="wic-title">팀 문서 승격 게이트</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-138</span><span class="wic-points">3pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">수진</span><span class="wic-assignee" aria-hidden="true">수</span></div>
+              </article>
+            </section>
+
+            <section class="sb-col" aria-label="완료, 워크 아이템 2">
+              <div class="sb-col-head"><span class="sb-col-name">완료</span><span class="sb-col-count">2</span></div>
+              <article class="work-item-card is-done">
+                <h3 class="wic-title">팀 문서 버전 이력 API</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-133</span><span class="wic-points">3pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span></div>
+              </article>
+              <article class="work-item-card is-done">
+                <h3 class="wic-title">노티 벨 카운트 집계</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-134</span><span class="wic-points">2pt</span><span class="tag">프론트</span></div>
+                <div class="wic-meta"><span class="sb-who">태오</span><span class="wic-assignee" aria-hidden="true">태</span></div>
+              </article>
+            </section>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 비침습 완료 토스트 1회 — 포커스를 훔치지 않는다 -->
+  <div class="sb-toast-slot">
+    <div class="toast" role="status">
+      <span>잡 #1042 에픽 분해가 완료되었습니다. 초안 6건이 도착했습니다.</span>
+      <button class="btn btn-ghost" type="button">초안 보기</button>
+    </div>
+  </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 3 — 오프라인 저하 (NFR-4)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 3 — 오프라인 저하 (NFR-4)</h2>
+  <p>보드 상단에 offline-badge를 올리고 마지막 동기화본을 그대로 렌더합니다. 편집은 막지 않되 로컬에 큐잉되며, 재동기화 대기 상태를 카드에 문장으로 답니다. 사내 LLM 호출이 필요한 AI 분해 실행은 비활성 + 사유 표기.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/board</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>스프린트 14</h1>
+            <p class="sub">2026-08-10 – 08-23 · 8일차 · 잔여 8일</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button">워크 아이템 추가</button>
+          </div>
+        </div>
+
+        <div class="sb-board">
+
+          <div class="sb-offline-bar" role="status">
+            <span class="offline-badge">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.3 11.2 10.4H0.8z"/><path d="M6 4.9v2.4M6 8.9v.2"/></svg>
+              오프라인 — 마지막 동기화본
+            </span>
+            <span class="msg">컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다. 편집은 로컬에 보관했다가 연결이 복구되면 재동기화됩니다.</span>
+            <span class="sync">마지막 동기화 오늘 09:41</span>
+            <span class="end"><button class="btn btn-ghost" type="button">재연결 시도</button></span>
+          </div>
+
+          <div class="sb-toolbar">
+            <span class="sb-filter">담당자: 전체 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="sb-filter">상태: 전체 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="sb-filter">라벨: 전체 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="sb-filter">스프린트: 14 <span class="caret" aria-hidden="true">▾</span></span>
+            <span class="end sb-blocked-action">
+              <button class="btn btn-primary" type="button" aria-disabled="true" aria-describedby="sb-offline-why">AI 분해 실행</button>
+              <span class="why" id="sb-offline-why">오프라인 상태에서는 새 잡을 시작할 수 없습니다. 연결이 복구되면 다시 시도할 수 있습니다.</span>
+            </span>
+          </div>
+
+          <div class="sb-cols">
+            <section class="sb-col" aria-label="할 일, 워크 아이템 3">
+              <div class="sb-col-head"><span class="sb-col-name">할 일</span><span class="sb-col-count">3</span></div>
+              <article class="work-item-card is-todo">
+                <h3 class="wic-title">노티 수신함 읽음·처리 상태</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-145</span><span class="wic-points">3pt</span><span class="tag">프론트</span></div>
+                <p class="sb-local-note">로컬 변경 1건 — 진행 중으로 이동, 재동기화 대기</p>
+                <div class="wic-meta"><span class="sb-who">태오</span><span class="wic-assignee" aria-hidden="true">태</span></div>
+              </article>
+              <article class="work-item-card is-blocked">
+                <h3 class="wic-title">잡 취소 연쇄 중단</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-151</span><span class="wic-points">2pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta">
+                  <span class="blocked-flag">
+                    <svg width="12" height="12" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5.4"/><path d="M3.2 10.8 10.8 3.2"/></svg>
+                    블로킹됨
+                  </span>
+                  <a class="sb-rel" href="#WGL-142" aria-label="블로킹 원인 워크 아이템 WGL-142 열기">WGL-142</a>
+                </div>
+                <div class="wic-meta"><span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span></div>
+              </article>
+              <article class="work-item-card is-todo">
+                <h3 class="wic-title">감사 로그 필터 테이블</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-153</span><span class="wic-points">3pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">미배정</span></div>
+              </article>
+            </section>
+
+            <section class="sb-col" aria-label="진행 중, 워크 아이템 2">
+              <div class="sb-col-head"><span class="sb-col-name">진행 중</span><span class="sb-col-count">2</span></div>
+              <article class="work-item-card is-running">
+                <h3 class="wic-title">컨텍스트 번들 내보내기 API</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-142</span><span class="wic-points">5pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span></div>
+              </article>
+              <article class="work-item-card is-running">
+                <h3 class="wic-title">캘린더 회의–워크 아이템 연결</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-152</span><span class="wic-points">2pt</span><span class="tag">프론트</span></div>
+                <div class="wic-meta"><span class="sb-who">민아</span><span class="wic-assignee" aria-hidden="true">민</span></div>
+              </article>
+            </section>
+
+            <section class="sb-col" aria-label="리뷰, 워크 아이템 1">
+              <div class="sb-col-head"><span class="sb-col-name">리뷰</span><span class="sb-col-count">1</span></div>
+              <article class="work-item-card is-review">
+                <h3 class="wic-title">팀 문서 승격 게이트</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-138</span><span class="wic-points">3pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">수진</span><span class="wic-assignee" aria-hidden="true">수</span></div>
+              </article>
+            </section>
+
+            <section class="sb-col" aria-label="완료, 워크 아이템 2">
+              <div class="sb-col-head"><span class="sb-col-name">완료</span><span class="sb-col-count">2</span></div>
+              <article class="work-item-card is-done">
+                <h3 class="wic-title">팀 문서 버전 이력 API</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-133</span><span class="wic-points">3pt</span><span class="tag">백엔드</span></div>
+                <div class="wic-meta"><span class="sb-who">지훈</span><span class="wic-assignee" aria-hidden="true">지</span></div>
+              </article>
+              <article class="work-item-card is-done">
+                <h3 class="wic-title">노티 벨 카운트 집계</h3>
+                <div class="wic-meta"><span class="wic-id">WGL-134</span><span class="wic-points">2pt</span><span class="tag">프론트</span></div>
+                <div class="wic-meta"><span class="sb-who">태오</span><span class="wic-assignee" aria-hidden="true">태</span></div>
+              </article>
+            </section>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     스펙 노트
+     ============================================================ -->
+<section class="panel spec-note" aria-labelledby="spec-title">
+  <h2 class="section-title" id="spec-title">스펙 노트 — 스프린트 보드</h2>
+  <p class="t-body-sm ink-secondary">이 화면이 실현하는 요구사항과 이 화면을 지배하는 스파인 행입니다. 목업과 스파인이 충돌하면 스파인이 이깁니다.</p>
+
+  <div class="spec-grid">
+    <div class="spec-k">실현 FR / NFR</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>FR-6</strong> 워크 아이템 보드·관계·구조 필터 — 컬럼 4종, 필터 칩 4종(담당자/상태/라벨/스프린트), <code>WGL-151</code>의 블로킹 관계 표시와 상대 아이템 링크.</li>
+        <li><strong>FR-7</strong> AI 에픽 분해 — 상태 2. 승인 전 백로그 미진입(컬럼은 초안 도착 전후로 동일), 개별 승인/수정/폐기 + 일괄 승인.</li>
+        <li><strong>FR-8</strong> 유사 완료 스토리 근거 — 초안 1의 provenance-chip <code>WGL-88</code>.</li>
+        <li><strong>FR-16</strong> 잡 생애 — 상단 잡 인디케이터(#1043 실행 중), 분해 잡 완료 칩(#1042 완료).</li>
+        <li><strong>FR-17</strong> 노티 — 벨의 미처리 3건, 완료 노티의 비침습 토스트 + 딥링크.</li>
+        <li><strong>NFR-2</strong> 무간섭 백그라운드 — 잡 실행·완료가 화면을 전환하지 않고 포커스를 훔치지 않음.</li>
+        <li><strong>NFR-4</strong> 저하 동작 — 상태 3의 offline-badge + 마지막 동기화본 + 로컬 큐잉 안내 + 신규 잡 실행 비활성.</li>
+      </ul>
+    </div>
+
+    <div class="spec-k">DESIGN.md<br>(시각 계약)</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>Components</strong> — work-item-card(좌변 2px 상태 바, 제목 body-sm, ID mono-sm, 담당자 아바타), ai-draft-card(파선 + 바이올렛 + 배지), ai-draft-badge, provenance-chip(문서 앵커·워크 아이템 ID 2형 + "근거 없음"), job-status-chip, offline-badge, button-primary/secondary/ghost.</li>
+        <li><strong>Colors</strong> — 상태 4색은 컬럼별 좌변 바로만, 블로킹은 danger + 금지 아이콘 + "블로킹됨" 텍스트(색 단독 금지). 앰버는 주 버튼·활성 레일 항목·미읽음 도트에 한정.</li>
+        <li><strong>Layout &amp; Spacing</strong> — 보드 전 구역 컴팩트 밀도(<code>pad-card-dense 8px</code>, 카드 내부 <code>row-gap-dense 4px</code>), 보드는 가용 폭 전체 사용.</li>
+        <li><strong>Shapes</strong> — 파선은 AI 초안 카드(및 더 보기 슬롯)에만. 확정 카드는 실선.</li>
+        <li><strong>Elevation &amp; Depth</strong> — 정적 카드 그림자 0, 부유 요소인 완료 토스트만 <code>--shadow-float</code>.</li>
+      </ul>
+    </div>
+
+    <div class="spec-k">EXPERIENCE.md<br>(행동 계약)</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>Information Architecture</strong> — #1 스프린트 보드(FR-6/7/8) + 상단 바 크롬(전역 검색 <code>/</code>, 잡 인디케이터, 노티 벨).</li>
+        <li><strong>Component Patterns 행</strong> — work-item-card(클릭 → 상세, 블로킹은 아이콘+텍스트 이중 부호화, 초안 상태에서는 ai-draft-card 스킨), ai-draft-card(승인/수정/폐기 동일 깊이), ai-draft-badge(항상 provenance-chip 동행), provenance-chip(출처 3형별 목적지, 근거 없음은 비클릭 텍스트), job-status-chip(상태 텍스트 항상 동반), offline-badge, button-primary(서피스당 1개).</li>
+        <li><strong>State Patterns 행</strong> — 스프린트 보드 / offline-degraded 셀("마지막 동기화본 렌더 + offline-badge, 편집은 로컬 큐잉 후 재동기화") = 상태 3.</li>
+        <li><strong>AI Trust &amp; Provenance</strong> — 초안/확정 이분법(미확정 산출물은 정본 컬렉션에 미진입), 출처는 1급 시민(근거 없음 명시), 검토 형식화 방지(일괄 승인은 "모두 펼쳐 검토" 후 활성, 승인만 크게 두는 다크패턴 금지).</li>
+        <li><strong>Background Jobs &amp; Notifications</strong> — 무간섭 원칙(잡 시작·완료에 화면 전환·모달·전면 스피너 없음), 완료는 벨 카운트 + 비침습 토스트 1회.</li>
+        <li><strong>Interaction Primitives</strong> — 구조 필터 칩, 일괄/개별 승인, 무한 스크롤·호버 전용 어포던스 금지.</li>
+        <li><strong>Key Flows UJ-2 4~6단계</strong> — 4단계(역할 태그 + provenance-chip이 달린 초안 묶음 도착), 5단계(모두 펼쳐 검토 후 수정·폐기·일괄 승인), 6단계(승인된 초안만 백로그 진입 + 바이올렛 제거)를 상태 2가 정지 화면으로 구현.</li>
+        <li><strong>Accessibility Floor</strong> — 컬럼 <code>aria-label</code>에 이름·개수 낭독, 블로킹은 아이콘+텍스트+링크 <code>aria-label</code>, 비활성 버튼은 <code>aria-disabled</code> + <code>aria-describedby</code> 사유 연결, 토스트는 <code>role="status"</code>.</li>
+      </ul>
+    </div>
+
+    <div class="spec-k">스파인과 어긋나<br>조정한 판단</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>스프린트 일자 표기</strong> — 공유 픽션의 "8일차"와 기간(08-10 ~ 08-23, 오늘 08-15)은 달력상 6일차로 어긋납니다. 픽션의 "8일차"를 그대로 렌더하고 잔여 일수만 종료일에서 계산(08-16~08-23 = 8일)했습니다. 실제 구현에서는 근무일 기준 계산 규칙을 아키텍처 단계에서 확정해야 합니다.</li>
+        <li><strong>주 버튼 1개 원칙</strong> — 상태 2에서는 헤더의 "AI 분해 실행"을 제거하고 일괄 바의 "일괄 승인"(비활성)을 유일한 주 버튼으로 두었습니다. 한 화면에 앰버 주 버튼이 둘이면 DESIGN.md의 "서피스당 주 버튼 1개"와 앰버 소면적 원칙이 동시에 깨집니다.</li>
+        <li><strong>블로킹 표기의 삼중화</strong> — 스파인은 "아이콘 + 텍스트"를 요구하지만, 원인 추적이 없으면 카드가 다음 행동을 주지 못하므로 상대 워크 아이템 링크(<code>WGL-142</code>)를 함께 두었습니다. Component Patterns의 "클릭 시 상대 워크 아이템으로 이동"과 정합합니다.</li>
+        <li><strong>파선의 확장 적용</strong> — DESIGN.md Shapes는 파선을 "AI 초안 카드"에만 허용합니다. 접힌 초안 3건을 담는 "나머지 3건 보기" 슬롯에도 파선을 적용했습니다 — 그 안의 내용물이 전부 미확정 초안이므로 형태 언어가 어긋나지 않는다는 판단입니다. 초안이 아닌 요소에는 어디에도 파선을 쓰지 않았습니다.</li>
+        <li><strong>관계 링크의 서체</strong> — <code>WGL-142</code> 링크는 provenance-chip이 아니라 밑줄 mono 링크로 표기했습니다. provenance-chip은 "근거 출처" 전용 형식이므로 관계 표시에 전용하면 의미가 흐려집니다.</li>
+        <li><strong>설정 카드 2건</strong> — 공유 픽션의 5개 스토리 외에 <code>WGL-152</code>·<code>WGL-153</code>·<code>WGL-133</code>·<code>WGL-134</code>를 배경 카드로 추가했습니다. 픽션에 명시된 스토리의 담당자·포인트·상태·블로킹 관계는 변경 없이 그대로입니다.</li>
+        <li><strong>v1.x 비렌더 확인</strong> — 킥오프 파티 버튼, 전이 제안 배지, 프레즌스 아바타, DoD 검증은 슬롯조차 그리지 않았습니다.</li>
+      </ul>
+    </div>
+  </div>
+
+  <hr class="spec-rule">
+  <p class="t-caption" style="margin-top:12px">공유 픽션: 스프린트 14(2026-08-10 ~ 08-23, 오늘 8일차) · 팀 4명(수진 팀 리드 / 지훈 백엔드 / 태오 프론트엔드 / 민아 PM) · 에픽 WGL-120 「MCP 컨텍스트 서버」 · WGL-160 「컨텍스트 번들」 · 잡 #1042 에픽 분해(완료) · #1043 코드인터프리터(실행 중).</p>
+</section>
+
+</div>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

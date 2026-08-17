@@ -1,0 +1,19 @@
+{
+  "name": "waggle",
+  "private": true,
+  "type": "module",
+  "description": "Waggle — 개발팀용 AI 통합 플랫폼 (팀 컨텍스트 유통망)",
+  "scripts": {
+    "dev": "pnpm build:contracts && pnpm --filter @waggle/ui dev",
+    "dev:desktop": "pnpm build:contracts && pnpm ensure:electron && pnpm --filter @waggle/desktop dev",
+    "build": "pnpm build:contracts && pnpm --filter @waggle/ui build",
+    "build:desktop": "pnpm build:contracts && pnpm ensure:electron && pnpm --filter @waggle/desktop build",
+    "typecheck": "pnpm build:contracts && pnpm -r typecheck",
+    "preview": "pnpm --filter @waggle/ui preview",
+    "package:desktop": "pnpm ensure:electron && pnpm --filter @waggle/desktop package",
+    "build:contracts": "pnpm --filter @waggle/contracts build",
+    "test:e2e": "pnpm --filter @waggle/server test:e2e",
+    "ensure:electron": "node scripts/ensure-electron.mjs"
+  },
+  "packageManager": "pnpm@11.21.0"
+}

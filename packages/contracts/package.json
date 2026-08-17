@@ -1,0 +1,30 @@
+{
+  "name": "@waggle/contracts",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "zod 단일 출처 — DTO·도메인 이벤트·에러·정책 카탈로그. 서버와 클라이언트가 같은 스키마로 파싱한다.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./desktop": {
+      "types": "./dist/desktop-bridge.d.ts",
+      "default": "./dist/desktop-bridge.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}

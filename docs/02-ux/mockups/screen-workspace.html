@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 워크스페이스 (UJ-3 계획 승인 → 백그라운드 실행 → 완료 노티)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   이 화면을 지배하는 스파인 섹션
+   - DESIGN.md: Layout & Spacing(전역 골격 + 읽기 중심 표준 밀도 pad-card),
+     Colors(앰버는 승인/주 행동 1개에만 · 상태 4색은 잡의 생애),
+     Typography(mono = 코드·정책 참조·잡 ID·수치), Shapes(full은 잡 칩·아바타 예약),
+     Elevation(그림자는 부유 요소인 토스트에만),
+     Components: approval-request-card, job-status-chip, doc-status-badge,
+     provenance-chip, button-primary/secondary/ghost
+   - EXPERIENCE.md: IA #4 워크스페이스(FR-18 · FR-19),
+     Background Jobs & Notifications(무간섭 원칙 · 포커스를 훔치지 않는 토스트 1회),
+     AI Trust & Provenance(권한 게이트의 UX · 감사 가시성),
+     Component Patterns: approval-request-card · job-status-chip · doc-status-badge ·
+     provenance-chip · button-primary 행,
+     State Patterns: 워크스페이스 행(empty 카피는 팀 데이터 결합 예시 · permission-denied),
+     Key Flow UJ-3 1~6단계 및 실패 경로,
+     Inspiration & Anti-patterns(워크스페이스의 독립 소구 금지)
+   - tokens.css의 변수·클래스는 재정의하지 않는다. 아래는 페이지 고유 레이아웃뿐.
+   ============================================================ */
+
+.sheet { padding: var(--s-6) var(--s-6) var(--s-10); }
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+.chip-link { text-decoration: none; }
+.frame-rel { position: relative; }
+
+/* 핸드오프 프레임 한정: 실제 제품에서는 .content가 내부 스크롤하지만,
+   목업에서는 모든 섹션이 한 장에 보여야 하므로 프레임 안에서만 펼친다.
+   토큰·색·타이포는 손대지 않는다. */
+.mock-frame .content { overflow: visible; }
+
+/* 세션 목록 + 대화 병립 */
+.ws-split { flex: 1; display: flex; min-height: 0; align-items: stretch; }
+.ws-sessions { width: 264px; flex: none; background: var(--c-surface-base); border-right: 1px solid var(--c-border); padding: var(--s-3) var(--s-3) var(--s-6); display: flex; flex-direction: column; gap: var(--s-2); }
+.ws-sessions-head { display: flex; align-items: center; gap: var(--s-2); }
+.ws-sessions-head .section-title { margin: 0; }
+.ws-sessions-head .btn { margin-left: auto; }
+.ws-session { display: block; padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); text-decoration: none; color: inherit; }
+.ws-session.is-active { border-color: var(--c-border-strong); box-shadow: inset 2px 0 0 var(--c-accent); }
+.ws-session-title { font-size: var(--t-body-sm-size); font-weight: 500; }
+.ws-session-meta { font-size: var(--t-caption-size); color: var(--c-ink-muted); margin-top: 2px; }
+.ws-sessions-foot { margin-top: auto; padding-top: var(--s-3); border-top: 1px solid var(--c-border); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 대화 */
+.thread-head { display: flex; align-items: baseline; gap: var(--s-2); margin-bottom: var(--s-4); }
+.thread-head h1 { margin: 0; font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.thread-head .aside { margin-left: auto; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.msg { display: flex; gap: var(--s-3); margin-bottom: var(--s-4); }
+.msg .grow { flex: 1; min-width: 0; }
+.msg-who { font-size: var(--t-body-sm-size); font-weight: 600; }
+.msg-when { font-size: var(--t-caption-size); color: var(--c-ink-muted); margin-left: var(--s-2); }
+.msg-body { max-width: 72ch; font-size: var(--t-body-size); margin: var(--s-1) 0 0; }
+.msg-sub { max-width: 72ch; font-size: var(--t-caption-size); color: var(--c-ink-secondary); margin: var(--s-1) 0 0; }
+.chip-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-2); }
+.attach-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-sm); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.hint-inline { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 시스템 라인 — 무장식 */
+.sys-line { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-2) var(--s-3); background: var(--c-surface-sunken); border-radius: var(--r-md); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); margin-bottom: var(--s-4); }
+.sys-line .mono { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+
+/* 실행 계획 카드 내부 */
+.arc-notice { font-size: var(--t-body-sm-size); font-weight: 500; color: var(--c-ink-primary); }
+.plan { margin: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.plan dt { font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); margin-bottom: 2px; }
+.plan dd { margin: 0; font-size: var(--t-body-sm-size); max-width: 72ch; }
+.code-block { background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-2) var(--s-3); font-family: var(--font-mono); font-size: var(--t-mono-size); line-height: var(--t-mono-lh); color: var(--c-ink-primary); white-space: pre-wrap; }
+.plan-list { margin: 0; padding-left: 1.1em; font-size: var(--t-body-sm-size); }
+.plan-list li { margin-bottom: 2px; }
+.arc-foot { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.reject-reason { border-top: 1px solid var(--c-border); padding-top: var(--s-2); display: flex; flex-direction: column; gap: var(--s-1); }
+.reject-reason .label { font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.field { min-height: 40px; padding: var(--s-2) var(--s-3); background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-md); color: var(--c-ink-secondary); font-size: var(--t-body-sm-size); }
+
+/* 결과 (표 + 차트) */
+.result { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-3); max-width: 860px; }
+.result-head { display: flex; align-items: baseline; gap: var(--s-2); }
+.result-head .aside { margin-left: auto; }
+.chart-wrap { border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-3); }
+.chart { width: 100%; height: auto; display: block; }
+.chart .axis { stroke: var(--c-border); stroke-width: 1; }
+.chart .base { stroke: var(--c-border-strong); stroke-width: 1; }
+.chart .bar { fill: var(--c-ink-secondary); }
+.chart .bar-open { fill: none; stroke: var(--c-ink-secondary); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.chart .lbl { fill: var(--c-ink-secondary); font-family: var(--font-ui); font-size: 12px; }
+.chart .sub { fill: var(--c-ink-muted); font-family: var(--font-ui); font-size: 11px; }
+.chart .val { fill: var(--c-ink-primary); font-family: var(--font-mono); font-size: 12px; }
+.chart .tick { fill: var(--c-ink-muted); font-family: var(--font-mono); font-size: 11px; }
+.legend { display: flex; gap: var(--s-4); flex-wrap: wrap; margin-top: var(--s-2); }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.swatch { width: 12px; height: 12px; border-radius: 2px; background: var(--c-ink-secondary); }
+.swatch.is-open { background: transparent; border: 1.5px dashed var(--c-ink-secondary); }
+.result-actions { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+
+/* 컴포저 */
+.ws-composer { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.ws-composer .field { min-height: 56px; }
+.ws-composer .foot { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.ws-composer .foot .grow { flex: 1; }
+.examples { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-2); }
+.example-chip { display: inline-flex; align-items: center; padding: 3px 10px; background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-full); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 비침습 토스트 — 부유 요소이므로 그림자 허용(tokens .toast) */
+.toast-anchor { position: absolute; right: var(--s-6); bottom: var(--s-6); z-index: 3; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-1); }
+.toast a { font-weight: 600; }
+.toast-note { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 스펙 노트 */
+.spec-notes { max-width: 1440px; margin: var(--s-10) auto 0; padding: var(--s-6); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-lg); }
+.spec-notes h2 { margin: 0 0 var(--s-1); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.spec-notes h3 { margin: var(--s-5) 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.spec-notes p { margin: 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.spec-notes ul { margin: 0; padding-left: 1.2em; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.spec-notes li { margin-bottom: var(--s-1); }
+.spec-notes code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); background: var(--c-surface-sunken); color: var(--c-ink-secondary); border-radius: var(--r-sm); padding: 0 4px; }
+</style>
+</head>
+<body>
+
+<div class="sheet">
+
+<!-- ============================================================
+     상태 A — 실행 계획 승인 대기 (UJ-3 2단계)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 A — 실행 계획 승인 대기 (UJ-3 2단계)</h2>
+  <p>민아의 요청에 에이전트가 코드를 실행하지 않고 <strong>분석 계획을 먼저</strong> 제시한 상태. approval-request-card에 읽을 데이터·실행할 코드 개요·샌드박스 제약·근거 정책이 함께 놓이고, 반려에는 사유 입력이 필수입니다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/workspace/s-2026-0815-01</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-queued chip-link" href="#jobs" aria-label="실행 중인 잡 없음, 잡 센터 열기">실행 중인 잡 없음</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="민아 (PM)">민</div>
+        </div>
+      </header>
+
+      <div class="ws-split">
+        <!-- ── 좌: 세션 목록 ── -->
+        <aside class="ws-sessions" aria-label="세션 목록">
+          <div class="ws-sessions-head">
+            <h2 class="section-title">세션</h2>
+            <button class="btn btn-secondary" type="button">새 세션</button>
+          </div>
+          <a class="ws-session is-active" href="#" aria-current="true">
+            <div class="ws-session-title">스프린트 12–14 완료 추이</div>
+            <div class="ws-session-meta">오늘 10:08 · 코드인터프리터</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">「컨텍스트 계약 정책」 기준 승격 체크리스트</div>
+            <div class="ws-session-meta">어제 16:20 · 팀 문서 2건 첨부</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">에픽 WGL-120 릴리스 노트 초안 정리</div>
+            <div class="ws-session-meta">08-13 · 워크 아이템 6건 참조</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">8월 3주 회의 일정과 관련 스토리 묶기</div>
+            <div class="ws-session-meta">08-12 · 캘린더 연동</div>
+          </a>
+          <div class="ws-sessions-foot">첨부 가능한 문서는 민아 님의 권한 범위 안에서만 목록에 나타납니다.</div>
+        </aside>
+
+        <!-- ── 우: 대화 ── -->
+        <div class="content">
+          <div class="thread-head">
+            <h1>스프린트 12–14 완료 추이</h1>
+            <span class="aside">2026-08-15 · 코드인터프리터 사용 세션</span>
+          </div>
+
+          <div class="msg">
+            <span class="avatar" title="민아 (PM)">민</span>
+            <div class="grow">
+              <div><span class="msg-who">민아</span><span class="msg-when">10:08</span></div>
+              <p class="msg-body">최근 3개 스프린트의 스토리 완료 추이를 차트로 보여 주세요. 스프린트 14는 진행 중이라는 점을 표시해 주세요.</p>
+            </div>
+          </div>
+
+          <div class="msg">
+            <span class="avatar" title="에이전트">AI</span>
+            <div class="grow">
+              <div><span class="msg-who">에이전트</span><span class="msg-when">10:09</span></div>
+              <p class="msg-body">분석 계획을 먼저 확인해 주세요. 승인하시면 샌드박스 잡으로 실행합니다.</p>
+
+              <div class="approval-request-card" style="margin-top:8px">
+                <div class="arc-head">
+                  <span class="arc-title">코드인터프리터 실행 계획 — 승인 대기</span>
+                  <span class="tag">요청 주체: 에이전트</span>
+                  <span class="tag">세션 s-2026-0815-01</span>
+                </div>
+                <p class="arc-notice">계획을 승인하기 전에는 코드가 실행되지 않습니다.</p>
+
+                <dl class="plan">
+                  <div>
+                    <dt>읽을 데이터</dt>
+                    <dd>스프린트 12 · 13 · 14의 워크 아이템 상태 변경 이력과 포인트 (민아 님의 권한 범위 내). 팀 문서와 다른 팀원의 개인 문서는 읽지 않습니다.</dd>
+                  </div>
+                  <div>
+                    <dt>실행할 코드 개요</dt>
+                    <dd>
+                      <div class="code-block">python — pandas
+1) 스프린트별 완료 워크 아이템 집계
+2) 완료 포인트 합산, 진행 중 스프린트는 별도 표기
+3) 막대그래프 렌더 + 표(CSV) 산출</div>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>샌드박스 제약</dt>
+                    <dd>
+                      <ul class="plan-list">
+                        <li>네트워크 차단 — 외부 데이터는 가져올 수 없습니다.</li>
+                        <li>임시 디렉터리 밖의 파일에 접근하지 않습니다.</li>
+                        <li>최대 실행 시간 5분. 초과 시 잡은 실패로 종료됩니다.</li>
+                        <li>산출물은 이 세션에만 저장되며, 첨부는 사람이 따로 실행합니다.</li>
+                      </ul>
+                    </dd>
+                  </div>
+                </dl>
+
+                <div class="arc-foot">
+                  <span class="arc-policy">policy: agent.code_interpreter.execute — 사람 승인 필요</span>
+                  <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+                </div>
+
+                <div class="arc-actions">
+                  <button class="btn btn-primary" type="button">계획 승인</button>
+                  <button class="btn btn-secondary" type="button">반려</button>
+                  <span class="hint-inline">승인과 반려는 모두 감사 로그에 기록됩니다.</span>
+                </div>
+
+                <div class="reject-reason">
+                  <span class="label">반려 사유 (필수)</span>
+                  <div class="field">반려 사유를 입력하세요. 사유는 요청 주체와 감사 로그에 함께 기록됩니다.</div>
+                  <span class="hint-inline">사유 없이는 반려할 수 없습니다. 반려하면 에이전트가 수정 계획을 다시 제시하며, 자동으로 재실행하지 않습니다.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ws-composer">
+            <div class="field">보드·문서·캘린더의 데이터를 결합해 요청하세요.</div>
+            <div class="foot">
+              <button class="btn btn-ghost" type="button">문서 첨부</button>
+              <span class="hint-inline">권한 범위 안의 문서만 목록에 나타납니다.</span>
+              <span class="grow"></span>
+              <button class="btn btn-secondary" type="button">보내기</button>
+            </div>
+            <div class="examples">
+              <span class="example-chip">스프린트 14 번다운을 팀 문서 기준으로 점검</span>
+              <span class="example-chip">「컨텍스트 계약 정책」 기준 WGL-142 수용 기준 검토</span>
+              <span class="example-chip">다음 주 회의 일정과 연결된 스토리 정리</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 B — 승인 후 백그라운드 실행 (UJ-3 3단계)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 B — 승인 후 백그라운드 실행 (UJ-3 3단계)</h2>
+  <p>승인 시스템 라인과 잡 <code>#1043</code>의 실행 중 칩만 남고, 화면 전환·모달·전면 스피너는 없습니다. 민아는 같은 화면에서 팀 문서를 첨부해 다른 대화를 이어갑니다 — 무간섭 원칙.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/workspace/s-2026-0815-01</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="민아 (PM)">민</div>
+        </div>
+      </header>
+
+      <div class="ws-split">
+        <aside class="ws-sessions" aria-label="세션 목록">
+          <div class="ws-sessions-head">
+            <h2 class="section-title">세션</h2>
+            <button class="btn btn-secondary" type="button">새 세션</button>
+          </div>
+          <a class="ws-session is-active" href="#" aria-current="true">
+            <div class="ws-session-title">스프린트 12–14 완료 추이</div>
+            <div class="ws-session-meta">오늘 10:12 · 잡 #1043 실행 중</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">「컨텍스트 계약 정책」 기준 승격 체크리스트</div>
+            <div class="ws-session-meta">어제 16:20 · 팀 문서 2건 첨부</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">에픽 WGL-120 릴리스 노트 초안 정리</div>
+            <div class="ws-session-meta">08-13 · 워크 아이템 6건 참조</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">8월 3주 회의 일정과 관련 스토리 묶기</div>
+            <div class="ws-session-meta">08-12 · 캘린더 연동</div>
+          </a>
+          <div class="ws-sessions-foot">첨부 가능한 문서는 민아 님의 권한 범위 안에서만 목록에 나타납니다.</div>
+        </aside>
+
+        <div class="content">
+          <div class="thread-head">
+            <h1>스프린트 12–14 완료 추이</h1>
+            <span class="aside">2026-08-15 · 코드인터프리터 사용 세션</span>
+          </div>
+
+          <div class="sys-line">
+            <span>민아 님이 실행 계획을 승인했습니다.</span>
+            <span class="mono">2026-08-15 10:12</span>
+            <span>· 감사 로그에 기록됨</span>
+          </div>
+
+          <div class="msg">
+            <span class="avatar" title="에이전트">AI</span>
+            <div class="grow">
+              <div><span class="msg-who">에이전트</span><span class="msg-when">10:12</span></div>
+              <p class="msg-body">샌드박스 잡으로 실행을 시작했습니다. 완료되면 알림으로 알려드립니다. 실행은 이 화면을 막지 않습니다.</p>
+              <div class="chip-row">
+                <span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중</span>
+                <span class="t-mono-sm">잡 #1043 · 코드인터프리터</span>
+                <button class="btn btn-ghost" type="button">잡 센터에서 보기</button>
+                <button class="btn btn-ghost" type="button">취소</button>
+              </div>
+              <p class="msg-sub">취소하면 하위 작업도 함께 중단됩니다. 다시 실행할 수 있습니다.</p>
+            </div>
+          </div>
+
+          <div class="msg">
+            <span class="avatar" title="민아 (PM)">민</span>
+            <div class="grow">
+              <div><span class="msg-who">민아</span><span class="msg-when">10:14</span></div>
+              <p class="msg-body">기다리는 동안 다른 것도 봐 주세요. 첨부한 팀 문서 기준으로 <span class="t-mono-sm">WGL-142</span>의 수용 기준에서 빠진 항목이 있는지 알려 주세요.</p>
+              <div class="chip-row">
+                <span class="attach-chip">컨텍스트 계약 정책<span class="doc-status-badge is-team">팀 문서</span></span>
+                <span class="attach-chip">API 컨벤션<span class="doc-status-badge is-team">팀 문서</span></span>
+              </div>
+              <p class="msg-sub">첨부 목록에는 권한 범위 안의 문서만 나타납니다. 승인되지 않은 다른 팀원의 개인 문서는 첨부할 수 없습니다.</p>
+            </div>
+          </div>
+
+          <div class="msg">
+            <span class="avatar" title="에이전트">AI</span>
+            <div class="grow">
+              <div><span class="msg-who">에이전트</span><span class="msg-when">10:15</span></div>
+              <p class="msg-body">수용 기준 4건 중 2건이 첨부 문서와 직접 연결됩니다. 저하 동작 기준(AC-4)은 문서에 근거 문단이 없어 보완이 필요합니다.</p>
+              <div class="chip-row">
+                <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>컨텍스트 계약 정책 §2.1</a>
+                <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>API 컨벤션 §3</a>
+                <span class="provenance-chip is-none">AC-4 — 근거 없음</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ws-composer">
+            <div class="field">보드·문서·캘린더의 데이터를 결합해 요청하세요.</div>
+            <div class="foot">
+              <button class="btn btn-ghost" type="button">문서 첨부</button>
+              <span class="hint-inline">권한 범위 안의 문서만 목록에 나타납니다.</span>
+              <span class="grow"></span>
+              <button class="btn btn-secondary" type="button">보내기</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 C — 완료 노티 도착 (UJ-3 4~5단계)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 C — 완료 노티 도착 (UJ-3 4~5단계)</h2>
+  <p>노티 벨 카운트가 3에서 4로 늘고, 포커스를 훔치지 않는 토스트가 한 번 뜹니다. 결과(표 + 인라인 SVG 막대그래프)는 세션에 도착해 있고, 하단에 "관련 스토리에 첨부" 액션이 놓입니다.</p>
+</div>
+
+<div class="mock-frame frame-rel">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/workspace/s-2026-0815-01</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-queued chip-link" href="#jobs" aria-label="실행 중인 잡 없음, 잡 센터 열기">실행 중인 잡 없음</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 4건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">4</span>
+          </button>
+          <div class="avatar" title="민아 (PM)">민</div>
+        </div>
+      </header>
+
+      <div class="ws-split">
+        <aside class="ws-sessions" aria-label="세션 목록">
+          <div class="ws-sessions-head">
+            <h2 class="section-title">세션</h2>
+            <button class="btn btn-secondary" type="button">새 세션</button>
+          </div>
+          <a class="ws-session is-active" href="#" aria-current="true">
+            <div class="ws-session-title">스프린트 12–14 완료 추이</div>
+            <div class="ws-session-meta">오늘 10:23 · 결과 도착</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">「컨텍스트 계약 정책」 기준 승격 체크리스트</div>
+            <div class="ws-session-meta">어제 16:20 · 팀 문서 2건 첨부</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">에픽 WGL-120 릴리스 노트 초안 정리</div>
+            <div class="ws-session-meta">08-13 · 워크 아이템 6건 참조</div>
+          </a>
+          <a class="ws-session" href="#">
+            <div class="ws-session-title">8월 3주 회의 일정과 관련 스토리 묶기</div>
+            <div class="ws-session-meta">08-12 · 캘린더 연동</div>
+          </a>
+          <div class="ws-sessions-foot">첨부 가능한 문서는 민아 님의 권한 범위 안에서만 목록에 나타납니다.</div>
+        </aside>
+
+        <div class="content">
+          <div class="thread-head">
+            <h1>스프린트 12–14 완료 추이</h1>
+            <span class="aside">2026-08-15 · 코드인터프리터 사용 세션</span>
+          </div>
+
+          <div class="sys-line">
+            <span>민아 님이 실행 계획을 승인했습니다.</span>
+            <span class="mono">10:12</span>
+            <span>· 감사 로그에 기록됨</span>
+            <span class="job-status-chip is-done">완료</span>
+            <span class="mono">잡 #1043 · 11분 소요</span>
+          </div>
+
+          <div class="msg">
+            <span class="avatar" title="에이전트">AI</span>
+            <div class="grow">
+              <div><span class="msg-who">에이전트</span><span class="msg-when">10:23</span></div>
+              <p class="msg-body">잡 <span class="t-mono-sm">#1043</span>이 완료되었습니다. 최근 3개 스프린트의 완료 추이입니다. 스프린트 14는 진행 중이므로 8월 15일까지의 중간값입니다.</p>
+
+              <div class="result">
+                <div class="result-head">
+                  <h3 class="section-title" style="margin:0">스프린트별 완료 추이</h3>
+                  <span class="t-caption aside">출처: 워크 아이템 상태 변경 이력 · 2026-08-15 10:23 기준</span>
+                </div>
+
+                <table class="table">
+                  <caption class="hint-inline" style="text-align:left;padding-bottom:8px">완료 스토리 수와 완료 포인트</caption>
+                  <thead>
+                    <tr><th scope="col">스프린트</th><th scope="col">기간</th><th scope="col">완료 스토리</th><th scope="col">완료 포인트</th><th scope="col">비고</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>스프린트 12</td><td class="t-mono-sm">07-13 ~ 07-26</td><td class="t-mono-sm">9</td><td class="t-mono-sm">28</td><td>종료</td></tr>
+                    <tr><td>스프린트 13</td><td class="t-mono-sm">07-27 ~ 08-09</td><td class="t-mono-sm">11</td><td class="t-mono-sm">34</td><td>종료</td></tr>
+                    <tr><td>스프린트 14</td><td class="t-mono-sm">08-10 ~ 08-23</td><td class="t-mono-sm">5</td><td class="t-mono-sm">16</td><td>진행 중 · 08-15 기준</td></tr>
+                  </tbody>
+                </table>
+
+                <div class="chart-wrap">
+                  <svg class="chart" viewBox="0 0 560 250" role="img" aria-label="스프린트별 완료 포인트 막대그래프. 스프린트 12는 28포인트, 스프린트 13은 34포인트, 스프린트 14는 진행 중으로 16포인트.">
+                    <title>스프린트 12–14 완료 포인트</title>
+                    <desc>위 표와 동일한 데이터입니다. 진행 중인 스프린트 14는 파선 막대로 구분했습니다.</desc>
+
+                    <!-- 눈금선 -->
+                    <line class="axis" x1="60" y1="30"  x2="540" y2="30"/>
+                    <line class="axis" x1="60" y1="70"  x2="540" y2="70"/>
+                    <line class="axis" x1="60" y1="110" x2="540" y2="110"/>
+                    <line class="axis" x1="60" y1="150" x2="540" y2="150"/>
+                    <line class="base" x1="60" y1="190" x2="540" y2="190"/>
+                    <text class="tick" x="52" y="34"  text-anchor="end">40</text>
+                    <text class="tick" x="52" y="74"  text-anchor="end">30</text>
+                    <text class="tick" x="52" y="114" text-anchor="end">20</text>
+                    <text class="tick" x="52" y="154" text-anchor="end">10</text>
+                    <text class="tick" x="52" y="194" text-anchor="end">0</text>
+                    <text class="sub" x="60" y="16">완료 포인트</text>
+
+                    <!-- 스프린트 12: 28pt -->
+                    <rect class="bar" x="104" y="78" width="72" height="112"/>
+                    <text class="val" x="140" y="70" text-anchor="middle">28</text>
+                    <text class="lbl" x="140" y="212" text-anchor="middle">스프린트 12</text>
+                    <text class="sub" x="140" y="228" text-anchor="middle">07-13 ~ 07-26</text>
+
+                    <!-- 스프린트 13: 34pt -->
+                    <rect class="bar" x="264" y="54" width="72" height="136"/>
+                    <text class="val" x="300" y="46" text-anchor="middle">34</text>
+                    <text class="lbl" x="300" y="212" text-anchor="middle">스프린트 13</text>
+                    <text class="sub" x="300" y="228" text-anchor="middle">07-27 ~ 08-09</text>
+
+                    <!-- 스프린트 14: 16pt, 진행 중(파선 = 아직 굳지 않은 값) -->
+                    <rect class="bar-open" x="424.75" y="126.75" width="70.5" height="62.5"/>
+                    <text class="val" x="460" y="118" text-anchor="middle">16</text>
+                    <text class="lbl" x="460" y="212" text-anchor="middle">스프린트 14</text>
+                    <text class="sub" x="460" y="228" text-anchor="middle">진행 중 · 08-15 기준</text>
+                  </svg>
+                  <div class="legend">
+                    <span class="legend-item"><span class="swatch" aria-hidden="true"></span>종료된 스프린트의 확정 값</span>
+                    <span class="legend-item"><span class="swatch is-open" aria-hidden="true"></span>진행 중 스프린트 — 8월 15일까지의 중간값</span>
+                  </div>
+                </div>
+
+                <p class="msg-sub" style="margin:0">샌드박스 정책으로 네트워크가 차단되어 외부 데이터는 포함하지 않았습니다. 집계 대상은 민아 님의 권한 범위 안 워크 아이템입니다.</p>
+
+                <div class="result-actions">
+                  <button class="btn btn-primary" type="button">관련 스토리에 첨부</button>
+                  <button class="btn btn-secondary" type="button">캘린더에서 보고 회의 잡기</button>
+                  <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+                </div>
+                <div class="chip-row" style="margin-top:0">
+                  <span class="hint-inline">첨부 대상</span>
+                  <span class="attach-chip"><span class="t-mono-sm">WGL-142</span>컨텍스트 번들 내보내기 API</span>
+                  <span class="doc-status-badge is-personal">개인 문서</span>
+                  <span class="hint-inline">첨부하면 워크 아이템 상세의 첨부 섹션에 이 등급으로 표시됩니다.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ws-composer">
+            <div class="field">보드·문서·캘린더의 데이터를 결합해 요청하세요.</div>
+            <div class="foot">
+              <button class="btn btn-ghost" type="button">문서 첨부</button>
+              <span class="hint-inline">권한 범위 안의 문서만 목록에 나타납니다.</span>
+              <span class="grow"></span>
+              <button class="btn btn-secondary" type="button">보내기</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 비침습 토스트 1회 — 포커스를 옮기지 않고 자동 소멸 -->
+  <div class="toast-anchor">
+    <div class="toast" role="status">
+      <span>잡 #1043이 완료되었습니다. 결과가 이 세션에 도착했습니다.</span>
+      <a href="#">결과 보기</a>
+    </div>
+    <span class="toast-note">자동 소멸 · 포커스를 옮기지 않습니다 · aria-live=polite로 낭독</span>
+  </div>
+</div>
+
+<!-- ============================================================
+     스펙 노트
+     ============================================================ -->
+<section class="spec-notes" aria-label="스펙 노트">
+  <h2>스펙 노트 — 워크스페이스</h2>
+  <p>이 화면이 실현하는 FR과, 각 요소를 지배하는 스파인 행의 대응표입니다. 목업과 스파인이 충돌하면 스파인이 이깁니다.</p>
+
+  <h3>실현 FR</h3>
+  <ul>
+    <li><strong>FR-18</strong> — 일반 LLM 채팅. 팀 문서 첨부는 권한 범위 안에서만 가능하며 doc-status-badge가 항상 동행합니다.</li>
+    <li><strong>FR-19</strong> — 코드인터프리터. 실행 계획을 먼저 제시하고, 승인 전에는 코드가 실행되지 않습니다.</li>
+    <li><strong>FR-16</strong> — 잡 생애(대기 → 실행 → 완료)의 job-status-chip, 취소 가능(하위 작업 연쇄 중단), 상단 잡 인디케이터.</li>
+    <li><strong>FR-17</strong> — 완료 노티: 벨 카운트 3 → 4, 비침습 토스트 1회, 결과 딥링크.</li>
+    <li><strong>FR-22</strong> — 권한 게이트에 걸린 에이전트 액션이 approval-request-card로 전환된 상태.</li>
+    <li><strong>FR-6 · FR-12</strong> — 결과를 관련 스토리에 첨부, 캘린더에서 보고 회의 연결(다음 단계 진입점).</li>
+    <li><strong>FR-23 · NFR-5</strong> — 승인·반려·실행의 "감사 로그에서 보기" 링크.</li>
+    <li><strong>NFR-2</strong> — 잡 실행이 어떤 서피스도 막지 않음(상태 B에서 대화 계속).</li>
+  </ul>
+
+  <h3>지배 스파인 섹션 — DESIGN.md</h3>
+  <ul>
+    <li>Colors — 앰버는 상태별 주 행동 1개에만(상태 A: 계획 승인 / 상태 C: 관련 스토리에 첨부)과 미읽음 노티 도트에. 상태 4색은 잡의 생애에만 씁니다.</li>
+    <li>Components — approval-request-card(무장식 · border-strong · 정책 mono 참조 · 승인/반려 쌍), job-status-chip(항상 상태 텍스트 동반), doc-status-badge, provenance-chip("근거 없음" 포함), 토스트.</li>
+    <li>Elevation &amp; Depth — 그림자는 부유 요소인 토스트에만. 정적 카드는 테두리 + 톤 차이.</li>
+    <li>Typography — mono는 잡 ID, 정책 참조, 코드 개요, 수치·기간에만.</li>
+    <li>Do's and Don'ts — 승인 UI를 장식하지 않음(일러스트·축하 모션·컬러 플레어 없음).</li>
+  </ul>
+
+  <h3>지배 스파인 섹션 — EXPERIENCE.md</h3>
+  <ul>
+    <li><strong>IA #4</strong> 워크스페이스 — 일반 LLM 채팅 + 코드인터프리터, 비개발자 포함 전 사용자.</li>
+    <li><strong>Component Patterns</strong> — <em>approval-request-card</em> 행(즉시 처리, 반려 사유 필수, 감사 기록 인라인 고지) / <em>job-status-chip</em> 행(상태 텍스트 동반, 클릭 시 잡 센터) / <em>doc-status-badge</em> 행(워크스페이스 첨부에 필수 동행) / <em>provenance-chip</em> 행 / <em>button-primary</em> 행(서피스당 1개).</li>
+    <li><strong>State Patterns</strong> — 워크스페이스 행: permission-denied(첨부 가능 문서는 권한 범위 내만 목록화), empty 카피 규칙(예시는 항상 보드·문서·캘린더 결합 작업).</li>
+    <li><strong>Background Jobs &amp; Notifications</strong> — 무간섭 원칙(화면 전환·모달·전면 스피너 없음, 잡 인디케이터 카운트가 유일한 전역 신호), 완료 시 벨 카운트 + 비침습 토스트 1회.</li>
+    <li><strong>AI Trust &amp; Provenance</strong> — 권한 게이트의 UX(승인 전 미실행), 감사 가시성 링크, 근거 없음 명시.</li>
+    <li><strong>Key Flow UJ-3</strong> — 1단계(요청) · 2단계(계획 제시, 상태 A) · 3단계(승인 후 백그라운드 + 다른 대화 계속, 상태 B) · 4~5단계(완료 노티 · 표와 차트 · 관련 스토리 첨부, 상태 C) · 6단계 진입점(캘린더 회의 연결) · 실패 경로(반려 시 수정 계획 재제시, 네트워크 차단의 중립 표기).</li>
+    <li><strong>Anti-patterns</strong> — 워크스페이스의 독립 소구 금지: 세션 제목·예시 칩·컴포저 안내가 모두 보드·문서·캘린더와 결합된 작업입니다.</li>
+    <li><strong>Accessibility Floor</strong> — 차트는 <code>role="img"</code> + 동일 데이터 표를 함께 제공, 토스트는 <code>role="status"</code>, 진행 중 값은 색이 아니라 파선 + 텍스트로 이중 부호화.</li>
+  </ul>
+
+  <h3>스파인과 어긋나 조정한 판단</h3>
+  <ul>
+    <li><strong>실행 계획에 자물쇠·"항상 사람 승인 필요" 캡션을 붙이지 않음</strong> — 우회 불가 3종은 워크 아이템 삭제 · 외부 발신 · 팀 문서 승격 확정입니다. 코드인터프리터 실행은 정책으로 승인이 걸린 일반 게이트이므로 자물쇠 없이 정책 참조만 노출했습니다.</li>
+    <li><strong>실행 계획을 ai-draft-card가 아닌 approval-request-card로</strong> — Component Patterns가 "워크스페이스 실행 계획"을 approval-request-card 행에 배정합니다. 정본 컬렉션에 들어가는 AI 산출물이 아니므로 바이올렛(AI 초안 색)을 쓰지 않았습니다.</li>
+    <li><strong>보내기 버튼은 button-secondary</strong> — 서피스당 주 버튼 1개 원칙에 따라 앰버는 상태별 단일 주 행동(승인 / 첨부)에 양보했습니다.</li>
+    <li><strong>차트 데이터 인코딩에 앰버·상태 4색을 쓰지 않음</strong> — 앰버는 "주의", 상태 4색은 "잡의 생애"로 의미가 예약되어 있어 막대는 중성 잉크로 그리고, 진행 중 스프린트는 파선 + 텍스트로 구분했습니다(파선은 "아직 굳지 않은 값"의 형태 언어와 정합).</li>
+    <li><strong>상단 잡 인디케이터의 무잡 상태 표기</strong> — 상태 A·C는 실행 중인 잡이 없으므로 중성(대기 계열) 칩에 "실행 중인 잡 없음"을 씁니다. 카운트 증감 자체가 무간섭 원칙의 유일한 전역 신호라는 계약을 세 상태에 걸쳐 보이게 하기 위한 선택입니다.</li>
+    <li><strong>v1.x·v2 비렌더</strong> — 기획자 아이디어션 파티(v2 슬롯), 파티 3종, 전이 제안, 프레즌스는 렌더하지 않았습니다.</li>
+    <li><strong>목업 한정 스크롤 해제</strong> — 실제 제품에서 대화 영역은 내부 스크롤합니다. 핸드오프 화면에서 세 상태를 한 장씩 볼 수 있도록 <code>.mock-frame</code> 안에서만 스크롤을 펼쳤습니다(토큰·색·타이포는 그대로).</li>
+  </ul>
+</section>
+
+</div>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

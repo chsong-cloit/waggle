@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>UX Design Validation: Waggle</title>
+<style>
+  :root {
+    --bg: #fafaf9;
+    --surface: #ffffff;
+    --border: #e7e5e4;
+    --text: #1c1917;
+    --muted: #78716c;
+
+    --verdict-strong: #16a34a;
+    --verdict-adequate: #65a30d;
+    --verdict-thin: #d97706;
+    --verdict-broken: #dc2626;
+
+    --sev-low: #64748b;
+    --sev-medium: #ca8a04;
+    --sev-high: #ea580c;
+    --sev-critical: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    font-size: 15px;
+  }
+  .container { max-width: 960px; margin: 0 auto; padding: 32px 24px 64px; }
+
+  header.report-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+  }
+  .title h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .title .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .synthesis {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--muted);
+    border-radius: 8px;
+    padding: 18px 22px;
+    margin-bottom: 24px;
+    font-size: 15.5px;
+  }
+  .synthesis p { margin: 0 0 10px; }
+  .synthesis p:last-child { margin-bottom: 0; }
+
+  .dimension-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin-bottom: 24px;
+  }
+  .dim-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .dim-card .dim-name { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .dim-card .dim-verdict { font-size: 14px; font-weight: 600; }
+
+  section.dimension, section.reviewer-section { margin-bottom: 14px; }
+  section.dimension details, section.reviewer-section details {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  section summary {
+    padding: 14px 20px;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  section summary::-webkit-details-marker { display: none; }
+  section summary::before {
+    content: "▸";
+    display: inline-block;
+    color: var(--muted);
+    transition: transform 0.15s ease;
+  }
+  section details[open] summary::before { transform: rotate(90deg); }
+  section summary h2 {
+    display: inline;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    flex: 1;
+  }
+  .verdict-pill {
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: white;
+  }
+  .verdict-strong { background: var(--verdict-strong); }
+  .verdict-adequate { background: var(--verdict-adequate); }
+  .verdict-thin { background: var(--verdict-thin); }
+  .verdict-broken { background: var(--verdict-broken); }
+
+  .dim-body { padding: 4px 20px 18px; }
+  .dim-judgment { color: var(--text); font-size: 14.5px; }
+  .dim-judgment p { margin: 0 0 10px; }
+
+  .findings-list { padding: 0 20px 4px; }
+  article.finding {
+    padding: 14px 0;
+    border-top: 1px solid var(--border);
+  }
+  article.finding:first-child { border-top: none; }
+  article.finding header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .badge {
+    font-size: 10.5px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+  }
+  .badge-sev-low { background: rgba(100, 116, 139, 0.12); color: var(--sev-low); }
+  .badge-sev-medium { background: rgba(202, 138, 4, 0.14); color: var(--sev-medium); }
+  .badge-sev-high { background: rgba(234, 88, 12, 0.14); color: var(--sev-high); }
+  .badge-sev-critical { background: rgba(220, 38, 38, 0.14); color: var(--sev-critical); }
+  .badge-resolved { background: rgba(22, 163, 74, 0.12); color: var(--verdict-strong); }
+  .finding-title { margin: 0; font-size: 15px; font-weight: 500; flex: 1; min-width: 200px; }
+  .finding-location { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: var(--muted); }
+  .finding-note, .finding-fix { margin-top: 6px; font-size: 14px; }
+  .finding-fix strong { color: var(--muted); font-weight: 500; }
+
+  .reviewer-source {
+    font-size: 12px;
+    color: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  .mechanical {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-top: 24px;
+    font-size: 14px;
+  }
+  .mechanical h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .mechanical ul { margin: 0; padding-left: 20px; }
+  .mechanical li { margin-bottom: 4px; color: var(--text); }
+
+  footer.report-footer {
+    margin-top: 40px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  footer .meta { display: flex; gap: 24px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="report-header">
+      <div class="title">
+        <h1>Waggle — UX Design Validation Report</h1>
+        <div class="subtitle">_bmad-output/planning-artifacts/ux-designs/ux-waggle-2026-08-15/{DESIGN.md, EXPERIENCE.md}</div>
+      </div>
+    </header>
+
+    <div class="synthesis">
+      <p>계약으로서 소비 가능하다. UJ 4종·FR 23종 전량이 축자 이름으로 매핑되고, 컴포넌트가 양 파일에 1:1로 존재하며, 대비 수치는 재계산 검증 결과 실측치가 정확했다(ink-primary 17.85:1 등). 토큰 층위에서 스파인이 자기 하드 룰과 모순되는 조합 2건(high)이 발견되었고, offline-badge 배치·FR-4 관련성 기준 위임 등 중간 심각도 봉합 지점이 5건 있었다. 깨진(broken) 카테고리는 없다.</p>
+      <p>입력 대조(reconcile)는 GAP 11건(med 3·low 8)과 태그 없는 가정 4건을 추가로 찾았다 — 감사 로그 팀원 접근권의 내부 모순(FR-23), SM-C2/C3 카운터 지표의 UX 견제 부재, FR-6 관계·첨부 표면 누락이 상위 3건.</p>
+      <p><strong>본 리포트의 모든 발견(critical 0 · high 2 · medium 8 · low 16 · 무단 해소 4)은 Finalize 단계에서 스파인에 반영 완료되었다.</strong> 반영 내역은 <code>.memlog.md</code>의 change 항목 5건 참조. 아래 발견 목록은 반영 전 상태의 기록이다.</p>
+    </div>
+
+    <div class="dimension-summary">
+      <div class="dim-card"><div class="dim-name">1. Flow coverage</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">2. Token completeness</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+      <div class="dim-card"><div class="dim-name">3. Component coverage</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+      <div class="dim-card"><div class="dim-name">4. State coverage</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">5. Visual reference coverage</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+      <div class="dim-card"><div class="dim-name">6. Bloat &amp; overspecification</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">7. Inheritance discipline</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+      <div class="dim-card"><div class="dim-name">8. Shape fit</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+    </div>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>1. Flow coverage</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>UJ-1~4 전부 축자 동일 제목, 이름 있는 주인공(지훈/수진/민아/수진), 번호 단계, 클라이맥스 비트, 실패 경로 보유. UJ-1은 MVP 축약판/v1.x 완성판 이중 서술. IA 테이블이 FR-1~23 전량을 서피스에 매핑(v1.x는 슬롯 표기).</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">UJ-3 클라이맥스 "승인 두 번"이 자체 단계와 불일치</h3><span class="finding-location">EXPERIENCE.md UJ-3</span></header>
+            <div class="finding-note">플로우 안의 승인은 계획 승인 1회뿐.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> "계획 승인 한 번"으로 정정.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">Mermaid 노드 라벨의 \n 리터럴 렌더</h3><span class="finding-location">EXPERIENCE.md UJ-1 다이어그램</span></header>
+            <div class="finding-note">기본 Mermaid 설정에서 \n이 텍스트로 렌더된다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> &lt;br/&gt;로 교체.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>2. Token completeness</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>색 52토큰(라이트/다크 완전 쌍), 미해석 참조 0건, hex 누락 0건, 부하 조합 대비 실측치 정확. 단 정의된 토큰들의 조합에서 자기 하드 룰 위반 2건.</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">job-status-chip cancelled 조합의 하드 룰·AA 위반</h3><span class="finding-location">DESIGN.md frontmatter</span></header>
+            <div class="finding-note">ink-muted on surface-sunken = 4.34:1 — "sunken 위 ink-muted 금지" 하드 룰 정면 위반.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> cancelled-foreground를 ink-secondary로 교체(6.92:1).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-high">high</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">button-destructive 다크 모드 대비 파탄</h3><span class="finding-location">DESIGN.md frontmatter</span></header>
+            <div class="finding-note">#FFFFFF 하드코딩 전경이 danger-dark(#FCA5A5) 위 약 1.9:1.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> danger-foreground/-dark 토큰 신설(#450A0A, 약 8.5:1) + 참조 전환.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">라이트→다크 토큰 해석 규칙 암묵</h3><span class="finding-location">DESIGN.md Colors</span></header>
+            <div class="finding-note">components가 라이트 토큰명만 참조하는데 다크 해석 규칙이 문서에 없었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> Colors 절에 모드 해석 규칙 명문화.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>3. Component coverage</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>컴포넌트 전수(현 15종)가 양 파일에 실질 규칙 행 보유 — 이름 1:1 일치. shadcn 상속분은 "기본값이 계약"으로 명시 위임.</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">"내 AI 연결" 카드의 시각 스펙 부재</h3><span class="finding-location">EXPERIENCE.md IA vs DESIGN.md Components</span></header>
+            <div class="finding-note">FR-3의 UX 표면이자 첫 실행 경험의 시작점인데 컴포넌트 스펙이 없었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> mcp-connect-card 컴포넌트 신설(양 파일, 3상태).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">상단 바 크롬·일괄 바의 위임 미명시 / 스낵바·토스트 용어 이원화</h3><span class="finding-location">EXPERIENCE.md Component Patterns</span></header>
+            <div class="finding-note">행동만 있고 소속이 불명이었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> shadcn 기본 조합 위임 명시 + Toast 2변형(정보형/액션 포함형)으로 용어 통일.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>4. State coverage</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>IA 8 서피스 × 5상태 열 완주, 셀 공백 없음. 잡 5상태·노티 2상태는 전용 섹션으로 일원화. 아키텍처 위임 지점은 [ASSUMPTION] 태그로 정직하게 표시.</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">offline-badge 배치 계약의 파일 간 불일치</h3><span class="finding-location">DESIGN.md Components vs EXPERIENCE.md State Patterns</span></header>
+            <div class="finding-note">DESIGN은 2곳 한정, EXPERIENCE는 캘린더에도 요구·문서 허브는 배지 없음.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> DESIGN 배치 문구를 "저하 동작 중인 서피스 상단"으로 일반화, EXPERIENCE 표와 정렬(문서 허브에 배지 추가).</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">워크 아이템 상세 offline 셀의 본문 편집 저하 동작 미서술</h3><span class="finding-location">EXPERIENCE.md State Patterns</span></header>
+            <div class="finding-note">번들 패널만 다루고 코멘트·개인 문서 편집은 공백.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> 보드 행의 로컬 큐잉 규칙 준용 명시.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>5. Visual reference coverage</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>검증 시점에는 목업이 렌더 중이라 링크가 없었다. 이후 목업 3종이 mockups/로 승격되고 IA·Components에 인라인 링크가 배선되었으며, spine-only 서피스 5종이 명시되었다.</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">목업 3종의 링크 지점 부재(고아 위험)</h3><span class="finding-location">.memlog.md 결정 vs 스파인</span></header>
+            <div class="finding-note">목업이 링크 없이 착지하면 즉시 고아가 된다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> IA 구성 참조 불릿 + DESIGN Components 참조 문장 배선.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>6. Bloat &amp; overspecification</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>DESIGN 산문은 에디토리얼 보이스 범위 내 절제, EXPERIENCE는 표 중심 규율 유지. 페르소나·FR 통짜 재진술 없음. 제거 권고 대상 없음.</p>
+        </div></div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>7. Inheritance discipline</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>sources 해석 가능, UJ·FR 이름 축자 일치, 용어집 동일, 컴포넌트명 전 섹션 동일. addendum §A/§C/§D 승계 추적 가능.</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">FR-4 관련성 판정 기준의 위임 미확정</h3><span class="finding-location">prd.md FR-4 vs EXPERIENCE.md 번들 패널 행</span></header>
+            <div class="finding-note">UX가 위임받은 과제인데 해소도 재위임도 없었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> 아키텍처 위임 확정 + UX 계약 범위(부적합 표시·부적합률까지) 명시 + [ASSUMPTION].</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">용어 표류: "P2P 메시" vs 용어집 "컨텍스트 메시"</h3><span class="finding-location">EXPERIENCE.md Foundation·IA</span></header>
+            <div class="finding-note">용어집 표기와 다른 지칭.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> "컨텍스트 메시"로 통일.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <section class="dimension">
+      <details>
+        <summary><h2>8. Shape fit</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>DESIGN 정본 순서 8종 전부 존재·순서 준수. EXPERIENCE 필수 8종 + 트리거 2종 존재, 발명 섹션 2종(AI Trust &amp; Provenance, Background Jobs &amp; Notifications)의 존재 사유 명시·정당. 탈락 기본 없음.</p>
+        </div></div>
+      </details>
+    </section>
+
+    <section class="reviewer-section">
+      <details open>
+        <summary><h2>입력 대조 (Reconcile)</h2><span class="reviewer-source">reconcile-prd.md</span></summary>
+        <div class="dim-body"><div class="dim-judgment">
+          <p>PRD §2.3/§8/§10/§11·용어집·addendum §C/§D·brainstorm-intent와 전수 대조 — "떨어뜨린 정성적 아이디어" 탐색. 결과: GAP 11건(med 3·low 8), 무단 해소 4건. 이월 품질 자체는 높음(여정·가드레일·SM-C1 견제·용어집 보존 확인).</p>
+        </div></div>
+        <div class="findings-list">
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">G1 — 감사 로그 팀원 조회권(FR-23)과의 내부 모순</h3><span class="finding-location">EXPERIENCE.md IA 관리 행</span></header>
+            <div class="finding-note">감사 로그가 권한 보유자 전용 서피스에 갇혀 있었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> 감사 로그 탭만 전 팀원 열람으로 IA·State Patterns·AI Trust 세분화.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">G2 — SM-C2·SM-C3 카운터 지표의 UX 견제 부재</h3><span class="finding-location">PRD §10 vs EXPERIENCE.md</span></header>
+            <div class="finding-note">자동 액션 총량·문서 스팸을 견제하는 UX 규칙이 없었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> Anti-patterns에 "카운터 지표의 성과화 금지" 룰 신설.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-medium">medium</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">G3 — FR-6 관계(부모/블로킹)·첨부의 UX 표면 부재</h3><span class="finding-location">EXPERIENCE.md IA·Component Patterns</span></header>
+            <div class="finding-note">블로킹은 보드 시각 신호가 필요한 속성인데 표면이 없었다.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> 상세 구성에 첨부·관계 추가, work-item-card 블로킹 이중 부호화, DESIGN 시각 규칙 추가.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">G4~G11 — 슬롯·디테일 이월 누락 8건</h3><span class="finding-location">EXPERIENCE.md / DESIGN.md 각처</span></header>
+            <div class="finding-note">DoD 강제 게이트 정책 슬롯, 프레즌스 충돌 경고 노티 슬롯, 외부 캘린더 슬롯, provenance-chip 출처 3형, doc-status-badge "초안" 라벨, 관련성 위임, 포커 쟁점 요약, 아이디어션 파티 v2 슬롯.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> 전건 복원·예약 표기.</div>
+          </article>
+          <article class="finding">
+            <header><span class="badge badge-sev-low">low</span><span class="badge badge-resolved">반영 완료</span><h3 class="finding-title">무단 해소 4건 — 태그 없는 가정</h3><span class="finding-location">EXPERIENCE.md 각처</span></header>
+            <div class="finding-note">노티 인라인 승인 예외, 캘린더 "바쁨" 표시, 잡 취소 무확인, MCP 연결 감지 능력.</div>
+            <div class="finding-fix"><strong>Fix(적용됨):</strong> 4건 모두 [ASSUMPTION] 태그 + 아키텍처 재검증 표시.</div>
+          </article>
+        </div>
+      </details>
+    </section>
+
+    <div class="mechanical">
+      <h3>Mechanical notes</h3>
+      <ul>
+        <li>EXPERIENCE frontmatter <code>title:</code> → <code>name:</code> 키 정정(반영 완료).</li>
+        <li>깨진 상호참조 없음 — 스파인 상호 링크·sources 상대 경로 전부 해석됨.</li>
+        <li>워크 아이템 ID(<code>WGL-142</code>)·문서 앵커(<code>아키텍처.md §4.2</code>) 형식 양 파일 일관.</li>
+        <li>DESIGN components의 컴포넌트 간 참조는 spec의 resolver-flattening 관례에 부합.</li>
+      </ul>
+    </div>
+
+    <footer class="report-footer">
+      <div class="meta">
+        <span>Rubric: review-rubric.md</span>
+        <span>Reconcile: reconcile-prd.md</span>
+        <span>Generated: 2026-08-15T10:00+09:00</span>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

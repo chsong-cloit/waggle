@@ -1,0 +1,41 @@
+---
+topic: Waggle — 개발팀용 AI 통합 플랫폼 PRD
+status: complete
+updated: 2026-08-17T01:01
+---
+
+- (decision) run folder를 prd-waggle-2026-08-15로 바인딩 — 패턴의 {project_name}을 PRD 대상 제품(Waggle)으로 해석 (저장소명 claude-code-im은 참고 소스일 뿐)
+- (override) document_output_language 설정은 English이나 한국어로 작성 — 사용자 전 대화·브레인스토밍 산출물·팀 작업 언어가 한국어. 식별자·코드명은 영어 유지
+- (decision) 작업 모드: Fast path 자율 진행 — 사용자 명시 지시(질문 금지, 브레인스토밍→PRD까지 자율 완주). 미확정은 [ASSUMPTION] 태그로 채움
+- (decision) 핵심 제약 반영: LLM은 사내 vLLM(OpenAI 호환 API) — Anthropic SDK 의존 불가, 에이전트 루프 자체 구현 전제
+- (event) 입력 3종 확보: brainstorm-intent.md(확정 인텐트), tech-integration.md(기술 접목), 2026 AI 에이전트 시장 리서치(백그라운드 진행 중)
+- (decision) PRD 구조: 4계층을 8개 기능군(FR-1~23)으로 전개, UJ 4종(개발자/팀리드/PM/팀회고), MoSCoW를 MVP/v1.x/v2 릴리스 단계로 번역
+- (decision) Jira 동일 기능을 '핵심 스프린트 기능 동등'으로 해석(JQL·플러그인·포트폴리오 제외) — [ASSUMPTION] 태그 및 비목표에 명시
+- (decision) 파티모드는 v1.x로 배치(FR-7 단일 분해 품질 검증 후 패널화) — 사용자 명시 요청 기능이므로 NOTE FOR PM으로 최우선 보호
+- (decision) P2P는 FR-20(CRDT 문서 복제)+FR-21(프레즌스)로 v1.x, 피어 위임은 v2 — 브레인스토밍 수렴2 승계
+- (decision) 카운터 지표 3종 채택: AI 초안 수용률 100% 수렴 금지, 자동 액션 총량 비최적화, 문서량 비최적화
+- (assumption) 멀티테넌시 제외(단일 팀 설치형), 자체 캘린더 우선, DoD 비강제 기본, 대화형 p95 2초 — §12 색인 9건
+- (event) prd.md(FR 23종)+addendum.md 초안 작성 완료 — 입력 대조·루브릭 검증 병렬 착수
+- (decision) 세션 한도로 실패 보고된 intent 대조·루브릭 리뷰 2건은 결과 파일이 완결 상태로 확인 — 재실행 없이 반영. 시장 리서치만 재기동(어제 권한 대기로 중단됐던 건)
+- (decision) intent 대조 GAP 9건 반영: 기획자 아이디어션 파티 복원(addendum C), Capacity-aware Planning §11.1 등재, UI 웹 전제 가정 명시+CLI 접점 질문 §11.8, P2P 기반 인프라 포지션 복원+피어 위임 정의(§4.7), 은유 P2P 절반 복원, UJ 버전 배지+UJ-1 MVP 축약판, 과금 모델 §11.9, 온보딩 확인 메모, FR-7 태스크 분해 확장
+- (decision) 루브릭 리뷰 반영: UJ v1.x 배지(high), FR-4 번들 부적합률 결과 추가(med), SM 목표치 가설 태그+§12 색인(med), FR-22 기본 정책 3종 열거(med), 메시 연기 사유 기록, FR-7 역할 태그 관찰 가능화, NFR-7 승격, UJ-4 진행자 수진 명명, §12 재정렬
+- (decision) tech-integration 로드맵 F1 해소: bypass 면역 단계를 2단계→MVP로 이동(FR-22 정합). F2 해소: 스킬 지연 로딩 패턴을 addendum A에 v2 후보로 등재
+- (insight) 시장 리서치 결론: AI 분해는 포화(Linear/Rovo/Korey), 진짜 공백은 승인 게이트 유통망+스토리 번들+승격 순환+SDD 팀 운영 계층. 위협 3: Atlassian Rovo+MCP, Linear 에이전트 플랫폼, Plane AI. Height 폐업이 '보드 단독' 반례
+- (decision) §9를 리서치 기반으로 전면 교체('Jira AI 부재' 논거 폐기), §0 선행 입력에 research-market.md 추가, addendum에 §D 시장 포지셔닝 가드레일 신설(기존 D→E)
+- (direction) 사용자 후속 요구 3건: (1) 프로젝트 단위 분할 + 프로젝트별 회의문서·정책변경 개별 노티, (2) 바이브코딩 접점은 Claude Code(데스크탑)/Codex형으로, (3) 자연어 질문·RAG가 어디 있는지 질문 → 명시 FR 필요 판단
+- (decision) PRD 개정: FR-24 팀 문서 자연어 질의(RAG, MVP — 번들·유사검색 공통 기반), FR-25 프로젝트 단위 관리(MVP — 스코프 데이터 모델), FR-26 내장 코딩 에이전트 세션(v1.x — Claude Code/Codex형, BYO AI와 병행). FR-17에 프로젝트 구독 라우팅 결과 추가, §5 비목표 '강제 대체 안 함'으로 완화, §11.8 부분 해소, 용어집에 프로젝트·코딩 에이전트 세션 추가
+- (decision) addendum §A에 RAG 계층·내장 코딩 에이전트 기술 방향 추가. tech-integration에 RAG 행·코딩 에이전트 행(저장소 전체가 청사진) 추가, 로드맵 MVP/2단계 갱신. brainstorm-intent.md는 역사 기록이므로 미수정 — 신규 요구는 브레인스토밍 이후 사용자 지시로 이 로그와 PRD에 기록
+- (event) PRD update 시작(2026-08-17) — 입력: replan-intent.md 확정 5건(Jira 전 기능 패리티·이슈별 AI 명세·스킬 레일·Claude Desktop 세션 매핑·하네스 패턴 이식). 문서는 재편된 waggle/docs/01-product에서 제자리 개정
+- (decision) Jira 해석 전환 — '핵심 스프린트 기능 동등'(§4.2 ASSUMPTION·§5 비목표·2.2 비사용자) 폐기, Jira Software 전 기능 패리티로 개정(사용자 확정). 데이터 임포트는 제외(기능 패리티만). JSM(서비스데스크)·마켓플레이스 서드파티 생태계·Align급 포트폴리오는 별도 제품으로 보고 제외 유지 — ASSUMPTION 태그로 finalize 확인
+- (decision) PRD 개정 적용: FR-27(스킬 문서 생산)·FR-28(커스텀 등록+팩 임포트)·FR-29~36(Jira 패리티 8종)·FR-37(이슈별 AI 관여 매트릭스)·FR-38(자연어 프로젝트·세션 매핑) 신설. UJ-5(스킬→지식기반) 추가, UJ-1에 Claude Desktop 진입+세션 매핑. 용어집 4종(스킬·세션 매핑·AI 관여 매트릭스·패리티 매트릭스) 등재
+- (decision) §6 재구성: MVP는 '2026-08-16 구현 완료' 표기(우회 불가 3→4종 반영), v1.x 우선순위 재배열 — 재기획 4건(스킬 레일>Desktop 접점>AI 매트릭스>패리티 1차) 선두, 파티모드·FR-26은 NOTE FOR PM으로 보호, 패리티 2차·메시는 후순위. §11에 10(패리티 매트릭스 상세+스킬 라이선스)·11(Claude Desktop 커넥터 웹 검증) 신설, §11.4 Org Skill Registry·§11.8 접점 해소
+- (decision) §8 지적재산 강화: 하네스=claude-code-im 구조 정본 청사진+자체 구현(패턴 이식 재확정), 직접 재사용 기각 기록. §9에 '패리티=입장권 완성, 보드 승부 아님' 한 줄. addendum §A(FR-38·스킬 수급)·§B(핵심 동등 폐기, 코드 재사용 기각)·§D(패리티×가드레일 공존 주석) 갱신. SM-1에 세션 매핑 반영, SM-6(스킬 경유 생산 비율) 신설
+- (event) reconcile(prd-vs-replan-intent) 완료: high 0·med 3·low 3 — 패리티 열거 4건 탈락(GAP-1), Desktop 커넥터 웹 검증 미수행(GAP-2), FR-37 중복탐지 레일 무귀속(GAP-3)
+- (decision) GAP-2 해소 — Claude Desktop 커넥터 웹 검증(2026-08-17, 공식 문서): remote 커넥터는 전 플랜 지원·OAuth·도구 호출 중심이나 공개 인터넷 도달 가능 서버 요구(사내망/VPN 미지원) → NFR-7 사내망 전제와 충돌. 해소: Desktop은 로컬 MCP(stdio) 브리지로 사내망 중계, Claude Code는 사내망 URL 직접 연결. 브리지 상세는 아키텍처 과제
+- (event) rubric r2 완료: critical 0·high 3·med 7·low 5 (조건부 통과), r1 지적 7건 전부 반영 확인
+- (decision) 리뷰 전건 반영 — high: 우회불가 4종 동기화(§4.8·§8·addendum, §6.1 정본), FR-37 예시 레일 전귀속(중복탐지=FR-24 유사검색·회고축적=FR-33/15)+레일 목록 확장, 용어집 '이슈'=워크아이템 동의어 등재+FR-31 계층 매핑 규칙(3계층 불변·타입은 하위 분류·링크=FR-6 관계 확장). med: §6.2 FR-9·10을 랭크3 동반 편입, 패리티 탈락 4건 복원(투표·화면스킴·활동이력→FR-31, 컨트롤차트→FR-33), UJ-5/UJ-1 v1.x 배지+축약판 교정, §8 프라이버시에 세션 대화 미수집 등재, FR-26에 세션 매핑 기록, addendum Org Skill Registry 죽은 참조 2곳 정리, FR-29 대시보드→FR-33 귀속. low: FR-26 MVP 승격 기각 기록(addendum §B), FR-35 로드맵 결과 추가, FR-29 '보조' 검증형 강등, FR-38 검증 결과 본문 반영(브리지 경로), FR-17 열거 갱신
+- (event) polish 경량 수행 — doc_standards(structure/prose 전면 재검) 대신 rubric r2 반영+FR 참조 무결성·우회불가 열거·링크 전수 검증으로 갈음(증분 개정이라 판단). 검증 결과: FR 1~38 정합, 깨진 참조 0
+- (event) PRD finalized (2026-08-17 개정판, status: final) — FR 38종. 잔여 전파: UX(이슈 AI 패널·패리티 서피스·Desktop 온보딩), 아키텍처(MCP 브리지·워크플로 엔진·자동화 모듈 배치·하네스 AD), SPEC(CAP 개정), EPICS(Epic 3 재분해+신규)
+- (change) 리뷰 피드백 1(MCP 사용 구도 불투명) — addendum §A에 통합 절 추가: 3방향(서버-읽기 FR-3·24 / 서버-행동 FR-38 / 클라이언트 NFR-6)+연결 토폴로지(CLI 직접·Desktop 로컬 브리지=mcp-remote형 표준 패턴·.mcpb 배포 후보·내장 세션 내부 소비)+공통 불변식(미승인 비노출)
+- (change) 리뷰 피드백 2(사내 vLLM 바이브코딩 필수 — 사용자 확정) — 개정 초안의 'FR-26 후순위 병행' 판단 번복: v1.x 랭크 2 승격(스킬 레일과 하네스 공유 근거), §1 두 갈래 서술, §4.9 '필수 경로' 재프레임, §11.8 갱신, UJ-1에 vLLM 갈래 추가, addendum §B 번복 기록. 근거: vLLM 전용 조직에서 BYO 불성립 → 내장 세션 없이는 바이브코딩 약속 미완결
+- (decision) 검토 종결(사용자 확인 2건): (1) Jira 범위=Jira Software 확정 — §4.2 ASSUMPTION을 확정 결정으로 전환, JSM·마켓플레이스·Align 제외 유지, 8개 기능군 밖 사용 기능 없음 확인. (2) 파티모드 랭크 6 배치 승인(NOTE FOR PM 보호 유지). PRD 라운드 최종 종결 — 하류 전파(UX부터) 착수

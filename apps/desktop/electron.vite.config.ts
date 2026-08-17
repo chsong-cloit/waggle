@@ -1,0 +1,36 @@
+import { resolve } from 'node:path'
+import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+const uiRoot = resolve(__dirname, '../../packages/ui')
+
+/**
+ * renderer 는 `packages/ui` 를 그대로 빌드한다 — 브라우저와 Electron 이
+ * **SPA 단일 코드베이스**를 공유한다는 AD-10 요건 때문이다. 데스크톱 전용 renderer 소스는 없다.
+ */
+export default defineConfig({
+  main: {
+    plugins: [externalizeDepsPlugin()],
+    build: { rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') } },
+  },
+  preload: {
+    plugins: [externalizeDepsPlugin()],
+    build: { rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') } },
+  },
+  renderer: {
+    root: uiRoot,
+    plugins: [react(), tailwindcss()],
+    resolve: { alias: { '@': resolve(uiRoot, 'src') } },
+    // 포트를 고정한다. strictPort 없이 두면 electron-vite 가 "다른 포트로 옮긴다"고
+    // 출력해 놓고 실제로는 원래 포트에 바인딩하는 경우가 있어, main 이 받는
+    // ELECTRON_RENDERER_URL 과 실제 서버 포트가 어긋난다(창이 빈 채로 뜬다).
+    server: { port: 5274, strictPort: true },
+    build: {
+      // electron-vite 는 renderer 도 미니파이하지 않고 넘긴다 — 명시적으로 켠다.
+      // (main·preload 는 스택 트레이스를 위해 기본 비미니파이로 둔다.)
+      minify: 'esbuild',
+      rollupOptions: { input: resolve(uiRoot, 'index.html') },
+    },
+  },
+})

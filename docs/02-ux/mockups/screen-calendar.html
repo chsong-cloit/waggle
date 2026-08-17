@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 캘린더</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   screen-calendar — 캘린더 (FR-11, FR-12)
+   이 목업을 지배하는 스파인 섹션:
+   - DESIGN.md: Layout & Spacing(데스크톱 우선 · 테이블형 서피스는 가용 폭
+     사용), Elevation & Depth(정적 카드는 테두리·톤, 그림자는 팝오버 등
+     부유 요소에만), Shapes(파선은 AI 초안 카드 전용 — 비공개 일정에
+     파선을 쓰지 않는다), Colors(앰버 소면적 — 오늘 표시 점만),
+     Components: work-item-card / offline-badge / button-primary·secondary·ghost
+   - EXPERIENCE.md: Information Architecture #5(FR-11 공개 범위, FR-12
+     회의-워크 아이템 연동), State Patterns(캘린더 행: empty "일정이
+     없습니다." · offline-degraded 마지막 동기화본 + offline-badge ·
+     permission-denied 팀원 비공개 일정은 "바쁨"으로만 표시),
+     Interaction Primitives(키보드 완주 · 호버 전용 어포던스 금지),
+     Voice and Tone, Accessibility Floor(색 비의존 — 공개 범위는 라벨로 구분)
+   페이지 고유 레이아웃만 정의한다 — tokens.css의 변수·클래스는 재정의하지 않는다.
+   ============================================================ */
+
+.calendar { max-width: 1300px; }
+
+/* 주간 툴바 */
+.cal-toolbar { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-3); }
+.weeknav { display: inline-flex; align-items: center; gap: var(--s-1); }
+.nav-btn { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--c-border-strong); border-radius: var(--r-md); background: var(--c-surface-raised); color: var(--c-ink-secondary); }
+.week-title { font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.legend { margin-left: auto; display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.legend .item { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 16px; height: 12px; border-radius: 3px; border: 1px solid var(--c-border); background: var(--c-surface-raised); border-left: 2px solid var(--c-ink-secondary); }
+.swatch.personal { border-left-color: var(--c-border-strong); }
+.swatch.busy { border-left-color: var(--c-border-strong); background-color: var(--c-surface-sunken); background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--c-border-strong) 4px 5px); }
+
+.cal-wrap { display: grid; grid-template-columns: 1fr 288px; gap: var(--s-4); align-items: start; }
+
+/* 주간 그리드 */
+.cal { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; }
+.cal-head, .cal-allday, .cal-grid { display: grid; grid-template-columns: 52px repeat(7, 1fr); }
+.cal-head { border-bottom: 1px solid var(--c-border); background: var(--c-surface-base); }
+.cal-day { padding: var(--s-2) var(--s-2) var(--s-2); border-left: 1px solid var(--c-border); display: flex; align-items: baseline; gap: 6px; }
+.cal-day .dow { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.cal-day .dnum { font-family: var(--font-mono); font-size: var(--t-mono-size); color: var(--c-ink-primary); }
+.cal-day.is-today .dow, .cal-day.is-today .dnum { font-weight: 700; color: var(--c-ink-primary); }
+.today-dot { width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); }
+.cal-day .today-label { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.gutter { padding: var(--s-2); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+.cal-allday { border-bottom: 1px solid var(--c-border); background: var(--c-surface-base); }
+.allday-span { grid-column: 2 / span 7; margin: var(--s-2); padding: 3px var(--s-3); background: var(--c-surface-sunken); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); display: flex; align-items: center; gap: var(--s-2); }
+.allday-span .mono { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+
+.cal-grid { height: 432px; }
+.timecol { display: grid; grid-template-rows: repeat(9, 48px); }
+.timecol span { padding: 2px var(--s-2) 0 0; text-align: right; font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.daycol { position: relative; border-left: 1px solid var(--c-border); background-image: repeating-linear-gradient(to bottom, var(--c-border) 0 1px, transparent 1px 48px); }
+.daycol.is-today { background-color: var(--c-surface-base); }
+.daycol.is-weekend { background-color: var(--c-surface-base); }
+
+/* 이벤트 — 공개 범위는 색이 아니라 라벨로 구분(색 비의존) */
+.ev { position: absolute; left: 3px; right: 3px; padding: 3px 6px; background: var(--c-surface-raised); border: 1px solid var(--c-border); border-left: 2px solid var(--c-ink-secondary); border-radius: var(--r-sm); overflow: hidden; }
+.ev .t { display: block; font-size: var(--t-label-size); font-weight: 600; line-height: 1.35; color: var(--c-ink-primary); }
+.ev .m { display: block; font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.ev .scope { display: inline-block; margin-top: 1px; font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.ev .wi { display: inline-flex; align-items: center; gap: 3px; margin-top: 2px; padding: 0 4px; border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.ev.is-personal { border-left-color: var(--c-border-strong); }
+.ev.is-busy { border-left-color: var(--c-border-strong); background-color: var(--c-surface-sunken); background-image: repeating-linear-gradient(135deg, transparent 0 5px, var(--c-border-strong) 5px 6px); }
+.ev.is-busy .t { color: var(--c-ink-secondary); font-weight: 500; }
+.ev.is-selected { border-color: var(--c-ink-primary); border-left-color: var(--c-ink-primary); }
+
+/* 사이드: 다가오는 일정 · 스프린트 마일스톤 */
+.side { display: flex; flex-direction: column; gap: var(--s-4); }
+.side-block { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-3); }
+.side-block h2 { margin: 0 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.side-item { position: relative; padding: var(--s-2) var(--s-3); background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-md); display: flex; flex-direction: column; gap: 3px; }
+.side-item.is-open { border-color: var(--c-ink-primary); }
+.side-item .when { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.side-item .what { font-size: var(--t-body-sm-size); font-weight: 500; }
+.side-item .who { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.side-item .links { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+.wi-link { display: inline-flex; align-items: center; gap: 3px; padding: 0 5px; border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); background: var(--c-surface-raised); font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); text-decoration: none; }
+
+/* 회의 상세 팝오버 — 부유 요소이므로 그림자 허용 */
+.popover { position: absolute; right: calc(100% + 10px); top: 131px; width: 344px; background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); z-index: 6; text-align: left; }
+.pop-head { display: flex; align-items: flex-start; gap: var(--s-2); }
+.pop-head h3 { margin: 0; font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.pop-close { margin-left: auto; }
+.pop-kv { display: grid; grid-template-columns: 68px 1fr; gap: var(--s-1) var(--s-3); font-size: var(--t-body-sm-size); }
+.pop-kv dt { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); padding-top: 2px; }
+.pop-kv dd { margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pop-kv .mono { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.pop-sec-title { font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.pop-items { display: flex; flex-direction: column; gap: var(--s-2); }
+.pop-note { margin: 0; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.pop-actions { display: flex; align-items: center; gap: var(--s-2); border-top: 1px solid var(--c-border); padding-top: var(--s-3); }
+
+.offline-bar { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-3); padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-md); }
+.offline-bar .last { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.empty-overlay { grid-column: 2 / span 7; display: grid; place-items: center; }
+.empty-overlay .inner { text-align: center; }
+.empty-overlay .headline { margin: 0 0 var(--s-2); }
+.empty-overlay .sub { margin: 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.scope-note { margin: var(--s-3) 0 0; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+.chip-link { text-decoration: none; }
+.rail-item .ico svg { display: block; margin: 0 auto; }
+
+/* 스펙 노트(핸드오프 크롬 — 제품 UI 아님) */
+.spec-note { max-width: 1440px; margin: var(--s-10) auto var(--s-10); padding: var(--s-6); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); }
+.spec-note h2 { margin: 0 0 var(--s-3); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.spec-note h3 { margin: var(--s-4) 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.spec-note ul { margin: 0; padding-left: 18px; font-size: var(--t-body-sm-size); line-height: 1.65; color: var(--c-ink-secondary); }
+.spec-note code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+</style>
+</head>
+<body>
+
+<!-- ── 섹션 1: 주간 뷰 (기본) ──────────────────────────────── -->
+<div class="mock-caption">
+  <h2>캘린더 — 주간 뷰 (2026-08-10 ~ 08-16, 오늘 08-15 금)</h2>
+  <p>개인/팀 공개 범위를 라벨로 구분하고, 팀원의 비공개 일정은 제목 없이 "바쁨"으로만 표시한다(FR-11). 회의-워크 아이템 연동(FR-12)은 오른쪽 "다가오는 일정"의 8/18 스프린트 중간 점검 팝오버에서 확인 — 연결된 <span class="t-mono-sm">WGL-142</span>·<span class="t-mono-sm">WGL-138</span>이 회의 카드에 표시되고, 스프린트 마감 8/23도 함께 노출된다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/calendar</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="캘린더 — 주간 뷰">
+        <div class="calendar">
+          <div class="page-head">
+            <div>
+              <h1>캘린더</h1>
+              <p class="sub">스프린트 14 진행 중 · 오늘 2026-08-15(금). 회의에 워크 아이템을 연결하면 스토리 상세에도 회의 일시가 표시됩니다.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary btn-lg" type="button">일정 만들기</button>
+            </div>
+          </div>
+
+          <div class="cal-toolbar">
+            <div class="weeknav">
+              <button class="nav-btn" type="button" aria-label="이전 주">‹</button>
+              <button class="nav-btn" type="button" aria-label="다음 주">›</button>
+            </div>
+            <span class="week-title">2026년 8월 10일 – 16일</span>
+            <button class="btn btn-secondary" type="button">오늘</button>
+            <div class="legend" aria-label="공개 범위 범례">
+              <span class="item"><span class="swatch" aria-hidden="true"></span>팀 공개</span>
+              <span class="item"><span class="swatch personal" aria-hidden="true"></span>개인 (나에게만 보임)</span>
+              <span class="item"><span class="swatch busy" aria-hidden="true"></span>팀원 비공개 — "바쁨"으로만 표시</span>
+            </div>
+          </div>
+
+          <div class="cal-wrap">
+            <!-- 주간 그리드 -->
+            <section class="cal" aria-label="2026년 8월 10일부터 16일까지 주간 일정">
+              <div class="cal-head">
+                <div class="gutter"></div>
+                <div class="cal-day"><span class="dow">일</span><span class="dnum">10</span></div>
+                <div class="cal-day"><span class="dow">월</span><span class="dnum">11</span></div>
+                <div class="cal-day"><span class="dow">화</span><span class="dnum">12</span></div>
+                <div class="cal-day"><span class="dow">수</span><span class="dnum">13</span></div>
+                <div class="cal-day"><span class="dow">목</span><span class="dnum">14</span></div>
+                <div class="cal-day is-today"><span class="today-dot" aria-hidden="true"></span><span class="dow">금</span><span class="dnum">15</span><span class="today-label">오늘</span></div>
+                <div class="cal-day"><span class="dow">토</span><span class="dnum">16</span></div>
+              </div>
+
+              <div class="cal-allday">
+                <div class="gutter">종일</div>
+                <div class="allday-span">스프린트 14 <span class="mono">08-10 → 08-23</span> · 이번 주는 스프린트 1주차입니다</div>
+              </div>
+
+              <div class="cal-grid">
+                <div class="timecol">
+                  <span>09:00</span><span>10:00</span><span>11:00</span><span>12:00</span><span>13:00</span>
+                  <span>14:00</span><span>15:00</span><span>16:00</span><span>17:00</span>
+                </div>
+
+                <!-- 일 10 -->
+                <div class="daycol is-weekend"></div>
+
+                <!-- 월 11 -->
+                <div class="daycol">
+                  <div class="ev" style="top:2px;height:44px">
+                    <span class="t">데일리 스탠드업</span>
+                    <span class="m">09:00–09:45</span>
+                  </div>
+                  <div class="ev" style="top:240px;height:94px">
+                    <span class="t">스프린트 14 킥오프</span>
+                    <span class="m">14:00–15:00</span>
+                    <span class="scope">팀 공개 · 수진 외 3명</span>
+                  </div>
+                </div>
+
+                <!-- 화 12 -->
+                <div class="daycol">
+                  <div class="ev" style="top:2px;height:44px">
+                    <span class="t">데일리 스탠드업</span>
+                    <span class="m">09:00–09:45</span>
+                  </div>
+                  <div class="ev" style="top:288px;height:94px">
+                    <span class="t">「컨텍스트 계약 정책」 리뷰</span>
+                    <span class="m">15:00–16:00</span>
+                    <span class="wi">WGL-138</span>
+                  </div>
+                </div>
+
+                <!-- 수 13 -->
+                <div class="daycol">
+                  <div class="ev" style="top:2px;height:44px">
+                    <span class="t">데일리 스탠드업</span>
+                    <span class="m">09:00–09:45</span>
+                  </div>
+                  <div class="ev is-busy" style="top:50px;height:44px">
+                    <span class="t">바쁨</span>
+                    <span class="m">10:00–10:45 · 태오</span>
+                  </div>
+                </div>
+
+                <!-- 목 14 -->
+                <div class="daycol">
+                  <div class="ev" style="top:2px;height:44px">
+                    <span class="t">데일리 스탠드업</span>
+                    <span class="m">09:00–09:45</span>
+                  </div>
+                  <div class="ev" style="top:50px;height:44px">
+                    <span class="t">API 컨벤션 논의 <span class="wi">WGL-142</span></span>
+                    <span class="m">10:00–10:45</span>
+                  </div>
+                </div>
+
+                <!-- 금 15 (오늘) -->
+                <div class="daycol is-today">
+                  <div class="ev" style="top:2px;height:44px">
+                    <span class="t">데일리 스탠드업</span>
+                    <span class="m">09:00–09:45</span>
+                  </div>
+                  <div class="ev is-personal" style="top:50px;height:44px">
+                    <span class="t">지훈 1:1</span>
+                    <span class="m">10:00–10:30 · 개인</span>
+                  </div>
+                </div>
+
+                <!-- 토 16 -->
+                <div class="daycol is-weekend"></div>
+              </div>
+            </section>
+
+            <!-- 사이드 -->
+            <aside class="side" aria-label="다가오는 일정과 스프린트 마일스톤">
+              <section class="side-block">
+                <h2>다가오는 일정</h2>
+                <ul class="side-list">
+                  <li class="side-item is-open">
+                    <span class="when">08-18 (화) 14:00–15:00</span>
+                    <span class="what">스프린트 중간 점검</span>
+                    <span class="who">팀 공개 · 수진, 지훈, 태오, 민아</span>
+                    <span class="links">
+                      <a class="wi-link" href="#">WGL-142</a>
+                      <a class="wi-link" href="#">WGL-138</a>
+                    </span>
+
+                    <!-- 회의 상세 팝오버 (열린 상태) -->
+                    <div class="popover" role="dialog" aria-label="스프린트 중간 점검 상세">
+                      <div class="pop-head">
+                        <h3>스프린트 중간 점검</h3>
+                        <button class="btn btn-ghost pop-close" type="button" aria-label="닫기">✕</button>
+                      </div>
+                      <dl class="pop-kv">
+                        <dt>일시</dt>
+                        <dd><span class="mono">2026-08-18 (화) 14:00–15:00</span> · 회의실 A</dd>
+                        <dt>공개 범위</dt>
+                        <dd><span class="tag">팀 공개</span> 수진, 지훈, 태오, 민아</dd>
+                      </dl>
+
+                      <div>
+                        <div class="pop-sec-title">연결된 워크 아이템 2건</div>
+                        <div class="pop-items" style="margin-top:6px">
+                          <div class="work-item-card is-running">
+                            <span class="wic-title">컨텍스트 번들 내보내기 API</span>
+                            <span class="wic-meta">
+                              <span class="wic-id">WGL-142</span>
+                              <span class="tag">진행 중</span>
+                              <span class="wic-assignee" title="지훈">지</span>
+                            </span>
+                          </div>
+                          <div class="work-item-card is-review">
+                            <span class="wic-title">팀 문서 승격 게이트</span>
+                            <span class="wic-meta">
+                              <span class="wic-id">WGL-138</span>
+                              <span class="tag">리뷰</span>
+                              <span class="wic-assignee" title="수진">수</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <p class="pop-note">연결된 스토리 상세에도 이 회의의 일시가 표시됩니다.</p>
+
+                      <div class="pop-actions">
+                        <button class="btn btn-secondary" type="button">워크 아이템 연결</button>
+                        <a class="btn btn-ghost" href="#">회의 열기</a>
+                      </div>
+                    </div>
+                  </li>
+
+                  <li class="side-item">
+                    <span class="when">08-19 (수) 10:00–10:30</span>
+                    <span class="what">문서 승격 큐 정리</span>
+                    <span class="who">팀 공개 · 수진, 태오</span>
+                  </li>
+                </ul>
+              </section>
+
+              <section class="side-block">
+                <h2>스프린트 마일스톤</h2>
+                <ul class="side-list">
+                  <li class="side-item">
+                    <span class="when">08-10 (일)</span>
+                    <span class="what">스프린트 14 시작</span>
+                  </li>
+                  <li class="side-item">
+                    <span class="when">08-23 (일)</span>
+                    <span class="what">스프린트 14 마감</span>
+                    <span class="who">남은 기간 8일 · 진행 중 스토리 4건</span>
+                  </li>
+                </ul>
+                <p class="scope-note">마일스톤은 스프린트 보드의 기간 설정에서 옵니다. 캘린더에서 직접 수정하지 않습니다.</p>
+              </section>
+            </aside>
+          </div>
+
+          <p class="scope-note">팀원의 비공개 일정은 시간대만 "바쁨"으로 표시됩니다. 제목·참석자·연결된 워크 아이템은 보이지 않습니다.</p>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 섹션 2: 빈 상태 + 오프라인 ──────────────────────────── -->
+<div class="mock-caption">
+  <h2>캘린더 — 빈 상태 + 오프라인 (저하 동작, NFR-4)</h2>
+  <p>State Patterns의 캘린더 empty 셀("일정이 없습니다.")과 offline-degraded 셀(마지막 동기화본 + offline-badge)을 한 프레임에 겹쳐 보여 준다. 그리드는 즉시 렌더되고, 오프라인에서는 일정 만들기가 비활성이며 이유를 함께 적는다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/calendar</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="캘린더 — 빈 상태 및 오프라인">
+        <div class="calendar">
+          <div class="page-head">
+            <div>
+              <h1>캘린더</h1>
+              <p class="sub">컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary btn-lg" type="button" aria-disabled="true">일정 만들기</button>
+            </div>
+          </div>
+
+          <div class="offline-bar">
+            <span class="offline-badge">오프라인 — 마지막 동기화본</span>
+            <span class="last">마지막 동기화 오늘 09:52 · 이 주간에는 동기화된 일정이 없습니다.</span>
+            <button class="btn btn-ghost" type="button">재연결 시도</button>
+          </div>
+
+          <div class="cal-toolbar">
+            <div class="weeknav">
+              <button class="nav-btn" type="button" aria-label="이전 주">‹</button>
+              <button class="nav-btn" type="button" aria-label="다음 주">›</button>
+            </div>
+            <span class="week-title">2026년 8월 24일 – 30일</span>
+            <button class="btn btn-secondary" type="button">오늘</button>
+          </div>
+
+          <section class="cal" aria-label="2026년 8월 24일부터 30일까지 주간 일정 — 일정 없음">
+            <div class="cal-head">
+              <div class="gutter"></div>
+              <div class="cal-day"><span class="dow">일</span><span class="dnum">24</span></div>
+              <div class="cal-day"><span class="dow">월</span><span class="dnum">25</span></div>
+              <div class="cal-day"><span class="dow">화</span><span class="dnum">26</span></div>
+              <div class="cal-day"><span class="dow">수</span><span class="dnum">27</span></div>
+              <div class="cal-day"><span class="dow">목</span><span class="dnum">28</span></div>
+              <div class="cal-day"><span class="dow">금</span><span class="dnum">29</span></div>
+              <div class="cal-day"><span class="dow">토</span><span class="dnum">30</span></div>
+            </div>
+
+            <div class="cal-allday">
+              <div class="gutter">종일</div>
+              <div class="allday-span">배정된 스프린트가 없습니다 <span class="mono">스프린트 14 종료: 08-23</span></div>
+            </div>
+
+            <div class="cal-grid">
+              <div class="timecol">
+                <span>09:00</span><span>10:00</span><span>11:00</span><span>12:00</span><span>13:00</span>
+                <span>14:00</span><span>15:00</span><span>16:00</span><span>17:00</span>
+              </div>
+              <div class="empty-overlay">
+                <div class="inner">
+                  <p class="t-display headline">일정이 없습니다.</p>
+                  <p class="sub">오프라인에서는 마지막 동기화본만 열람할 수 있습니다. 연결되면 일정을 만들 수 있습니다.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <p class="scope-note">저하 동작 중에는 일정 생성·수정·회의-워크 아이템 연결이 비활성화됩니다. 재연결에 성공하면 offline-badge는 자동으로 사라집니다.</p>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 스펙 노트 ───────────────────────────────────────────── -->
+<section class="spec-note" aria-label="스펙 노트">
+  <h2>스펙 노트 — 캘린더</h2>
+
+  <h3>실현 FR</h3>
+  <ul>
+    <li><strong>FR-11 [MVP]</strong> — 개인/팀 일정과 공개 범위. 팀원 비공개 일정은 시간대만 "바쁨"으로 노출된다.</li>
+    <li><strong>FR-12 [MVP]</strong> — 회의-워크 아이템 연동: 회의 카드에 연결된 <code>WGL-142</code>·<code>WGL-138</code>이 표시되고, 스토리 상세에는 회의 일시가 상호 표시된다.</li>
+    <li><strong>FR-6 [MVP]</strong> — 연결된 워크 아이템은 <code>work-item-card</code> 형태로 렌더되어 상태·담당자를 그대로 전달한다.</li>
+    <li><strong>NFR-4</strong> — 오프라인 저하 동작: 마지막 동기화본 열람 + <code>offline-badge</code>, 생성·편집 비활성.</li>
+    <li><strong>[v1 선택 슬롯]</strong> — 외부 캘린더 단방향 조회(MCP 경유, NFR-6)는 MVP에서 렌더하지 않는다.</li>
+  </ul>
+
+  <h3>지배 스파인 섹션</h3>
+  <ul>
+    <li><strong>DESIGN.md</strong> — Layout &amp; Spacing(데스크톱 우선, 그리드형 서피스는 가용 폭 사용), Elevation &amp; Depth(정적 카드는 테두리·톤, 그림자는 팝오버 등 부유 요소에만), Shapes(파선은 AI 초안 카드 전용 — 비공개 일정에는 해칭 배경을 씀), Colors(앰버 소면적: 오늘 표시 점 · 주 버튼), Components(<code>work-item-card</code>, <code>offline-badge</code>, <code>button-primary</code> 1개 = 일정 만들기), Typography(<code>mono-sm</code>은 날짜·시각·워크 아이템 ID).</li>
+    <li><strong>EXPERIENCE.md</strong> — Information Architecture #5, State Patterns(캘린더 행: empty "일정이 없습니다." / offline-degraded 마지막 동기화본 + <code>offline-badge</code> / permission-denied "바쁨" 표시), Component Patterns(<code>offline-badge</code> 클릭 시 마지막 동기화 시각·재연결), Interaction Primitives(모달 2단 금지 — 회의 상세는 팝오버 1단), Voice and Tone("컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다."), Accessibility Floor(공개 범위는 색이 아니라 라벨로 구분).</li>
+  </ul>
+
+  <h3>스파인과 어긋나 조정한 판단</h3>
+  <ul>
+    <li><strong>주 시작 요일</strong> — 공유 픽션의 "오늘 2026-08-15(금)"과 "주간 08-10~16"을 동시에 만족시키려면 주간이 일요일 시작이어야 한다(일 10 → 토 16). 일요일 시작 주간으로 렌더했고, 스프린트 14(08-10~08-23)는 이 기준에서 정확히 2주간이 된다.</li>
+    <li><strong>8/18 회의와 8/23 마감의 배치</strong> — 두 날짜 모두 표시 주간(08-10~16) 밖이다. 주간 그리드를 왜곡하는 대신 우측 "다가오는 일정"과 "스프린트 마일스톤" 블록에 두고, FR-12 팝오버를 8/18 회의 카드에 앵커했다. 스프린트 기간 자체는 종일 밴드로 주간 상단에 걸쳐 표시한다.</li>
+    <li><strong>비공개 일정의 형태 언어</strong> — "바쁨"에 파선 테두리를 쓰지 않았다. 파선은 DESIGN.md Shapes에서 AI 초안 카드에 예약된 형태이므로, 중립 해칭 배경 + "바쁨" 텍스트로 이중 부호화했다.</li>
+    <li><strong>회의–워크 아이템 링크 칩</strong> — <code>provenance-chip</code>을 쓰지 않았다. provenance-chip은 AI 산출물의 근거 출처 전용이며, 회의 연결은 근거가 아니라 관계이기 때문이다. 대신 모노스페이스 ID 링크(<code>.wi-link</code>)로 표기하고, 팝오버 안에서는 <code>work-item-card</code> 정본 컴포넌트를 그대로 썼다.</li>
+    <li><strong>빈 상태와 오프라인의 결합</strong> — 스파인은 두 상태를 별개 셀로 계약한다. 프레임 경제를 위해 한 화면에 겹쳐 렌더했고, 각 상태의 문구(빈 상태 카피 / 저하 동작 카피)는 분리해 유지했다.</li>
+  </ul>
+</section>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

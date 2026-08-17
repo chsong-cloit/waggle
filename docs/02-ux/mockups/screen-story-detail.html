@@ -1,0 +1,1005 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 워크 아이템 상세 + 컨텍스트 번들 패널 (WGL-142)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   이 화면을 지배하는 스파인 섹션
+   - DESIGN.md: Layout & Spacing(전역 골격 + 번들 패널 ≥1280px 병립),
+     Colors(슬레이트 바탕 / 앰버는 내보내기 버튼 1개 / 상태 4색),
+     Typography(mono = ID·출처·코드 경로·스니펫 전용),
+     Elevation(테두리+톤, 정적 카드 그림자 금지), Shapes(full은 잡 칩·아바타 예약),
+     Components: context-bundle-panel, provenance-chip, doc-status-badge,
+     offline-badge, work-item-card, button-primary/secondary/ghost
+   - EXPERIENCE.md: IA #2 워크 아이템 상세(본문·코멘트·첨부·관계·개인 문서·번들·연결 회의),
+     AI Trust & Provenance(출처는 1급 시민 / 근거 없음 명시 / 감사 가시성),
+     Component Patterns: context-bundle-panel · provenance-chip · doc-status-badge ·
+     offline-badge · work-item-card · button-primary 행,
+     State Patterns: 워크 아이템 상세 행(offline-degraded / empty),
+     Key Flows UJ-1 1~4·6·8단계 및 실패 경로(컨텍스트 서버 다운),
+     Interaction Primitives(원클릭 내보내기), Responsive(≥1280px 병립)
+   - tokens.css의 변수·클래스는 재정의하지 않는다. 아래는 페이지 고유 레이아웃뿐.
+   ============================================================ */
+
+.sheet { padding: var(--s-6) var(--s-6) var(--s-10); }
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+.chip-link { text-decoration: none; }
+
+/* 본문 + 번들 패널 병립 (≥1280px) */
+.detail-split { flex: 1; display: flex; min-height: 0; align-items: stretch; }
+
+/* 핸드오프 프레임 한정: 실제 제품에서는 .content / .cbp-body가 내부 스크롤하지만,
+   목업에서는 모든 섹션이 한 장에 보여야 하므로 프레임 안에서만 펼친다.
+   토큰·색·타이포는 손대지 않는다. */
+.mock-frame .content, .mock-frame .cbp-body { overflow: visible; }
+
+/* 헤더 영역 */
+.crumbs { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.crumbs a { text-decoration: none; border-bottom: 1px solid var(--c-border-strong); }
+.meta-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-3); }
+.wi-status { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--r-sm); background: var(--c-running-surface); color: var(--c-running); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+.wi-status .bar { width: 2px; height: 10px; background: currentColor; border-radius: 1px; }
+.wi-id { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+
+/* 본문 블록 */
+.block { margin-bottom: var(--s-6); }
+.block-head { display: flex; align-items: baseline; gap: var(--s-2); margin-bottom: var(--s-2); }
+.block-head .section-title { margin: 0; }
+.block-head .aside { margin-left: auto; }
+.prose { max-width: 72ch; margin: 0; }
+.prose + .prose { margin-top: var(--s-2); }
+.stack { display: flex; flex-direction: column; gap: var(--s-2); }
+.row-card { display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.row-card .grow { flex: 1; min-width: 0; }
+.row-card .trail { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); flex: none; }
+.row-title { font-size: var(--t-body-sm-size); font-weight: 500; }
+.row-sub { font-size: var(--t-caption-size); color: var(--c-ink-muted); margin-top: 2px; }
+.chip-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-1); }
+.hint { font-size: var(--t-caption-size); color: var(--c-ink-secondary); margin-top: var(--s-2); }
+.hint-inline { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 수용 기준 */
+.ac-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.ac-item { display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.ac-mark { flex: none; width: 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--c-ink-secondary); }
+.ac-item.is-met .ac-mark { color: var(--c-success); }
+.ac-text { flex: 1; font-size: var(--t-body-sm-size); }
+.ac-state { flex: none; font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.ac-item.is-met .ac-state { color: var(--c-success); }
+
+/* 관계 — work-item-card를 링크로 */
+.rel-group { display: flex; flex-direction: column; gap: var(--s-2); }
+.rel-label { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+a.work-item-card { text-decoration: none; color: inherit; display: block; }
+a.work-item-card:hover { border-color: var(--c-border-strong); background: var(--c-surface-base); }
+.wic-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.wic-go { margin-left: auto; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 코멘트 */
+.comment { display: flex; gap: var(--s-3); padding: var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.comment .who { font-size: var(--t-body-sm-size); font-weight: 600; }
+.comment .when { font-size: var(--t-caption-size); color: var(--c-ink-muted); margin-left: var(--s-2); }
+.comment .body { font-size: var(--t-body-sm-size); margin-top: var(--s-1); max-width: 72ch; }
+.composer { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.composer .field { min-height: 56px; padding: var(--s-2) var(--s-3); background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-md); color: var(--c-ink-secondary); font-size: var(--t-body-sm-size); }
+.composer .foot { display: flex; align-items: center; gap: var(--s-2); }
+.composer .foot .grow { flex: 1; }
+
+/* 컨텍스트 번들 패널 — 내보내기 영역 */
+.cbp-head-row { display: flex; align-items: baseline; gap: var(--s-2); }
+.cbp-head-row .aside { margin-left: auto; }
+.export { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-1); }
+.tabs { display: flex; gap: var(--s-4); border-bottom: 1px solid var(--c-border); }
+.tab { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 6px 2px; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.tab[aria-selected="true"] { color: var(--c-ink-primary); font-weight: 600; border-bottom-color: var(--c-ink-primary); }
+.tabpanel { display: flex; flex-direction: column; gap: var(--s-2); }
+.snippet { background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-2) var(--s-3); font-family: var(--font-mono); font-size: var(--t-mono-size); line-height: var(--t-mono-lh); color: var(--c-ink-primary); white-space: pre-wrap; word-break: break-word; }
+.snippet-uri { display: flex; flex-direction: column; gap: 2px; }
+/* mcp-connect-card의 "연결됨" 시각 레시피를 패널에서 반복 — 컴포넌트 클래스는 침범하지 않는다 */
+.mcp-connected { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-full); background: var(--c-success-surface); color: var(--c-success); font-size: var(--t-label-size); font-weight: 600; }
+.cbp-foot { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.cbp-note { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.unfit-mark { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-sm); background: var(--c-surface-sunken); color: var(--c-ink-secondary); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+.offline-line { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+
+/* 로컬 큐잉 표시 */
+.queued { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-sm); background: var(--c-warning-surface); color: var(--c-warning); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+
+/* 스펙 노트 */
+.spec-notes { max-width: 1440px; margin: var(--s-10) auto 0; padding: var(--s-6); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-lg); }
+.spec-notes h2 { margin: 0 0 var(--s-1); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.spec-notes h3 { margin: var(--s-5) 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.spec-notes p { margin: 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.spec-notes ul { margin: 0; padding-left: 1.2em; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.spec-notes li { margin-bottom: var(--s-1); }
+.spec-notes code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); background: var(--c-surface-sunken); color: var(--c-ink-secondary); border-radius: var(--r-sm); padding: 0 4px; }
+</style>
+</head>
+<body>
+
+<div class="sheet">
+
+<!-- ============================================================
+     상태 A — 기본 (내보내기: 세션 시작 스니펫 탭)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 A — 기본 상태 (내보내기 · 세션 시작 스니펫 탭)</h2>
+  <p>지훈이 보드에서 <code>WGL-142</code>를 연 직후. 좌측은 본문·수용 기준·관계·첨부·개인 문서·연결 회의·코멘트, 우측은 컨텍스트 번들 패널(4개 섹션 · 항목별 출처 칩 · 부적합 1건 · 내보내기 2탭). UJ-1 1~4단계. 프레임은 ≥1280px 뷰포트 기준(본문과 패널 병립).</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/items/WGL-142</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="지훈 (백엔드)">지</div>
+        </div>
+      </header>
+
+      <div class="detail-split">
+        <!-- ── 좌: 스토리 본문 ── -->
+        <div class="content">
+          <div class="crumbs">
+            <a href="#">스프린트 보드</a><span aria-hidden="true">›</span>
+            <a href="#">에픽 WGL-120 「MCP 컨텍스트 서버」</a>
+          </div>
+
+          <div class="page-head">
+            <div>
+              <h1>컨텍스트 번들 내보내기 API</h1>
+              <div class="meta-row">
+                <span class="wi-id">WGL-142</span>
+                <span class="wi-status"><span class="bar" aria-hidden="true"></span>진행 중</span>
+                <span class="tag">담당 지훈</span>
+                <span class="tag">5 pt</span>
+                <span class="tag">스프린트 14</span>
+                <span class="tag">백엔드</span>
+              </div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary" type="button">상태 변경</button>
+              <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+            </div>
+          </div>
+
+          <!-- 본문 -->
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">본문</h2></div>
+            <p class="prose">워크 아이템의 컨텍스트 번들을 외부 MCP 클라이언트가 소비할 수 있는 형태로 내보낸다. 내보내기 형태는 두 가지다 — 컨텍스트 서버가 노출하는 MCP 리소스, 그리고 로컬 세션을 여는 시작 스니펫. 별도 CLI는 만들지 않는다.</p>
+            <p class="prose">번들 항목의 출처 메타데이터(문서 앵커 · 코드 경로 · 워크 아이템 ID)는 내보내기 이후에도 항목별로 보존한다. 부적합으로 표시된 항목은 내보내기에서 제외한다.</p>
+          </section>
+
+          <!-- 수용 기준 -->
+          <section class="block">
+            <div class="block-head">
+              <h2 class="section-title">수용 기준</h2>
+              <span class="hint-inline">2 / 4 충족</span>
+            </div>
+            <ul class="ac-list">
+              <li class="ac-item is-met"><span class="ac-mark" aria-hidden="true">✓</span><span class="ac-text">번들 조회는 상세 진입 후 1회 조작으로 완료된다.</span><span class="ac-state">충족</span></li>
+              <li class="ac-item is-met"><span class="ac-mark" aria-hidden="true">✓</span><span class="ac-text">각 항목에 출처가 3형(문서 앵커 · 코드 경로 · 워크 아이템 ID) 중 하나로 표시된다.</span><span class="ac-state">충족</span></li>
+              <li class="ac-item"><span class="ac-mark" aria-hidden="true">□</span><span class="ac-text">내보내기는 MCP 리소스와 세션 시작 스니펫 2형태를 모두 제공한다.</span><span class="ac-state">미충족</span></li>
+              <li class="ac-item"><span class="ac-mark" aria-hidden="true">□</span><span class="ac-text">컨텍스트 서버 장애 시 마지막 동기화본과 오프라인 표시로 저하 동작한다.</span><span class="ac-state">미충족</span></li>
+            </ul>
+          </section>
+
+          <!-- 관계 -->
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">관계</h2></div>
+            <div class="rel-group">
+              <span class="rel-label">부모 에픽</span>
+              <a class="work-item-card" href="#">
+                <div class="wic-row">
+                  <span class="wic-title">MCP 컨텍스트 서버</span>
+                  <span class="wic-id">WGL-120</span>
+                  <span class="tag">에픽</span>
+                  <span class="wic-go">상세로 이동 →</span>
+                </div>
+              </a>
+              <span class="rel-label">이 스토리가 블로킹하는 항목</span>
+              <a class="work-item-card is-blocked" href="#">
+                <div class="wic-row">
+                  <span class="wic-title">잡 취소 연쇄 중단</span>
+                  <span class="wic-id">WGL-151</span>
+                  <span class="wic-points">3</span>
+                  <span class="blocked-flag"><span aria-hidden="true">⊘</span>블로킹됨</span>
+                  <span class="wic-go">상세로 이동 →</span>
+                </div>
+                <div class="row-sub">WGL-142의 내보내기 계약이 확정되어야 취소 연쇄 범위를 정할 수 있습니다. 담당 태오.</div>
+              </a>
+            </div>
+          </section>
+
+          <!-- 첨부 -->
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">첨부</h2><span class="hint-inline">1건</span></div>
+            <div class="stack">
+              <div class="row-card">
+                <div class="grow">
+                  <div class="row-title">스프린트 12–14 완료 추이 분석 결과</div>
+                  <div class="row-sub">민아 · 워크스페이스 코드인터프리터 잡 <span class="t-mono-sm">#1043</span> 산출 · 2026-08-15 10:24 첨부</div>
+                  <div class="chip-row">
+                    <span class="doc-status-badge is-personal">개인 문서</span>
+                    <span class="hint-inline">표 1 · 차트 1</span>
+                  </div>
+                </div>
+                <div class="trail"><button class="btn btn-ghost" type="button">열기</button></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 개인 문서 -->
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">개인 문서</h2><span class="hint-inline">2건</span></div>
+            <div class="stack">
+              <div class="row-card">
+                <div class="grow">
+                  <div class="row-title">번들 스키마 결정 메모</div>
+                  <div class="row-sub">지훈 · 수정 2026-08-15 09:48</div>
+                  <div class="chip-row">
+                    <span class="doc-status-badge is-personal">개인 문서</span>
+                    <span class="doc-status-badge is-review">검토 중</span>
+                    <span class="hint-inline">승격 요청 대기 — 승인자 수진 · 오늘 09:52 요청</span>
+                  </div>
+                </div>
+                <div class="trail">
+                  <button class="btn btn-ghost" type="button">요청 취소</button>
+                  <button class="btn btn-secondary" type="button">열기</button>
+                </div>
+              </div>
+              <div class="row-card">
+                <div class="grow">
+                  <div class="row-title">MCP 리소스 URI 실험 로그</div>
+                  <div class="row-sub">지훈 · 수정 2026-08-14 18:05</div>
+                  <div class="chip-row"><span class="doc-status-badge is-personal">개인 문서</span></div>
+                </div>
+                <div class="trail">
+                  <button class="btn btn-secondary" type="button">팀 문서로 승격 요청</button>
+                </div>
+              </div>
+            </div>
+            <p class="hint">개인 문서는 소유자에게만 보입니다. 팀 문서로 승격되면 그때부터 팀원의 AI에 배포됩니다. 승격 확정은 항상 사람의 승인이 필요합니다.</p>
+          </section>
+
+          <!-- 연결 회의 -->
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">연결 회의</h2></div>
+            <div class="row-card">
+              <div class="grow">
+                <div class="row-title">스프린트 14 중간 점검</div>
+                <div class="row-sub">2026-08-18 (화) 14:00–14:30 · 수진, 지훈, 태오, 민아</div>
+                <div class="chip-row"><span class="tag">연결된 워크 아이템 3건</span><span class="hint-inline">회의 카드에도 이 스토리가 함께 표시됩니다.</span></div>
+              </div>
+              <div class="trail"><button class="btn btn-ghost" type="button">캘린더에서 보기</button></div>
+            </div>
+          </section>
+
+          <!-- 코멘트 -->
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">코멘트</h2><span class="hint-inline">2건</span></div>
+            <div class="stack">
+              <div class="comment">
+                <span class="avatar" title="태오 (프론트엔드)">태</span>
+                <div class="grow">
+                  <div><span class="who">태오</span><span class="when">2026-08-14 17:32</span></div>
+                  <p class="body">내보내기 진입점은 번들 패널 상단 한 곳으로만 두는 편이 좋겠습니다. 진입점이 늘면 출처 표시가 흩어집니다.</p>
+                </div>
+              </div>
+              <div class="comment">
+                <span class="avatar" title="수진 (팀 리드)">수</span>
+                <div class="grow">
+                  <div><span class="who">수진</span><span class="when">2026-08-15 09:10</span></div>
+                  <p class="body">리소스 URI 규칙은 「API 컨벤션」 §3에 맞춰 주세요. 승격 요청은 오늘 중으로 검토하겠습니다.</p>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="field">코멘트를 남기세요.</div>
+                <div class="foot">
+                  <button class="btn btn-ghost" type="button">문서 첨부</button>
+                  <span class="grow"></span>
+                  <button class="btn btn-secondary" type="button">등록</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- ── 우: 컨텍스트 번들 패널 ── -->
+        <aside class="context-bundle-panel" aria-label="컨텍스트 번들">
+          <div class="cbp-head">
+            <div class="cbp-head-row">
+              <span class="cbp-title">컨텍스트 번들</span>
+              <span class="t-caption aside">12개 항목</span>
+            </div>
+            <p class="cbp-note">컨텍스트 서버 동기화 2026-08-15 09:52 · 승인된 팀 문서와 이 워크 아이템의 근거만 담깁니다.</p>
+            <div class="export">
+              <button class="btn btn-primary btn-lg" type="button">번들 내보내기</button>
+              <div class="tabs" role="tablist" aria-label="내보내기 형태">
+                <button class="tab" type="button" role="tab" aria-selected="true">세션 시작 스니펫</button>
+                <button class="tab" type="button" role="tab" aria-selected="false">MCP 리소스</button>
+              </div>
+              <div class="tabpanel" role="tabpanel" aria-label="세션 시작 스니펫">
+                <div class="snippet">claude "waggle://bundle/WGL-142 를 불러와 컨텍스트로 사용합니다"</div>
+                <div class="cbp-foot">
+                  <button class="btn btn-secondary" type="button">클립보드에 복사</button>
+                  <span class="cbp-note">1클릭으로 복사됩니다.</span>
+                </div>
+                <p class="cbp-note">복사한 한 줄을 로컬 AI 도구에 붙여 넣으면 번들을 불러온 채 세션이 시작됩니다. 부적합으로 표시한 1건은 제외됩니다.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="cbp-body">
+            <!-- 1. 팀 문서 조각 -->
+            <section>
+              <h3 class="cbp-section-title">팀 문서 조각 · 4</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">번들 스키마는 항목별 출처 메타데이터를 필수로 보존한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>아키텍처 결정 기록 §4.2</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item">
+                  <div class="cbp-item-title">컨텍스트 서버가 노출하는 것은 승인된 팀 문서뿐이다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>컨텍스트 계약 정책 §2.1</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item">
+                  <div class="cbp-item-title">리소스 URI는 waggle:// 스킴과 복수형 컬렉션 이름을 쓴다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>API 컨벤션 §3</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <!-- 부적합(무관) 표시된 항목 — UJ-1 3단계 -->
+                <div class="cbp-item is-unfit">
+                  <div class="cbp-item-title">제품 포지셔닝 문구와 경쟁 제품 비교표.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>PRD: Waggle §7</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <span class="unfit-mark"><span aria-hidden="true">⊘</span>부적합 — 무관</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="true">표시 해제</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 2. 코드 경로 -->
+            <section>
+              <h3 class="cbp-section-title">코드 경로 · 3</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">번들 조립·직렬화 진입점. 항목 출처가 여기서 붙습니다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">코드</span>src/mcp/bundle.ts</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item">
+                  <div class="cbp-item-title">WGL-88에서 확정된 리소스 스키마 정의.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">코드</span>src/mcp/resource-schema.ts</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item">
+                  <div class="cbp-item-title">클립보드 스니펫 생성기. 근거가 되는 팀 문서를 찾지 못했습니다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">코드</span>src/mcp/snippet.ts</a>
+                    <span class="provenance-chip is-none">근거 없음</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 3. 유사 완료 스토리 -->
+            <section>
+              <h3 class="cbp-section-title">유사 완료 스토리 · 2</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">MCP 리소스 스키마 — 리소스 URI와 필드 이름을 여기서 확정했습니다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-88</a>
+                    <span class="tag">완료 · 3 pt</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item">
+                  <div class="cbp-item-title">컨텍스트 서버 구독 집계 — 연결 감지 방식이 이 스토리와 맞물립니다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-119</a>
+                    <span class="tag">완료 · 2 pt</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- 4. 수용 기준 -->
+            <section>
+              <h3 class="cbp-section-title">수용 기준 · 3</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">내보내기는 MCP 리소스와 세션 시작 스니펫 2형태를 모두 제공한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-142 §AC-3</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item">
+                  <div class="cbp-item-title">컨텍스트 서버 장애 시 마지막 동기화본으로 저하 동작한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-142 §AC-4</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+              <p class="cbp-note" style="margin-top:8px">부적합 표시는 번들 품질 지표로 집계됩니다. 표시한 항목은 내보내기에서 빠집니다.</p>
+              <div class="cbp-foot" style="margin-top:8px"><button class="btn btn-ghost" type="button">감사 로그에서 보기</button></div>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 B — 내보내기 MCP 리소스 탭
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 B — 내보내기 · MCP 리소스 탭</h2>
+  <p>같은 패널에서 두 번째 탭이 열린 상태. 연결 상태와 리소스 URI를 모노스페이스로 노출합니다. 좌측 본문은 상태 A와 동일하며 상태 대비를 위해 상단만 표시했습니다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/items/WGL-142?export=mcp</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="지훈 (백엔드)">지</div>
+        </div>
+      </header>
+
+      <div class="detail-split">
+        <div class="content">
+          <div class="crumbs">
+            <a href="#">스프린트 보드</a><span aria-hidden="true">›</span>
+            <a href="#">에픽 WGL-120 「MCP 컨텍스트 서버」</a>
+          </div>
+          <div class="page-head">
+            <div>
+              <h1>컨텍스트 번들 내보내기 API</h1>
+              <div class="meta-row">
+                <span class="wi-id">WGL-142</span>
+                <span class="wi-status"><span class="bar" aria-hidden="true"></span>진행 중</span>
+                <span class="tag">담당 지훈</span>
+                <span class="tag">5 pt</span>
+                <span class="tag">스프린트 14</span>
+              </div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary" type="button">상태 변경</button>
+              <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+            </div>
+          </div>
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">본문</h2></div>
+            <p class="prose">워크 아이템의 컨텍스트 번들을 외부 MCP 클라이언트가 소비할 수 있는 형태로 내보낸다. 내보내기 형태는 두 가지다 — 컨텍스트 서버가 노출하는 MCP 리소스, 그리고 로컬 세션을 여는 시작 스니펫.</p>
+          </section>
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">수용 기준</h2><span class="hint-inline">2 / 4 충족</span></div>
+            <ul class="ac-list">
+              <li class="ac-item is-met"><span class="ac-mark" aria-hidden="true">✓</span><span class="ac-text">번들 조회는 상세 진입 후 1회 조작으로 완료된다.</span><span class="ac-state">충족</span></li>
+              <li class="ac-item"><span class="ac-mark" aria-hidden="true">□</span><span class="ac-text">내보내기는 MCP 리소스와 세션 시작 스니펫 2형태를 모두 제공한다.</span><span class="ac-state">미충족</span></li>
+            </ul>
+            <p class="hint">본문 이하 섹션(관계 · 첨부 · 개인 문서 · 연결 회의 · 코멘트)은 상태 A와 동일합니다.</p>
+          </section>
+        </div>
+
+        <aside class="context-bundle-panel" aria-label="컨텍스트 번들">
+          <div class="cbp-head">
+            <div class="cbp-head-row">
+              <span class="cbp-title">컨텍스트 번들</span>
+              <span class="t-caption aside">12개 항목</span>
+            </div>
+            <p class="cbp-note">컨텍스트 서버 동기화 2026-08-15 09:52</p>
+            <div class="export">
+              <button class="btn btn-primary btn-lg" type="button">번들 내보내기</button>
+              <div class="tabs" role="tablist" aria-label="내보내기 형태">
+                <button class="tab" type="button" role="tab" aria-selected="false">세션 시작 스니펫</button>
+                <button class="tab" type="button" role="tab" aria-selected="true">MCP 리소스</button>
+              </div>
+              <div class="tabpanel" role="tabpanel" aria-label="MCP 리소스">
+                <span class="mcp-connected"><span aria-hidden="true">✓</span>연결됨 — 팀 문서 12건 구독 중</span>
+                <p class="cbp-note">지훈 님의 클라이언트 · 마지막 접속 2026-08-15 09:20</p>
+                <div class="snippet snippet-uri"><span>waggle://bundle/WGL-142</span><span>waggle://bundle/WGL-142/items</span></div>
+                <div class="cbp-foot">
+                  <button class="btn btn-secondary" type="button">URI 복사</button>
+                  <span class="cbp-note">연결 가이드 열기</span>
+                </div>
+                <p class="cbp-note">연결된 MCP 클라이언트가 이 URI를 리소스로 조회합니다. 노출 범위는 승인된 팀 문서와 이 워크 아이템의 번들 항목뿐입니다.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="cbp-body">
+            <section>
+              <h3 class="cbp-section-title">팀 문서 조각 · 4</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">번들 스키마는 항목별 출처 메타데이터를 필수로 보존한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>아키텍처 결정 기록 §4.2</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item is-unfit">
+                  <div class="cbp-item-title">제품 포지셔닝 문구와 경쟁 제품 비교표.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>PRD: Waggle §7</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <span class="unfit-mark"><span aria-hidden="true">⊘</span>부적합 — 무관</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="true">표시 해제</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section>
+              <h3 class="cbp-section-title">코드 경로 · 3</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">번들 조립·직렬화 진입점.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">코드</span>src/mcp/bundle.ts</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section>
+              <h3 class="cbp-section-title">유사 완료 스토리 · 2</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">MCP 리소스 스키마 — 리소스 URI와 필드 이름을 여기서 확정했습니다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-88</a>
+                    <span class="tag">완료 · 3 pt</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section>
+              <h3 class="cbp-section-title">수용 기준 · 3</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">내보내기는 MCP 리소스와 세션 시작 스니펫 2형태를 모두 제공한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-142 §AC-3</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+              <p class="cbp-note" style="margin-top:8px">섹션 구성과 항목은 상태 A와 동일합니다. 여기서는 내보내기 탭 전환만 다릅니다.</p>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 C — 오프라인 저하 (NFR-4)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 C — 오프라인 저하 (NFR-4)</h2>
+  <p>컨텍스트 서버에 닿지 못하는 상태. 번들 패널 상단에 offline-badge와 마지막 동기화 시각이 붙고, 본문 편집(코멘트·개인 문서)은 로컬 큐잉으로 안내합니다. 내보내기는 동기화본 기준으로 계속 동작하고, 승격 요청만 잠깁니다. UJ-1 실패 경로.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/items/WGL-142</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="지훈 (백엔드)">지</div>
+        </div>
+      </header>
+
+      <div class="detail-split">
+        <div class="content">
+          <div class="crumbs">
+            <a href="#">스프린트 보드</a><span aria-hidden="true">›</span>
+            <a href="#">에픽 WGL-120 「MCP 컨텍스트 서버」</a>
+          </div>
+          <div class="page-head">
+            <div>
+              <h1>컨텍스트 번들 내보내기 API</h1>
+              <div class="meta-row">
+                <span class="wi-id">WGL-142</span>
+                <span class="wi-status"><span class="bar" aria-hidden="true"></span>진행 중</span>
+                <span class="tag">담당 지훈</span>
+                <span class="tag">5 pt</span>
+                <span class="offline-badge"><span aria-hidden="true">◍</span>오프라인 — 마지막 동기화본</span>
+              </div>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary" type="button">재연결 시도</button>
+            </div>
+          </div>
+
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">개인 문서</h2><span class="hint-inline">2건</span></div>
+            <div class="stack">
+              <div class="row-card">
+                <div class="grow">
+                  <div class="row-title">번들 스키마 결정 메모</div>
+                  <div class="row-sub">지훈 · 수정 2026-08-15 09:48</div>
+                  <div class="chip-row">
+                    <span class="doc-status-badge is-personal">개인 문서</span>
+                    <span class="doc-status-badge is-review">검토 중</span>
+                    <span class="hint-inline">승격 요청 대기 — 승인자 수진</span>
+                  </div>
+                </div>
+                <div class="trail"><button class="btn btn-secondary" type="button">열기</button></div>
+              </div>
+              <div class="row-card">
+                <div class="grow">
+                  <div class="row-title">MCP 리소스 URI 실험 로그</div>
+                  <div class="row-sub">지훈 · 수정 2026-08-14 18:05</div>
+                  <div class="chip-row">
+                    <span class="doc-status-badge is-personal">개인 문서</span>
+                    <span class="queued"><span aria-hidden="true">◍</span>로컬 큐 대기 1건</span>
+                  </div>
+                </div>
+                <div class="trail">
+                  <button class="btn btn-secondary" type="button" aria-disabled="true">팀 문서로 승격 요청</button>
+                </div>
+              </div>
+            </div>
+            <p class="hint">오프라인 상태에서는 승격 요청을 보낼 수 없습니다. 재연결되면 다시 시도할 수 있습니다.</p>
+          </section>
+
+          <section class="block">
+            <div class="block-head"><h2 class="section-title">코멘트</h2><span class="hint-inline">2건 · 로컬 큐 1건</span></div>
+            <div class="stack">
+              <div class="comment">
+                <span class="avatar" title="수진 (팀 리드)">수</span>
+                <div class="grow">
+                  <div><span class="who">수진</span><span class="when">2026-08-15 09:10</span></div>
+                  <p class="body">리소스 URI 규칙은 「API 컨벤션」 §3에 맞춰 주세요.</p>
+                </div>
+              </div>
+              <div class="comment">
+                <span class="avatar" title="지훈 (백엔드)">지</span>
+                <div class="grow">
+                  <div><span class="who">지훈</span><span class="when">2026-08-15 09:58</span><span class="queued" style="margin-left:8px"><span aria-hidden="true">◍</span>로컬 큐 대기</span></div>
+                  <p class="body">스니펫 형태를 먼저 붙이고 리소스 노출은 WGL-88 스키마 그대로 맞추겠습니다.</p>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="field">코멘트를 남기세요.</div>
+                <div class="foot">
+                  <span class="hint-inline">작성한 코멘트는 로컬에 저장되고 재연결 시 자동으로 동기화됩니다.</span>
+                  <span class="grow"></span>
+                  <button class="btn btn-secondary" type="button">등록</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="context-bundle-panel" aria-label="컨텍스트 번들">
+          <div class="cbp-head">
+            <div class="offline-line">
+              <span class="offline-badge"><span aria-hidden="true">◍</span>오프라인 — 마지막 동기화본</span>
+              <span class="cbp-note">마지막 동기화 2026-08-15 09:52</span>
+            </div>
+            <div class="cbp-head-row">
+              <span class="cbp-title">컨텍스트 번들</span>
+              <span class="t-caption aside">12개 항목</span>
+            </div>
+            <p class="cbp-note">컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다.</p>
+            <div class="export">
+              <button class="btn btn-primary btn-lg" type="button">번들 내보내기</button>
+              <p class="cbp-note">내보내기는 마지막 동기화본 기준으로 동작합니다.</p>
+              <div class="cbp-foot"><button class="btn btn-secondary" type="button">재연결 시도</button></div>
+            </div>
+          </div>
+
+          <div class="cbp-body">
+            <section>
+              <h3 class="cbp-section-title">팀 문서 조각 · 4</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">번들 스키마는 항목별 출처 메타데이터를 필수로 보존한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>아키텍처 결정 기록 §4.2</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+                <div class="cbp-item is-unfit">
+                  <div class="cbp-item-title">제품 포지셔닝 문구와 경쟁 제품 비교표.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">문서</span>PRD: Waggle §7</a>
+                    <span class="doc-status-badge is-team">팀 문서</span>
+                    <span class="unfit-mark"><span aria-hidden="true">⊘</span>부적합 — 무관</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="true">표시 해제</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section>
+              <h3 class="cbp-section-title">코드 경로 · 3</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">번들 조립·직렬화 진입점.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">코드</span>src/mcp/bundle.ts</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section>
+              <h3 class="cbp-section-title">유사 완료 스토리 · 2</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">MCP 리소스 스키마 — 리소스 URI와 필드 이름을 여기서 확정했습니다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-88</a>
+                    <span class="tag">완료 · 3 pt</span>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section>
+              <h3 class="cbp-section-title">수용 기준 · 3</h3>
+              <div class="stack">
+                <div class="cbp-item">
+                  <div class="cbp-item-title">컨텍스트 서버 장애 시 마지막 동기화본으로 저하 동작한다.</div>
+                  <div class="cbp-item-foot">
+                    <a class="provenance-chip" href="#"><span class="pc-kind">아이템</span>WGL-142 §AC-4</a>
+                    <button class="btn btn-ghost" type="button" aria-pressed="false">부적합 표시</button>
+                  </div>
+                </div>
+              </div>
+              <p class="cbp-note" style="margin-top:8px">동기화 이후 팀 문서가 바뀌었을 수 있습니다. 재연결되면 자동으로 갱신됩니다.</p>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     스펙 노트
+     ============================================================ -->
+<section class="spec-notes" aria-label="스펙 노트">
+  <h2>스펙 노트 — 워크 아이템 상세 (+컨텍스트 번들 패널)</h2>
+  <p>이 화면이 실현하는 FR과, 각 요소를 지배하는 스파인 행의 대응표입니다. 목업과 스파인이 충돌하면 스파인이 이깁니다.</p>
+
+  <h3>실현 FR</h3>
+  <ul>
+    <li><strong>FR-4</strong> — 컨텍스트 번들 조회(1회 조작) · 항목별 출처 표시 · 부적합 표시 · 내보내기 2형태(MCP 리소스 / 세션 시작 스니펫).</li>
+    <li><strong>FR-5</strong> <em>[MVP]</em> — 개인 문서 작성과 <strong>수동 승격 요청</strong>. 승격 제안 자동화는 v1.x 슬롯이므로 렌더하지 않았습니다.</li>
+    <li><strong>FR-6</strong> — 관계(부모 에픽 <code>WGL-120</code> / 이 스토리가 블로킹하는 <code>WGL-151</code>)와 첨부 섹션. 관계 카드는 클릭 시 상대 워크 아이템으로 이동합니다.</li>
+    <li><strong>FR-8</strong> — 유사 완료 스토리(<code>WGL-88</code>)를 번들 근거로 제시.</li>
+    <li><strong>FR-12</strong> — 연결 회의(8/18 스프린트 14 중간 점검) 상호 표시.</li>
+    <li><strong>FR-17 · FR-16</strong> — 상단 바의 노티 벨(미처리 3)과 잡 인디케이터(실행 중 1)로만 전역 신호를 노출합니다.</li>
+    <li><strong>FR-23 · NFR-5</strong> — 헤더와 번들 패널의 "감사 로그에서 보기" 링크.</li>
+    <li><strong>NFR-4</strong> — 상태 C: 마지막 동기화본 + offline-badge + 로컬 큐잉.</li>
+  </ul>
+
+  <h3>지배 스파인 섹션 — DESIGN.md</h3>
+  <ul>
+    <li>Layout &amp; Spacing — 레일 + 상단 바 + 콘텐츠, 번들 패널은 우측 고정(≥1280px 병립). 읽기 서피스이므로 본문은 <code>72ch</code> 제한, 표준 밀도(<code>pad-card</code>) 사용.</li>
+    <li>Colors — 앰버는 이 서피스에서 <strong>번들 내보내기 버튼 1개</strong>와 미읽음 노티 도트에만. 상태는 색 + 텍스트 라벨 이중 부호화(진행 중 / 블로킹됨 / 충족·미충족).</li>
+    <li>Typography — mono는 워크 아이템 ID, 출처 칩, 코드 경로, 리소스 URI, 스니펫에만.</li>
+    <li>Components — context-bundle-panel, provenance-chip(3형 전부 등장), doc-status-badge, offline-badge, work-item-card, button-primary/secondary/ghost.</li>
+    <li>Elevation &amp; Depth — 정적 카드에 그림자 없음(테두리 + 표면 톤 차이만).</li>
+  </ul>
+
+  <h3>지배 스파인 섹션 — EXPERIENCE.md</h3>
+  <ul>
+    <li><strong>IA #2</strong> 워크 아이템 상세 — 본문 · 코멘트 · 첨부 · 관계(부모/블로킹) · 개인 문서 · 번들 · 연결 회의 전부 렌더.</li>
+    <li><strong>Component Patterns</strong> — <em>context-bundle-panel</em> 행(열람 1회 조작, 상단 내보내기 2탭, 항목별 출처 이동·부적합 표시, 서버 다운 시 동기화본 + offline-badge) / <em>provenance-chip</em> 행(출처 3형별 목적지, 근거 없음 명시) / <em>doc-status-badge</em> 행(문서 보이는 모든 곳 동행) / <em>offline-badge</em> 행 / <em>work-item-card</em> 행(관계 카드 클릭 이동, 블로킹 이중 부호화) / <em>button-primary</em> 행(서피스당 1개).</li>
+    <li><strong>State Patterns</strong> — 워크 아이템 상세 행: offline-degraded(번들 패널 동기화본 + offline-badge, 본문 편집은 로컬 큐잉), 코멘트·개인 문서 없음 시 섹션별 한 줄 안내(여기서는 데이터가 있어 비해당).</li>
+    <li><strong>AI Trust &amp; Provenance</strong> — 출처는 1급 시민, 근거 부재는 "근거 없음"으로 명시(코드 경로 3번째 항목), 감사 가시성 링크.</li>
+    <li><strong>Key Flows UJ-1</strong> — 1단계(보드에서 진입) · 2단계(4개 섹션 + 출처) · 3단계(부적합 표시) · 4단계(스니펫 복사) · 6단계(개인 문서) · 8단계(수동 승격 요청) · 실패 경로(컨텍스트 서버 다운).</li>
+    <li><strong>Interaction Primitives</strong> — 내보내기 원클릭, 키보드 힌트(<code>g b/d/w/c/n/j</code>, <code>/</code>), 인터랙티브 타깃 최소 24×24px.</li>
+    <li><strong>Voice and Tone</strong> — "컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다." 등 합니다체 · 원인과 다음 행동 제시 · 느낌표와 이모지 없음.</li>
+  </ul>
+
+  <h3>스파인과 어긋나 조정한 판단</h3>
+  <ul>
+    <li><strong>스니펫 복사 버튼을 button-secondary로</strong> — DESIGN.md mcp-connect-card는 복사 버튼을 primary로 규정하지만, context-bundle-panel 행의 "이 패널에서 앰버는 내보내기 버튼 하나뿐"이 더 강한 하드 룰이므로 복사는 secondary로 내렸습니다.</li>
+    <li><strong>연결 상태 표시를 페이지 로컬 클래스(.mcp-connected)로</strong> — 시각 레시피는 mcp-connect-card의 연결됨 상태(success-surface/success)를 그대로 따르되, 컴포넌트 클래스 자체는 문서 허브 소관이므로 침범하지 않았습니다.</li>
+    <li><strong>세션 시작 스니펫에 Waggle CLI를 쓰지 않음</strong> — Foundation의 "별도 CLI는 제공하지 않는다"에 맞춰, 스니펫은 사용자의 개인 AI 도구를 여는 한 줄이며 리소스 URI만 참조합니다.</li>
+    <li><strong>오프라인에서 승격 요청만 잠금</strong> — State Patterns의 워크 아이템 상세 행은 본문 편집의 로컬 큐잉만 규정합니다. 승격 요청은 승인 게이트를 타므로 문서 허브 행("승격 요청 비활성 + 사유 안내")을 준용했습니다.</li>
+    <li><strong>워크 아이템 상태 표시는 pill(full)이 아닌 sm 라운드</strong> — Shapes에서 full은 job-status-chip과 아바타에 예약되어 있어, 스토리 상태는 같은 상태 4색을 쓰되 형태로 구분했습니다.</li>
+    <li><strong>v1.x 비렌더</strong> — DoD 검증, 승격 제안 자동화, 프레즌스 아바타, 전이 제안 배지는 슬롯만 존재하고 이 목업에는 렌더하지 않았습니다.</li>
+    <li><strong>목업 한정 스크롤 해제</strong> — 실제 제품에서 본문과 번들 패널은 각각 내부 스크롤합니다. 핸드오프 화면에서 모든 섹션이 한 장에 보이도록 <code>.mock-frame</code> 안에서만 스크롤을 펼쳤습니다(토큰·색·타이포는 그대로).</li>
+  </ul>
+</section>
+
+</div>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

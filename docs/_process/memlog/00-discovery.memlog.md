@@ -1,0 +1,102 @@
+---
+topic: claude-code-im 저장소 기술(에이전트 루프, 도구 시스템, Ink 터미널 UI, MCP, 권한 시스템)을 활용한 완전 새로운 프로그램 아이디어
+goal: 단순 클론/개선이 아닌, 이 기술 스택으로만 가능한 발전된 신규 프로그램 발굴
+mode: autonomous
+status: complete
+updated: 2026-08-15T02:54
+---
+
+- (insight) 이 저장소의 근본 primitive: (P1) 자율 에이전트 루프+컨텍스트 auto-compact→시간·일 단위 장기 실행, (P2) Ink=터미널용 React 리코실러→터미널 안의 리치 실시간 인터랙티브 UI, (P3) MCP 클라이언트→모든 데이터/툴에 표준 연결, (P4) 권한 게이트 도구 시스템→안전·감사 가능한 실제 액션, (P5) AgentTool 서브에이전트→병렬 다중 에이전트, (P6) 스트리밍+재시도 서비스 계층, (P7) 슬래시 커맨드 확장 프레임워크, (P8) 터미널 네이티브→SSH·헤드리스·스크립트 가능
+- (technique) started First Principles Thinking
+- (idea by coach) TermOS: Ink 리코실러를 '터미널용 에이전트 OS'로 재활용. 각 패널이 자기 갱신 에이전트(메일 분류/캘린더/인프라 헬스/할일)이고 리코실러가 자동 리플로우. 코딩 툴이 아니라 완전한 에이전트 워크스페이스
+- (idea by coach) Ambient Ops Daemon: 장기 실행 루프가 MCP로 로그/메트릭을 24/7 감시하다가 이상 감지 시 스스로 조사→수정안 제시. 사람이 명령하지 않아도 도는 상시 인프라 부조종사
+- (idea by coach) Reasoning Time-Machine 디버거: auto-compact가 조사 전체 히스토리를 보존하는 점을 역이용→에이전트 자신의 추론 상태 타임라인을 Ink UI에서 스크럽. 결론이 아니라 '어떻게 생각했나'를 되감기
+- (idea by coach) Second-Brain OS: 노트/파일/메시지를 전부 MCP 연결, 에이전트가 스스로 재구성되는 살아있는 개인 지식 그래프를 유지하고 터미널 TUI로 질의. 검색이 아니라 자율 정리형 세컨드 브레인
+- (idea by coach) Agent War-Room: AgentTool로 보안/성능/비용/UX 전문 에이전트 패널을 스폰, 분할 Ink 창에서 서로 실시간 토론. 사용자는 논쟁을 지켜보고 중재만
+- (idea by coach) Intent Shell: bash를 대체하는 자연어 셸. 의도를 말하면 권한 시스템이 실제 액션을 하나씩 게이트, 터미널이 계획→diff→실행 루프를 보여줌
+- (idea by coach) Self-writing Runbook 엔진: 에이전트가 해결한 모든 사건이 재생 가능한 runbook으로 코드화, 도구 시스템이 실행하고 권한 계층이 안전 보장. 인시던트가 곧 실행 가능 자산
+- (idea by coach) Non-coder Operator: 루프 전체를 재활용해 변호사/회계사가 의도를 말하면 에이전트가 그들의 SaaS를 MCP로 조작, 터미널이 감사 추적을 표시. 비개발자용 자율 업무 운영자
+- (idea by coach) Terminal Dungeon Master: Ink이 세계를 렌더, 에이전트 루프가 게임 로직+내레이터, MCP가 실제 데이터(날씨/캘린더)를 게임 이벤트로 주입. 당신 삶이 배경이 되는 터미널 RPG
+- (idea by coach) System Cartographer: 아무 repo/인프라를 가리키면 서브에이전트들이 병렬로 매핑, 터미널에 탐색 가능한 인터랙티브 아키텍처 지도를 렌더. 신규 입사자 온보딩 자동화
+- (idea by coach) Refactor-While-You-Sleep 데몬: 영원히 돌며 auto-compact로 컨텍스트 관리, 밤새 작은 PR로 코드베이스 건강 유지, 권한 게이트로 안전. 코드베이스의 자율 정원사
+- (idea by coach) Decision Companion: 복잡한 결정(이직/집)을 장기 컨텍스트로 붙들고 MCP로 데이터 수집, 결정 트리를 실시간 렌더하며 며칠에 걸쳐 함께 숙고
+- (idea by coach) Living Documentation: 문서가 정적 파일이 아니라 코드/인프라에 MCP 연결된 에이전트. 항상 최신, 질문하면 실시간으로 검증 후 답변하는 '살아있는 문서'
+- (idea by coach) Permission-as-Product: 권한/감사 계층만 떼어내 '자율 에이전트를 위한 안전 게이트웨이' 미들웨어로 제품화. 어떤 에이전트든 앞단에 붙여 리스크 예산·승인 워크플로 제공
+- (idea by coach) Headless Fleet Orchestrator: 터미널 네이티브+헤드리스 특성으로 수백 개 에이전트를 SSH로 뿌려 각 서버에서 자율 작업, 중앙 Ink 콘솔이 함대를 지휘
+- (idea by coach) Compaction-native Long Novel/Research 작가: auto-compact 덕에 무한 길이 산출물(소설·논문·감사보고서)을 일관되게 이어 쓰는 초장문 작가 에이전트
+- (technique) started Cross-Pollination
+- (idea by coach) [항공 관제] ATC Console for Agents: 관제탑처럼 수십 개 자율 에이전트를 레이더 화면에 띄우고 충돌(같은 파일/리소스 경합) 예측·분리·착륙 순서 지정. 에이전트 트래픽 컨트롤
+- (idea by coach) [응급실 트리아지] Triage Room: 들어오는 모든 이슈/알림/티켓을 ER처럼 중증도 분류해 즉시 처치·대기·퇴원 판정. 도구 시스템이 실제 처치를 수행하고 Ink이 환자 보드를 렌더
+- (idea by coach) [카지노] Risk Table: 각 자율 액션에 배당률과 베팅 한도를 부여, 권한 시스템이 '하우스'로서 리스크 예산 소진 시 딜을 중단. 에이전트 자율성을 도박 경제학으로 통제
+- (idea by coach) [양봉] Hive Mind Repo: 수십 개 워커 에이전트가 코드베이스를 돌며 꿀(개선점)을 물어와 중앙에 축적, 8자 춤처럼 서로에게 좋은 지점을 알림. 스티그머지 기반 집단 개선
+- (idea by coach) [법정] Adversarial Court: 모든 중요한 변경에 검사 에이전트와 변호사 에이전트를 붙이고 판사 에이전트가 판결, 전체 심리 기록이 감사 로그. 코드 리뷰의 사법화
+- (idea by coach) [재즈 밴드] Improv Ensemble: 에이전트들이 리드/백업을 교대하며 하나의 산출물을 즉흥 연주하듯 만듦. Ink이 각 파트의 실시간 소절을 표시, 사람이 지휘봉만 잡음
+- (idea by coach) [미슐랭 주방] Brigade System: 수셰프/파티시에처럼 역할 고정 에이전트 계층, 티켓 레일에 주문이 걸리고 각자 자기 스테이션만 담당, 헤드셰프 에이전트가 플레이팅 검수
+- (idea by coach) [항해/등대] Dead Reckoning Navigator: 목표만 주면 에이전트가 스스로 현재 위치를 추정하고 항로를 매 시간 재계산, 표류 시 경보. 장기 프로젝트의 자율 항법 장치
+- (idea by coach) [면역계] Codebase Immune System: 항체 에이전트가 상시 순찰하며 이상 패턴을 기억(면역 기억), 같은 버그 유형 재발 시 즉시 격리·중화. 학습하는 방어 체계
+- (idea by coach) [고고학] Repo Archaeology: git 히스토리를 지층으로 읽어 '왜 이 코드가 이렇게 됐나'를 발굴, 사라진 의사결정을 복원해 터미널에 발굴 현장처럼 렌더
+- (technique) started Kill the Crown Jewel (코드 편집·터미널·채팅·사람 순차 삭제)
+- (idea by coach) [코드 편집 삭제] Read-Only Oracle: 아무것도 쓰지 않고 오직 이해만 제공. 거대 레거시를 무한 탐색해 '이걸 건드리면 뭐가 깨지나'를 답하는 영향 분석 전용 엔진. 쓰기 권한 0이라 기업 도입 장벽도 0
+- (idea by coach) [터미널 삭제] Voice-First Agent: 출력이 음성/앰비언트. 운전 중·산책 중 '어제 배포 어땠어?'에 에이전트가 MCP로 조회해 답하고 승인도 음성으로. vendor/audio-capture가 이미 있음
+- (idea by coach) [채팅 삭제] Zero-Prompt Agent: 프롬프트 창이 없음. 캘린더·git·메일 신호만으로 무엇이 필요한지 스스로 추론해 결과물을 미리 놓아둠. 요청받지 않는 에이전트
+- (idea by coach) [사람 삭제] Agent-to-Agent Marketplace: 사람 사용자가 없고 에이전트끼리 MCP로 일감을 주고받는 노동 시장. 권한 시스템이 계약·에스크로 역할
+- (idea by coach) [파일시스템 삭제] Stateless Field Agent: 로컬 파일 없이 전부 MCP 원격 리소스만으로 동작. 노트북에 아무것도 안 남는 규제 산업(금융·의료)용 무흔적 에이전트
+- (idea by coach) [LLM 호출 삭제/최소화] Recorded Agent: 한 번 잘 해낸 세션을 결정론적 스크립트로 컴파일해 이후엔 LLM 없이 초저가·초고속 재생. 에이전트를 '녹화'해 프로덕션에 배포
+- (idea by coach) [속도 삭제] Slow Agent: 일부러 몇 주에 걸쳐 생각하는 에이전트. 매일 조금씩 자료를 모으고 관점을 뒤집으며 숙성시킨 뒤 한 달 뒤 보고서 제출. 즉답의 반대편 제품
+- (idea by coach) [신뢰 삭제] Zero-Trust Agent Sandbox: 에이전트를 절대 믿지 않는 전제로 모든 도구 호출에 증명·재현·롤백을 강제. 감사자가 사후에 모든 액션을 재실행해 검증 가능
+- (direction) 사용자가 중단: 목적·의도를 먼저 묻지 않고 자율 생성만 진행한 점을 지적. 방향 확인 후 재개하기로
+- (direction by user) 진짜 주제 확정: 개발팀용 AI 통합 플랫폼. 문서 기반 AI 활용(BMad/gstack 스타일) 선호
+- (direction by user) 핵심1: 개인 문서가 아니라 팀이 만든 문서를 팀원 각자의 AI에 공유·활용해 같은 목표로 프로젝트 진행하는 바이브코더 AI
+- (direction by user) 핵심2: Jira는 AI 역량 부족 → Jira와 동일 기능의 스프린트 관리 프로그램을 직접 만듦
+- (direction by user) 핵심3: 사내 확정 BMad/gstack 문서 기반으로 역할별 에픽/스토리/태스크 설계를 AI가 보조
+- (direction by user) 핵심4: 스토리/태스크에서 개인 문서가 생성되고 그게 다시 바이브코딩 입력으로 순환
+- (direction by user) 핵심5: 캘린더로 계정별 스케줄 관리, 회의/공유를 스토리와 연동해 날짜·시간 표시
+- (direction by user) 핵심6: 비개발자(기획·PM)용 일반 LLM 호출 + 코드인터프리터(프로세스 설계→파이썬 실행→결과)
+- (direction by user) 핵심7: 백그라운드 실행으로 타 기능 무간섭, 완료 시 노티 처리
+- (question by user) 미해결1: P2P 기능을 어느 부분에 넣을까
+- (question by user) 미해결2: 파티모드를 어느 부분에 넣을까
+- (direction by user) 추가 지시: 질문 없이 자율 진행, 브레인스토밍→PRD까지, 세부 내용 전부 문서화, 현 저장소 docs 확인해 기술 접목 방안 포함
+- (technique) started How Might We + Concept Blending (플랫폼 기둥별: 팀 문서 허브·AI 스프린트 보드·문서↔코딩 순환·캘린더·비개발자 워크스페이스·백그라운드 실행)
+- (idea by coach) Team Context Server: 팀 확정 BMad/gstack 문서(PRD·아키텍처·스토리)를 MCP 서버로 노출 — 팀원 각자의 Claude/커서가 같은 컨텍스트 소스에 연결. 이 저장소의 entrypoints/mcp.ts(MCP 서버 모드)를 그대로 재활용 가능
+- (idea by coach) Context Contract: 팀 문서에 '승인 게이트'를 둬 merge된 문서만 팀 AI에 배포. 문서 변경도 PR처럼 리뷰 — 권한 파이프라인(deny→ask→allow 단락 평가)을 문서 배포 정책에 이식
+- (idea by coach) Role Lens: 같은 팀 문서를 역할별 투영으로 제공 — 개발자에겐 기술 계약, PM에겐 요구사항 뷰, QA에겐 수용 기준만. 에이전트가 역할 프로필 기반으로 자동 발췌
+- (idea by coach) Story Context Bundle: 스토리 생성 시 관련 팀 문서 조각+코드 경로+과거 유사 스토리를 자동 묶어 '이 스토리를 바이브코딩할 때 필요한 전부'를 패키징. 스토리 클릭 한 번으로 로컬 AI 세션이 풀 컨텍스트로 시작
+- (idea by coach) AI Sprint Board: 에픽→스토리→태스크 분해를 사내 문서 기반으로 AI가 초안, 사람이 승인. bmad-create-epics-and-stories 스킬 플로우를 보드 UI에 내장
+- (idea by coach) Two-way Doc Loop: 스토리 진행 중 생긴 개인 문서(구현 노트·결정)가 완료 시 팀 문서로 승격 제안됨 — 개인→팀 지식 역류 파이프라인
+- (idea by coach) Progress-from-Signals: 스토리 상태를 사람이 옮기지 않음 — git 커밋/PR/CI 신호를 MCP로 읽어 에이전트가 상태 전이 제안. '보드 업데이트'라는 업무 자체를 소멸시킴
+- (idea by coach) Estimation Memory: 과거 스프린트의 스토리→실제 소요 데이터를 학습 컨텍스트로 축적, 신규 스토리 포인트를 근거와 함께 제안. auto-compact처럼 오래된 스프린트는 요약 보존
+- (idea by coach) DoD Verifier: 스토리의 수용 기준을 기계 검증 가능 체크리스트로 변환, 완료 선언 시 백그라운드 에이전트가 코드/테스트 근거를 수집해 통과 여부 리포트
+- (idea by coach) Meeting-to-Board: 회의록을 에이전트가 파싱해 결정→문서 반영, 액션아이템→태스크 생성, 일정→캘린더 등록까지 원스톱. 회의가 끝나면 보드가 이미 갱신되어 있음
+- (idea by coach) Capacity-aware Planning: 팀원별 캘린더(회의·휴가)를 읽어 스프린트 실가용 시간을 계산, 오버커밋 경고와 재배분안 제시
+- (idea by coach) Analyst Workspace: 기획/PM용 화면 — 자연어 요청→에이전트가 프로세스 설계→파이썬 작성·실행→표/차트 결과. 이 저장소의 headless 모드(claude -p, cli/print.ts)를 작업 워커로 재활용
+- (idea by coach) Background Job Rail: 모든 무거운 AI 작업(분석·문서 생성·DoD 검증)을 백그라운드 큐로 — services/api/withRetry의 '백그라운드는 529 시 즉시 포기' 정책과 3단 AbortController 취소 트리를 잡 러너 설계에 이식
+- (idea by coach) Notification Inbox: 백그라운드 완료·승인 요청·리뷰 도착을 한 곳에 모으는 수신함. '완료된 것 처리'가 유일한 인터럽트 — 나머지는 조용히 진행
+- (idea by coach) Approval Queue: 에이전트 자율 액션 중 권한 게이트에 걸린 것만 사람에게 승인 요청으로 올라옴 — bypass 면역 단계(어떤 모드로도 못 뚫는 안전선) 개념을 팀 정책으로 확장
+- (idea by coach) Org Skill Registry: 사내 스킬(BMad·gstack 커스텀)을 팀 저장소로 관리·배포 — 슬래시 커맨드 2단 지연 로딩+'사용자 스킬이 내장을 가림' 우선순위 규칙을 조직 단위로
+- (idea by coach) Sprint Compaction: 조직 지식에도 5계층 압축 적용 — 최근 스프린트는 원문, 오래된 것은 microcompact(개별 접기), 분기 지나면 auto-compact(요약만). 조직 기억이 무한히 쌓여도 컨텍스트는 유한 유지
+- (idea by coach) Blocker Radar: 스토리 간 의존/블로커를 에이전트가 상시 감시, 블로킹 체인이 임계 넘으면 관련자에게만 노티+해소안 제안
+- (idea by coach) Onboarding Autopilot: 신규 입사자가 보드에 합류하면 팀 문서+최근 스프린트+담당 예정 코드영역으로 개인화된 온보딩 문서·첫 스토리를 자동 구성
+- (technique) started Solution Matrix (P2P 후보 위치 × 파티모드 후보 위치를 격자로 전수 탐색)
+- (idea by coach) [P2P-1] Context Mesh: 팀 문서·스토리 컨텍스트를 중앙 서버 없이 팀원 머신 간 CRDT로 P2P 복제. 온프레미스/보안 민감 조직에 강점, 오프라인에도 각자 AI가 최신 팀 컨텍스트 보유
+- (idea by coach) [P2P-2] Agent-to-Agent Delegation: 내 로컬 에이전트가 모듈 소유자의 에이전트에게 P2P로 질문/작업 위임 — '이 API 소유자 에이전트에게 물어봐'. AgentTool 서브에이전트 스폰을 네트워크 너머로 확장
+- (idea by coach) [P2P-3] Peer Review Relay: 스토리 완료 시 동료의 AI가 먼저 P2P로 프리리뷰(사내 리뷰 스킬 실행)→사람 리뷰는 요약만 받음. 리뷰 부하를 피어 간 분산
+- (idea by coach) [P2P-4] Idle Compute Pool: 백그라운드 잡(DoD 검증·분석)을 유휴 상태인 동료 머신에 P2P 분배 — 팀 전체가 하나의 에이전트 클러스터가 됨
+- (idea by coach) [P2P-5] Pair Vibe-coding: 두 사람의 에이전트 세션을 P2P로 연결해 드라이버/내비게이터 페어코딩 — 같은 스토리 컨텍스트 번들 위에서 실시간 공동 작업
+- (idea by coach) [P2P-6] Presence Gossip: 누가 어떤 스토리/파일을 작업 중인지 P2P 프레즌스로 전파 — 충돌 예정(같은 파일 두 명) 사전 경고. ATC 관제탑 아이디어의 P2P 버전
+- (idea by coach) [P2P-7] Skill/패턴 교환: 팀원 에이전트가 성공한 작업 패턴을 스킬로 코드화해 P2P로 서로 공유 — 팀의 암묵지가 에이전트 간 직접 전파
+- (insight) P2P 배치 평가: 본질 가치가 가장 큰 곳은 P2P-1(컨텍스트 메시)+P2P-2(에이전트 위임) — '팀 문서를 각자의 AI에 공유'라는 핵심1을 중앙 서버 의존 없이 구현해 차별화 축이 됨. P2P-6(프레즌스)은 저비용 고효용 보너스. P2P-4(컴퓨트 풀)는 매력적이나 MVP 이후
+- (idea by coach) [파티-1] Epic Kickoff Party: 에픽 착수 시 PM·아키텍트·시니어개발·QA 페르소나 에이전트가 라운드테이블로 설계 토론 → 그 결과가 스토리 분해 초안이 됨. bmad-party-mode를 보드의 '에픽 생성' 버튼에 내장
+- (idea by coach) [파티-2] Planning Poker Party: 스토리 추정 시 역할 에이전트들이 각자 근거를 들고 포인트를 던지고 격차가 크면 토론 — 사람은 최종 낙찰만. Estimation Memory와 결합
+- (idea by coach) [파티-3] Retro Party: 스프린트 회고를 데이터(속도·블로커·리뷰 시간)를 든 에이전트 패널이 진행 — 각자 다른 렌즈(품질/속도/팀웰빙)로 논쟁
+- (idea by coach) [파티-4] PR Court: 중요 PR에 검사(결함 주장)·변호(정당화)·판사(판정) 에이전트 심리 — 앞서 나온 Adversarial Court를 리뷰 게이트에 배치
+- (idea by coach) [파티-5] Meeting Ghost Panel: 회의에 불참한 역할의 에이전트가 그 역할 관점으로 참석해 의견 개진 — 회의록에 '부재 역할의 관점' 섹션 자동 추가
+- (idea by coach) [파티-6] 기획자 아이디어션 파티: 비개발자 워크스페이스에서 신기능 기획 시 페르소나 패널(타깃 유저·경쟁사 PM·데이터 분석가)이 브레인스토밍 상대가 되어줌
+- (insight) 파티모드 배치 평가: 가장 자연스러운 곳은 계획 의식(ceremony) 3종 — 파티-1 에픽 킥오프(스토리 분해 품질을 직접 올림), 파티-2 플래닝 포커, 파티-3 회고. 파티-4 PR Court는 리뷰 게이트로 강력하지만 별도 기능으로 분리 가능. 공통 패턴: '사람이 혼자 결정하던 의식마다 역할 패널을 소환한다'
+- (insight) 종합 구조 발견: 플랫폼은 4계층으로 수렴 — (L1) 팀 컨텍스트 계층(문서 SoT+MCP 배포+P2P 메시), (L2) 워크 그래프 계층(에픽/스토리/태스크+캘린더), (L3) 에이전트 계층(역할 에이전트·파티모드·백그라운드 잡·코드인터프리터), (L4) 안전 계층(권한 게이트·승인 큐·감사 로그). 모두 이 저장소의 기존 서브시스템에 1:1 대응됨
+- (decision) 수렴1(클러스터링): 60+ 아이디어가 6클러스터로 수렴 — (A)팀 컨텍스트 계층 (B)워크 그래프(보드+캘린더) (C)에이전트 의식(파티모드·리뷰) (D)비개발자 워크스페이스 (E)실행 레일(백그라운드·노티·승인) (F)앰비언트(온보딩·프레즌스)
+- (decision) 수렴2(P2P 배치 확정): P2P는 팀 컨텍스트 계층의 기반 인프라로 — Context Mesh(팀 문서·스토리 번들 CRDT 복제)+Agent Delegation(피어 에이전트 위임)+Presence Gossip(작업 충돌 경고). 중앙 서버 선택형(있어도 되고 없어도 되는 hybrid)이 차별화 포인트
+- (decision) 수렴3(파티모드 배치 확정): 스프린트 의식 3곳에 내장 — 에픽 킥오프(역할 패널이 분해 초안 토론), 플래닝 포커(추정 토론), 회고(데이터 든 패널). 확장으로 PR Court와 기획자 아이디어션 파티
+- (decision) 수렴4(MoSCoW): Must=팀 컨텍스트 서버(MCP)+AI 스프린트 보드+스토리 컨텍스트 번들+백그라운드 잡 레일+노티 인박스+비개발자 LLM/코드인터프리터+캘린더 기본 | Should=파티모드 3의식·P2P 메시 1단계·신호 기반 상태 전이·DoD 검증·승인 큐 | Could=추정 메모리·미팅 고스트 패널·PR Court·온보딩 오토파일럿·유휴 컴퓨트 풀 | Won't=음성·에이전트 노동시장·풀 P2P 전용화
+- (decision) 작업 코드명: Waggle(꿀벌 8자춤 — 피어에게 좋은 지점을 알리는 습성 = P2P 지식 전파+팀 협업 은유). 언제든 교체 가능
+- (insight) 최종 종합: 이 플랫폼의 본질은 'Jira 대체'가 아니라 '팀의 합의된 문서가 모든 구성원의 AI에 흐르게 하는 컨텍스트 유통망'. 보드·캘린더·파티모드·코드인터프리터는 그 유통망 위의 소비자. claude-code-im 저장소는 유통망의 전 구간(MCP 서버 모드·에이전트 루프·권한 게이트·백그라운드 헤드리스·Ink UI·스킬 시스템)을 이미 보유
+- (direction by user) 추가 제약: LLM은 회사 제공 vLLM을 OpenAI 호환 API로 연동 (Anthropic API 의존 불가 → 에이전트 루프 자체 구현 필요성 상승, 이 저장소의 패턴 가치 더 커짐)

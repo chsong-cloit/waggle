@@ -1,0 +1,21 @@
+appId: internal.waggle.desktop
+productName: Waggle
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - '!**/*.map'
+# 사내 배포 전용 — 퍼블릭 릴리스 채널을 두지 않는다.
+publish: null
+mac:
+  category: public.app-category.developer-tools
+  target: [dmg]
+win:
+  target: [nsis]
+linux:
+  target: [AppImage]
+  category: Development
+protocols:
+  - name: Waggle
+    schemes: [waggle]

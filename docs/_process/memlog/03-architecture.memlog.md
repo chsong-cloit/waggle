@@ -1,0 +1,88 @@
+---
+scope: Waggle 제품 전체 (PRD FR-1~23, MVP→v1.x→v2)
+purpose: build-substrate
+altitude: feature
+updated: 2026-08-17T10:27
+---
+
+- (decision) run folder를 architecture-waggle-2026-08-15로 바인딩 — PRD/UX run과 동일하게 {project_name}을 제품명 Waggle로 해석
+- (decision) 문서 언어: 한국어 (PRD/UX run 오버라이드 승계, 식별자·코드·다이어그램 라벨은 영어). 작업 모드: Fast path 자율 — 사용자 명시 지시(질문 금지)
+- (constraint) [ADOPTED·사용자 인자] LLM은 사내 vLLM을 OpenAI 호환 API로만 호출 — PRD NFR-1·addendum A와 정합. Anthropic Agent SDK 사용 불가, 에이전트 루프 자체 구현
+- (constraint) [ADOPTED·사용자 인자] 서버는 온프레미스 리눅스 기반 — 단일 조직 설치형(PRD §2.2)과 정합
+- (constraint) [ADOPTED·사용자 인자] 클라이언트는 Electron 또는 Tauri 데스크톱 앱 — 둘 중 선택은 아키텍처 결정 사항. UX의 '웹 앱 전제'는 'React SPA를 데스크톱 셸이 호스팅'으로 재해석 필요
+- (direction) 입력 바인딩: prd.md(주 소스)+addendum.md+tech-integration.md+UX DESIGN/EXPERIENCE 스파인. 시장 리서치는 §9 요약으로 충분 — 재독 안 함
+- (event) 웹 리서치 3종 병렬 착수: vLLM/OpenAI SDK 현황, Electron vs Tauri 2026, 서버 스택(Node LTS/MCP SDK/Postgres/잡큐/CRDT/OTel) 버전 검증
+- (decision) 패러다임: 모듈러 모놀리스 + 모듈별 ports&adapters(헥사고날). 단일 백엔드 이미지에 api/worker 2개 진입점 — 프로세스 분리로 NFR-2(백그라운드 무간섭) 달성. 마이크로서비스 기각(단일 팀·단일 호스트 온프렘)
+- (decision) LLM 접근 단일 포트: LlmGateway 모듈만 vLLM(OpenAI 호환 chat completions)을 호출. 우선순위 클래스(대화형>의식>배치)·동시성 예산·모델명 설정화를 게이트웨이가 담당. 웹 검증 결과: vLLM 0.27.x가 --tool-call-parser로 모델별 tool-call 편차를 서버측 흡수 → LiteLLM 프록시 불필요(단일 클러스터 직접 호출이 2026 권장), 필요해지면 게이트웨이 뒤 삽입 가능 구조 유지
+- (decision) API 표면: chat completions(/v1/chat/completions) 채택 — vLLM이 Responses API도 지원하나 chat completions가 tool-call 파서·스트리밍의 안정 기준선이고 openai npm v7에서 무기한 지원 명시. 클라이언트는 openai npm v7(custom baseURL 정식 지원, Node 22+ 최소)
+- (decision) 에이전트 런타임 단일화: query.ts 패턴(압축→스트리밍→도구 실행→재귀)의 자체 루프 1개를 전 AI 기능(분해·추정·DoD·파티·워크스페이스 채팅·코드인터프리터)이 공유. 기능별 자체 루프 금지. 대화형은 api 프로세스에서 SSE 스트리밍, 무거운 작업은 worker에서 잡으로. Vercel AI SDK·OpenAI Agents SDK 기각 — 압축·권한 게이트·잡 취소 트리가 루프 내부에 박혀야 해 자체 구현이 청사진(addendum A)과 정합
+- (decision) 팀 문서 모델: Markdown+YAML frontmatter, 승인본은 불변 content-addressed 스냅샷. 배포 계층(MCP 컨텍스트 서버·향후 메시)은 승인 스냅샷만 소비 → 메시(v1.x)는 불변 스냅샷 동기화로 성립, CRDT는 초안 공동 편집 범위로 국한해 연기. 이것이 'L1은 메시 수용 전제'(PRD §4.7)의 아키텍처 번역
+- (decision) 권한 게이트: 단락 평가 파이프라인 deny→bypass면역(우회 불가 3종은 코드에 하드코딩, 설정으로 변경 불가)→정책 ask→정책 allow→기본 ask. 정책 저장소 장애 시 변이=fail-closed, 조회/배포=fail-open (NFR-4 위험도별 정의 해소)
+- (decision) 실시간: 단일 SSE 이벤트 스트림(모노토닉 커서로 재접속 리플레이) + REST 변이. WebSocket 기각(온프렘 프록시 단순성, 프레즌스 v1.x에서 재평가). 임의 폴링 금지
+- (decision) 클라이언트-서버 경계: 서버가 유일한 진실. 데스크톱 셸은 동일 React SPA의 씬 호스트(비즈니스 로직 금지, 네이티브 기능은 좁은 브리지 인터페이스). 브라우저 접근 유지(태블릿 열람용 반응형 — UX <1024px 계약 보존). 오프라인은 읽기 캐시+로컬 편집 큐, 서버 우선 충돌 해소(UX ASSUMPTION 비준)
+- (decision) 코드인터프리터 샌드박스: 잡 레일 경유 전용 러너 컨테이너, 기본 네트워크 차단·작업 디렉터리 격리·리소스/시간 제한. 계획 승인 전 실행 금지(게이트 연동)
+- (decision) 배포 봉투: 단일 온프렘 리눅스 호스트 Docker Compose(reverse-proxy TLS, api, worker, postgres, sandbox-runner, 파일 볼륨). 이그레스 기본 차단 + vLLM 엔드포인트·설정된 통합만 허용 — NFR-1을 인프라 레벨에서도 강제. k8s 연기
+- (decision) 번들 관련성 v1 판정(FR-4 위임 해소): 결정적 신호만 — 명시 링크(에픽↔문서)·라벨/컴포넌트 중첩·코드 경로 참조·유사 완료 스토리(FR-8 동일 기준: 라벨+컴포넌트+동일 에픽+텍스트 검색). 임베딩/ML 랭킹은 연기 — provenance-chip 3형(문서 앵커·워크 아이템 ID·코드 경로) 계약과 정합
+- (assumption) 인증: OIDC 호환 아이덴티티 모듈 — v1 로컬 계정 + OIDC IdP 플러그블(PRD §11.6 SSO 미결 대응). 사람과 그의 MCP 클라이언트는 동일 아이덴티티, 에이전트 액션은 개시 사용자+에이전트 마커로 귀속
+- (assumption) NFR-2 재검증: p95 2초는 비-LLM 대화형 API에 적용. LLM 스트리밍은 first-token p95 5초 목표 — vLLM 용량(PRD §11.5 미해결) 확인 후 보정
+- (decision) 데스크톱 셸: Electron 43 채택, Tauri 2.11 기각. 근거(웹 검증): ①메시(v1.x)의 Yjs/libp2p 노드가 Electron main의 in-process Node에 그대로 올라감(Tauri는 Node 사이드카+stdio IPC+수명주기 관리 부담) ②2026 OpenCode의 Tauri→Electron 회귀가 동형 구조 ③Linux webkit2gtk 렌더링/freeze 미해결 ④TS 전용 팀에 Rust 계층은 순비용 ⑤electron-updater generic provider로 사내망 자가 호스팅 업데이트. 번들 크기 우위는 사내 배포에서 우선순위 낮음. 빌드는 electron-vite+electron-builder(실무 표준, Forge Vite 지원은 experimental)
+- (decision) Electron 보안 불변식: contextIsolation 필수, renderer nodeIntegration 금지, preload의 타입드 IPC 브리지만 허용 — 렌더러는 브라우저 SPA와 동일 코드로 유지(경계 AD의 강제 수단)
+- (decision) 아이덴티티: Keycloak 26.7을 번들 OAuth 2.1/OIDC 인가 서버로 채택 — ①MCP 2026-07-28 스펙이 요구하는 리소스 서버 패턴(RFC 9728 PRM+RFC 8707)의 AS 역할 ②표준 MCP 클라이언트(Claude Code/Cursor)의 무개발 연결(FR-3) ③향후 사내 SSO는 Keycloak 페더레이션으로 해소(PRD §11.6). 자체 로컬 계정 구현 기각 — MCP OAuth를 자작하는 것보다 표준 AS 운영이 싸다
+- (decision) MCP 컨텍스트 서버: @modelcontextprotocol/server 2.0(스펙 2026-07-28, Streamable HTTP stateless) 채택. 구형 리비전(2025-11-25) 클라이언트와의 상호운용은 MVP 파일럿 게이트에서 실검증 — 실패 시 v1 SDK(1.30, 6개월+ 유지) 폴백 경로 확보. mcp는 api 프로세스에 마운트하되 모듈 경계로 추출 가능하게
+- (decision) 서버 프레임워크: NestJS 11(Fastify 어댑터). 모듈러 모놀리스의 모듈 경계를 Nest 모듈+DI로 물질화(AD 강제 수단). 소형 Fastify 단독 기각 — 다수 빌더 수렴에 구조적 강제가 유리. NestJS 12(ESM) 마이그레이션은 인지된 향후 비용
+- (decision) 데이터: PostgreSQL 18 단일 저장소(문서·워크그래프·잡큐·감사·이벤트로그 전부 — 폴리글랏 금지). ORM Prisma 7(퓨어 TS 클라이언트). 잡큐 pg-boss 12(SKIP LOCKED·트랜잭셔널 enqueue·재시도·DLQ — 별도 브로커 기각). 감사 로그는 append-only 테이블(UPDATE/DELETE 권한 미부여)
+- (version) 검증 완료 스택(2026-08-15, npm/endoflife/공식 릴리스): Node 24 LTS, TypeScript 7.0.x, NestJS 11.2, Fastify 5.12, Prisma 7.9, pg-boss 12.27, PostgreSQL 18, openai 7.4, @modelcontextprotocol/server 2.0, React 19.2, Vite 8.2, Tailwind 4.3, zod 4.4, pino 10.3, pnpm 11, Electron 43.4, electron-vite 5.0, electron-builder 26.15, Keycloak 26.7, vLLM 0.27.x, OTel JS SDK 2.x, Yjs 13.6(연기 항목의 기본 후보)
+- (decision) 계약 단일화: packages/contracts에 zod 4 스키마(DTO·이벤트·에러 envelope)를 두고 서버(nestjs-zod 파이프)·SPA·데스크톱이 공유 — 타입과 런타임 검증의 단일 출처. 에러는 RFC 9457 problem+json, ID는 ULID, 시각은 ISO-8601 UTC(표시 TZ Asia/Seoul)
+- (question) vLLM 배포 모델·컨텍스트 길이·동시 용량(PRD §11.5 승계) — 파티모드 동시 에이전트 수·분해 품질·first-token 목표의 상한을 결정. MVP 파일럿 전 인프라팀 확인 필요
+- (question) TypeScript 7(네이티브 컴파일러)과 NestJS 11 데코레이터 파이프라인의 호환 — 스캐폴딩 시점 실검증, 문제 시 TS 6.x 라인 폴백
+- (event) 스파인 초안 증류 완료 — AD 15종, 컨벤션 6행, 검증 스택 24행, 다이어그램 3종(모듈 의존·배포 토폴로지·ERD), Deferred 10건+Open 4건. 입력 대조 3종 병렬 착수
+- (event) 입력 대조 3종 완료: PRD(GAP med 2·low 7·모순 low 1), UX(모순 high 1·med 3·low 4), tech-integration(GAP med 1·low 1·모순 0) — 전 건 반영
+- (decision) UX 폼팩터 모순(high) 해소: '별도 네이티브 앱 없음' UX 가정을 사용자 지시(Electron/Tauri)가 대체 — AD-10에 SUPERSEDES 명시, SPA 단일 코드베이스로 나머지 UX 계약 보존, OS 알림은 opt-in+포커스 비탈취로 무간섭 계약 우선. UX 문서 갱신 제안 예정
+- (decision) PRD 문면 편차 명시: 메시=CRDT 복제(§4.7)를 복제=불변 스냅샷/CRDT=초안 공동 편집으로 좁힘 — AD-8에 DEVIATION 태그, PRD 갱신 제안 예정
+- (decision) 대조 반영 신규 결정: NFR-3 동시성 컨벤션(낙관적 잠금+409+트랜잭션+SKIP LOCKED+승인 직렬화), AD-16 캘린더 가시성 3단(public/busy_only기본/private), 노티 2단계 상태 기계·MCP 연결 이벤트를 AD-11에, 오프라인 캐시는 SPA 계층(IndexedDB) 공통으로 정정, 잡 가시성(본인+관리자), 통합 검색=모듈 FTS 컴포지션, BMad 패턴 이식 명시(AD-4), withRetry 양보 정책(AD-3), 초안 리비전 이력(AD-8), MCP 저하 경로=번들 로컬 사본(AD-9), 지표=이벤트 파생 집계(Deferred), 프레즌스 opt-out 제약 승계, CLI 미제공 비준
+- (event) 리뷰어 게이트 3렌즈 완료: 루브릭(조건부 통과, critical 0·high 2·med 5·low 5), 웹 검증(critical 0·high 3·med 2), 적대(critical 3·high 4·med 6·low 2) — 리뷰 전문은 reviews/
+- (decision) 적대 Critical 3건 봉합: C-1 게이트 스코프='확정 상태 공간 도달 액션'으로 열거(초안류는 게이트 비대상·감사만, AD-5/AD-6 동일 경계선), C-2 APPROVAL_REQUEST는 safety 단독 소유(FR-2 계약 승인도 kind=승격 게이트 ask로 통합, 한 액션=승인 요청 1건)+노티 유입은 도메인 이벤트 구독만, C-3 감사는 행위 트랜잭션 내 AuditPort 동기 호출(이벤트 경유 적재 금지)+JOBS→SAFE 화살표
+- (decision) 적대 High 4건: WGL-n 채번 규칙(work-graph 최초 INSERT 시·초안 포함·결번 허용·잡 재실행 upsert), SSE=사용자 스코프 아웃박스+api 단일 프로젝터+SseEvent union 단일 출처, 잡 내 ask=잡 정상 종결→승인 후 후속 잡(6번째 상태 금지)+재시도 귀속=원 개시 사용자, 번들 팀 표면=승인 스냅샷만(BUNDLE.scope=team|personal)
+- (decision) 적대 Med/Low: MCP_SESSION=identity 소유(어댑터 예외 각주), 의식 잡 소유=work-graph 단독, 도구 구현=등록 모듈 소유(런타임 내장 금지), 이벤트 스키마 additive-only+v+관용 리플레이, 오프라인 충돌=동일 DOC 분기 리비전(복제본 금지), 처리됨 전이=원천 사건만, 교차 모듈 FK 금지(soft ref), usage=게이트웨이 query port
+- (decision) 루브릭 반영: Capability Map에 NFR-5/6/7 행 추가, 데이터 보존·관측성 백엔드를 명시적 Deferred로 등재, ERD CHAT_SESSION|o--o{ JOB 정정+JOB.origin 폴리모픽+엔티티 소유 표, 모듈 경계 ESLint 집행, 역할 2단(admin/member)+문서 공간 approvers, 정책 저장소=Postgres+캐시 스냅샷 명시, 마이그레이션 전용 스텝·오프호스트 백업·페이지네이션 컨벤션
+- (version) 웹 검증 렌즈 정정(2026-08-15): TypeScript는 7.0(typecheck)+6.x(emit) 이중 툴체인(7.0 프로그래매틱 API 부재로 NestJS 빌드 불가— 7.1 ~2026-10 단일화), Vite는 7.x로 하향(electron-vite 5 peer가 ^5..^7), Keycloak 26.7은 RFC 8707 미구현→audience mapper 구성(네이티브는 26.8), OTel=코어 2.x+실험 0.2xx 트레인, nestjs-zod 5.5 스택 등재, MCP server 2.0은 구 리비전 클라이언트 기본 동시 서빙(v1 폴백 불요 예상)
+- (decision) doc_standards(bmad-review structure/prose) 생략: 루브릭 워커 점검 8(간결성·형태)이 동일 렌즈를 커버하고 통과 — UX run과 동일 선례. 스파인은 build-substrate이므로 산문 폴리시 비적용
+- (event) spine finalized — status: final, AD 16종, 게이트 전 발견 반영, 린트 0건
+- (direction) [사용자 지시·2026-08-15] BMad·gstack 스킬을 제품 안에 내장 — 역할 에이전트들이 워크플로우 스킬을 사용할 수 있는 아키텍처·프롬프트·펑션콜·스킬 설계 요구. 스파인 Update 인텐트로 처리
+- (decision) AD-4 개정(ID 유지): '외부 스킬 파일 런타임 실행 아님' 문구를 폐기 — 분해·추정·의식 플로우는 스킬 시스템(신규 AD-17)의 내장 스킬로 구현. 스킬은 프롬프트 확장이지 코드 실행이 아니라는 안전 성질은 유지
+- (decision) 신규 AD-17 스킬 시스템: 스킬=kind:skill인 Markdown+frontmatter 문서로 context-hub 소유 — 팀 스킬은 컨텍스트 계약(FR-2) 통과 승인 스냅샷만 에이전트·MCP 노출(AD-8 동일 레일), 개인 스킬은 소유자 전용+동명 팀 스킬 오버라이드(claude-code-im 우선순위 패턴). 2단 지연 로딩(메타 인덱스 상주, 본문은 use_skill 호출 시 주입). allowed_tools는 좁히기만 가능, 도구 호출은 게이트(AD-6) 그대로, 호출 깊이 상한. BMad·gstack은 임포트 어댑터로 Waggle 도구 어휘에 적응된 사본 시딩(원본 런타임 참조 금지). 효과: v2 Org Skill Registry가 MVP로 전진 흡수(스킬=문서라 MCP 배포 공짜)
+- (question) BMad·gstack 스킬 자산의 라이선스·재배포 조건 — BMad는 오픈소스(확인 필요), gstack은 배포 조건 미확인. 제품 내장 시딩 전 검토 필수
+- (event) 동반 문서 skill-system-design.md 작성 착수 — 스킬 포맷·수명주기·프롬프트 구성·펑션콜 스키마·임포트 어댑터 상세
+- (event) 스킬 시스템 집중 적대 리뷰 완료: critical 3·high 6·med 7·low 5 — 전 건 반영 (reviews/review-skill-system.md)
+- (decision) 스킬 Critical 봉합: C-1 allowed_tools=런 잔여 구간 단조 축소(복원 없음, 상시 도구 제외, 페이즈는 런 분할), C-2 gateClass(mutating|readonly) 도입 — mutating만 게이트, readonly는 감사만(단독 트랜잭션), C-3 시드 스킬 클래스 신설 — 설치 마이그레이션이 actor=system-migration 승격 이벤트로 승인 적재(AD-8 유일 명시 예외, 1회)
+- (decision) 스킬 High/Med 봉합: version frontmatter 제거(DOC_VERSION 파생+해시 정체성), 초안은 본인 런 인덱스 포함+시험 전사는 승격 요청 첨부물, 개인 가림은 대화형 개인 세션 한정(팀 향 런은 승인 스냅샷 고정), MCP는 참조 문서 배포(runtime:waggle 표기, waggle://skills/<ulid>), 인덱스=name+description(params는 오류 응답 스키마로 1왕복 디스커버리), 재개=동일 런 속행(재개 페이로드 승계), 깊이→런당 use_skill 총량 상한(설정값 기본3), priority_class 낮추기만, params DSL 닫힌 문법+contracts 컴파일러, AskUserQuestion→requires:[interactive] 단일화, 어댑터=운영 admin 토큰 귀속, visibility=DOC 컬럼 단일 출처, (scope,name) 복합 유일성
+- (event) spine update finalized — AD 17종 + companion skill-system-design.md, 스킬 리뷰 반영 완료, 린트 0건
+- (direction) [사용자 지시] 수정된 내용 기반 아키텍처 재설계 — 스킬 시스템을 사후 부착 AD로 두지 않고 골격을 다시 세움
+- (decision) 재설계 진단: 스킬 시스템 적대 리뷰의 Critical 3건과 패치들(도구 축소 스코프·재개 페이로드·런 분할·use_skill 총량 상한)은 전부 '워크플로우 런'이라는 일급 개념 부재의 증상 — 패치 대신 런을 골격에 도입
+- (decision) 패러다임 개정: 모듈러 모놀리스+헥사고날 '중심에 워크플로우 런 커널'. 제품의 전 AI 기능이 단일 형태를 가짐 — 스킬(문서)이 선언한 워크플로우를 런이 실행, 런=스텝 트리, 스텝 안에서 에이전트 루프 1회분, 잡=스텝 실행 슬롯
+- (decision) 신규 모듈 2종: orchestration(RUN·RUN_STEP 소유, 런 트리 실행·재개·취소), skills(해석·인덱스·params 컴파일·가림 판정 — 엔티티 무소유 순수 기능). agent-runtime은 루프+도구 레지스트리+게이트 훅+압축만 소유(오케스트레이션 분리)
+- (decision) 신규 AD-18 런 모델: RUN이 AI 작업의 단일 단위이자 UX가 말하는 '잡'. 상태 5종 유지(UX 칩 1:1)하고 승인 대기는 '실행'의 부가 표기 — 워커 슬롯 미점유·사용자에게 완료로 보이지 않음. 승인 시 같은 런 속행(재개 페이로드 불요 — 핀·축소·귀속이 런에 이미 있음). 취소는 런 트리 전파, 재시도는 실패 스텝부터. 이전 패치 '잡 정상 종결+후속 잡' 폐기
+- (decision) 신규 AD-19 오케스트레이션 프리미티브 4종(step·fanout·verify·approval) — 임의 반복/조건 분기/동적 코드 불가(유한 트리여야 취소·재개·감사·비용 예측이 성립). 파티모드는 새 메커니즘이 아니라 이 프리미티브의 UI 표면 → 런타임 능력은 v1, 전사·의식 화면만 v1.x. BMad·gstack의 phase/팬아웃/리뷰 게이트가 원형 그대로 앉음(기존 '단일 런 축약' 열화 폐기)
+- (decision) 신규 AD-20 도구 등록 계약: ToolSpec{name,ownerModule,gateClass,actionType,sideEffect,parameters} 누락 시 기동 거부. actionType이 AD-6 정책 카탈로그 키(그동안 키 출처가 미정이었음). allowed_tools는 등록 도구 부분집합만 유효(승격 검증에서 반려)
+- (decision) AD-17 개정: allowed_tools 스코프를 스텝 경계(진입 교집합·종료 복원)로 정정 — 스텝이 종료 신호라 '복원 불가' 문제 소멸, '좁게 쓸수록 깨지는' 역인센티브 제거. 스킬 스냅샷 핀은 런 소유. skills 모듈이 해석 단독 소유
+- (decision) 스킬 포맷 확장: frontmatter의 steps[]가 워크플로우 선언(kind: step|fanout|verify|approval, over/as, output.schema, on_fail), 본문은 '## step:<id>' 절로 스텝별 지시. 단일 스텝 스킬은 steps 생략 축약형. 스텝 경계가 컨텍스트 압축 지점(다음 스텝은 검증된 산출물만 승계)
+- (event) 재설계 회귀 점검 완료: 이전 3개 리뷰의 Critical·High 18건 전건 RESOLVED, REGRESSED 0·UNCLEAR 0. 잔여 경미 2건(AD-1의 CAL/NOTI→SAFE 미표기, AD-18 '누적 도구 축소' 어휘 불일치) 즉시 반영
+- (decision) 잔여 2건 처리: AD-18 런 소유물을 '스텝 트리(도구 축소 선언 포함, 적용은 스텝 스코프)'로 정정 — AD-17 스텝 복원 시맨틱과 어휘 일치. CAL·NOTI의 SAFE 화살표 부재는 '두 모듈이 v1에서 게이트·감사 대상 액션의 발원지가 아님'을 AD-1 프로즈에 의도된 상태로 명시(추후 발생 시 화살표 선행 추가 — 메타 규칙)
+- (event) 재설계 적대 리뷰 결과: critical 7·high 9·med 9·low 5 — Critical/High 전건 + Med/Low 대부분 반영 (reviews/review-redesign-adversarial.md)
+- (decision) [구조적 재발 방지] AD-18에 '런 파생 규칙 표' 채택 — RUN 소유 항목 8종 × (하위 런 생성/승인 재개/스텝 재시도) 3열. 새 실행 경로 추가 시 열이 늘고 빈칸이면 에픽 착수 금지. 리뷰어 제안 수용: 이 표가 C-3/C-5/H-9/M-4 계열 구멍의 구조적 차단 장치
+- (decision) Critical 봉합: C-1 FR-16을 orchestration(사용자 표면)/jobs(비가시 큐, REST 표면 없음)로 분리+pg-boss retryLimit=0+취소 정본을 DB 플래그·협조적 폴링으로(AbortController는 프로세스 내 수단), C-2 런 상태 6종+terminalReason 도입(UX 칩 계약 [SUPERSEDES] 태그, 반려·verify 소진은 재시도 버튼 없음)+부분 완료 규칙, C-3 하위 런 승계 계약+결정적 ID 파생+RUN_STEP_ATTEMPT 이력 분리, C-4 over 정의역(params|steps.output)+부분 물질화+상한 초과 즉시 실패, C-5 AD-18 '누적 축소' 제거→스텝 유효 집합, C-6 게이트 입력=actionType 단독·sideEffect는 기동 대조/재시도 판정 전용·면역 키 폐쇄 enum·draft fail-open, C-7 use_skill을 단일 스텝 스킬 전용으로 제한(다단계는 kind:step의 skill:<name> 선언 편입)
+- (decision) High 봉합: 스텝=루프 1회분은 kind:step과 하위 런 스텝만(verify는 LLM 없는 잡·approval/fanout 노드는 잡 없음), VerifyRule 폐쇄 union+on_fail=직전 산출 스텝+on_exhausted 분리, 팬아웃 내 approval 금지(합류 후 단일 승인), 대화형/비대화형을 스텝 속성으로+approval 이후는 항상 background+잡 센터 노출 규칙 정정, 유효 병렬도=min(폭,상한,잔여예산)+예산 취득을 스텝 첫 동작으로(워커 반환)+런당 예산 점유 비율 상한, 핸들러 역전 명문화+approval.action=등록 도구 이름, 취소 시 승인요청 void(run_cancelled), 런 베이스라인 정의(readonly+draft, final은 명시 선언), final 도구 2단 기록+자동 재실행 제외
+- (decision) Med/Low 반영: 보간 허용 필드 화이트리스트(persona·본문만), 잡 센터는 루트 런만, use_skill 트리 총량 상한 복원, 핀 append-only+시작 시점 스냅샷만 로드, 읽기 순환 금지+query port 무부작용, RUN_PINNED_SKILL·RUN_STEP_ATTEMPT ERD 등재, output.schema 생략=freeform+팀 정의 스키마 Deferred, 취소 시 샌드박스 부분 산출물 폐기(UX ASSUMPTION 해소), ToolSpec 판별 유니온, WGL-n upsert 절 복원, 런 트리 루트 단위 직렬화
+- (event) 봉합 검증 완료: 30건 중 RESOLVED 22·PARTIAL 8·NOT ADDRESSED 0 + 신규 모순 8건 발견 — 전건 정리
+- (decision) PARTIAL/신규 모순 정리: (N-1) 읽기 순환은 허용하되 query port를 인터페이스 토큰 주입으로 강제(구현 import 금지) — 초기화 순환 차단이 실제 요건이었음. (N-2) 정책 캐시 부재 시 fail 분기 입력을 도구 자기선언이 아니라 '기동 대조로 동결된 액션 분류표'로 — C-6 의도 보존. (N-3) 스텝 베이스라인 개념 도입: 하위 런 스텝의 베이스라인은 부모 팬아웃 스텝의 유효 집합(팬아웃 도구 확대 경로 차단). (N-4) verify는 잡을 갖는다로 통일. (N-5) RUN.kind=personal|team을 가림 판정 키로 신설, 스텝 mode와 직교. (N-6/N-7) skill:<name>은 런 시작·승격 검증 시점 전개(inline expansion)라 런타임 트리에는 4종만 — 새 실행 모델 없음, 순환 참조 반려. (N-8) 승인요청 void 사유를 run_terminated로 분리, terminalReason에 cancelled_by_parent 추가
+- (decision) 잔여 PARTIAL 반영: C-4 컴패니언 파이프라인에 부분 물질화 반영, C-5 Structural Seed의 '누적 도구 축소' 화석 제거, M-9 final 스텝 지난 런의 취소는 확인 다이얼로그 요구([SUPERSEDES] UX 취소 규칙), L-1 감사 조회 축 명시(주체·기간·런·도구, 정책 축은 mutating만)
+- (event) spine redesign finalized — AD 20종 + companion, 3라운드 적대 리뷰(원형·스킬·재설계) 전 발견 반영, 린트 0건
+- (event) spine update 시작(2026-08-17) — 입력: 재기획 PRD final(FR 38종)+addendum(MCP 사용 구도)+UX 스파인 확정(9서피스·코딩 세션 앱 내·브리지 온보딩). 사전 분석 맵: 구조 공백 3(FR-26 로컬 실행 평면·FR-34 자동화 실행 모델·FR-27 질문 대기), AD 개정 8, 표·메타 3
+- (decision) 신규 AD-21 내장 코딩 세션: kind=personal 대화형 런 연쇄(채팅과 동형), 개시=workspace(CHAT_SESSION.kind=chat|coding 확장 — 신규 모듈 불요), 제4 실행 위치 'local' 도입 — 파일 편집·명령 실행은 데스크톱 셸의 로컬 도구 브로커가 수행(Electron main 예외 2호), 게이트 평가는 서버·실행만 로컬·결과는 감사 보고. ASSUMPTION: 로컬 도구는 데스크톱 셸 전용(브라우저 접속 시 대화만, 원격 실행은 v2 검토)
+- (decision) 신규 AD-22 자동화 규칙=런 트리거: RULE은 work-graph 소유, 트리거=열거된 도메인 이벤트·조건=VerifyRule 어휘 재사용(결정적)·액션=등록 도구(게이트 경유). 실행=orchestration 런 시작(AD-18 '단위는 런뿐' 유지), 귀속=규칙 활성화 관리자(AD-12 확장), 우회 불가는 자동화로도 ask 유지
+- (decision) 신규 AD-23 백그라운드 런 입력 대기(FR-27): 프리미티브 5종째 input 신설(approval과 구분 — 게이트 아님·정보 수집), APPROVAL_REQUEST.kind에 질문 편입해 노티·void·멱등 레일 재사용, 런 상태 '승인 대기'의 의미를 '사람 응답 대기(승인·질문)'로 포괄(상태 공간 6종·UX 칩 계약 유지). companion §6 질문 금지 조항 개정
+- (decision) AD 개정: AD-9 읽기 전용→'읽기 프로젝션+폐쇄 열거 행동 도구(FR-38, 게이트·감사 경유)'+연결 토폴로지(직접/로컬 브리지 stdio — 인증·프록시만, apps/bridge 배포물, .mcpb는 Deferred). AD-12 자동화 귀속+FR-36 권한 스킴 수용 전제(v1 2단 유지). AD-7 ACTIVITY(사람 필드 변경, work-graph)와 감사 경계. AD-6 IMMUNE_ACTION_TYPES 3→4종(code.execute)+SELF_APPROVABLE 교차 참조 — 본문·companion 구판 문구 동기화. AD-6에 FR-37 개시 정책 경계 1문장(INVOLVEMENT_POLICY는 work-graph 프로젝트 설정, 게이트 대체·완화 불가). SESSION_MAPPING 신규 엔티티 work-graph 소유(BYO=MCP 도구 기록, 내장=RUN 참조). companion §6 임포트 어댑터를 admin 전용 제품 표면으로 승격(FR-28)
+- (event) spine amended (AD-21·22·23 신설, AD-6·7·9·12·19·20 개정, ERD 6엔티티+패리티 군, Capability Map FR-26~38 13행, 다이어그램 MCP→WG/SAFE, apps/bridge, Deferred 4건, companion 5곳 동기화) — lint: AD ID 중복 경고 1건은 기존 AD-13.1 표기(신설분 아님). 적대 리뷰 4라운드 진행 중
+- (event) 적대 리뷰 라운드 4 결과: CONDITIONAL, critical 9·high 12·med 9·low 7 — 핵심 진단은 'AD-18 런 파생 규칙 표에 신규 실행 경로 3개의 행이 안 늘었다'(라운드 3이 설치한 재발 방지 장치가 정확히 작동)
+- (decision) 라운드 4 전건 봉합: [표] AD-18에 실행 평면·사람 응답·트리거 출처 3행 추가. [C-1·2] 로컬 평면 런은 승인 후에도 interactive 유지, local.exec·local.file_write를 IMMUNE∩SELF_APPROVABLE에 신설(code.execute 재사용 금지 — AD-13 샌드박스 전용 유지). [C-3] companion §5.1 신설(ToolSpec execution 축·인터셉트 분기·RUN.executionPlane 식별). [C-4] 이벤트 envelope causation 필수+automationDepth 상한+규칙 런 ID=derive(ruleId,이벤트ID). [C-5] startRun 단일 진입+ruleSnapshotHash. [C-6] 게이트 권한=활성화 관리자∩트리거 주체, triggerActor 필수, 규칙 수명주기 감사 편입. [C-7] 응답 정본=RUN_STEP 산출물+재시도 시 재주입. [C-8] input 팬아웃 금지를 전개 후 재평가. [C-9] ToolInvocationContext 판별 유니온(run|mcp|rule)+session.map 판정 고정
+- (decision) High/Med/Low 봉합: H-1 AD-10 예외 2건 정정, H-2 2단 기록+reportedByClient, H-3 로컬 취소 확인 필수·final 분류, H-4 5종 화석 정정(스파인·companion·AD-19 제목), H-5 관여 개시=담당자+startRun 단일 평가, H-6 스킴→게이트 순서 고정, H-7 원본 소유 분리(사람=ACTIVITY·에이전트=AUDIT, 활동 탭=병합 뷰), H-8 sessionRef 판별 유니온, H-9 브리지 3제약+결정 전 읽기 전용, H-10 skill-import 흡수+NOTIFICATION_SCHEME notify 소유, H-11 toolGrant, H-12 대화형 상한. M-1~9·L-1~7 반영. UX 전파: 코딩 세션 취소 확인·awaiting-input 칩 변형·브라우저 DEVIATION 배너

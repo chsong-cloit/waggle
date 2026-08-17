@@ -1,0 +1,827 @@
+<title>Waggle Architecture</title>
+<style>
+  :root {
+    --bg: #FAF9F6;
+    --surface: #FFFFFF;
+    --sunken: #F2EFE9;
+    --ink: #20252C;
+    --ink-2: #5B6370;
+    --ink-3: #8B93A0;
+    --border: #E3E0D8;
+    --border-strong: #C9C5BA;
+    --accent: #A36607;
+    --accent-bright: #C77E0A;
+    --accent-surface: #FAF1DE;
+    --violet: #6D28D9;
+    --violet-surface: #F1EDFB;
+    --ok: #1A7F4E;
+    --warn: #92400E;
+    --warn-surface: #FBEEDD;
+    --shadow: 0 1px 2px rgba(32,37,44,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14171C;
+      --surface: #1C2027;
+      --sunken: #22262E;
+      --ink: #E9E7E1;
+      --ink-2: #A2A9B4;
+      --ink-3: #6E7683;
+      --border: #2D323B;
+      --border-strong: #434A56;
+      --accent: #E5A93F;
+      --accent-bright: #EFB958;
+      --accent-surface: #2C2517;
+      --violet: #C4B5FD;
+      --violet-surface: #272038;
+      --ok: #4ADE97;
+      --warn: #F0B269;
+      --warn-surface: #2E2418;
+      --shadow: none;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14171C;
+    --surface: #1C2027;
+    --sunken: #22262E;
+    --ink: #E9E7E1;
+    --ink-2: #A2A9B4;
+    --ink-3: #6E7683;
+    --border: #2D323B;
+    --border-strong: #434A56;
+    --accent: #E5A93F;
+    --accent-bright: #EFB958;
+    --accent-surface: #2C2517;
+    --violet: #C4B5FD;
+    --violet-surface: #272038;
+    --ok: #4ADE97;
+    --warn: #F0B269;
+    --warn-surface: #2E2418;
+    --shadow: none;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", "Malgun Gothic", sans-serif;
+    line-height: 1.65;
+    font-size: 16px;
+  }
+  code, .mono {
+    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: .86em;
+  }
+
+  nav {
+    position: sticky; top: 0; z-index: 20;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+  }
+  .nav-in {
+    max-width: 1060px; margin: 0 auto;
+    display: flex; align-items: center; gap: 20px;
+    height: 52px; overflow-x: auto;
+  }
+  .nav-brand {
+    font-weight: 800; letter-spacing: -.01em; white-space: nowrap;
+    color: var(--ink); text-decoration: none;
+  }
+  .nav-brand b { color: var(--accent); }
+  nav a.sec {
+    color: var(--ink-2); text-decoration: none; font-size: 13.5px; white-space: nowrap;
+    padding: 4px 2px;
+  }
+  nav a.sec:hover, nav a.sec:focus-visible { color: var(--accent); }
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px;
+  }
+
+  main { max-width: 1060px; margin: 0 auto; padding: 0 24px 96px; }
+
+  header.hero { padding: 64px 0 40px; border-bottom: 1px solid var(--border); }
+  .eyebrow {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--accent); font-weight: 600;
+  }
+  h1 {
+    font-size: clamp(30px, 5vw, 44px); line-height: 1.18; letter-spacing: -.022em;
+    font-weight: 800; margin: 10px 0 14px; text-wrap: balance;
+  }
+  .lede { max-width: 62ch; color: var(--ink-2); font-size: 17px; margin: 0 0 24px; }
+  .lede b { color: var(--ink); font-weight: 600; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    border: 1px solid var(--border-strong); background: var(--surface);
+    border-radius: 999px; padding: 6px 14px; font-size: 13.5px; color: var(--ink-2);
+  }
+  .chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent-bright); }
+  .chip code { color: var(--ink); }
+
+  .facts {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px; margin-top: 28px;
+  }
+  .fact {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; box-shadow: var(--shadow);
+  }
+  .fact .n { font-size: 26px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .fact .l { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; }
+
+  section { padding: 52px 0 8px; }
+  .sec-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 6px; }
+  .sec-no {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  h2 { font-size: 25px; letter-spacing: -.015em; font-weight: 750; margin: 0; text-wrap: balance; }
+  .sec-sub { color: var(--ink-2); max-width: 68ch; margin: 8px 0 26px; }
+  h3 { font-size: 17px; font-weight: 700; margin: 30px 0 10px; }
+
+  .diagram-wrap {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px; overflow-x: auto; box-shadow: var(--shadow);
+  }
+  .diagram-wrap svg { display: block; min-width: 720px; width: 100%; height: auto; }
+  .dg-caption { font-size: 13px; color: var(--ink-3); margin-top: 10px; }
+  .dg-caption code { color: var(--ink-2); }
+
+  svg text {
+    font-family: "Pretendard", -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    font-size: 12.5px; fill: var(--ink);
+  }
+  svg text.m { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; }
+  svg text.sub { fill: var(--ink-3); font-size: 10.5px; }
+  svg text.grp { fill: var(--ink-3); font-size: 10.5px; letter-spacing: .12em; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; }
+  svg .box { fill: var(--surface); stroke: var(--border-strong); rx: 7; }
+  svg .box-sunken { fill: var(--sunken); stroke: var(--border); rx: 7; }
+  svg .box-accent { fill: var(--accent-surface); stroke: var(--accent); rx: 7; }
+  svg .box-violet { fill: var(--violet-surface); stroke: var(--violet); rx: 7; }
+  svg .zone { fill: none; stroke: var(--border); stroke-dasharray: 5 5; rx: 12; }
+  svg .arrow { stroke: var(--ink-3); stroke-width: 1.4; fill: none; }
+  svg .arrow-accent { stroke: var(--accent); stroke-width: 1.6; fill: none; }
+
+  .ad-cluster { margin-bottom: 8px; }
+  .cluster-label {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    font-size: 11.5px; letter-spacing: .13em; text-transform: uppercase;
+    color: var(--ink-3); margin: 26px 0 12px; font-weight: 600;
+  }
+  .ad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .ad {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 0; box-shadow: var(--shadow); overflow: hidden;
+  }
+  .ad summary {
+    list-style: none; cursor: pointer; padding: 16px 18px 14px;
+  }
+  .ad summary::-webkit-details-marker { display: none; }
+  .ad summary:hover { background: var(--sunken); }
+  .ad-id {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    font-size: 11px; font-weight: 700; color: var(--accent);
+    letter-spacing: .06em;
+  }
+  .ad-title { font-weight: 700; font-size: 15.5px; margin: 3px 0 6px; letter-spacing: -.01em; }
+  .ad-prevents { font-size: 13.5px; color: var(--ink-2); line-height: 1.55; }
+  .ad-prevents::before { content: "막는 것 · "; color: var(--ink-3); font-size: 12px; }
+  .ad-body {
+    border-top: 1px solid var(--border); background: var(--sunken);
+    padding: 13px 18px 15px; font-size: 13.8px; color: var(--ink-2); line-height: 1.6;
+  }
+  .ad-body b { color: var(--ink); font-weight: 600; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    overflow-x: auto; box-shadow: var(--shadow);
+  }
+  th {
+    text-align: left; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--ink-3); font-weight: 600; padding: 12px 16px; border-bottom: 1px solid var(--border-strong);
+    font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; white-space: nowrap;
+  }
+  td { padding: 10px 16px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  td.k { font-weight: 600; white-space: nowrap; }
+  td .ver { font-variant-numeric: tabular-nums; }
+
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 780px) { .split { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 20px 22px; box-shadow: var(--shadow);
+  }
+  .card h4 { margin: 0 0 8px; font-size: 15.5px; font-weight: 700; }
+  .card p, .card li { font-size: 14px; color: var(--ink-2); margin: 0; }
+  .card ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 7px; }
+  .card li b { color: var(--ink); font-weight: 600; }
+  .tag {
+    display: inline-block; font-family: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    font-size: 10.5px; font-weight: 700; letter-spacing: .08em;
+    border-radius: 4px; padding: 2px 7px; margin-bottom: 10px;
+  }
+  .tag-warn { background: var(--warn-surface); color: var(--warn); }
+  .tag-violet { background: var(--violet-surface); color: var(--violet); }
+  .tag-accent { background: var(--accent-surface); color: var(--accent); }
+
+  .verdict {
+    display: flex; gap: 14px; align-items: flex-start;
+    background: var(--accent-surface); border: 1px solid var(--accent);
+    border-radius: 12px; padding: 18px 20px; margin-top: 26px;
+  }
+  .verdict .mark { color: var(--accent); font-weight: 800; font-size: 20px; line-height: 1.3; }
+  .verdict p { margin: 0; font-size: 14.5px; color: var(--ink); }
+  .verdict p .sub { color: var(--ink-2); }
+
+  ol.paths { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; color: var(--ink-2); }
+  footer {
+    border-top: 1px solid var(--border); margin-top: 64px; padding-top: 20px;
+    font-size: 13px; color: var(--ink-3);
+  }
+  footer code { color: var(--ink-2); }
+</style>
+
+<nav>
+  <div class="nav-in">
+    <a class="nav-brand" href="#top">🐝 Waggle <b>Architecture</b></a>
+    <a class="sec" href="#system">시스템</a>
+    <a class="sec" href="#run">런</a>
+    <a class="sec" href="#modules">모듈</a>
+    <a class="sec" href="#decisions">결정 20</a>
+    <a class="sec" href="#stack">스택</a>
+    <a class="sec" href="#debate">논의</a>
+  </div>
+</nav>
+
+<main id="top">
+  <header class="hero">
+    <div class="eyebrow">Architecture Spine · 2026-08-15 · status: final</div>
+    <h1>팀의 합의가 모든 AI에 흐르는 유통망, 그 골격</h1>
+    <p class="lede">
+      Waggle은 <b>승인된 팀 문서만</b> 팀원 각자의 AI 도구에 배포하는 컨텍스트 유통망 위에
+      AI 네이티브 스프린트 보드를 얹은 플랫폼입니다. 제품의 AI 기능은 전부 한 형태를 가집니다 —
+      <b>스킬(문서)이 선언한 워크플로우를 런이 실행한다.</b> 이 덱은 그 구현을 지배하는
+      <b>불변식 20개(AD)</b>를 팀이 함께 걷기 위한 안내서입니다 — 계약의 원문은 스파인 문서가 소유합니다.
+    </p>
+    <div class="chips">
+      <span class="chip"><span class="dot"></span>LLM은 사내 <code>vLLM</code> — OpenAI 호환 API 단일 경로</span>
+      <span class="chip"><span class="dot"></span>서버는 온프레미스 리눅스 — <code>Docker Compose</code> 단일 호스트</span>
+      <span class="chip"><span class="dot"></span>클라이언트는 <code>Electron</code> — Tauri 검토 후 기각</span>
+      <span class="chip"><span class="dot"></span>BMad·gstack 워크플로우 스킬 내장 — 승인 게이트를 지나는 문서로</span>
+      <span class="chip"><span class="dot"></span>실행 단위는 <code>RUN</code> — 스텝 트리 하나로 전 AI 기능 수렴</span>
+    </div>
+    <div class="facts">
+      <div class="fact"><div class="n">20</div><div class="l">아키텍처 결정 (AD)</div></div>
+      <div class="fact"><div class="n">23 + 7</div><div class="l">FR·NFR 전량 매핑</div></div>
+      <div class="fact"><div class="n">24</div><div class="l">웹 검증된 스택 항목</div></div>
+      <div class="fact"><div class="n">3라운드</div><div class="l">적대 리뷰 · 전 발견 반영</div></div>
+    </div>
+  </header>
+
+  <section id="system">
+    <div class="sec-head"><span class="sec-no">01</span><h2>시스템 뷰 — 사내망 안에서 완결되는 배포</h2></div>
+    <p class="sec-sub">
+      노출면은 리버스 프록시 하나뿐이고, 컨테이너 이그레스는 기본 차단에 사내 vLLM만 허용 목록입니다 —
+      "팀 데이터가 밖으로 나가지 않는다"(NFR-1)를 코드가 아니라 <b>인프라가</b> 강제합니다.
+    </p>
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 900 400" role="img" aria-label="배포 토폴로지: 클라이언트가 Caddy를 거쳐 api·worker에 닿고, 모든 LLM 호출은 사내 vLLM으로만 향한다">
+        <defs>
+          <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--ink-3)"></path>
+          </marker>
+          <marker id="ahA" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--accent)"></path>
+          </marker>
+        </defs>
+
+        <rect class="zone" x="12" y="14" width="876" height="372" rx="12"></rect>
+        <text class="grp" x="30" y="38">사내망</text>
+
+        <text class="grp" x="40" y="72">클라이언트</text>
+        <rect class="box" x="40" y="84" width="170" height="52"></rect>
+        <text x="56" y="106">Electron 앱</text>
+        <text class="sub" x="56" y="122">SPA + preload 브리지</text>
+        <rect class="box" x="40" y="148" width="170" height="52"></rect>
+        <text x="56" y="170">브라우저 SPA</text>
+        <text class="sub" x="56" y="186">태블릿 열람 포함</text>
+        <rect class="box" x="40" y="212" width="170" height="52"></rect>
+        <text x="56" y="234">개인 AI 도구</text>
+        <text class="sub" x="56" y="250">Claude Code · Cursor (MCP)</text>
+
+        <rect class="box-accent" x="290" y="148" width="110" height="52"></rect>
+        <text x="306" y="170">Caddy</text>
+        <text class="sub" x="306" y="186">TLS · 유일 노출면</text>
+
+        <path class="arrow" d="M210,110 C250,110 260,166 288,170" marker-end="url(#ah)"></path>
+        <path class="arrow" d="M210,174 L288,174" marker-end="url(#ah)"></path>
+        <path class="arrow" d="M210,238 C250,238 260,182 288,178" marker-end="url(#ah)"></path>
+
+        <rect class="zone" x="440" y="56" width="300" height="312"></rect>
+        <text class="grp" x="456" y="80">온프렘 리눅스 호스트 — compose</text>
+
+        <rect class="box" x="464" y="94" width="120" height="52"></rect>
+        <text class="m" x="478" y="116">api</text>
+        <text class="sub" x="478" y="132">REST · SSE · MCP</text>
+        <rect class="box" x="600" y="94" width="120" height="52"></rect>
+        <text class="m" x="614" y="116">worker</text>
+        <text class="sub" x="614" y="132">에이전트 잡 실행</text>
+
+        <rect class="box-sunken" x="464" y="170" width="120" height="48"></rect>
+        <text class="m" x="478" y="190">postgres 18</text>
+        <text class="sub" x="478" y="205">단일 저장소</text>
+        <rect class="box-sunken" x="600" y="170" width="120" height="48"></rect>
+        <text class="m" x="614" y="190">keycloak</text>
+        <text class="sub" x="614" y="205">OAuth 2.1 AS</text>
+        <rect class="box-sunken" x="464" y="238" width="120" height="48"></rect>
+        <text class="m" x="478" y="258">sandbox</text>
+        <text class="sub" x="478" y="273">일회용 Python 격리</text>
+        <rect class="box-sunken" x="600" y="238" width="120" height="48"></rect>
+        <text class="m" x="614" y="258">files</text>
+        <text class="sub" x="614" y="273">첨부 · 잡 산출물</text>
+
+        <path class="arrow" d="M400,170 L462,124" marker-end="url(#ah)"></path>
+        <path class="arrow" d="M524,146 L524,168" marker-end="url(#ah)"></path>
+        <path class="arrow" d="M660,146 L540,180" marker-end="url(#ah)"></path>
+        <path class="arrow" d="M660,146 L660,168" marker-end="url(#ah)"></path>
+        <path class="arrow" d="M645,146 L540,250" marker-end="url(#ah)"></path>
+
+        <rect class="box-violet" x="464" y="316" width="256" height="40"></rect>
+        <text x="480" y="341">사내 vLLM 클러스터 — OpenAI 호환 API</text>
+        <path class="arrow-accent" d="M500,146 C440,220 450,300 470,318" marker-end="url(#ahA)"></path>
+        <path class="arrow-accent" d="M700,146 C740,220 730,300 714,318" marker-end="url(#ahA)"></path>
+        <text class="sub" x="380" y="330">LlmGateway</text>
+        <text class="sub" x="380" y="344">단일 포트 (AD-3)</text>
+      </svg>
+      <div class="dg-caption">
+        개인 AI 도구는 <code>MCP Streamable HTTP + OAuth</code>로 컨텍스트 서버(api에 마운트)에 연결됩니다.
+        황색 화살표가 시스템의 <b>유일한</b> LLM 경로입니다.
+      </div>
+    </div>
+  </section>
+
+  <section id="run">
+    <div class="sec-head"><span class="sec-no">02</span><h2>런 — 모든 AI 기능이 같은 형태를 갖는 이유</h2></div>
+    <p class="sec-sub">
+      분해·추정·DoD·의식·코드인터프리터는 서로 다른 기능이 아니라 <b>같은 구조의 인스턴스</b>입니다.
+      스킬 문서가 워크플로우를 선언하고, 런이 스텝 트리로 실행하고, 스텝 안에서 에이전트 루프가 한 번 돕니다.
+      잡은 그 스텝을 실행하는 슬롯일 뿐입니다.
+    </p>
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 900 330" role="img" aria-label="런 실행 모델: 스텝 순차 실행, 역할별 팬아웃 하위 런, 합류, 검증, 승인">
+        <defs>
+          <marker id="ah3" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--ink-3)"></path>
+          </marker>
+          <marker id="ah3A" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--accent)"></path>
+          </marker>
+        </defs>
+
+        <rect class="box-sunken" x="24" y="20" width="180" height="44"></rect>
+        <text x="40" y="42">보드 버튼 · 의식 · 채팅</text>
+        <text class="sub" x="40" y="57">런을 시작할 뿐이다</text>
+
+        <rect class="box-accent" x="24" y="96" width="180" height="72"></rect>
+        <text class="m" x="40" y="120">RUN</text>
+        <text class="sub" x="40" y="137">개시 사용자 · 스킬 스냅샷 핀</text>
+        <text class="sub" x="40" y="151">누적 도구 축소 · 발생원</text>
+        <path class="arrow" d="M114,64 L114,94" marker-end="url(#ah3)"></path>
+
+        <rect class="box" x="256" y="24" width="140" height="44"></rect>
+        <text class="m" x="270" y="46">step</text>
+        <text class="sub" x="270" y="61">컨텍스트 수집</text>
+
+        <rect class="box" x="256" y="92" width="140" height="44"></rect>
+        <text class="m" x="270" y="114">fanout</text>
+        <text class="sub" x="270" y="129">역할별 하위 런</text>
+
+        <rect class="box-sunken" x="440" y="60" width="118" height="34"></rect>
+        <text class="m" x="454" y="82">backend</text>
+        <rect class="box-sunken" x="440" y="102" width="118" height="34"></rect>
+        <text class="m" x="454" y="124">frontend</text>
+        <rect class="box-sunken" x="440" y="144" width="118" height="34"></rect>
+        <text class="m" x="454" y="166">qa</text>
+
+        <rect class="box" x="256" y="160" width="140" height="44"></rect>
+        <text class="m" x="270" y="182">verify</text>
+        <text class="sub" x="270" y="197">근거·중복 검사</text>
+
+        <rect class="box-violet" x="256" y="228" width="140" height="44"></rect>
+        <text class="m" x="270" y="250">approval</text>
+        <text class="sub" x="270" y="265">런 = 승인 대기</text>
+
+        <path class="arrow" d="M204,120 L254,46" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M204,128 L254,114" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M204,140 L254,182" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M204,152 L254,250" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M396,110 L438,78" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M396,114 L438,119" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M396,122 L438,160" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M558,78 C600,90 600,170 400,178" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M558,119 C596,130 590,172 400,180" marker-end="url(#ah3)"></path>
+        <path class="arrow" d="M558,160 C590,168 560,178 400,182" marker-end="url(#ah3)"></path>
+        <text class="sub" x="576" y="200">합류</text>
+
+        <rect class="box" x="620" y="228" width="240" height="44"></rect>
+        <text x="636" y="250">승인 → 같은 런이 다음 스텝부터 속행</text>
+        <text class="sub" x="636" y="265">새 런이 아니다 — 핀·축소·귀속 유지</text>
+        <path class="arrow-accent" d="M396,250 L618,250" marker-end="url(#ah3A)"></path>
+
+        <rect class="box-sunken" x="620" y="24" width="240" height="76"></rect>
+        <text x="636" y="46">스텝 1개 = 잡 슬롯 1개</text>
+        <text class="sub" x="636" y="64">승인 대기 · 합류 대기에는 잡이 없다</text>
+        <text class="sub" x="636" y="80">워커는 비고 런만 남는다 — NFR-2</text>
+      </svg>
+      <div class="dg-caption">
+        사용자가 잡 센터에서 보는 "잡"은 <b>런</b>입니다 — 상태 6종에 <code>승인 대기</code>가
+        일급으로 들어가 3일째 대기 중인 런이 "실행 중"으로 위장되지 않습니다(UX 칩 계약 개정 제안 대상).
+      </div>
+    </div>
+  </section>
+
+  <section id="modules">
+    <div class="sec-head"><span class="sec-no">03</span><h2>모듈 맵 — 모놀리스지만 경계는 계약이다</h2></div>
+    <p class="sec-sub">
+      패러다임은 <b>모듈러 모놀리스 + 헥사고날</b>입니다. 화살표는 허용된 <b>쓰기 의존</b>의 전부이고
+      (교차 읽기는 query port로만, 그 외엔 도메인 이벤트), ESLint 경계 규칙이 CI에서 이를 강제합니다.
+    </p>
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 900 380" role="img" aria-label="모듈 의존 다이어그램: 기능 모듈이 오케스트레이션에 런을 시작시키고, 에이전트 커널과 플랫폼 커널이 그 아래에 있다">
+        <defs>
+          <marker id="ah2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="var(--ink-3)"></path>
+          </marker>
+        </defs>
+
+        <text class="grp" x="40" y="34">기능 모듈</text>
+        <rect class="box" x="40" y="46" width="128" height="44"></rect>
+        <text class="m" x="54" y="72">context-hub</text>
+        <rect class="box" x="184" y="46" width="128" height="44"></rect>
+        <text class="m" x="198" y="72">work-graph</text>
+        <rect class="box" x="328" y="46" width="118" height="44"></rect>
+        <text class="m" x="342" y="72">calendar</text>
+        <rect class="box" x="462" y="46" width="128" height="44"></rect>
+        <text class="m" x="476" y="72">workspace</text>
+
+        <text class="grp" x="640" y="34">경계 어댑터</text>
+        <rect class="box-sunken" x="640" y="46" width="118" height="44"></rect>
+        <text class="m" x="654" y="72">mcp-server</text>
+        <rect class="box-sunken" x="640" y="104" width="118" height="44"></rect>
+        <text class="m" x="654" y="130">sandbox</text>
+
+        <text class="grp" x="40" y="180">에이전트 커널</text>
+        <rect class="box-accent" x="40" y="192" width="122" height="44"></rect>
+        <text class="m" x="54" y="212">orchestration</text>
+        <text class="sub" x="54" y="227">런 트리</text>
+        <rect class="box-accent" x="176" y="192" width="80" height="44"></rect>
+        <text class="m" x="190" y="212">skills</text>
+        <text class="sub" x="190" y="227">해석</text>
+        <rect class="box-accent" x="270" y="192" width="122" height="44"></rect>
+        <text class="m" x="284" y="212">agent-runtime</text>
+        <text class="sub" x="284" y="227">루프·도구</text>
+        <rect class="box-accent" x="270" y="252" width="122" height="40"></rect>
+        <text class="m" x="284" y="277">llm-gateway</text>
+
+        <text class="grp" x="420" y="180">플랫폼 커널</text>
+        <rect class="box" x="420" y="192" width="96" height="44"></rect>
+        <text class="m" x="434" y="218">jobs</text>
+        <rect class="box" x="532" y="192" width="100" height="44"></rect>
+        <text class="m" x="546" y="218">notify</text>
+        <rect class="box" x="648" y="192" width="110" height="44"></rect>
+        <text class="m" x="662" y="218">safety</text>
+        <rect class="box" x="420" y="252" width="96" height="44"></rect>
+        <text class="m" x="434" y="278">identity</text>
+
+        <path class="arrow" d="M96,90 L96,190" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M240,90 L120,192" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M516,90 L150,196" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M162,212 L268,212" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M330,236 L330,250" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M162,222 L418,214" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M162,230 C300,260 560,250 646,232" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M392,214 C500,180 580,190 646,210" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M160,90 C300,150 560,180 646,204" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M290,90 C420,140 580,175 648,206" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M566,90 C620,140 660,160 690,190" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M387,80 L282,90" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M526,80 L314,74" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M516,214 L530,214" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M640,68 L170,60" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M660,90 C600,180 540,250 518,268" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M699,126 C640,180 540,190 518,208" marker-end="url(#ah2)"></path>
+        <path class="arrow" d="M204,192 C200,150 140,110 106,90" stroke-dasharray="4 4" marker-end="url(#ah2)"></path>
+
+        <rect class="box-sunken" x="40" y="310" width="718" height="46"></rect>
+        <text x="56" y="330">규칙 — 실선 = 쓰기 의존(비순환) · 점선 = query port 읽기 · 노티 유입은 도메인 이벤트 구독만</text>
+        <text class="sub" x="56" y="346">기능 모듈은 AI를 직접 실행하지 않고 런을 시작할 뿐입니다 · notify로 들어가는 쓰기 화살표가 없는 것은 의도된 설계입니다 (AD-1 · AD-11)</text>
+      </svg>
+      <div class="dg-caption">
+        같은 서버 이미지가 <code>api</code>/<code>worker</code> 두 프로세스로 뜹니다(AD-2) —
+        잡이 아무리 무거워도 보드는 멈추지 않습니다(NFR-2).
+      </div>
+    </div>
+  </section>
+
+  <section id="decisions">
+    <div class="sec-head"><span class="sec-no">04</span><h2>불변식 20 — 독립 빌더들이 갈라질 수 없게</h2></div>
+    <p class="sec-sub">
+      각 AD는 "두 팀이 각자 규칙대로 만들어도 호환되게" 하는 계약입니다.
+      카드를 누르면 규칙 요약이 열립니다 — 집행 가능한 원문은 스파인이 소유합니다.
+    </p>
+
+    <div class="ad-cluster">
+      <div class="cluster-label">구조</div>
+      <div class="ad-grid">
+        <details class="ad"><summary>
+          <div class="ad-id">AD-1</div><div class="ad-title">모듈 경계와 의존 방향</div>
+          <div class="ad-prevents">임의 의존과 타 모듈 테이블 직접 접근으로 모놀리스가 진흙덩이가 되는 것</div></summary>
+          <div class="ad-body">쓰기 의존은 다이어그램 화살표만(비순환). 교차 읽기는 <b>query port</b>, 그 외는 도메인 이벤트. ESLint import 경계 규칙으로 CI 강제. ERD의 모든 엔티티는 소유 모듈이 정확히 1개.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-2</div><div class="ad-title">두 프로세스, 한 이미지</div>
+          <div class="ad-prevents">잡 부하가 대화형 응답성을 잠식하고, api·worker 코드가 갈라지는 것</div></summary>
+          <div class="ad-body">단일 이미지, 진입점 2개: <b>api</b>(REST+SSE+MCP)와 <b>worker</b>(pg-boss 소비). 무거운 AI 작업의 api 실행 금지 — 유일한 예외는 대화형 스트리밍 세션.</div>
+        </details>
+      </div>
+    </div>
+
+    <div class="ad-cluster">
+      <div class="cluster-label">AI 커널</div>
+      <div class="ad-grid">
+        <details class="ad"><summary>
+          <div class="ad-id">AD-3</div><div class="ad-title">LLM 단일 포트 (LlmGateway)</div>
+          <div class="ad-prevents">모듈마다 제각각의 LLM 호출·모델명 하드코딩·외부 LLM 경로 유입</div></summary>
+          <div class="ad-body">vLLM 호출은 llm-gateway만. 우선순위 클래스(<b>대화형 &gt; 의식 &gt; 배치</b>)·동시성 예산·사용량 계측 강제. 포그라운드 우선·백그라운드 양보 재시도 정책. LiteLLM 프록시 미도입(삽입 가능 구조는 유지).</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-4</div><div class="ad-title">에이전트 루프 단일화</div>
+          <div class="ad-prevents">기능마다 자체 루프를 만들어 압축·권한·취소 동작이 갈라지는 것</div></summary>
+          <div class="ad-body">루프는 하나: <b>압축 → 스트리밍 → 도구 실행 → 재귀</b>. 루프는 <b>항상 런 스텝 안에서</b> 돈다 — 기능 모듈이 루프를 직접 구동하는 경로는 없다. 런타임이 소유하는 것은 루프·도구 레지스트리·게이트 훅·취소 전파·압축뿐 (도메인 도구도 오케스트레이션도 소유하지 않는다).</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-18</div><div class="ad-title">런 모델 — 워크플로우 실행의 단일 단위</div>
+          <div class="ad-prevents">기능마다 다른 실행·재개·취소·귀속 시맨틱 / 승인 대기가 워커를 점유하거나 "완료"로 보이는 것</div></summary>
+          <div class="ad-body">AI 작업의 단위는 <b>런</b> 하나다. 런 = 스텝 트리, 잡 = 실행 슬롯. 상태 6종(<code>대기·실행·승인 대기·완료·실패·취소</code>) + <code>terminalReason</code> — 반려·검증 소진에는 재시도 버튼이 없다(승인 우회 차단). <b>런 파생 규칙 표</b>가 소유 항목별로 하위 런 생성·승인 재개·스텝 재시도 시의 거동을 고정한다 — 빈칸이면 에픽 착수 금지. 취소 정본은 DB 플래그 + 협조적 폴링(팬아웃은 다중 워커라 프로세스 내 abort로 불충분).</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-19</div><div class="ad-title">오케스트레이션 프리미티브 4종</div>
+          <div class="ad-prevents">스킬마다 다른 다단계·병렬·검증 표현 / BMad·gstack 워크플로우가 단일 런으로 축약돼 원형을 잃는 것</div></summary>
+          <div class="ad-body">선언 가능한 것은 <code>step</code>·<code>fanout</code>·<code>verify</code>·<code>approval</code> 정확히 4종. 임의 반복·조건 분기·동적 코드는 불가 — <b>경계가 정적</b>이어야 취소·재개·감사·비용 예측이 성립한다. 하위 런은 개시 사용자·핀·예산을 승계하고 ID가 결정적으로 파생된다(재실행 멱등). 팬아웃 안에는 승인을 둘 수 없다(합류 후 단일 승인). <b>파티모드는 새 메커니즘이 아니라 이 프리미티브의 UI 표면</b>이다.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-20</div><div class="ad-title">도구 등록 계약</div>
+          <div class="ad-prevents">모듈마다 다른 도구 선언 형태 / 정책 카탈로그 키의 표류 / 스키마 없는 도구의 게이트·감사 우회</div></summary>
+          <div class="ad-body">모든 도구는 <code>ToolSpec</code>(판별 유니온)으로 선언, 누락·카탈로그 불일치는 <b>기동 거부</b>. 게이트 분기의 <b>유일한 입력은 <code>actionType</code></b> — <code>sideEffect</code>는 기동 대조·재시도 판정 전용이라 도구 자기선언이 면역 단계를 앞지를 수 없다. 면역 3종은 contracts의 폐쇄 enum. 근거가 필요한 산출물은 <code>provenance</code>를 스키마 필수로.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-17</div><div class="ad-title">스킬 = 승인 게이트를 지나는 워크플로우 문서</div>
+          <div class="ad-prevents">스킬 포맷·해석·권한이 기능마다 갈라지고, 미승인 스킬이 팀 향 런에 주입되는 것</div></summary>
+          <div class="ad-body">스킬 = <code>kind: skill</code> Markdown 문서, context-hub 소유 — 팀 문서와 <b>같은 레일</b>. 스킬은 코드가 아니라 <b>선언</b>이다: frontmatter가 워크플로우(AD-19)와 도구 축소를 선언한다. 3단 클래스(시드·팀·개인), 가림은 대화형 개인 런에서만. 스냅샷은 런 시작 시 핀. 해석은 <code>skills</code> 모듈 단독. 상세는 companion.</div>
+        </details>
+      </div>
+    </div>
+
+    <div class="ad-cluster">
+      <div class="cluster-label">실행 · 안전</div>
+      <div class="ad-grid">
+        <details class="ad"><summary>
+          <div class="ad-id">AD-5</div><div class="ad-title">잡 = 스텝 실행 슬롯</div>
+          <div class="ad-prevents">레일 밖 백그라운드 작업, 중복 큐, 워커 블로킹</div></summary>
+          <div class="ad-body">비대화형 스텝 실행은 전부 pg-boss 잡. <b>잡은 사용자 가시 단위가 아니다</b> — 사용자가 보는 "잡"은 런(AD-18)이고, 잡은 스텝 하나를 실행하는 슬롯이다. 승인·외부 대기는 잡을 끝내고 런 상태로 표현한다(워커 논블로킹). 스텝 본문은 초안만 산출, 확정 부작용은 게이트 액션.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-6</div><div class="ad-title">권한 게이트 단락 파이프라인</div>
+          <div class="ad-prevents">설정·자동화 수준으로 우회 불가 액션이 뚫리는 것</div></summary>
+          <div class="ad-body">deny → <b>bypass 면역</b> → 정책 ask → allow → 기본 ask. 우회 불가 3종(삭제·외부 발신·승격 확정)은 코드에 하드코딩 — 관리 UI에 허용 옵션 자체가 없다. 게이트 스코프는 "확정 상태 공간 도달 액션". 장애 시 변이 fail-closed.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-7</div><div class="ad-title">감사 로그 append-only</div>
+          <div class="ad-prevents">감사 기록의 수정·삭제, 재구성 불가능한 에이전트 액션</div></summary>
+          <div class="ad-body">DB 롤에 UPDATE/DELETE 권한 자체를 미부여. 기록은 행위 트랜잭션 안에서 <b>AuditPort 동기 호출</b>(이벤트 경유 적재 금지 — 유실 경로). 주체는 사람/에이전트+개시 사용자 귀속.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-13</div><div class="ad-title">코드인터프리터 샌드박스</div>
+          <div class="ad-prevents">승인 전 실행, 샌드박스 탈출 경로, 레일 밖 실행</div></summary>
+          <div class="ad-body">일회용 격리 컨테이너 + 잡 레일 경유만. <b>네트워크 차단</b>·디렉터리 격리·자원 상한 기본. 실행 계획은 사용자 승인 전 실행 금지.</div>
+        </details>
+      </div>
+    </div>
+
+    <div class="ad-cluster">
+      <div class="cluster-label">컨텍스트 · 문서</div>
+      <div class="ad-grid">
+        <details class="ad"><summary>
+          <div class="ad-id">AD-8</div><div class="ad-title">팀 문서 = 불변 승인 스냅샷</div>
+          <div class="ad-prevents">승인본의 사후 변형, 미승인 문서의 배포 유출, 메시 도입 시 모델 재설계</div></summary>
+          <div class="ad-body">Markdown+frontmatter. 승인본은 <b>불변 content-addressed 스냅샷</b> — 수정은 재승인. 배포 계층(MCP·향후 메시)은 승인 스냅샷만 소비. CRDT는 초안 공동 편집으로 국한(v1.x).</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-9</div><div class="ad-title">MCP 서버 = 읽기 전용 프로젝션</div>
+          <div class="ad-prevents">MCP 표면이 제2의 쓰기 API로 자라는 것, 무게이트 노출</div></summary>
+          <div class="ad-body">노출은 승인 스냅샷·번들·본인 개인 문서뿐. OAuth 2.1 리소스 서버(Keycloak AS). 접속 집계는 <b>MCP_SESSION</b>(identity 소유) — "연결됨" 온보딩 카드의 서버 능력. 외부 연동은 MCP 어댑터로만.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-14</div><div class="ad-title">번들 판정 = 결정적 신호만</div>
+          <div class="ad-prevents">팀 A는 임베딩, 팀 B는 휴리스틱으로 갈라지는 것 · 근거 없는 번들 항목</div></summary>
+          <div class="ad-body">v1은 명시 링크·라벨/컴포넌트 중첩·동일 에픽·FTS·코드 경로만. 모든 항목에 출처 필수(provenance-chip 3형). 팀 표면 번들은 <b>승인 스냅샷만</b> — <code>BUNDLE.scope</code>로 개인 경로 격리.</div>
+        </details>
+      </div>
+    </div>
+
+    <div class="ad-cluster">
+      <div class="cluster-label">클라이언트 · 경험</div>
+      <div class="ad-grid">
+        <details class="ad"><summary>
+          <div class="ad-id">AD-10</div><div class="ad-title">클라이언트-서버 경계</div>
+          <div class="ad-prevents">셸에 비즈니스 로직 침투, 브라우저·데스크톱 UI 분기, 충돌 정책 제각각</div></summary>
+          <div class="ad-body">서버가 유일한 진실. <b>단일 React SPA</b>가 브라우저·Electron 공통(오프라인 캐시는 IndexedDB로 공통). Electron은 contextIsolation 필수·타입드 IPC 브리지만. 충돌은 서버 우선 + 로컬 분기 리비전 보관. 별도 CLI 없음.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-11</div><div class="ad-title">단일 SSE 이벤트 스트림</div>
+          <div class="ad-prevents">폴링·웹소켓·SSE 혼재, 놓친 이벤트 복구 불가, 커서 체계 이중화</div></summary>
+          <div class="ad-body">사용자당 스트림 1개. 도메인 이벤트와 별개인 <b>사용자 스코프 아웃박스</b> — api의 단일 프로젝터가 가시성 투영 후 적재, 커서 리플레이로 복구. payload는 contracts의 <code>SseEvent</code> union이 유일 출처. 노티 생성은 notify 단독.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-16</div><div class="ad-title">캘린더 가시성 모델</div>
+          <div class="ad-prevents">비공개 일정 노출 정책이 화면·모듈마다 갈라지는 것</div></summary>
+          <div class="ad-body">3단: <code>public</code> / <code>busy_only</code>(기본 — "바쁨"만) / <code>private</code>(완전 숨김). 허용 필드만 <b>서버가 투영</b> — 클라이언트 필터링 금지.</div>
+        </details>
+      </div>
+    </div>
+
+    <div class="ad-cluster">
+      <div class="cluster-label">아이덴티티 · 배포</div>
+      <div class="ad-grid">
+        <details class="ad"><summary>
+          <div class="ad-id">AD-12</div><div class="ad-title">Keycloak 단일 인가 서버</div>
+          <div class="ad-prevents">접근면마다 다른 인증 체계, 에이전트 액션의 귀속 불명</div></summary>
+          <div class="ad-body">발급 주체는 번들 Keycloak 하나(자체 크리덴셜 저장소 금지). 사람과 그의 MCP 클라이언트는 동일 아이덴티티. 역할은 <code>admin</code>/<code>member</code> 2단. 사내 SSO는 IdP 페더레이션으로 흡수. 재시도 잡의 게이트 귀속은 <b>원 개시 사용자</b>.</div>
+        </details>
+        <details class="ad"><summary>
+          <div class="ad-id">AD-15</div><div class="ad-title">배포 봉투 — Compose + 이그레스 차단</div>
+          <div class="ad-prevents">환경별 배포 형상 분기, 외부 유출 경로, 백업 없는 운영</div></summary>
+          <div class="ad-body">전 환경 동일 Compose 형상. 이그레스 기본 차단 + vLLM·설정된 통합만 허용. 마이그레이션은 기동 전 전용 스텝(forward-only). 백업은 오프호스트 사본 필수, 복구 리허설은 파일럿 전 1회.</div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section id="stack">
+    <div class="sec-head"><span class="sec-no">05</span><h2>스택 — 2026-08-15 웹 검증 완료</h2></div>
+    <p class="sec-sub">
+      전 항목을 npm 레지스트리·공식 릴리스로 검증했고, 리뷰 렌즈가 조합 비호환 3건을 잡아 정정했습니다
+      (TS 이중 툴체인 · Vite 7 상한 · Keycloak audience mapper).
+    </p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>계층</th><th>선택</th><th>버전</th><th>비고</th></tr></thead>
+        <tbody>
+          <tr><td class="k">런타임</td><td>Node.js</td><td class="ver">24 LTS</td><td>openai v7 최소 요건(22+) 충족</td></tr>
+          <tr><td class="k">언어</td><td>TypeScript</td><td class="ver">7.0 + 6.x</td><td>7.0 typecheck · 6.x emit — 7.1에서 단일화</td></tr>
+          <tr><td class="k">서버</td><td>NestJS (Fastify 5)</td><td class="ver">11.2</td><td>모듈 경계를 DI로 물질화</td></tr>
+          <tr><td class="k">데이터</td><td>PostgreSQL · Prisma · pg-boss</td><td class="ver">18 · 7.9 · 12.27</td><td>단일 저장소 — 잡큐·감사까지 (폴리글랏 금지)</td></tr>
+          <tr><td class="k">LLM</td><td>vLLM ← openai npm</td><td class="ver">0.27.x ← 7.4</td><td>chat completions · tool-call 파서는 서버 측</td></tr>
+          <tr><td class="k">MCP</td><td>@modelcontextprotocol/server</td><td class="ver">2.0</td><td>스펙 2026-07-28 · 구 리비전 클라이언트 동시 서빙</td></tr>
+          <tr><td class="k">인증</td><td>Keycloak</td><td class="ver">26.7</td><td>OAuth 2.1 AS · audience mapper 구성</td></tr>
+          <tr><td class="k">UI</td><td>React · Tailwind · shadcn/ui</td><td class="ver">19.2 · 4.3</td><td>UX 스파인의 토큰 계약 상속</td></tr>
+          <tr><td class="k">빌드</td><td>Vite · electron-vite</td><td class="ver">7.x · 5.0</td><td>Vite 8은 electron-vite 6 안정화 시 승격</td></tr>
+          <tr><td class="k">데스크톱</td><td>Electron · electron-builder</td><td class="ver">43 · 26.15</td><td>generic provider로 사내망 자가 업데이트</td></tr>
+          <tr><td class="k">계약</td><td>zod · nestjs-zod</td><td class="ver">4.4 · 5.5</td><td>contracts 패키지 단일 출처</td></tr>
+          <tr><td class="k">품질</td><td>Vitest · Playwright · pino · OTel</td><td class="ver">4.1 · 1.62 · 10.3 · 2.x</td><td>게이트·계약·감사 불변식은 회귀 필수</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="debate">
+    <div class="sec-head"><span class="sec-no">06</span><h2>논의가 필요한 곳 — 이 덱이 존재하는 이유</h2></div>
+    <p class="sec-sub">
+      스파인은 결정을 담고, 이 섹션은 그 결정 중 <b>팀이 알고 있어야 할 것</b>을 모았습니다:
+      갈렸던 선택의 근거, 상위 문서와의 편차, 그리고 아직 열려 있는 질문.
+    </p>
+
+    <h3>재설계 — 무엇이 바뀌었고 왜인가</h3>
+    <div class="card" style="margin-bottom:16px;">
+      <span class="tag tag-accent">REDESIGN</span>
+      <h4>워크플로우 런을 골격으로 끌어올렸다</h4>
+      <p>스킬 시스템을 얹은 뒤 적대 리뷰가 Critical 3건을 냈고, 그 봉합책들(도구 축소 스코프,
+      재개 페이로드, 런 분할 규칙, 호출 총량 상한)은 전부 <b>"워크플로우 런"이라는 일급 개념이 없어서</b>
+      생긴 우회였습니다. 개념을 골격에 넣자 우회가 사라집니다:</p>
+      <ul>
+        <li><b>도구 축소</b> — 스텝이 종료 신호라 스코프가 자연스럽다(진입 교집합·종료 복원). "좁게 쓸수록 후속 작업이 깨지는" 역인센티브 소멸</li>
+        <li><b>승인 대기</b> — 잡을 "정상 종결"이라 부르며 사용자에게 완료로 보이던 거짓말 대신, 런의 일급 상태(워커는 비어 있음)</li>
+        <li><b>재개</b> — 페이로드를 싸서 넘길 필요 없음. 핀·축소·귀속이 런에 이미 있으니 같은 런이 속행</li>
+        <li><b>파티모드</b> — 새 메커니즘이 아니라 팬아웃+합류의 UI 표면. BMad·gstack 워크플로우도 "단일 런 축약" 열화 없이 원형대로 앉는다</li>
+      </ul>
+    </div>
+
+    <h3>주요 트레이드오프 — 왜 이쪽인가</h3>
+    <div class="split">
+      <div class="card">
+        <span class="tag tag-accent">DECISION</span>
+        <h4>Electron, Tauri가 아니라</h4>
+        <ul>
+          <li>v1.x <b>P2P 메시 노드</b>(Yjs·libp2p)가 main 프로세스의 in-process Node에 그대로 올라감 — Tauri는 사이드카 우회 필요</li>
+          <li>2026년 <b>OpenCode의 Tauri → Electron 회귀</b>가 동형 구조의 선례</li>
+          <li>Linux webkit2gtk 렌더링·freeze 이슈 미해결, TS 전용 팀에 Rust 계층은 순비용</li>
+          <li>사내 배포에선 번들 크기(Tauri의 강점)의 우선순위가 낮음</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="tag tag-accent">DECISION</span>
+        <h4>vLLM 직접 호출, LiteLLM 없이</h4>
+        <ul>
+          <li>vLLM 0.27이 <b>tool-call 편차를 서버 측 파서로 흡수</b> — 게이트웨이의 원래 존재 이유 소멸</li>
+          <li>단일 클러스터엔 직접 호출이 2026 권장 기본값 (운영 부담 0)</li>
+          <li>쿼터·다중 클러스터가 필요해지면 AD-3 구조상 <b>무변경 삽입</b> 가능</li>
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin-top:22px;">상위 문서와의 편차 — 역반영 제안 대상</h3>
+    <div class="split">
+      <div class="card">
+        <span class="tag tag-violet">DEVIATION · PRD §4.7</span>
+        <h4>"CRDT 복제"를 좁혀 해석</h4>
+        <p>복제 = <b>불변 승인 스냅샷 동기화</b>, CRDT = 초안 공동 편집으로 분리했습니다.
+        승인본은 불변이라 충돌 자체가 불가능하므로 FR-20의 수렴 요구는 충족됩니다 —
+        메시(v1.x)가 훨씬 단순해지는 대가로 PRD 문면과 어긋납니다.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-violet">SUPERSEDES · UX job-status-chip</span>
+        <h4>잡 상태 칩 5종 → 6종</h4>
+        <p><code>승인 대기</code> 변형(액센트 계열, 스피너 없음)이 추가됩니다.
+        "실행 중"으로 표기하면 잡 센터에서 <b>행동이 필요한 항목을 식별할 수 없기</b> 때문입니다 —
+        종결 사유는 별도 필드로 나뉘어, 반려된 런에는 재시도 버튼이 렌더되지 않습니다.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-violet">SUPERSEDES · UX Foundation</span>
+        <h4>"네이티브 앱 없음" 가정 대체</h4>
+        <p>사용자 지시(Electron/Tauri)가 UX의 웹 앱 전제를 대체했습니다.
+        단일 SPA 코드베이스 유지로 나머지 UX 계약(반응형·무간섭·오프라인)은 보존되고,
+        OS 알림은 <b>opt-in + 포커스 비탈취</b>로 무간섭 계약이 우선합니다.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:22px;">열린 질문 5</h3>
+    <div class="split">
+      <div class="card">
+        <span class="tag tag-warn">OPEN · 파일럿 전 필수</span>
+        <h4>사내 vLLM의 실제 용량</h4>
+        <p>모델·컨텍스트 길이·동시 처리량이 파티모드 동시 에이전트 수와 응답 목표(first-token p95 5초 가설)의
+        상한을 결정합니다. <b>인프라팀 확인이 선행</b>되어야 합니다.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-warn">OPEN · 파일럿 게이트</span>
+        <h4>MCP 리비전 협상 실검증</h4>
+        <p>서버 SDK 2.0은 구 리비전 클라이언트(현행 Claude Code·Cursor)를 기본 동시 서빙합니다 —
+        협상 설정과 실클라이언트 연결을 파일럿에서 확인합니다.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-warn">OPEN · 스캐폴딩 시</span>
+        <h4>툴체인 조합 확인</h4>
+        <p>TS 7.0+6.x 이중 툴체인은 확정. <code>nestjs-zod↔zod 4</code>,
+        <code>Vitest 4↔Vite 7</code> 피어 호환을 첫 스캐폴딩에서 검증합니다.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-warn">OPEN · 브랜드</span>
+        <h4>제품 정식 명칭</h4>
+        <p>Waggle은 작업 코드명입니다. 브랜드 레이어는 시맨틱 토큰으로 격리되어 있어
+        명칭 확정 시 아키텍처 영향은 없습니다.</p>
+      </div>
+      <div class="card">
+        <span class="tag tag-warn">OPEN · 시딩 전 필수</span>
+        <h4>BMad·gstack 스킬 라이선스</h4>
+        <p>내장 시딩(AD-17) 전 재배포 조건 검토가 선행됩니다 — 결과에 따라
+        "포맷·패턴만 채택 + 본문 자체 작성"으로 좁힐 수 있습니다.</p>
+      </div>
+    </div>
+
+    <div class="verdict">
+      <div class="mark">✓</div>
+      <p>
+        <b>리뷰어 게이트 통과.</b> 결정적 린트 0건, 루브릭·웹 검증·적대 3렌즈 실행 —
+        적대 렌즈의 Critical 3건(게이트-잡 경계·승인 요청 소유권·감사 경로)을 포함한 전 발견이 반영된 상태가
+        <code>status: final</code>입니다.
+        <span class="sub">다음 단계: 스펙 동반 채택(bmad-spec) → 에픽/스토리 분해.</span>
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    계약 원문 <code>_bmad-output/planning-artifacts/architecture/architecture-waggle-2026-08-15/ARCHITECTURE-SPINE.md</code>
+    · 결정 이력 <code>.memlog.md</code> (43항목) · 리뷰 전문 <code>reviews/</code>
+    · 상위 입력: PRD(FR 23종) · UX 스파인 · tech-integration
+  </footer>
+</main>

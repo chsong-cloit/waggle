@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 문서 허브 (핸드오프 목업)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   Waggle 목업 — 문서 허브 (screen-doc-hub.html)
+
+   이 화면을 지배하는 스파인 섹션:
+   · DESIGN.md
+       - Colors: 문서 등급 2색(doc-team 틸 / doc-personal 스톤), 상태 4색,
+                 앰버 소면적 원칙(주 버튼·활성 탭 밑줄만), sunken 위 ink-secondary 이상 하드 룰
+       - Typography: Pretendard 램프 / JetBrains Mono는 스니펫·정책 참조·버전 값에만
+       - Layout & Spacing: 읽기 중심 서피스 = 표준 밀도(pad-card 12px), 밀도 혼합 금지
+       - Elevation & Depth: 테두리+톤 우선, 정적 카드 그림자 금지
+       - Components: mcp-connect-card / doc-status-badge / approval-request-card /
+                     offline-badge / button-primary·secondary·ghost
+       - Do's and Don'ts: 승인·감사 UI 무장식, 등급 배지 필수 동행, 색 단독 전달 금지
+   · EXPERIENCE.md
+       - Information Architecture #3 문서 허브(FR-1/2/3/5) + "신규 팀원 컨텍스트 온보딩" 불릿
+       - Component Patterns: mcp-connect-card(3상태) / doc-status-badge / approval-request-card /
+                             offline-badge / button-primary·secondary·ghost
+       - State Patterns: 문서 허브 행 — offline-degraded 셀, permission-denied 셀
+       - AI Trust & Provenance: 권한 게이트 UX(우회 불가 3종), 감사 가시성(FR-23)
+       - Voice and Tone: 합니다체, 느낌표·이모지 금지, 반려는 사유 전달 명시
+       - Inspiration & Anti-patterns: 첫 실행 경험은 보드가 아니라 "내 AI 연결" /
+                                      SM-C3 문서 수 게이미피케이션 금지
+       - Key Flows UJ-1 8단계(수동 승격 요청 → 승인자 노티 → approval-request-card)
+
+   규칙: tokens.css의 변수·클래스는 재정의하지 않는다.
+         이 파일의 CSS는 (a) 페이지 레이아웃, (b) `dh-` 접두 페이지 모디파이어만 정의한다.
+   ============================================================ */
+
+/* --- 페이지 대지(핸드오프 크롬 — 제품 UI 아님) --- */
+.page-wrap { padding: var(--s-8) var(--s-6) var(--s-10); background: var(--c-surface-sunken); min-height: 100vh; }
+.page-lede { max-width: 1440px; margin: 0 auto var(--s-6); }
+.page-lede h1 { margin: 0 0 var(--s-2); font-size: var(--t-display-size); font-weight: var(--t-display-weight); letter-spacing: var(--t-display-ls); }
+.page-lede p { margin: 0; max-width: 72ch; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+/* --- 스펙 노트 --- */
+.spec-note { max-width: 1440px; margin: var(--s-8) auto 0; padding: var(--s-6); }
+.spec-grid { display: grid; grid-template-columns: 170px 1fr; gap: var(--s-3) var(--s-5); margin-top: var(--s-4); }
+.spec-k { font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); padding-top: 2px; }
+.spec-v { font-size: var(--t-body-sm-size); color: var(--c-ink-primary); }
+.spec-v ul { margin: 0; padding-left: 1.15em; display: flex; flex-direction: column; gap: 5px; }
+.spec-v code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.spec-rule { border: 0; border-top: 1px solid var(--c-border); margin: var(--s-4) 0 0; }
+
+/* --- 앱 셸 내부 요소 기본 여백 정규화(밀도 계약 유지 — 컴포넌트 클래스는 미수정) --- */
+.app h1, .app h2:not(.section-title), .app h3, .app h4,
+.app p:not(.sub), .app pre, .app ol, .app ul, .app dl, .app dd { margin: 0; }
+.chip-link { text-decoration: none; }
+
+/* --- 문서 허브 본문 레이아웃 --- */
+.dh-stack { display: flex; flex-direction: column; gap: var(--s-4); }
+.dh-reset-list { list-style: none; margin: 0; padding: 0; }
+.dh-note { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); margin: 0; max-width: 72ch; }
+.dh-actions-row { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+
+/* mcp-connect-card 내부 배치(컴포넌트 기본값은 건드리지 않음) */
+.dh-mcc-lede { margin: 0; max-width: 72ch; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.dh-mcc-state { margin-left: auto; }
+.dh-step-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dh-step-title { color: var(--c-ink-primary); font-weight: 500; }
+.dh-step-note { font-size: var(--t-caption-size); line-height: var(--t-caption-lh); color: var(--c-ink-muted); }
+
+/* mcp-connect-card — 상시 축약 변형(페이지 모디파이어) */
+.dh-connect-compact { flex-direction: row; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: var(--r-md); flex-wrap: wrap; }
+.dh-connect-compact .dh-compact-label { font-size: var(--t-body-sm-size); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.dh-connect-compact .dh-compact-meta { font-size: var(--t-caption-size); color: var(--c-ink-muted); }
+.dh-connect-compact .dh-compact-end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+/* 탭 */
+.dh-tabs { display: flex; align-items: flex-end; gap: var(--s-1); border-bottom: 1px solid var(--c-border); }
+.dh-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: var(--s-2) var(--s-3); background: transparent; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.dh-tab[aria-selected="true"] { color: var(--c-ink-primary); font-weight: 600; border-bottom-color: var(--c-accent); }
+.dh-tabpanel { padding-top: var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
+
+/* 문서 목록(표준 밀도 — 읽기 서피스) */
+.dh-doc-row { display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-pad-card); }
+.dh-doc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.dh-doc-title { font-size: var(--t-body-size); font-weight: 500; }
+.dh-doc-meta { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.dh-doc-meta .v { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+.dh-doc-sub { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; font-size: var(--t-caption-size); color: var(--c-ink-secondary); padding-top: 2px; }
+.dh-doc-end { display: flex; align-items: center; gap: var(--s-2); flex: none; }
+.dh-list-head { display: flex; align-items: baseline; gap: var(--s-3); }
+.dh-list-head .hint { font-size: var(--t-caption-size); color: var(--c-ink-secondary); margin-left: auto; }
+
+/* 승격 큐 */
+.dh-queue { display: flex; flex-direction: column; gap: var(--s-3); max-width: 860px; }
+.dh-arc-grade { display: inline-flex; align-items: center; gap: 6px; }
+.dh-arc-body { display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.dh-arc-facts { display: grid; grid-template-columns: 96px 1fr; gap: 4px var(--s-3); font-size: var(--t-body-sm-size); }
+.dh-arc-facts dt { color: var(--c-ink-secondary); }
+.dh-arc-facts dd { margin: 0; color: var(--c-ink-primary); }
+.dh-arc-foot { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.dh-arc-foot .req { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 오프라인 저하 */
+.dh-offline-bar { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); flex-wrap: wrap; }
+.dh-offline-bar .msg { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.dh-offline-bar .sync { font-size: var(--t-caption-size); color: var(--c-ink-muted); }
+.dh-offline-bar .end { margin-left: auto; }
+.dh-blocked-action { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-pad-card); flex-wrap: wrap; }
+.dh-blocked-action .why { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+svg { display: block; }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+
+<header class="page-lede">
+  <h1>문서 허브 — 화면 목업</h1>
+  <p>Waggle의 첫 실행 경험 시작점. 세 가지 상태(첫 진입 · 일상 · 오프라인 저하)를 같은 앱 크롬 위에 렌더했습니다. 스파인(DESIGN.md · EXPERIENCE.md)이 계약이고 이 목업은 삽화입니다 — 충돌 시 스파인이 이깁니다.</p>
+</header>
+
+<!-- ============================================================
+     상태 1 — 신규 팀원 첫 진입 (MCP 미연결)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 1 — 신규 팀원 첫 진입 (MCP 미연결)</h2>
+  <p>첫 로그인의 착지점은 보드가 아니라 문서 허브의 "내 AI 연결"입니다(EXPERIENCE.md Inspiration). 화면의 주 버튼은 스니펫 복사 하나뿐이며, 아래 팀 문서 목록은 연결 후 무엇이 구독되는지를 미리 보여줍니다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/docs</span>
+  </div>
+
+  <div class="app">
+    <!-- ── 좌측 글로벌 내비게이션 레일 (두 화면 공통 크롬) ── -->
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바: 전역 검색 · 잡 인디케이터 · 노티 벨 (두 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>문서 허브</h1>
+            <p class="sub">승인 게이트를 통과한 팀 문서만 팀원의 AI에 배포됩니다.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button">새 문서</button>
+          </div>
+        </div>
+
+        <div class="dh-stack">
+
+          <!-- mcp-connect-card — 연결 전 상태 (FR-3의 UX 표면) -->
+          <section class="mcp-connect-card" aria-labelledby="mcc-title-1">
+            <div class="mcc-head">
+              <span aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6.4 9.6 4.7 11.3a2.5 2.5 0 0 0 3.5 3.5L9.9 13.1"/><path d="M9.6 6.4 11.3 4.7a2.5 2.5 0 0 0-3.5-3.5L6.1 2.9"/><path d="M5.9 10.1l4.2-4.2"/></svg></span>
+              <h2 class="mcc-title" id="mcc-title-1">내 AI 연결</h2>
+              <span class="tag dh-mcc-state">연결 전</span>
+            </div>
+            <p class="dh-mcc-lede">개인 AI 도구(MCP 클라이언트)를 컨텍스트 서버에 연결하면 팀이 승인한 문서를 근거로 답합니다. 컨텍스트 서버가 노출하는 것은 팀 문서뿐이며, 개인 문서와 미승인 초안은 전달되지 않습니다.</p>
+
+            <pre class="mcc-snippet" aria-label="MCP 연결 스니펫">{
+  "mcpServers": {
+    "waggle": {
+      "type": "http",
+      "url": "https://waggle.internal/mcp",
+      "headers": { "Authorization": "Bearer wgl_····8f2a" }
+    }
+  }
+}</pre>
+
+            <div class="dh-actions-row">
+              <button class="btn btn-primary btn-lg" type="button">
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="4.2" y="1.2" width="7.6" height="7.6" rx="1.2"/><path d="M9 11.8H2.4a1.2 1.2 0 0 1-1.2-1.2V4.2"/></svg>
+                스니펫 복사
+              </button>
+              <button class="btn btn-ghost" type="button">연결 가이드 열기</button>
+              <span class="t-caption">토큰은 복사 시 1회용 발급 값으로 채워집니다.</span>
+            </div>
+
+            <hr class="divider">
+
+            <ol class="mcc-steps dh-reset-list">
+              <li class="mcc-step">
+                <span class="n" aria-hidden="true">1</span>
+                <span class="dh-step-body">
+                  <span class="dh-step-title">스니펫 복사</span>
+                  <span class="dh-step-note">지금 할 일입니다. 복사한 값을 사용 중인 AI 도구의 MCP 설정에 붙여 넣습니다.</span>
+                </span>
+              </li>
+              <li class="mcc-step">
+                <span class="n" aria-hidden="true">2</span>
+                <span class="dh-step-body">
+                  <span class="dh-step-title">연결 확인</span>
+                  <span class="dh-step-note">컨텍스트 서버가 클라이언트 접속을 감지하면 이 카드가 "연결됨"으로 바뀝니다.</span>
+                </span>
+              </li>
+              <li class="mcc-step">
+                <span class="n" aria-hidden="true">3</span>
+                <span class="dh-step-body">
+                  <span class="dh-step-title">팀 문서 구독</span>
+                  <span class="dh-step-note">연결이 확인되면 아래 팀 문서가 개인 AI 도구에서 조회됩니다.</span>
+                </span>
+              </li>
+            </ol>
+          </section>
+
+          <!-- 팀 문서 목록(연결 후 구독 대상) — doc-status-badge 동행 -->
+          <section aria-labelledby="dh-list-1">
+            <div class="dh-list-head">
+              <h2 class="section-title" id="dh-list-1">연결하면 구독되는 팀 문서</h2>
+              <span class="hint">최근 승인순</span>
+            </div>
+            <div class="dh-stack">
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">아키텍처 결정 기록</h3>
+                  <div class="dh-doc-meta"><span class="v">v7.0</span><span>최종 승인 수진</span><span>2026-08-12</span></div>
+                </div>
+                <div class="dh-doc-end"><span class="doc-status-badge is-team">팀 문서</span></div>
+              </article>
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">컨텍스트 계약 정책</h3>
+                  <div class="dh-doc-meta"><span class="v">v1.3</span><span>최종 승인 수진</span><span>2026-08-11</span></div>
+                </div>
+                <div class="dh-doc-end"><span class="doc-status-badge is-team">팀 문서</span></div>
+              </article>
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">PRD: Waggle</h3>
+                  <div class="dh-doc-meta"><span class="v">v4.1</span><span>최종 승인 민아</span><span>2026-08-03</span></div>
+                </div>
+                <div class="dh-doc-end"><span class="doc-status-badge is-team">팀 문서</span></div>
+              </article>
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">API 컨벤션</h3>
+                  <div class="dh-doc-meta"><span class="v">v2.1</span><span>최종 승인 수진</span><span>2026-07-28</span></div>
+                </div>
+                <div class="dh-doc-end"><span class="doc-status-badge is-team">팀 문서</span></div>
+              </article>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 2-a — 일상 상태 · 팀 문서 탭
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 2-a — 일상 상태 · 팀 문서 탭</h2>
+  <p>연결 이후 mcp-connect-card는 상단 축약 상태로 상주합니다. 목록은 버전·최종 승인자·승인 일시를 한 줄에 두고, 승격 검토 중인 문서는 같은 목록에 보이되 "아직 배포되지 않음"을 문장으로 명시합니다. 문서 수는 상태 표시 안의 사실값으로만 두고 강조하지 않습니다(SM-C3).</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/docs?tab=team</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>문서 허브</h1>
+            <p class="sub">승인 게이트를 통과한 팀 문서만 팀원의 AI에 배포됩니다.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button">새 문서</button>
+          </div>
+        </div>
+
+        <div class="dh-stack">
+
+          <!-- mcp-connect-card — 상시 축약 상태 -->
+          <section class="mcp-connect-card dh-connect-compact" aria-label="내 AI 연결 상태">
+            <span class="dh-compact-label">
+              <span aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.4 9.6 4.7 11.3a2.5 2.5 0 0 0 3.5 3.5L9.9 13.1"/><path d="M9.6 6.4 11.3 4.7a2.5 2.5 0 0 0-3.5-3.5L6.1 2.9"/><path d="M5.9 10.1l4.2-4.2"/></svg></span>
+              내 AI 연결
+            </span>
+            <span class="mcc-connected">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 6.3 2.6 2.6L10 3.4"/></svg>
+              연결됨 — 팀 문서 12건 구독 중
+            </span>
+            <span class="dh-compact-meta">클라이언트 Claude Code · 마지막 확인 오늘 09:41</span>
+            <span class="dh-compact-end">
+              <button class="btn btn-ghost" type="button">연결 관리</button>
+            </span>
+          </section>
+
+          <!-- 탭: 팀 문서 / 개인 문서 / 승격 큐 -->
+          <div>
+            <div class="dh-tabs" role="tablist" aria-label="문서 허브 보기">
+              <button class="dh-tab" role="tab" type="button" id="tab-team-a" aria-selected="true" aria-controls="panel-team-a">팀 문서</button>
+              <button class="dh-tab" role="tab" type="button" aria-selected="false" tabindex="-1">개인 문서</button>
+              <button class="dh-tab" role="tab" type="button" aria-selected="false" tabindex="-1">승격 큐 <span class="tag">2 대기</span></button>
+            </div>
+
+            <div class="dh-tabpanel" role="tabpanel" id="panel-team-a" aria-labelledby="tab-team-a">
+              <p class="dh-note">팀 문서는 컨텍스트 서버가 팀원의 AI에 배포하는 유일한 등급입니다. 승격 검토 중인 문서는 승인 전까지 배포되지 않습니다.</p>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">아키텍처 결정 기록</h3>
+                  <div class="dh-doc-meta"><span class="v">v7.0</span><span>최종 승인자 수진</span><span>승인 2026-08-12 14:20</span></div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">버전 이력</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">컨텍스트 계약 정책</h3>
+                  <div class="dh-doc-meta"><span class="v">v1.3</span><span>최종 승인자 수진</span><span>승인 2026-08-11 10:05</span></div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">버전 이력</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">PRD: Waggle</h3>
+                  <div class="dh-doc-meta"><span class="v">v4.1</span><span>최종 승인자 민아</span><span>승인 2026-08-03 17:32</span></div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">버전 이력</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">API 컨벤션</h3>
+                  <div class="dh-doc-meta"><span class="v">v2.1</span><span>최종 승인자 수진</span><span>승인 2026-07-28 11:48</span></div>
+                  <div class="dh-doc-sub">
+                    <span class="doc-status-badge is-draft">초안</span>
+                    <span>v2.2 초안 — 태오 작성 중. 승격 요청 전까지 배포되지 않습니다.</span>
+                  </div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">버전 이력</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">번들 캐시 무효화 결정 메모</h3>
+                  <div class="dh-doc-meta"><span class="v">v1.0 요청본</span><span>요청자 지훈</span><span>요청 오늘 09:20</span></div>
+                  <div class="dh-doc-sub">승인 전까지 팀원의 AI에 배포되지 않습니다. 처리는 승격 큐에서 합니다.</div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-review">검토 중</span>
+                  <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+                </div>
+              </article>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 2-b — 일상 상태 · 승격 큐 탭
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 2-b — 일상 상태 · 승격 큐 탭 (지훈의 승격 요청)</h2>
+  <p>요청 주체는 사람(지훈)입니다. 승인·반려는 카드에서 즉시 처리하고, 반려는 사유 입력이 필수임을 카드가 미리 고지합니다. 팀 문서 승격 확정은 우회 불가 3종이므로 자물쇠 캡션이 붙습니다. 승인 UI는 장식하지 않습니다 — 중성 슬레이트·표준 테두리·텍스트 중심.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/docs?tab=promotion</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>문서 허브</h1>
+            <p class="sub">승인 게이트를 통과한 팀 문서만 팀원의 AI에 배포됩니다.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button">새 문서</button>
+          </div>
+        </div>
+
+        <div class="dh-stack">
+
+          <section class="mcp-connect-card dh-connect-compact" aria-label="내 AI 연결 상태">
+            <span class="dh-compact-label">
+              <span aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.4 9.6 4.7 11.3a2.5 2.5 0 0 0 3.5 3.5L9.9 13.1"/><path d="M9.6 6.4 11.3 4.7a2.5 2.5 0 0 0-3.5-3.5L6.1 2.9"/><path d="M5.9 10.1l4.2-4.2"/></svg></span>
+              내 AI 연결
+            </span>
+            <span class="mcc-connected">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 6.3 2.6 2.6L10 3.4"/></svg>
+              연결됨 — 팀 문서 12건 구독 중
+            </span>
+            <span class="dh-compact-meta">클라이언트 Claude Code · 마지막 확인 오늘 09:41</span>
+            <span class="dh-compact-end">
+              <button class="btn btn-ghost" type="button">연결 관리</button>
+            </span>
+          </section>
+
+          <div>
+            <div class="dh-tabs" role="tablist" aria-label="문서 허브 보기">
+              <button class="dh-tab" role="tab" type="button" aria-selected="false" tabindex="-1">팀 문서</button>
+              <button class="dh-tab" role="tab" type="button" aria-selected="false" tabindex="-1">개인 문서</button>
+              <button class="dh-tab" role="tab" type="button" id="tab-queue-b" aria-selected="true" aria-controls="panel-queue-b">승격 큐 <span class="tag">2 대기</span></button>
+            </div>
+
+            <div class="dh-tabpanel" role="tabpanel" id="panel-queue-b" aria-labelledby="tab-queue-b">
+              <p class="dh-note">승격 요청은 작성자가 직접 올립니다. 승인하면 그 시점부터 팀원의 AI에 배포되고, 반려하면 사유가 작성자에게 전달됩니다. 승인·반려 모두 감사 로그에 기록됩니다.</p>
+
+              <div class="dh-queue">
+                <!-- approval-request-card — 요청 주체: 사람 -->
+                <article class="approval-request-card" aria-labelledby="arc-1">
+                  <div class="arc-head">
+                    <h3 class="arc-title" id="arc-1">「번들 캐시 무효화 결정 메모」를 팀 문서로 승격</h3>
+                    <span class="dh-arc-grade">
+                      <span class="doc-status-badge is-personal">개인 문서</span>
+                      <span class="t-caption" aria-hidden="true">→</span>
+                      <span class="doc-status-badge is-team">팀 문서</span>
+                    </span>
+                  </div>
+
+                  <dl class="dh-arc-facts">
+                    <dt>요청 주체</dt><dd>사람 — 지훈 (백엔드)</dd>
+                    <dt>요청 일시</dt><dd>오늘 09:20</dd>
+                    <dt>관련 워크 아이템</dt><dd><a class="provenance-chip" href="#WGL-142"><span class="pc-kind" aria-hidden="true">#</span>WGL-142</a></dd>
+                    <dt>근거 정책</dt><dd><span class="arc-policy">컨텍스트 계약 정책 §3.1 — 팀 문서 승격</span></dd>
+                  </dl>
+
+                  <div class="dh-arc-body">
+                    <p class="dh-note">요약: 번들 캐시 무효화 시점을 스토리 상태 전이 기준으로 확정한 결정 메모입니다. 승격되면 아키텍처 결정 기록의 하위 절로 연결됩니다.</p>
+                    <span class="arc-locked">
+                      <svg width="12" height="12" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="6.6" width="8.2" height="6.4" rx="1.2"/><path d="M5.6 6.6V4.9a1.9 1.9 0 0 1 3.8 0v1.7"/></svg>
+                      이 작업은 항상 사람의 승인이 필요합니다.
+                    </span>
+                  </div>
+
+                  <div class="arc-actions">
+                    <button class="btn btn-primary" type="button">승인</button>
+                    <button class="btn btn-secondary" type="button">반려</button>
+                    <button class="btn btn-ghost" type="button">원본 문서 열기</button>
+                    <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+                  </div>
+                  <p class="dh-arc-foot"><span class="req">반려 시 사유 입력이 필요합니다. 사유는 작성자에게 전달되고 감사 로그에 기록됩니다.</span></p>
+                </article>
+
+                <!-- 큐의 두 번째 항목(요약 행 — 펼치면 동일한 approval-request-card) -->
+                <article class="card dh-doc-row">
+                  <div class="dh-doc-main">
+                    <h3 class="dh-doc-title">「노티 처리 상태 정의 노트」를 팀 문서로 승격</h3>
+                    <div class="dh-doc-meta"><span>요청 주체 사람 — 태오 (프론트엔드)</span><span>요청 어제 16:44</span></div>
+                    <div class="dh-doc-sub">
+                      <span class="doc-status-badge is-personal">개인 문서</span>
+                      <span class="t-caption" aria-hidden="true">→</span>
+                      <span class="doc-status-badge is-team">팀 문서</span>
+                      <span>승인 전까지 배포되지 않습니다.</span>
+                    </div>
+                  </div>
+                  <div class="dh-doc-end">
+                    <button class="btn btn-secondary" type="button">펼쳐서 처리</button>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     상태 3 — 오프라인 저하 (NFR-4)
+     ============================================================ -->
+<div class="mock-caption">
+  <h2>상태 3 — 오프라인 저하 (NFR-4)</h2>
+  <p>컨텍스트 서버에 닿지 못하면 마지막 동기화본을 열람할 수 있게 두되, 승격 요청은 비활성화하고 사유를 문장으로 붙입니다. 경고이지 오류가 아니므로 danger 계열을 쓰지 않습니다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/docs?tab=team</span>
+  </div>
+
+  <div class="app">
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <div class="content">
+        <div class="page-head">
+          <div>
+            <h1>문서 허브</h1>
+            <p class="sub">승인 게이트를 통과한 팀 문서만 팀원의 AI에 배포됩니다.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-secondary" type="button" aria-disabled="true">새 문서</button>
+          </div>
+        </div>
+
+        <div class="dh-stack">
+
+          <!-- offline-badge — 저하 동작 중인 서피스 상단 -->
+          <div class="card dh-offline-bar" role="status">
+            <span class="offline-badge">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.3 11.2 10.4H0.8z"/><path d="M6 4.9v2.4M6 8.9v.2"/></svg>
+              오프라인 — 마지막 동기화본
+            </span>
+            <span class="msg">컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다.</span>
+            <span class="sync">마지막 동기화 오늘 09:41</span>
+            <span class="end"><button class="btn btn-ghost" type="button">재연결 시도</button></span>
+          </div>
+
+          <section class="mcp-connect-card dh-connect-compact" aria-label="내 AI 연결 상태">
+            <span class="dh-compact-label">
+              <span aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.4 9.6 4.7 11.3a2.5 2.5 0 0 0 3.5 3.5L9.9 13.1"/><path d="M9.6 6.4 11.3 4.7a2.5 2.5 0 0 0-3.5-3.5L6.1 2.9"/><path d="M5.9 10.1l4.2-4.2"/></svg></span>
+              내 AI 연결
+            </span>
+            <span class="dh-compact-meta">연결 상태를 확인할 수 없습니다. 마지막 확인 시점의 구독 목록을 표시합니다.</span>
+          </section>
+
+          <div>
+            <div class="dh-tabs" role="tablist" aria-label="문서 허브 보기">
+              <button class="dh-tab" role="tab" type="button" id="tab-team-c" aria-selected="true" aria-controls="panel-team-c">팀 문서</button>
+              <button class="dh-tab" role="tab" type="button" aria-selected="false" tabindex="-1">개인 문서</button>
+              <button class="dh-tab" role="tab" type="button" aria-selected="false" tabindex="-1">승격 큐 <span class="tag">2 대기</span></button>
+            </div>
+
+            <div class="dh-tabpanel" role="tabpanel" id="panel-team-c" aria-labelledby="tab-team-c">
+
+              <!-- 승격 요청 비활성 + 사유 안내 -->
+              <div class="card dh-blocked-action">
+                <button class="btn btn-primary" type="button" aria-disabled="true" aria-describedby="why-offline">팀 문서로 승격 요청</button>
+                <span class="why" id="why-offline">오프라인 상태에서는 승격 요청을 보낼 수 없습니다. 연결이 복구되면 다시 시도할 수 있습니다.</span>
+              </div>
+
+              <p class="dh-note">아래 목록은 마지막 동기화본입니다. 열람과 복사는 가능하며, 승인 이후 변경분은 반영되지 않았을 수 있습니다.</p>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">아키텍처 결정 기록</h3>
+                  <div class="dh-doc-meta"><span class="v">v7.0</span><span>최종 승인자 수진</span><span>승인 2026-08-12 14:20</span></div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">열람</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">컨텍스트 계약 정책</h3>
+                  <div class="dh-doc-meta"><span class="v">v1.3</span><span>최종 승인자 수진</span><span>승인 2026-08-11 10:05</span></div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">열람</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">API 컨벤션</h3>
+                  <div class="dh-doc-meta"><span class="v">v2.1</span><span>최종 승인자 수진</span><span>승인 2026-07-28 11:48</span></div>
+                  <div class="dh-doc-sub">
+                    <span class="doc-status-badge is-draft">초안</span>
+                    <span>v2.2 초안 — 로컬 보관 중. 재연결 후 동기화됩니다.</span>
+                  </div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <button class="btn btn-ghost" type="button">열람</button>
+                </div>
+              </article>
+
+              <article class="card dh-doc-row">
+                <div class="dh-doc-main">
+                  <h3 class="dh-doc-title">번들 캐시 무효화 결정 메모</h3>
+                  <div class="dh-doc-meta"><span class="v">v1.0 요청본</span><span>요청자 지훈</span><span>요청 오늘 09:20</span></div>
+                  <div class="dh-doc-sub">오프라인 상태에서는 승인·반려를 처리할 수 없습니다.</div>
+                </div>
+                <div class="dh-doc-end">
+                  <span class="doc-status-badge is-review">검토 중</span>
+                </div>
+              </article>
+
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     스펙 노트
+     ============================================================ -->
+<section class="panel spec-note" aria-labelledby="spec-title">
+  <h2 class="section-title" id="spec-title">스펙 노트 — 문서 허브</h2>
+  <p class="t-body-sm ink-secondary">이 화면이 실현하는 요구사항과 이 화면을 지배하는 스파인 행입니다. 목업과 스파인이 충돌하면 스파인이 이깁니다.</p>
+
+  <div class="spec-grid">
+    <div class="spec-k">실현 FR / NFR</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>FR-1</strong> 문서 2등급(팀/개인)과 버전·최종 승인자·승인 일시 노출 — 상태 2-a 목록의 <code>v7.0 · 최종 승인자 수진 · 승인 2026-08-12</code> 열.</li>
+        <li><strong>FR-2</strong> 승격 승인/반려 — 상태 2-b의 approval-request-card. 반려 사유 필수와 감사 로그 기록을 카드가 사전 고지.</li>
+        <li><strong>FR-3</strong> MCP 연결 상태·연결 가이드 — 상태 1의 mcp-connect-card(연결 전) → 상태 2의 축약 상태(연결됨 — 팀 문서 12건 구독 중).</li>
+        <li><strong>FR-5</strong> 수동 승격 요청 큐 — 요청 주체가 사람(지훈·태오)임을 명시. 승격 제안 자동화는 v1.x이므로 비렌더.</li>
+        <li><strong>FR-22</strong> 우회 불가 액션 — "팀 문서 승격 확정"에 자물쇠 + "이 작업은 항상 사람의 승인이 필요합니다".</li>
+        <li><strong>FR-23</strong> 감사 가시성 — 승격 요청 카드·검토 중 문서 행의 "감사 로그에서 보기"(전 팀원 열람).</li>
+        <li><strong>NFR-4</strong> 저하 동작 — 상태 3의 offline-badge + 마지막 동기화본 열람 + 승격 요청 비활성·사유 안내.</li>
+      </ul>
+    </div>
+
+    <div class="spec-k">DESIGN.md<br>(시각 계약)</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>Components</strong> — mcp-connect-card(연결 전 스니펫 블록 + 복사 주 버튼 / 연결됨 success 배지 / 상시 축약), doc-status-badge(4종 전량 등장), approval-request-card(border-strong·무장식), offline-badge(warning 계열), button-primary/secondary/ghost.</li>
+        <li><strong>Colors</strong> — 문서 등급 2색(틸/스톤), 앰버는 주 버튼·활성 탭 밑줄·미읽음 도트로만 소면적 사용. sunken 표면(스니펫 블록·탭 태그) 위 텍스트는 ink-secondary 이상.</li>
+        <li><strong>Layout &amp; Spacing</strong> — 읽기 중심 서피스이므로 전 구역 표준 밀도(<code>pad-card 12px</code>), 본문 문단은 72ch 제한.</li>
+        <li><strong>Elevation &amp; Depth</strong> — 정적 카드 그림자 0. 테두리 + surface 톤차만 사용.</li>
+        <li><strong>Do's and Don'ts</strong> — "감사 로그·권한 게이트·승인 UI는 장식하지 않는다", "문서가 보이는 모든 곳에 doc-status-badge 동행".</li>
+      </ul>
+    </div>
+
+    <div class="spec-k">EXPERIENCE.md<br>(행동 계약)</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>Information Architecture</strong> — #3 문서 허브(FR-1/2/3/5) + "신규 팀원 컨텍스트 온보딩" 불릿의 3단계(① 스니펫 복사 ② 연결 확인 ③ 팀 문서 구독)를 상태 1이 그대로 구현.</li>
+        <li><strong>Component Patterns 행</strong> — mcp-connect-card(3상태), doc-status-badge(내용 노출 시 필수 동행 · 클릭 시 버전·승인 이력), approval-request-card(승인/반려 즉시 처리 · 반려 사유 필수 · 우회 불가 자물쇠), offline-badge(클릭 시 마지막 동기화 시각·재연결), button-primary(서피스당 1개).</li>
+        <li><strong>State Patterns 행</strong> — 문서 허브 / offline-degraded 셀("마지막 동기화본 + offline-badge, 승격 요청은 비활성 + 사유 안내") = 상태 3. permission-denied 셀("개인 문서는 소유자 외 목록 비노출") = 개인 문서 탭을 타인 뷰에서 비렌더.</li>
+        <li><strong>AI Trust &amp; Provenance</strong> — 권한 게이트의 UX(우회 불가 3종 중 "팀 문서 승격 확정"), 감사 가시성(FR-23 링크).</li>
+        <li><strong>Voice and Tone</strong> — "팀 문서로 승격되었습니다…", "반려되었습니다. 사유가 작성자에게 전달되었습니다.", "컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다." 어휘를 그대로 사용. 느낌표·이모지·축하 카피 없음.</li>
+        <li><strong>Inspiration &amp; Anti-patterns</strong> — "첫 실행 경험은 보드가 아니라 내 AI 연결"(상태 1이 착지점). SM-C3 견제: 문서 수·승격 건수를 강조하거나 배지·순위로 게이미피케이션하지 않음.</li>
+        <li><strong>Key Flows UJ-1 8단계</strong> — 지훈의 수동 승격 요청이 승인자(수진)의 승격 큐에 approval-request-card로 도착하는 지점이 상태 2-b.</li>
+        <li><strong>Accessibility Floor</strong> — 탭 <code>role="tablist"</code>·<code>aria-selected</code>, 비활성 버튼은 <code>aria-disabled</code> + <code>aria-describedby</code>로 사유 연결, 상태 배지는 색 + 텍스트 이중 부호화, 인터랙티브 타깃 최소 높이 28px.</li>
+      </ul>
+    </div>
+
+    <div class="spec-k">스파인과 어긋나<br>조정한 판단</div>
+    <div class="spec-v">
+      <ul>
+        <li><strong>축약 상태의 구현</strong> — Component Patterns가 요구한 "이후 상시 축약"은 컴포넌트 기본 스타일을 고치지 않고 페이지 모디파이어 <code>.dh-connect-compact</code>(가로 배치·padding 축소)로만 표현했습니다. 컴포넌트 계약은 변경 없음.</li>
+        <li><strong>탭 카운트</strong> — SM-C3(문서 수 게이미피케이션 금지)에 따라 팀 문서·개인 문서 탭에는 카운트를 붙이지 않고, 행동이 요구되는 승격 큐에만 "2 대기"를 중립 태그로 표기했습니다.</li>
+        <li><strong>검토 중 문서의 위치</strong> — 팀 문서 탭 목록에 함께 노출하되 "승인 전까지 팀원의 AI에 배포되지 않습니다"를 문장으로 못박았습니다. 목록에서 빼면 요청자가 상태를 추적할 곳이 사라지고, 배지만 두면 배포 여부가 색 해석에 의존합니다.</li>
+        <li><strong>개인 문서 탭 패널</strong> — 탭은 렌더하되 패널 내용은 비렌더(소유자 전용 서피스). 개인 문서 등급 배지는 승격 큐 카드의 현재 등급 표기로 화면에 등장합니다.</li>
+        <li><strong>뷰어 고정</strong> — 두 화면의 크롬을 완전히 동일하게 유지하기 위해 세 상태 모두 뷰어를 수진(팀 리드)으로 고정했습니다. 상태 1은 "첫 진입(연결 전)" 상태의 렌더이지 다른 사용자 계정이 아닙니다.</li>
+        <li><strong>v1.x 비렌더 확인</strong> — 승격 제안 자동화(FR-5 v1.x), 컨텍스트 메시 동기화 상태(FR-20), 파티·DoD·프레즌스는 슬롯조차 그리지 않았습니다.</li>
+      </ul>
+    </div>
+  </div>
+
+  <hr class="spec-rule">
+  <p class="t-caption" style="margin-top:12px">공유 픽션: 스프린트 14(2026-08-10 ~ 08-23, 오늘 8일차) · 팀 4명(수진 팀 리드 / 지훈 백엔드 / 태오 프론트엔드 / 민아 PM) · 잡 #1042 에픽 분해(완료) · #1043 코드인터프리터(실행 중).</p>
+</section>
+
+</div>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

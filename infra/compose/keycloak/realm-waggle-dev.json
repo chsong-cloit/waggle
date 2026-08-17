@@ -1,0 +1,116 @@
+{
+  "realm": "waggle",
+  "enabled": true,
+  "displayName": "Waggle",
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 28800,
+  "ssoSessionMaxLifespan": 36000,
+  "roles": {
+    "realm": [
+      {
+        "name": "admin",
+        "description": "정책·팀 계정 관리, 전체 런 조회"
+      },
+      {
+        "name": "member",
+        "description": "일반 팀원"
+      }
+    ]
+  },
+  "defaultRoles": [
+    "member"
+  ],
+  "clients": [
+    {
+      "clientId": "waggle-api",
+      "name": "Waggle API (resource server)",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "waggle-spa",
+      "name": "Waggle SPA (browser + Electron renderer)",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5273/*",
+        "http://localhost:5274/*",
+        "waggle://auth/callback",
+        "http://127.0.0.1:*"
+      ],
+      "webOrigins": [
+        "http://localhost:5273",
+        "http://localhost:5274"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5273/*##http://localhost:5274/*##waggle://auth/callback"
+      },
+      "protocolMappers": [
+        {
+          "name": "waggle-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "waggle-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "jihoon",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "지훈",
+      "lastName": "김",
+      "email": "jihoon@waggle.internal",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "waggle-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "member"
+      ]
+    },
+    {
+      "username": "sujin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "수진",
+      "lastName": "박",
+      "email": "sujin@waggle.internal",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "waggle-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "member",
+        "admin"
+      ]
+    }
+  ]
+}

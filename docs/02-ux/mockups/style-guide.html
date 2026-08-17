@@ -1,0 +1,1397 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 스타일 가이드</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   Waggle 스타일 가이드 — 이 페이지가 삽화하는 스파인 섹션
+
+   DESIGN.md (시각 계약, status: final)
+     - Brand & Style            → §01 Brand & Style
+     - Colors (토큰 전량·AA 실측 대비·하드 룰) → §02 Colors
+     - Typography (램프 9종·mono 3용도)        → §03 Typography
+     - Shapes / Layout & Spacing (4단 rounded·4px 스케일·밀도 2종)
+                                               → §04 Shapes & Spacing
+     - Elevation & Depth (테두리+톤 1순위)     → §05 Elevation
+     - Components (15종 전량)                  → §06 Components
+     - Do's and Don'ts (11행 표)               → §07 Do's and Don'ts
+
+   EXPERIENCE.md (행동 계약, status: final)
+     - Component Patterns (15행)   → §06 각 블록의 "행동 규칙"
+     - AI Trust & Provenance       → §06 ai-draft-*, provenance-chip, approval-request-card
+     - Background Jobs & Notifications → §06 job-status-chip, noti-item
+     - State Patterns              → §06 offline-badge, context-bundle-panel
+     - Voice and Tone              → 전 페이지 가시 문자열
+     - Accessibility Floor         → §08 접근성 기준선
+
+   범위: MVP. v1.x 기능(파티, DoD 검증, 프레즌스, 전이 제안, 승격 제안
+   자동화)은 렌더하지 않습니다 — 확장 슬롯은 빈 자리로 남깁니다.
+
+   이 <style> 블록은 이 페이지 고유의 레이아웃만 담습니다. 색·타이포·형태
+   토큰과 컴포넌트 클래스의 단일 소스는 tokens.css이며, 여기서 재정의하지
+   않습니다. 페이지 고유 클래스는 전부 sg- 접두사를 씁니다.
+   ============================================================ */
+
+/* ---------- 페이지 셸 ---------- */
+.sg-shell { max-width: 1180px; margin: 0 auto; padding: var(--s-8) var(--s-6) calc(var(--s-10) * 2); }
+.sg-header { border-bottom: 1px solid var(--c-border); padding-bottom: var(--s-5); }
+.sg-header-top { display: flex; align-items: center; gap: var(--s-3); }
+.sg-mark { width: 34px; height: 34px; flex: none; border-radius: var(--r-md); background: var(--c-accent); color: var(--c-accent-foreground); display: grid; place-items: center; }
+.sg-title { margin: 0; }
+.sg-sub { margin: var(--s-2) 0 0; max-width: 72ch; color: var(--c-ink-secondary); }
+.sg-links { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.sg-link { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 10px; border: 1px solid var(--c-border-strong); border-radius: var(--r-md); background: var(--c-surface-raised); color: var(--c-ink-primary); text-decoration: none; font-size: var(--t-body-sm-size); }
+.sg-meta-row { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); margin-top: var(--s-4); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+.sg-toc { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-5); }
+.sg-toc a { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 10px; border-radius: var(--r-full); background: var(--c-surface-sunken); border: 1px solid var(--c-border); color: var(--c-ink-secondary); text-decoration: none; font-size: var(--t-body-sm-size); }
+.sg-toc a .sg-toc-n { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+
+/* ---------- 섹션 ---------- */
+.sg-sec { margin-top: var(--s-10); scroll-margin-top: var(--s-4); }
+.sg-sec-head { border-bottom: 1px solid var(--c-border-strong); padding-bottom: var(--s-2); margin-bottom: var(--s-4); }
+.sg-sec-head h2 { margin: 0; display: flex; align-items: baseline; gap: var(--s-3); }
+.sg-num { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); font-weight: 400; color: var(--c-ink-secondary); }
+.sg-lede { margin: var(--s-2) 0 0; max-width: 76ch; color: var(--c-ink-secondary); }
+.sg-sub-head { margin: var(--s-6) 0 var(--s-3); }
+.sg-sub-head:first-child { margin-top: 0; }
+.sg-note { margin: var(--s-3) 0 0; padding: var(--s-3); background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sg-note b { color: var(--c-ink-primary); font-weight: 600; }
+.sg-box { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-4); }
+.sg-stack { display: flex; flex-direction: column; gap: var(--s-3); }
+.sg-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-3); }
+.sg-cols-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--s-4); }
+.sg-code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.sg-caption { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.ic { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ic-lg { width: 18px; height: 18px; }
+
+/* ---------- §02 Colors ---------- */
+.sg-sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--s-3); }
+.sg-sw { border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; background: var(--c-surface-raised); }
+.sg-sw-chip { height: 54px; box-shadow: inset 0 0 0 1px rgba(100, 116, 139, 0.32); }
+.sg-sw-meta { padding: var(--s-2); display: flex; flex-direction: column; gap: 3px; }
+.sg-sw-name { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-primary); }
+.sg-sw-hex { display: flex; justify-content: space-between; gap: var(--s-2); font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.sg-sw-hex span:first-child { letter-spacing: 0.02em; }
+.sg-ratio { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-sm); background: var(--c-success-surface); color: var(--c-success); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+.sg-ratio.is-fail { background: var(--c-danger-surface); color: var(--c-danger); }
+.sg-combo { border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.sg-combo-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
+.sg-forbidden { border: 1px solid var(--c-border-strong); border-radius: var(--r-md); overflow: hidden; }
+.sg-forbidden-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); background: var(--c-danger-surface); color: var(--c-danger); font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); }
+.sg-forbidden-body { padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); background: var(--c-surface-raised); }
+.sg-sample { padding: var(--s-3); border-radius: var(--r-sm); border: 1px solid var(--c-border); }
+
+/* ---------- §03 Typography ---------- */
+.sg-type-row { display: grid; grid-template-columns: 200px 1fr; gap: var(--s-4); padding: var(--s-3) 0; border-bottom: 1px solid var(--c-border); align-items: baseline; }
+.sg-type-row:last-child { border-bottom: 0; }
+.sg-type-key { display: flex; flex-direction: column; gap: 2px; }
+.sg-type-name { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-primary); }
+.sg-type-role { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* ---------- §04 Shapes & Spacing ---------- */
+.sg-shape { width: 104px; height: 66px; background: var(--c-surface-sunken); border: 1px solid var(--c-border-strong); display: grid; place-items: center; font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.sg-r-sm { border-radius: var(--r-sm); }
+.sg-r-md { border-radius: var(--r-md); }
+.sg-r-lg { border-radius: var(--r-lg); }
+.sg-r-full { border-radius: var(--r-full); }
+.sg-space-row { display: flex; align-items: center; gap: var(--s-3); padding: 3px 0; }
+.sg-space-key { width: 132px; flex: none; font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.sg-space-bar { height: 12px; border-radius: 2px; background: var(--c-border-strong); }
+.sg-density-col { border: 1px solid var(--c-border); border-radius: var(--r-md); background: var(--c-surface-base); padding: var(--s-3); }
+.sg-density-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-2); margin-bottom: var(--s-3); }
+.sg-dense-stack { display: flex; flex-direction: column; gap: var(--s-row-gap-dense); }
+.sg-standard-stack { display: flex; flex-direction: column; gap: var(--s-3); }
+.sg-doc-row { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-pad-card); display: flex; flex-direction: column; gap: var(--s-2); }
+
+/* ---------- §05 Elevation ---------- */
+.sg-tone-strip { display: flex; border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; }
+.sg-tone { flex: 1; padding: var(--s-4) var(--s-3); font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); text-align: center; }
+.sg-float { box-shadow: var(--shadow-float); }
+.sg-popover { width: 300px; background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.sg-tabs { display: flex; gap: var(--s-1); padding: 2px; background: var(--c-surface-sunken); border-radius: var(--r-md); }
+.sg-tab { flex: 1; text-align: center; padding: 4px 8px; border-radius: var(--r-sm); font-size: var(--t-label-size); font-weight: var(--t-label-weight); color: var(--c-ink-secondary); }
+.sg-tab.is-on { background: var(--c-surface-raised); color: var(--c-ink-primary); border: 1px solid var(--c-border); }
+.sg-elev-stage { background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-5); display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: flex-start; min-height: 180px; }
+
+/* ---------- §06 Components ---------- */
+.sg-comp { border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); overflow: hidden; margin-bottom: var(--s-5); background: var(--c-surface-raised); }
+.sg-comp-head { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--c-border); }
+.sg-comp-idx { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.sg-comp-name { font-family: var(--font-mono); font-size: var(--t-mono-size); font-weight: 500; color: var(--c-ink-primary); }
+.sg-comp-where { margin-left: auto; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.sg-comp-stage { padding: var(--s-4); background: var(--c-surface-base); border-bottom: 1px solid var(--c-border); display: flex; flex-direction: column; gap: var(--s-4); }
+.sg-state { display: flex; flex-direction: column; gap: var(--s-2); }
+.sg-state-label { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.sg-state-grid { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: flex-start; }
+.sg-w280 { width: 280px; }
+.sg-w320 { width: 320px; }
+.sg-w420 { width: 420px; max-width: 100%; }
+.sg-comp-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--s-3) var(--s-5); padding: var(--s-3) var(--s-4); }
+.sg-rule { font-size: var(--t-body-sm-size); line-height: var(--t-body-lh); color: var(--c-ink-secondary); }
+.sg-rule b { display: block; margin-bottom: 2px; font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-primary); }
+.sg-drift { margin: 0 var(--s-4) var(--s-4); padding: var(--s-2) var(--s-3); border: 1px dashed var(--c-border-strong); border-radius: var(--r-sm); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.sg-noti-dot { width: 8px; height: 8px; flex: none; margin-top: 5px; border-radius: var(--r-full); background: var(--c-accent); }
+.sg-noti-spacer { width: 8px; flex: none; }
+.sg-mini-panel { display: flex; border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; background: var(--c-surface-raised); }
+.sg-mini-body { flex: 1; padding: var(--s-3); min-width: 180px; }
+
+/* ---------- §07 Do's and Don'ts ---------- */
+.sg-dd { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--s-4); margin-bottom: var(--s-4); }
+.sg-dd-card { border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; background: var(--c-surface-raised); display: flex; flex-direction: column; }
+.sg-dd-head { display: flex; align-items: center; gap: 6px; padding: var(--s-2) var(--s-3); font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); }
+.sg-dd-do .sg-dd-head { background: var(--c-success-surface); color: var(--c-success); }
+.sg-dd-dont .sg-dd-head { background: var(--c-danger-surface); color: var(--c-danger); }
+.sg-dd-stage { padding: var(--s-4); background: var(--c-surface-base); border-top: 1px solid var(--c-border); border-bottom: 1px solid var(--c-border); flex: 1; display: flex; flex-direction: column; gap: var(--s-2); }
+.sg-dd-why { padding: var(--s-2) var(--s-3); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sg-bad-banner { padding: var(--s-4); border-radius: var(--r-md); background: var(--c-accent); color: var(--c-accent-foreground); }
+.sg-bad-flare { padding: var(--s-3); border-radius: var(--r-md); border: 1px solid var(--c-accent); background: var(--c-warning-surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.sg-bad-dot { width: 10px; height: 10px; border-radius: var(--r-full); display: inline-block; }
+.sg-shadow-bad { box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16); }
+
+/* ---------- §08 접근성 ---------- */
+.sg-check { display: flex; gap: var(--s-3); padding: var(--s-3) 0; border-bottom: 1px solid var(--c-border); }
+.sg-check:last-of-type { border-bottom: 0; }
+.sg-check-mark { flex: none; width: 20px; height: 20px; border-radius: var(--r-full); background: var(--c-success-surface); color: var(--c-success); display: grid; place-items: center; margin-top: 2px; }
+.sg-check-body { flex: 1; }
+.sg-check-title { font-size: var(--t-body-sm-size); font-weight: 600; margin-bottom: 2px; }
+.sg-check-text { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.sg-focus-static { box-shadow: var(--focus-ring); }
+.sg-target-guide { display: inline-grid; place-items: center; padding: 6px; border: 1px dashed var(--c-border-strong); border-radius: var(--r-sm); }
+
+@media (max-width: 720px) {
+  .sg-type-row { grid-template-columns: 1fr; gap: var(--s-2); }
+  .sg-shell { padding: var(--s-5) var(--s-4) var(--s-10); }
+}
+</style>
+</head>
+<body>
+
+<!-- 아이콘 스프라이트 — 외부 요청 없음(인라인 SVG) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-check" viewBox="0 0 16 16"><polyline points="3,8.4 6.4,11.8 13,4.6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.4" y="7" width="9.2" height="6.6" rx="1.2"/><path d="M5.6 7V5.2a2.4 2.4 0 0 1 4.8 0V7"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.6 14.3 13.4H1.7Z"/><path d="M8 6.6v3.1M8 11.6v.4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.9V8l2.2 1.4"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M4.2 11.8 11.8 4.2"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4.6 2.4h4.6l3 3v8.2a.8.8 0 0 1-.8.8H4.6a.8.8 0 0 1-.8-.8V3.2a.8.8 0 0 1 .8-.8Z"/><path d="M9.2 2.4v3h3"/></symbol>
+  <symbol id="i-hash" viewBox="0 0 16 16"><path d="M6.4 2.9 5 13.1M11 2.9 9.6 13.1M2.9 6.2H13.1M2.4 10H12.6"/></symbol>
+  <symbol id="i-code" viewBox="0 0 16 16"><polyline points="6,4.4 2.5,8 6,11.6"/><polyline points="10,4.4 13.5,8 10,11.6"/></symbol>
+  <symbol id="i-offline" viewBox="0 0 16 16"><path d="M11.4 12H4.8A2.7 2.7 0 0 1 4.4 6.6"/><path d="M6.6 4.5a3.6 3.6 0 0 1 5.7 2.7 2.7 2.7 0 0 1 1.2 2.3"/><path d="M2.3 2.3 13.7 13.7"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 16 16"><polyline points="6,3.6 10.4,8 6,12.4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.6" y="5.6" width="7.8" height="7.8" rx="1.2"/><path d="M10.4 5.6V3.8a1.2 1.2 0 0 0-1.2-1.2H3.8a1.2 1.2 0 0 0-1.2 1.2v5.4a1.2 1.2 0 0 0 1.2 1.2h1.8"/></symbol>
+  <symbol id="i-waggle" viewBox="0 0 16 16"><path d="M8 8c0-2 1.1-3.4 2.6-3.4S13.2 6 13.2 8s-1.1 3.4-2.6 3.4S8 10 8 8 6.9 4.6 5.4 4.6 2.8 6 2.8 8s1.1 3.4 2.6 3.4S8 10 8 8Z"/></symbol>
+</svg>
+
+<div class="sg-shell">
+
+  <!-- ═══════ 헤더 ═══════ -->
+  <header class="sg-header">
+    <div class="sg-header-top">
+      <span class="sg-mark" aria-hidden="true"><svg class="ic ic-lg"><use href="#i-waggle"/></svg></span>
+      <div>
+        <h1 class="sg-title t-display">Waggle 스타일 가이드</h1>
+        <p class="sg-sub t-body">DESIGN.md(status: final)에서 파생 — 충돌 시 스파인이 이깁니다. 이 페이지는 계약의 삽화이며, 값의 단일 소스는 스파인 두 문서와 <code class="sg-code">tokens.css</code>입니다.</p>
+      </div>
+    </div>
+
+    <nav class="sg-links" aria-label="스파인 문서">
+      <a class="sg-link" href="../DESIGN.md"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>DESIGN.md — 시각 계약</a>
+      <a class="sg-link" href="../EXPERIENCE.md"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>EXPERIENCE.md — 행동 계약</a>
+      <a class="sg-link" href="tokens.css"><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>tokens.css — 파생 토큰</a>
+      <a class="sg-link" href="key-sprint-board.html"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg>키 스크린: 스프린트 보드</a>
+      <a class="sg-link" href="key-story-detail.html"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg>키 스크린: 워크 아이템 상세</a>
+      <a class="sg-link" href="key-workspace.html"><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg>키 스크린: 워크스페이스</a>
+    </nav>
+
+    <div class="sg-meta-row">
+      <span>범위: MVP — v1.x 기능(파티, DoD 검증, 프레즌스, 전이 제안, 승격 제안 자동화)은 렌더하지 않습니다.</span>
+      <span>기준 UI 시스템: shadcn/ui + Tailwind 상속, 이 문서는 그 위의 델타입니다.</span>
+      <span>라이트/다크 듀얼 모드 1급 — 우하단 토글로 확인하십시오.</span>
+    </div>
+
+    <nav class="sg-toc" aria-label="섹션 목록">
+      <a href="#brand"><span class="sg-toc-n">01</span>Brand &amp; Style</a>
+      <a href="#colors"><span class="sg-toc-n">02</span>Colors</a>
+      <a href="#typography"><span class="sg-toc-n">03</span>Typography</a>
+      <a href="#shapes"><span class="sg-toc-n">04</span>Shapes &amp; Spacing</a>
+      <a href="#elevation"><span class="sg-toc-n">05</span>Elevation</a>
+      <a href="#components"><span class="sg-toc-n">06</span>Components (15종)</a>
+      <a href="#dos"><span class="sg-toc-n">07</span>Do's and Don'ts</a>
+      <a href="#a11y"><span class="sg-toc-n">08</span>접근성 기준선</a>
+    </nav>
+  </header>
+
+  <!-- ═══════ 01. Brand & Style ═══════ -->
+  <section class="sg-sec" id="brand">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">01</span>Brand &amp; Style</h2>
+      <p class="sg-lede t-body-sm">DESIGN.md Brand &amp; Style의 자세를 요약합니다.</p>
+    </div>
+
+    <div class="sg-cols-2">
+      <div class="sg-box">
+        <p class="t-body" style="margin:0 0 var(--s-3)">Waggle의 시각적 자세는 <b>신뢰할 수 있는 도구</b>입니다. 한 화면에 팀이 합의한 문서, AI가 제안한 초안, 사람이 확정한 결정이 섞여 흐르므로, 이 셋이 시각적으로 구분되지 않는 순간 제품의 신뢰 기반이 무너집니다. 그래서 장식은 절제하고, 색과 형태를 <b>정보의 등급을 드러내는 데</b> 소비합니다.</p>
+        <p class="t-body" style="margin:0 0 var(--s-3)">이름은 꿀벌의 8자춤에서 왔습니다 — 좋은 지점을 찾은 벌이 춤으로 피어에게 위치를 알리듯, 합의된 좋은 정보가 팀 전체에 흐르는 것이 제품의 은유입니다. 뉴트럴 슬레이트 골격 위에 벌집의 색인 허니 앰버 액센트 하나를 소면적으로 얹습니다.</p>
+        <p class="t-body" style="margin:0">개발자와 비개발자(PM·기획자)가 같은 화면을 쓰므로 터미널 미학으로 기울지 않되, 고밀도 데이터를 감당하는 도구의 단정함을 유지합니다.</p>
+      </div>
+
+      <div class="sg-stack">
+        <div class="sg-box">
+          <h3 class="section-title">팔레트의 의미 분담</h3>
+          <p class="t-body-sm" style="margin:0;color:var(--c-ink-secondary)"><b style="color:var(--c-ink-primary)">슬레이트 = 바탕 · 앰버 = 주의 · 바이올렛 = 미확정 AI · 틸/스톤 = 문서 등급 · 상태 4색 = 잡의 생애.</b> 각 의미 계열은 서로 침범하지 않습니다.</p>
+          <div class="sg-row" style="margin-top:var(--s-3)">
+            <span class="tag">슬레이트 — 바탕</span>
+            <span class="ai-draft-badge">바이올렛 — 미확정 AI</span>
+            <span class="doc-status-badge is-team">틸 — 팀 문서</span>
+            <span class="doc-status-badge is-personal">스톤 — 개인 문서</span>
+            <span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>상태 — 잡의 생애</span>
+          </div>
+        </div>
+        <div class="sg-note">
+          <b>스파인 우선 규칙.</b> 여기 명시되지 않은 토큰·컴포넌트(Dialog, Sheet, Popover, Toast, Tabs, Skeleton 등)는 shadcn 기본값이 계약입니다. 브랜드 레이어는 시맨틱 토큰으로 격리되어 있어, 정식 제품명 확정 시 브랜드 레이어만 교체할 수 있습니다.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════ 02. Colors ═══════ -->
+  <section class="sg-sec" id="colors">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">02</span>Colors</h2>
+      <p class="sg-lede t-body-sm">스와치는 현재 모드의 실제 값을 렌더합니다. 각 칩 아래에 토큰명과 라이트/다크 hex를 함께 표기합니다. 모드 해석 규칙: 다크 모드에서 <code class="sg-code">{colors.X}</code>는 같은 이름의 <code class="sg-code">X-dark</code>로 해석됩니다.</p>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">Slate 중성 — 모든 화면의 바탕</h3>
+    <div class="sg-sw-grid">
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-surface-base)"></div><div class="sg-sw-meta"><span class="sg-sw-name">surface-base</span><span class="sg-sw-hex"><span>L #F8FAFC</span><span>D #0F172A</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-surface-raised)"></div><div class="sg-sw-meta"><span class="sg-sw-name">surface-raised</span><span class="sg-sw-hex"><span>L #FFFFFF</span><span>D #1E293B</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-surface-sunken)"></div><div class="sg-sw-meta"><span class="sg-sw-name">surface-sunken</span><span class="sg-sw-hex"><span>L #F1F5F9</span><span>D #020617</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-ink-primary)"></div><div class="sg-sw-meta"><span class="sg-sw-name">ink-primary</span><span class="sg-sw-hex"><span>L #0F172A</span><span>D #F1F5F9</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-ink-secondary)"></div><div class="sg-sw-meta"><span class="sg-sw-name">ink-secondary</span><span class="sg-sw-hex"><span>L #475569</span><span>D #CBD5E1</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-ink-muted)"></div><div class="sg-sw-meta"><span class="sg-sw-name">ink-muted</span><span class="sg-sw-hex"><span>L #64748B</span><span>D #94A3B8</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-border)"></div><div class="sg-sw-meta"><span class="sg-sw-name">border</span><span class="sg-sw-hex"><span>L #E2E8F0</span><span>D #334155</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-border-strong)"></div><div class="sg-sw-meta"><span class="sg-sw-name">border-strong</span><span class="sg-sw-hex"><span>L #CBD5E1</span><span>D #475569</span></span></div></div>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">Honey amber — 주의를 둘 곳(소면적 전용)</h3>
+    <div class="sg-sw-grid">
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-accent)"></div><div class="sg-sw-meta"><span class="sg-sw-name">accent</span><span class="sg-sw-hex"><span>L #F59E0B</span><span>D #FBBF24</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-accent-foreground)"></div><div class="sg-sw-meta"><span class="sg-sw-name">accent-foreground</span><span class="sg-sw-hex"><span>L #451A03</span><span>D #451A03</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-accent-strong)"></div><div class="sg-sw-meta"><span class="sg-sw-name">accent-strong</span><span class="sg-sw-hex"><span>L #92400E</span><span>D #FCD34D</span></span></div></div>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">AI 초안 바이올렛 — 사람이 확정하기 전의 모든 AI 산출물</h3>
+    <div class="sg-sw-grid">
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-ai-draft)"></div><div class="sg-sw-meta"><span class="sg-sw-name">ai-draft</span><span class="sg-sw-hex"><span>L #6D28D9</span><span>D #C4B5FD</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-ai-draft-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">ai-draft-surface</span><span class="sg-sw-hex"><span>L #F5F3FF</span><span>D #2E1065</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-ai-draft-border)"></div><div class="sg-sw-meta"><span class="sg-sw-name">ai-draft-border</span><span class="sg-sw-hex"><span>L #C4B5FD</span><span>D #6D28D9</span></span></div></div>
+    </div>
+    <div class="sg-note">사람이 승인하는 순간 바이올렛은 제거됩니다 — 확정된 산출물에 AI 흔적 색을 남기지 않습니다(출처는 감사 로그가 담당합니다). 앰버는 "사용자의 주의", 바이올렛은 "미확정 AI 산출물"로 의미가 갈립니다.</div>
+
+    <h3 class="sg-sub-head t-heading-sm">상태 4색 — 잡의 생애</h3>
+    <div class="sg-sw-grid">
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-success)"></div><div class="sg-sw-meta"><span class="sg-sw-name">success</span><span class="sg-sw-hex"><span>L #15803D</span><span>D #4ADE80</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-success-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">success-surface</span><span class="sg-sw-hex"><span>L #F0FDF4</span><span>D #052E16</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-warning)"></div><div class="sg-sw-meta"><span class="sg-sw-name">warning</span><span class="sg-sw-hex"><span>L #A16207</span><span>D #FACC15</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-warning-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">warning-surface</span><span class="sg-sw-hex"><span>L #FEFCE8</span><span>D #422006</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-danger)"></div><div class="sg-sw-meta"><span class="sg-sw-name">danger</span><span class="sg-sw-hex"><span>L #B91C1C</span><span>D #FCA5A5</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-danger-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">danger-surface</span><span class="sg-sw-hex"><span>L #FEF2F2</span><span>D #450A0A</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-danger-foreground)"></div><div class="sg-sw-meta"><span class="sg-sw-name">danger-foreground</span><span class="sg-sw-hex"><span>L #FFFFFF</span><span>D #450A0A</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-running)"></div><div class="sg-sw-meta"><span class="sg-sw-name">running</span><span class="sg-sw-hex"><span>L #1D4ED8</span><span>D #93C5FD</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-running-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">running-surface</span><span class="sg-sw-hex"><span>L #EFF6FF</span><span>D #172554</span></span></div></div>
+    </div>
+    <div class="sg-note"><b>교차 사용 금지.</b> <code class="sg-code">warning</code>은 앰버와 계열이 겹치므로, 경고 의미에 <code class="sg-code">accent</code>를 쓰거나 액센트 의미에 <code class="sg-code">warning</code>을 쓰지 않습니다. 상태는 색 단독으로 전달하지 않고 항상 텍스트 라벨 또는 아이콘을 동반합니다.</div>
+
+    <h3 class="sg-sub-head t-heading-sm">문서 등급 2색 — 틸(팀) / 스톤(개인)</h3>
+    <div class="sg-sw-grid">
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-doc-team)"></div><div class="sg-sw-meta"><span class="sg-sw-name">doc-team</span><span class="sg-sw-hex"><span>L #0F766E</span><span>D #5EEAD4</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-doc-team-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">doc-team-surface</span><span class="sg-sw-hex"><span>L #F0FDFA</span><span>D #042F2E</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-doc-personal)"></div><div class="sg-sw-meta"><span class="sg-sw-name">doc-personal</span><span class="sg-sw-hex"><span>L #57534E</span><span>D #D6D3D1</span></span></div></div>
+      <div class="sg-sw"><div class="sg-sw-chip" style="background:var(--c-doc-personal-surface)"></div><div class="sg-sw-meta"><span class="sg-sw-name">doc-personal-surface</span><span class="sg-sw-hex"><span>L #F5F5F4</span><span>D #292524</span></span></div></div>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">부하 조합 — DESIGN.md 실측 대비(라이트 기준, 괄호는 다크)</h3>
+    <div class="sg-cols-2">
+      <div class="sg-combo" style="background:var(--c-surface-raised)">
+        <p class="t-body" style="margin:0">지훈이 WGL-142의 수용 기준을 확인합니다.</p>
+        <p class="t-body-sm ink-secondary" style="margin:0">보조 잉크로 쓴 설명입니다 — 번들 항목의 출처를 함께 봅니다.</p>
+        <p class="t-caption ink-muted" style="margin:0">최저 위계 메타 정보입니다 — 12분 전</p>
+        <div class="sg-combo-foot">
+          <code class="sg-code">ink-primary / secondary / muted · surface-raised</code>
+          <span class="sg-row" style="gap:4px">
+            <span class="sg-ratio">17.85:1</span><span class="sg-ratio">7.58:1</span><span class="sg-ratio">4.76:1</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="sg-combo" style="background:var(--c-surface-base)">
+        <p class="t-body" style="margin:0">base 표면 위의 본문입니다 — 콘텐츠 영역의 기본 바탕입니다.</p>
+        <p class="t-caption ink-muted" style="margin:0">base 위 ink-muted는 4.55:1로 AA를 만족합니다.</p>
+        <div class="sg-combo-foot">
+          <code class="sg-code">ink-muted / surface-base</code>
+          <span class="sg-ratio">4.55:1</span>
+        </div>
+      </div>
+
+      <div class="sg-combo" style="background:var(--c-surface-raised)">
+        <div class="sg-row">
+          <button class="btn btn-primary" type="button">번들 내보내기</button>
+          <span class="t-body-sm" style="color:var(--c-accent-strong);font-weight:600">accent-strong 텍스트</span>
+        </div>
+        <p class="t-body-sm ink-secondary" style="margin:0">앰버 위 텍스트는 흰색이 아니라 <code class="sg-code">accent-foreground</code>입니다. 라이트 표면 위 앰버 텍스트가 필요하면 <code class="sg-code">accent-strong</code>을 씁니다.</p>
+        <div class="sg-combo-foot">
+          <code class="sg-code">accent-foreground / accent · accent-strong / raised</code>
+          <span class="sg-row" style="gap:4px">
+            <span class="sg-ratio">6.97:1 (8.97:1)</span><span class="sg-ratio">7.09:1</span>
+          </span>
+        </div>
+      </div>
+
+      <div class="sg-combo" style="background:var(--c-ai-draft-surface);border-color:var(--c-ai-draft-border);border-style:dashed">
+        <div class="sg-row" style="align-items:center">
+          <span class="ai-draft-badge">AI 초안</span>
+          <span class="t-body-sm" style="color:var(--c-ai-draft);font-weight:600">번들 내보내기 엔드포인트 정의</span>
+        </div>
+        <p class="t-body-sm" style="margin:0;color:var(--c-ink-secondary)">AI 초안 — 근거: 아키텍처 결정 기록 §4.2</p>
+        <div class="sg-combo-foot">
+          <code class="sg-code">ai-draft / ai-draft-surface</code>
+          <span class="sg-ratio">6.48:1 (8.25:1)</span>
+        </div>
+      </div>
+
+      <div class="sg-combo" style="background:var(--c-surface-raised)">
+        <div class="sg-row">
+          <span class="job-status-chip is-done"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>완료</span>
+          <span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중</span>
+          <span class="job-status-chip is-failed"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>실패</span>
+          <span class="offline-badge"><svg class="ic" aria-hidden="true"><use href="#i-offline"/></svg>오프라인 — 마지막 동기화본</span>
+        </div>
+        <p class="t-body-sm ink-secondary" style="margin:0">상태 색은 전용 틴트 표면과 짝을 이룹니다. 원색 기준 대비는 success 5.02:1 · warning 4.92:1 · danger 6.47:1 · running 6.70:1입니다.</p>
+        <div class="sg-combo-foot">
+          <code class="sg-code">status / *-surface (틴트 위)</code>
+          <span class="sg-ratio">4.76~6.16:1 (8.15~9.55:1)</span>
+        </div>
+      </div>
+
+      <div class="sg-combo" style="background:var(--c-surface-raised)">
+        <div class="sg-row">
+          <span class="doc-status-badge is-team"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>팀 문서</span>
+          <span class="doc-status-badge is-personal"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>개인 문서</span>
+        </div>
+        <p class="t-body-sm ink-secondary" style="margin:0">팀 문서는 승인 게이트를 통과해 팀 전체 AI에 배포되는 유일한 등급이고, 개인 문서는 채도를 뺀 스톤으로 조용하게 표시합니다.</p>
+        <div class="sg-combo-foot">
+          <code class="sg-code">doc-team / doc-personal (틴트 위)</code>
+          <span class="sg-row" style="gap:4px"><span class="sg-ratio">5.25:1</span><span class="sg-ratio">6.99:1</span></span>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">금지 조합</h3>
+    <div class="sg-cols-2">
+      <div class="sg-forbidden">
+        <div class="sg-forbidden-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>사용 금지 — sunken 위 ink-muted</div>
+        <div class="sg-forbidden-body">
+          <div class="sg-sample" style="background:var(--c-surface-sunken)">
+            <span class="t-body-sm ink-muted" aria-hidden="true">sunken 표면 위의 muted 텍스트 예시입니다</span>
+          </div>
+          <div class="sg-combo-foot">
+            <code class="sg-code">ink-muted / surface-sunken</code>
+            <span class="sg-ratio is-fail">4.34:1 — AA 미달</span>
+          </div>
+          <p class="t-body-sm ink-secondary" style="margin:0"><b style="color:var(--c-ink-primary)">하드 룰:</b> sunken 표면 위 텍스트는 <code class="sg-code">ink-secondary</code> 이상만 허용합니다. job-status-chip의 대기·취소 상태가 이 규칙을 따르는 대표 사례입니다.</p>
+        </div>
+      </div>
+
+      <div class="sg-forbidden">
+        <div class="sg-forbidden-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>사용 금지 — accent 원색 텍스트</div>
+        <div class="sg-forbidden-body">
+          <div class="sg-sample" style="background:var(--c-surface-raised)">
+            <span class="t-body-sm" style="color:var(--c-accent);font-weight:600" aria-hidden="true">라이트 표면 위 앰버 원색 텍스트 예시입니다</span>
+          </div>
+          <div class="sg-combo-foot">
+            <code class="sg-code">accent(#F59E0B) 텍스트 / 라이트 표면</code>
+            <span class="sg-ratio is-fail">AA 미달</span>
+          </div>
+          <p class="t-body-sm ink-secondary" style="margin:0"><b style="color:var(--c-ink-primary)">대체:</b> <code class="sg-code">accent-strong</code>(7.09:1)을 씁니다 — <span style="color:var(--c-accent-strong);font-weight:600">이 색이 올바른 앰버 텍스트입니다.</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════ 03. Typography ═══════ -->
+  <section class="sg-sec" id="typography">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">03</span>Typography</h2>
+      <p class="sg-lede t-body-sm">램프 9종을 실제 크기로 렌더합니다. 본문 서체는 Pretendard, 폴백은 <code class="sg-code">-apple-system, "Segoe UI", sans-serif</code>입니다. 램프 밖 임의 크기는 쓰지 않습니다.</p>
+    </div>
+
+    <div class="sg-box">
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">display · 24px / 700</span><span class="sg-type-role">빈 상태·온보딩 등 드문 순간 전용</span></div>
+        <div class="t-display">아직 팀 문서가 없습니다</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">heading · 18px / 600</span><span class="sg-type-role">서피스 제목</span></div>
+        <div class="t-heading">스프린트 보드</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">heading-sm · 15px / 600</span><span class="sg-type-role">패널·카드 그룹 제목</span></div>
+        <div class="t-heading-sm">컨텍스트 번들</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">body · 14px / 400</span><span class="sg-type-role">기본 본문 — 데스크톱 고밀도 도구의 기준 크기</span></div>
+        <div class="t-body">승인된 초안만 백로그에 들어갑니다. 확정 전까지는 정본 컬렉션에 섞이지 않습니다.</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">body-sm · 13px / 400</span><span class="sg-type-role">보드·리스트의 조밀한 행 — 본문의 하한</span></div>
+        <div class="t-body-sm">컨텍스트 번들 내보내기 API</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">label · 12px / 500</span><span class="sg-type-role">배지·버튼·칩</span></div>
+        <div class="sg-row" style="align-items:center"><span class="t-label">AI 초안</span><span class="t-label">팀 문서</span><span class="t-label">번들 내보내기</span></div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">caption · 12px / 400</span><span class="sg-type-role">메타 정보</span></div>
+        <div class="t-caption">12분 전 · 요청자 지훈 · 분해 잡 #1042</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">mono · 13px</span><span class="sg-type-role">JetBrains Mono — 코드·코드 경로</span></div>
+        <div class="t-mono">npx @waggle/mcp connect --team platform</div>
+      </div>
+      <div class="sg-type-row">
+        <div class="sg-type-key"><span class="sg-type-name">mono-sm · 11px</span><span class="sg-type-role">워크 아이템 ID·출처 칩 전용 최소 크기</span></div>
+        <div class="t-mono">
+          <span class="t-mono-sm">WGL-142</span>
+          <span class="t-mono-sm" style="margin-left:12px">아키텍처 결정 기록 §4.2</span>
+          <span class="t-mono-sm" style="margin-left:12px">src/mcp/bundle.ts</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="sg-note">
+      <b>JetBrains Mono는 세 가지에만 씁니다.</b> ① 코드(워크스페이스 코드인터프리터 출력·코드 경로) ② 컨텍스트 번들의 출처 표기(문서 앵커) ③ 워크 아이템 ID. 모노스페이스는 "기계가 정확히 참조하는 값"의 신호로 예약하며 장식적 사용을 금지합니다. 이 가이드에서 토큰명·클래스명을 모노로 적은 것은 제품 UI가 아니라 핸드오프 크롬의 코드 식별자 표기입니다.<br>
+      브라우저 줌·OS 텍스트 확대 200%에서 기능 손실이 없어야 합니다(WCAG 1.4.4) — 구현은 rem 기반으로 합니다.
+    </div>
+  </section>
+
+  <!-- ═══════ 04. Shapes & Spacing ═══════ -->
+  <section class="sg-sec" id="shapes">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">04</span>Shapes &amp; Spacing</h2>
+      <p class="sg-lede t-body-sm">shadcn 기본보다 한 단계 조인 스케일입니다 — "도구"로 읽히는 크리스프함을 위한 선택입니다.</p>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">Rounded 4단</h3>
+    <div class="sg-row">
+      <div class="sg-stack" style="gap:var(--s-2)">
+        <div class="sg-shape sg-r-sm">4px</div>
+        <span class="sg-caption" style="max-width:104px">sm — 배지·칩·인풋</span>
+      </div>
+      <div class="sg-stack" style="gap:var(--s-2)">
+        <div class="sg-shape sg-r-md">6px</div>
+        <span class="sg-caption" style="max-width:104px">md — 카드·버튼·패널 내부 블록</span>
+      </div>
+      <div class="sg-stack" style="gap:var(--s-2)">
+        <div class="sg-shape sg-r-lg">10px</div>
+        <span class="sg-caption" style="max-width:104px">lg — 다이얼로그·상세 패널 외곽</span>
+      </div>
+      <div class="sg-stack" style="gap:var(--s-2)">
+        <div class="sg-shape sg-r-full">full</div>
+        <span class="sg-caption" style="max-width:104px">full — 잡 상태 칩·아바타 전용</span>
+      </div>
+    </div>
+    <div class="sg-note">필형(full)은 상태 칩과 아바타에만 예약하고 <b>버튼에는 쓰지 않습니다.</b> 파선(dashed) 테두리는 <b>AI 초안 카드에만</b> 허용합니다 — 실선/파선 구분은 색각과 무관하게 초안 여부를 전달하는 이중 부호화입니다.</div>
+
+    <h3 class="sg-sub-head t-heading-sm">Spacing 스케일 — 4px 기반</h3>
+    <div class="sg-box">
+      <div class="sg-space-row"><span class="sg-space-key">spacing.1 · 4px</span><span class="sg-space-bar" style="width:4px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.2 · 8px</span><span class="sg-space-bar" style="width:8px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.3 · 12px</span><span class="sg-space-bar" style="width:12px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.4 · 16px</span><span class="sg-space-bar" style="width:16px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.5 · 20px</span><span class="sg-space-bar" style="width:20px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.6 · 24px</span><span class="sg-space-bar" style="width:24px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.8 · 32px</span><span class="sg-space-bar" style="width:32px"></span></div>
+      <div class="sg-space-row"><span class="sg-space-key">spacing.10 · 40px</span><span class="sg-space-bar" style="width:40px"></span></div>
+      <hr class="divider">
+      <div class="sg-space-row"><span class="sg-space-key">gutter · 16px</span><span class="sg-space-bar" style="width:16px"></span><span class="sg-caption">서피스 간 기본 거터</span></div>
+      <div class="sg-space-row"><span class="sg-space-key">pad-card · 12px</span><span class="sg-space-bar" style="width:12px"></span><span class="sg-caption">표준 밀도 카드 패딩</span></div>
+      <div class="sg-space-row"><span class="sg-space-key">pad-card-dense · 8px</span><span class="sg-space-bar" style="width:8px"></span><span class="sg-caption">컴팩트 밀도 카드 패딩</span></div>
+      <div class="sg-space-row"><span class="sg-space-key">row-gap-dense · 4px</span><span class="sg-space-bar" style="width:4px"></span><span class="sg-caption">컴팩트 밀도 행 간격</span></div>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">밀도 2종 — 나란히 비교</h3>
+    <div class="sg-cols-2">
+      <div class="sg-density-col">
+        <div class="sg-density-head">
+          <span class="t-heading-sm">컴팩트 밀도</span>
+          <code class="sg-code">pad-card-dense 8px · row-gap-dense 4px</code>
+        </div>
+        <div class="sg-dense-stack">
+          <div class="work-item-card is-running">
+            <span class="wic-title">컨텍스트 번들 내보내기 API</span>
+            <div class="wic-meta"><span class="wic-id">WGL-142</span><span class="wic-points">5</span><span class="wic-assignee">지훈</span></div>
+          </div>
+          <div class="work-item-card is-review">
+            <span class="wic-title">번들 출처 앵커 파서 정리</span>
+            <div class="wic-meta"><span class="wic-id">WGL-138</span><span class="wic-points">3</span><span class="wic-assignee">태오</span></div>
+          </div>
+          <div class="work-item-card is-todo">
+            <span class="wic-title">MCP 리소스 URI 설계</span>
+            <div class="wic-meta"><span class="wic-id">WGL-160</span><span class="wic-points">2</span><span class="wic-assignee">수진</span></div>
+          </div>
+        </div>
+        <p class="sg-caption" style="margin:var(--s-3) 0 0">고밀도 서피스 — 보드 컬럼, 잡 목록, 노티 목록</p>
+      </div>
+
+      <div class="sg-density-col">
+        <div class="sg-density-head">
+          <span class="t-heading-sm">표준 밀도</span>
+          <code class="sg-code">pad-card 12px · 여유 행간</code>
+        </div>
+        <div class="sg-standard-stack">
+          <div class="sg-doc-row">
+            <div class="sg-row" style="align-items:center;gap:var(--s-2)"><span class="t-body-sm" style="font-weight:600">아키텍처 결정 기록</span><span class="doc-status-badge is-team">팀 문서</span></div>
+            <span class="t-caption">v4 · 마지막 승격 3일 전 · 승인자 수진</span>
+          </div>
+          <div class="sg-doc-row">
+            <div class="sg-row" style="align-items:center;gap:var(--s-2)"><span class="t-body-sm" style="font-weight:600">API 컨벤션</span><span class="doc-status-badge is-review">검토 중</span></div>
+            <span class="t-caption">v2 · 승격 요청 어제 · 요청자 지훈</span>
+          </div>
+        </div>
+        <p class="sg-caption" style="margin:var(--s-3) 0 0">읽기 중심 서피스 — 문서 허브 본문, 워크스페이스 대화</p>
+      </div>
+    </div>
+    <div class="sg-note"><b>한 서피스 안에서 밀도를 섞지 않습니다.</b> 읽기 서피스의 콘텐츠 최대 폭은 72ch 수준으로 제한하고, 보드·테이블 서피스는 가용 폭을 다 씁니다.</div>
+  </section>
+
+  <!-- ═══════ 05. Elevation ═══════ -->
+  <section class="sg-sec" id="elevation">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">05</span>Elevation &amp; Depth</h2>
+      <p class="sg-lede t-body-sm">깊이는 <b>테두리와 톤 차이가 1순위, 그림자는 2순위</b>입니다. 그림자는 부유 요소(팝오버·다이얼로그·드래그 중인 카드)에만 씁니다.</p>
+    </div>
+
+    <div class="sg-tone-strip">
+      <div class="sg-tone" style="background:var(--c-surface-sunken)">surface-sunken</div>
+      <div class="sg-tone" style="background:var(--c-surface-base)">surface-base</div>
+      <div class="sg-tone" style="background:var(--c-surface-raised)">surface-raised</div>
+    </div>
+    <p class="sg-caption" style="margin:var(--s-2) 0 0">표면 3단 톤 — 카드·패널은 이 톤 차와 border 1px만으로 구분합니다.</p>
+
+    <div class="sg-cols-2" style="margin-top:var(--s-4)">
+      <div>
+        <h3 class="sg-sub-head t-heading-sm" style="margin-top:0">정적 카드 — 테두리 + 톤 (그림자 없음)</h3>
+        <div class="sg-elev-stage">
+          <div class="sg-dense-stack sg-w280">
+            <div class="work-item-card is-running">
+              <span class="wic-title">컨텍스트 번들 내보내기 API</span>
+              <div class="wic-meta"><span class="wic-id">WGL-142</span><span class="wic-points">5</span><span class="wic-assignee">지훈</span></div>
+            </div>
+            <div class="work-item-card is-done">
+              <span class="wic-title">문서 앵커 파서</span>
+              <div class="wic-meta"><span class="wic-id">WGL-88</span><span class="wic-points">3</span><span class="wic-assignee">민아</span></div>
+            </div>
+            <div class="work-item-card is-todo">
+              <span class="wic-title">MCP 리소스 URI 설계</span>
+              <div class="wic-meta"><span class="wic-id">WGL-160</span><span class="wic-points">2</span><span class="wic-assignee">수진</span></div>
+            </div>
+          </div>
+        </div>
+        <p class="sg-caption" style="margin:var(--s-2) 0 0">고밀도 보드에서 그림자 누적은 소음입니다. 정적 카드에는 그림자를 얹지 않습니다.</p>
+      </div>
+
+      <div>
+        <h3 class="sg-sub-head t-heading-sm" style="margin-top:0">부유 요소 — <code class="sg-code">--shadow-float</code></h3>
+        <div class="sg-elev-stage">
+          <div class="sg-popover sg-float">
+            <span class="t-heading-sm">번들 내보내기</span>
+            <div class="sg-tabs">
+              <span class="sg-tab is-on">세션 시작 스니펫</span>
+              <span class="sg-tab">MCP 리소스</span>
+            </div>
+            <div class="mcc-snippet" style="font-size:var(--t-mono-sm-size)">waggle bundle WGL-142 | claude</div>
+            <div class="sg-row" style="justify-content:space-between;align-items:center">
+              <span class="sg-caption">클립보드로 복사해 로컬 세션을 시작합니다.</span>
+              <button class="btn btn-secondary" type="button"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>복사</button>
+            </div>
+          </div>
+        </div>
+        <p class="sg-caption" style="margin:var(--s-2) 0 0">다크 모드에서는 그림자 대신 표면 톤 단계로 깊이를 표현합니다 — 토글로 확인하십시오.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════ 06. Components ═══════ -->
+  <section class="sg-sec" id="components">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">06</span>Components — 15종</h2>
+      <p class="sg-lede t-body-sm">컴포넌트 이름은 DESIGN.md Components와 EXPERIENCE.md Component Patterns가 1:1로 동일합니다. 블록마다 실물 렌더 아래에 시각 규칙(DESIGN.md)과 행동 규칙(EXPERIENCE.md)을 나란히 둡니다.</p>
+    </div>
+
+    <!-- 01 work-item-card -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">01</span><span class="sg-comp-name">work-item-card</span><span class="sg-comp-where">스프린트 보드 · 백로그</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">기본</span>
+          <div class="sg-state-grid">
+            <div class="work-item-card is-running sg-w280">
+              <span class="wic-title">컨텍스트 번들 내보내기 API</span>
+              <div class="wic-meta"><span class="wic-id">WGL-142</span><span class="wic-points">5</span><span class="tag">백엔드</span><span class="wic-assignee">지훈</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sg-state">
+          <span class="sg-state-label">블로킹 표시 — 아이콘 + 텍스트 이중 부호화</span>
+          <div class="sg-state-grid">
+            <div class="work-item-card is-blocked sg-w280">
+              <span class="wic-title">번들 스키마 마이그레이션</span>
+              <div class="wic-meta">
+                <span class="wic-id">WGL-151</span>
+                <span class="blocked-flag"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg>블로킹됨</span>
+                <span class="wic-assignee">태오</span>
+              </div>
+              <span class="t-caption">WGL-142 완료 후 진행할 수 있습니다.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sg-state">
+          <span class="sg-state-label">상태 컬러 바 — 좌변 2px (상태 4색 + 할 일은 중성 잉크)</span>
+          <div class="sg-state-grid">
+            <div class="work-item-card is-todo" style="width:200px"><span class="wic-title">할 일</span><div class="wic-meta"><span class="wic-id">WGL-160</span></div></div>
+            <div class="work-item-card is-running" style="width:200px"><span class="wic-title">진행 중</span><div class="wic-meta"><span class="wic-id">WGL-142</span></div></div>
+            <div class="work-item-card is-review" style="width:200px"><span class="wic-title">검토 중</span><div class="wic-meta"><span class="wic-id">WGL-138</span></div></div>
+            <div class="work-item-card is-done" style="width:200px"><span class="wic-title">완료</span><div class="wic-meta"><span class="wic-id">WGL-88</span></div></div>
+            <div class="work-item-card is-blocked" style="width:200px"><span class="wic-title">블로킹</span><div class="wic-meta"><span class="wic-id">WGL-151</span></div></div>
+          </div>
+        </div>
+
+        <div class="sg-state">
+          <span class="sg-state-label">AI 초안 스킨 — 승인 전에는 ai-draft-card로 전환</span>
+          <div class="sg-state-grid">
+            <div class="ai-draft-card sg-w320">
+              <div class="adc-head"><span class="ai-draft-badge">AI 초안</span><span class="adc-title">번들 내보내기 엔드포인트 정의</span></div>
+              <span class="t-body-sm ink-secondary">AI 초안 — 근거: 아키텍처 결정 기록 §4.2</span>
+              <span class="t-caption ink-secondary">승인 전에는 백로그에 들어가지 않으며 드래그할 수 없습니다.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>raised 배경 + border 1px + rounded md, 컴팩트 패딩 8px. 제목은 body-sm, ID는 mono-sm·ink-muted, 좌변에 2px 상태 컬러 바를 세웁니다. 블로킹 카드는 danger 아이콘과 "블로킹됨" 텍스트를 함께 씁니다(색 단독 금지). 프레즌스 아바타 슬롯은 v1.x이므로 MVP에서 렌더하지 않습니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>클릭하면 워크 아이템 상세로 이동하고, 드래그로 컬럼 간 상태를 옮깁니다(키보드 대체 경로 <code class="sg-code">[</code>/<code class="sg-code">]</code> 필수). 블로킹 표시를 클릭하면 상대 워크 아이템으로 이동합니다. AI 초안 상태에서는 승인 전 드래그가 불가합니다.</p>
+      </div>
+    </article>
+
+    <!-- 02 context-bundle-panel -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">02</span><span class="sg-comp-name">context-bundle-panel</span><span class="sg-comp-where">워크 아이템 상세 우측</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">축약 렌더 — 항목 3종 + 부적합 표시 항목 + 내보내기 버튼</span>
+          <div class="sg-mini-panel" style="max-width:760px">
+            <div class="sg-mini-body">
+              <span class="t-heading-sm">WGL-142 컨텍스트 번들 내보내기 API</span>
+              <p class="t-body-sm ink-secondary" style="margin:var(--s-2) 0 0">본문 영역입니다. 패널은 surface-base로 톤을 갈라 본문과 구분합니다.</p>
+            </div>
+            <aside class="context-bundle-panel" style="width:340px">
+              <div class="cbp-head">
+                <div class="sg-row" style="align-items:center;justify-content:space-between">
+                  <span class="cbp-title">컨텍스트 번들</span>
+                  <button class="btn btn-primary" type="button">내보내기</button>
+                </div>
+                <span class="t-caption">항목 4건 · 마지막 동기화 2분 전</span>
+              </div>
+              <div class="cbp-body">
+                <div>
+                  <div class="cbp-section-title">문서 조각</div>
+                  <div class="cbp-item">
+                    <span class="cbp-item-title">번들 직렬화 포맷 결정</span>
+                    <div class="cbp-item-foot">
+                      <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>아키텍처 결정 기록 §4.2</span>
+                      <span class="doc-status-badge is-team">팀 문서</span>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div class="cbp-section-title">코드 경로</div>
+                  <div class="cbp-item">
+                    <span class="cbp-item-title">번들 조립 진입점</span>
+                    <div class="cbp-item-foot"><span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>src/mcp/bundle.ts</span></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="cbp-section-title">유사 완료 스토리</div>
+                  <div class="cbp-item">
+                    <span class="cbp-item-title">문서 앵커 파서</span>
+                    <div class="cbp-item-foot"><span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-hash"/></svg>WGL-88</span></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="cbp-section-title">부적합 표시된 항목</div>
+                  <div class="cbp-item is-unfit">
+                    <span class="cbp-item-title">명명 규칙</span>
+                    <div class="cbp-item-foot">
+                      <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>API 컨벤션 §1</span>
+                      <span class="tag">부적합 — 무관</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>surface-base 배경과 좌측 border 1px으로 본문과 톤을 가릅니다. 번들 항목은 유형별 섹션으로 묶고 각 항목에 provenance-chip과 부적합 표시 토글을 답니다. <b>이 패널에서 앰버는 상단 내보내기 주 버튼 하나뿐입니다.</b></p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>열람은 1회 조작입니다. 내보내기는 (a) MCP 리소스 안내 (b) 세션 시작 스니펫 복사의 2탭입니다. 각 항목은 출처로 이동하거나 부적합(무관·불충분)으로 표시할 수 있고, 부적합률이 집계됩니다. 컨텍스트 서버가 끊기면 마지막 동기화본과 offline-badge로 엽니다.</p>
+      </div>
+    </article>
+
+    <!-- 03 ai-draft-badge -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">03</span><span class="sg-comp-name">ai-draft-badge</span><span class="sg-comp-where">모든 미확정 AI 산출물</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">기본 — 항상 provenance-chip과 동행</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <span class="ai-draft-badge">AI 초안</span>
+            <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>아키텍처 결정 기록 §4.2</span>
+            <span class="sg-caption">낭독: "AI 초안, 사람 확정 전"</span>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>ai-draft-surface 배경 + ai-draft 텍스트 + ai-draft-border 실선 1px + label 타이포 + rounded sm. 분해 초안·추정 제안 등 모든 미확정 AI 산출물에 부착합니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>배지 자체는 비인터랙티브입니다. 항상 provenance-chip과 함께 두며, 스크린리더는 "AI 초안, 사람 확정 전"으로 낭독합니다.</p>
+      </div>
+    </article>
+
+    <!-- 04 ai-draft-card -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">04</span><span class="sg-comp-name">ai-draft-card</span><span class="sg-comp-where">분해 초안 목록 · 추정 제안</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">근거 있음 — 승인 / 수정 / 폐기 동일 깊이</span>
+          <div class="sg-state-grid">
+            <div class="ai-draft-card sg-w420">
+              <div class="adc-head"><span class="ai-draft-badge">AI 초안</span><span class="adc-title">번들 내보내기 엔드포인트 정의</span></div>
+              <span class="t-body-sm ink-secondary">AI 초안 — 근거: 아키텍처 결정 기록 §4.2, 스토리 WGL-88</span>
+              <div class="sg-row">
+                <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>아키텍처 결정 기록 §4.2</span>
+                <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-hash"/></svg>WGL-88</span>
+              </div>
+              <div class="adc-actions">
+                <button class="btn btn-secondary" type="button">승인</button>
+                <button class="btn btn-secondary" type="button">수정</button>
+                <button class="btn btn-secondary" type="button">폐기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="sg-state">
+          <span class="sg-state-label">근거 없음 — 부재를 숨기지 않고 명시</span>
+          <div class="sg-state-grid">
+            <div class="ai-draft-card sg-w420">
+              <div class="adc-head"><span class="ai-draft-badge">AI 초안</span><span class="adc-title">번들 캐시 무효화 규칙</span></div>
+              <span class="t-body-sm ink-secondary">AI 초안 — 근거 없음</span>
+              <div class="sg-row"><span class="provenance-chip is-none">근거 없음</span></div>
+              <div class="adc-actions">
+                <button class="btn btn-secondary" type="button">승인</button>
+                <button class="btn btn-secondary" type="button">수정</button>
+                <button class="btn btn-secondary" type="button">폐기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>ai-draft-surface 배경 + ai-draft-border <b>파선</b> 테두리 + 좌상단 ai-draft-badge, 표준 패딩 12px. 파선은 색각과 무관하게 "아직 굳지 않은 것"을 전달하는 형태 언어입니다. 승인 순간 일반 카드로 전환되며 전환은 배경 페이드 1회입니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>승인·수정·폐기를 같은 깊이로 노출합니다 — 승인만 크게 두고 수정·폐기를 숨기는 다크패턴을 금지합니다. 승인하면 정본 컬렉션에 진입하고, 폐기는 10초 되돌리기 토스트를 남깁니다. 미확정 산출물은 백로그·팀 문서·캘린더에 절대 섞이지 않습니다.</p>
+      </div>
+    </article>
+
+    <!-- 05 provenance-chip -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">05</span><span class="sg-comp-name">provenance-chip</span><span class="sg-comp-where">AI 초안 · 번들 항목 · 추정 근거</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">출처 3형 + "근거 없음" 변형</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <div class="sg-stack" style="gap:var(--s-1)">
+              <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-doc"/></svg>아키텍처 결정 기록 §4.2</span>
+              <span class="sg-caption">문서 앵커 → 문서 허브 해당 절</span>
+            </div>
+            <div class="sg-stack" style="gap:var(--s-1)">
+              <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-hash"/></svg>WGL-88</span>
+              <span class="sg-caption">워크 아이템 ID → 해당 상세</span>
+            </div>
+            <div class="sg-stack" style="gap:var(--s-1)">
+              <span class="provenance-chip"><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg>src/mcp/bundle.ts</span>
+              <span class="sg-caption">코드 경로 → 경로 복사</span>
+            </div>
+            <div class="sg-stack" style="gap:var(--s-1)">
+              <span class="provenance-chip is-none">근거 없음</span>
+              <span class="sg-caption">비클릭 텍스트 — 칩을 생략하지 않음</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>surface-sunken 배경 + ink-secondary 텍스트 + mono-sm + rounded sm. AI 초안·번들 항목·추정 제안의 근거를 담는 유일한 형식입니다. 근거 없는 산출물에는 같은 자리에 "근거 없음"을 명시합니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>클릭 목적지는 출처 3형별로 다릅니다 — 문서 앵커는 문서 허브 해당 절, 워크 아이템 ID는 해당 상세, 코드 경로는 경로 복사입니다. "근거 없음"은 비클릭 텍스트로 둡니다.</p>
+      </div>
+    </article>
+
+    <!-- 06 doc-status-badge -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">06</span><span class="sg-comp-name">doc-status-badge</span><span class="sg-comp-where">문서 허브 · 번들 패널 · 워크스페이스 첨부</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">4종 — 텍스트 라벨 필수</span>
+          <div class="sg-state-grid">
+            <div class="sg-stack" style="gap:var(--s-1)"><span class="doc-status-badge is-team">팀 문서</span><span class="sg-caption">아키텍처 결정 기록 v4</span></div>
+            <div class="sg-stack" style="gap:var(--s-1)"><span class="doc-status-badge is-personal">개인 문서</span><span class="sg-caption">WGL-142 구현 메모(지훈)</span></div>
+            <div class="sg-stack" style="gap:var(--s-1)"><span class="doc-status-badge is-review">검토 중</span><span class="sg-caption">API 컨벤션 v2 — 승격 요청됨</span></div>
+            <div class="sg-stack" style="gap:var(--s-1)"><span class="doc-status-badge is-draft">초안</span><span class="sg-caption">번들 스키마 초안</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>팀 문서는 틸(doc-team), 개인 문서는 채도를 뺀 스톤(doc-personal), 검토 중·초안은 같은 중성 슬레이트 쌍을 씁니다. 색 단독 전달을 금지하므로 텍스트 라벨이 필수입니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>문서 내용이 보이는 모든 곳에 필수로 동행합니다 — 등급 표시 없이 문서 내용을 노출하지 않습니다. 클릭하면 해당 문서의 버전·승인 이력으로 이동합니다.</p>
+      </div>
+    </article>
+
+    <!-- 07 mcp-connect-card -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">07</span><span class="sg-comp-name">mcp-connect-card</span><span class="sg-comp-where">문서 허브 최상단(온보딩)</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">연결 전 — 스니펫 + 복사 주 버튼</span>
+          <div class="mcp-connect-card sg-w420">
+            <div class="mcc-head"><span class="mcc-title">내 AI 연결</span></div>
+            <p class="t-body-sm ink-secondary" style="margin:0">개인 AI 도구를 컨텍스트 서버에 연결하면 승인된 팀 문서를 구독합니다. 컨텍스트 서버가 노출하는 것은 언제나 팀 문서(승인본)뿐입니다.</p>
+            <div class="mcc-snippet">npx @waggle/mcp connect --team platform</div>
+            <div class="sg-row" style="justify-content:space-between;align-items:center">
+              <span class="sg-caption">연결이 감지되면 이 카드가 연결됨 상태로 전환됩니다.</span>
+              <button class="btn btn-primary" type="button"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>스니펫 복사</button>
+            </div>
+            <div class="mcc-steps">
+              <div class="mcc-step"><span class="n">1</span>스니펫 복사</div>
+              <div class="mcc-step"><span class="n">2</span>연결 확인</div>
+              <div class="mcc-step"><span class="n">3</span>팀 문서 목록 확인</div>
+            </div>
+          </div>
+        </div>
+        <div class="sg-state">
+          <span class="sg-state-label">연결됨 — 이후 문서 허브 상단의 축약 상태 표시로 상주</span>
+          <div class="mcp-connect-card sg-w420">
+            <div class="mcc-head">
+              <span class="mcc-title">내 AI 연결</span>
+              <span class="mcc-connected" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>연결됨 — 팀 문서 12건 구독 중</span>
+            </div>
+            <p class="t-body-sm ink-secondary" style="margin:0">마지막 동기화 4분 전 · 클라이언트 Claude Code</p>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>raised 배경 + border-strong 테두리 + rounded lg + 패딩 16px. 연결 전에는 스니펫을 mono·surface-sunken 블록으로 보여주고 복사 주 버튼 1개를 둡니다. 연결됨은 success-surface/success 배지로 전환합니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>3상태(연결 전 → 연결됨 → 상시 축약)를 가집니다. <b>첫 실행 경험은 보드가 아니라 이 카드로 시작합니다</b> — 보드는 유통망의 소비자이지 제품의 자기소개가 아닙니다.</p>
+      </div>
+    </article>
+
+    <!-- 08 noti-item -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">08</span><span class="sg-comp-name">noti-item</span><span class="sg-comp-where">노티 수신함</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">처리 필요 — 좌변 2px 앰버, 처리 전까지 상단 고정</span>
+          <div class="noti-item is-action-required sg-w420">
+            <span class="sg-noti-spacer" aria-hidden="true"></span>
+            <div class="sg-stack" style="gap:var(--s-1);flex:1">
+              <span class="noti-title">승인 요청 — 「아키텍처 결정 기록」 v4를 팀 문서로 승격</span>
+              <span class="noti-meta">요청자 지훈 · 3시간 전 · 처리 전까지 상단에 고정됩니다</span>
+            </div>
+          </div>
+        </div>
+        <div class="sg-state">
+          <span class="sg-state-label">미읽음 — 좌측 앰버 도트</span>
+          <div class="noti-item sg-w420">
+            <span class="sg-noti-dot" aria-hidden="true"></span>
+            <div class="sg-stack" style="gap:var(--s-1);flex:1">
+              <span class="noti-title">분해 잡 #1042가 완료되었습니다. 스토리 초안 6건이 도착했습니다.</span>
+              <span class="noti-meta">12분 전 · 에픽 컨텍스트 번들 유통</span>
+            </div>
+            <span class="job-status-chip is-done"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>완료</span>
+          </div>
+        </div>
+        <div class="sg-state">
+          <span class="sg-state-label">읽음</span>
+          <div class="noti-item sg-w420">
+            <span class="sg-noti-spacer" aria-hidden="true"></span>
+            <div class="sg-stack" style="gap:var(--s-1);flex:1">
+              <span class="noti-title">「API 컨벤션」 v2가 팀 문서로 승격되었습니다. 지금부터 팀원의 AI에 배포됩니다.</span>
+              <span class="noti-meta">어제 15:20 · 승인자 수진</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>raised 배경 + border 1px, 제목은 body-sm, 메타는 caption·ink-muted. 미읽음은 좌측 accent 도트, 처리 필요 항목은 좌변 2px accent 테두리로 승격 표시하며 처리 완료 전까지 유지합니다. 행 우측에 발생원 잡의 job-status-chip을 동반할 수 있습니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>클릭하면 처리 화면으로 딥링크합니다 — 수신함은 목록이지 처리 장소가 아니며, 단순 승인·반려만 예외적으로 인라인 처리합니다. 처리 필요 항목은 읽어도 내려가지 않고 처리 전까지 상단에 고정됩니다.</p>
+      </div>
+      <p class="sg-drift">스파인 대조: tokens.css의 <code class="sg-code">.noti-item.is-unread</code>는 현재 좌변 인셋 바로 구현되어 처리 필요 스타일과 구분이 약해집니다. DESIGN.md 계약(좌측 도트)이 이기므로 미읽음은 도트로 렌더했습니다 — 구현 시 tokens.css를 도트로 정정합니다.</p>
+    </article>
+
+    <!-- 09 approval-request-card -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">09</span><span class="sg-comp-name">approval-request-card</span><span class="sg-comp-where">노티 수신함 · 승격 큐 · 워크스페이스 실행 계획</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">일반 승인 요청</span>
+          <div class="approval-request-card sg-w420">
+            <div class="arc-head"><span class="arc-title">「아키텍처 결정 기록」 v4를 팀 문서로 승격</span></div>
+            <span class="t-body-sm ink-secondary">요청 주체: 지훈(사람) · 요청 사유: 번들 직렬화 포맷 결정을 팀 전체 AI에 배포합니다.</span>
+            <span class="arc-policy">policy.doc.promote — 승인 필요</span>
+            <div class="arc-actions">
+              <button class="btn btn-primary" type="button">승인</button>
+              <button class="btn btn-secondary" type="button">반려</button>
+            </div>
+            <span class="t-caption">반려에는 사유가 필요하며, 승인·반려 모두 감사 로그에 기록됩니다.</span>
+          </div>
+        </div>
+        <div class="sg-state">
+          <span class="sg-state-label">우회 불가 — 자물쇠 + 고정 캡션</span>
+          <div class="approval-request-card sg-w420">
+            <div class="arc-head">
+              <span class="arc-title">워크 아이템 삭제 — WGL-151</span>
+              <span class="arc-locked" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg>우회 불가</span>
+            </div>
+            <span class="t-body-sm ink-secondary">요청 주체: 에이전트(분해 잡 #1042) · 대상: 번들 스키마 마이그레이션</span>
+            <span class="arc-policy">policy.workitem.delete — 항상 승인 필요</span>
+            <div class="arc-actions">
+              <button class="btn btn-primary" type="button">승인</button>
+              <button class="btn btn-secondary" type="button">반려</button>
+            </div>
+            <span class="t-caption"><svg class="ic" aria-hidden="true" style="vertical-align:-2px"><use href="#i-lock"/></svg> 이 작업은 항상 사람의 승인이 필요합니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>raised 배경 + border-strong 테두리 + rounded md, <b>장식 없음</b>. 요청 내용, 요청 주체(사람/에이전트), 근거 정책의 mono-sm 참조, 승인(primary)/반려(secondary) 버튼 쌍으로 구성합니다. 권한·감사 UI에는 일러스트·축하 모션·컬러 플레어를 얹지 않습니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>승인·반려를 즉시 처리하고 반려는 사유 입력이 필수입니다(사유가 감사 로그에 기록됩니다). 우회 불가 3종(워크 아이템 삭제, 외부 발신, 팀 문서 승격 확정)은 정책 편집기에서 "허용"으로 바꾸는 옵션 자체가 렌더되지 않습니다 — 비활성화가 아니라 부재입니다. 처리 결과는 카드 위치에서 인라인으로 확정 표시합니다.</p>
+      </div>
+    </article>
+
+    <!-- 10 job-status-chip -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">10</span><span class="sg-comp-name">job-status-chip</span><span class="sg-comp-where">잡 센터 · 노티 · 발생원 화면</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">잡 생애 5상태 — 항상 상태 텍스트 동반</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <span class="job-status-chip is-queued"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg>대기</span>
+            <span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중</span>
+            <span class="job-status-chip is-done"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>완료</span>
+            <span class="job-status-chip is-failed"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>실패</span>
+            <span class="job-status-chip is-cancelled"><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg>취소</span>
+          </div>
+        </div>
+        <div class="sg-state">
+          <span class="sg-state-label">발생원 행에서의 쓰임 — 실패 메시지는 원인과 다음 행동을 함께 제시</span>
+          <div class="sg-box sg-w420" style="padding:var(--s-3)">
+            <div class="sg-row" style="align-items:center;justify-content:space-between">
+              <span class="t-body-sm">#1042 분해 잡 — 에픽 컨텍스트 번들 유통</span>
+              <span class="job-status-chip is-failed"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>실패</span>
+            </div>
+            <p class="t-body-sm ink-secondary" style="margin:var(--s-2) 0 0">잡이 실패했습니다 — 사내 LLM 응답 시간 초과. 재시도할 수 있습니다.</p>
+            <div class="sg-row" style="margin-top:var(--s-2)"><button class="btn btn-secondary" type="button">재시도</button><button class="btn btn-ghost" type="button">잡 센터에서 보기</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>rounded full + label 타이포. 대기·취소는 surface-sunken/ink-secondary(sunken 위 ink-muted 금지 하드 룰 준수 — 라벨로 구분), 실행 중은 running 틴트 + 스피너, 완료는 success 틴트, 실패는 danger 틴트입니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>상태 텍스트를 항상 동반하고, 실행 중 칩을 클릭하면 잡 센터의 해당 행으로 이동합니다. 상태 변화는 <code class="sg-code">aria-live=polite</code>로 고지하며, 잡 완료가 포커스를 훔치지 않습니다.</p>
+      </div>
+    </article>
+
+    <!-- 11 offline-badge -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">11</span><span class="sg-comp-name">offline-badge</span><span class="sg-comp-where">보드 상단 · 번들 패널 · 문서 허브</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">저하 동작 표시 — 서피스 상단</span>
+          <div class="sg-box sg-w420" style="padding:var(--s-3)">
+            <div class="sg-row" style="align-items:center;justify-content:space-between">
+              <span class="t-heading-sm">스프린트 보드</span>
+              <span class="offline-badge"><svg class="ic" aria-hidden="true"><use href="#i-offline"/></svg>오프라인 — 마지막 동기화본</span>
+            </div>
+            <p class="t-body-sm ink-secondary" style="margin:var(--s-2) 0 0">컨텍스트 서버에 연결할 수 없어 마지막 동기화본을 보여드립니다. 편집은 로컬에 큐잉되었다가 재동기화됩니다.</p>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>warning-surface/warning + rounded sm + label 타이포, 라벨은 "오프라인 — 마지막 동기화본". <b>경고이지 오류가 아니므로 danger 계열을 쓰지 않습니다.</b> 저하 동작 중인 서피스의 상단에 놓습니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>NFR-4 저하 동작의 유일한 표시입니다. 클릭하면 마지막 동기화 시각과 재연결 시도를 제공하고, 재연결에 성공하면 자동으로 사라집니다.</p>
+      </div>
+    </article>
+
+    <!-- 12 button-primary -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">12</span><span class="sg-comp-name">button-primary</span><span class="sg-comp-where">서피스당 1개 원칙</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">기본 / 비활성</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <button class="btn btn-primary" type="button">번들 내보내기</button>
+            <button class="btn btn-primary btn-lg" type="button">승인</button>
+            <button class="btn btn-primary" type="button" disabled aria-disabled="true">일괄 승인</button>
+            <span class="sg-caption">비활성 사유: 모두 펼쳐 검토가 필요합니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>accent 배경 + accent-foreground 텍스트(6.97:1) + rounded md + label 타이포. 흰 표면 위 식별은 텍스트 라벨이 담당합니다. 필형은 쓰지 않습니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>해당 서피스의 단일 주 행동(번들 내보내기, 승인, 스프린트 시작)에만 씁니다. 초안 목록의 일괄 승인은 "모두 펼쳐 검토" 이후에만 활성화되어 접힌 채로 전체 승인할 수 없습니다.</p>
+      </div>
+    </article>
+
+    <!-- 13 button-secondary -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">13</span><span class="sg-comp-name">button-secondary</span><span class="sg-comp-where">비파괴 보조 행동</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">기본 / 비활성</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <button class="btn btn-secondary" type="button">반려</button>
+            <button class="btn btn-secondary" type="button">취소</button>
+            <button class="btn btn-secondary" type="button" disabled aria-disabled="true">승격 요청</button>
+            <span class="sg-caption">비활성 사유: 오프라인 상태에서는 승격을 요청할 수 없습니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>surface-raised 배경 + border-strong 테두리 1px + ink-primary 텍스트 + rounded md.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>반려·취소·닫기 등 비파괴 보조 행동에 씁니다. ai-draft-card의 승인·수정·폐기 3액션도 같은 깊이를 유지하기 위해 이 단계를 씁니다.</p>
+      </div>
+    </article>
+
+    <!-- 14 button-ghost -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">14</span><span class="sg-comp-name">button-ghost</span><span class="sg-comp-where">행 내 3차 행동</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">기본 / 비활성</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <button class="btn btn-ghost" type="button"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>출처 복사</button>
+            <button class="btn btn-ghost" type="button">감사 로그에서 보기</button>
+            <button class="btn btn-ghost" type="button" disabled aria-disabled="true">부적합 표시</button>
+            <span class="sg-caption">비활성 사유: 마지막 동기화본에서는 표시를 저장할 수 없습니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>배경 없음 + ink-secondary 텍스트 + rounded md. 행 내 3차 액션 자리입니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>호버로 노출할 수 있으나 <b>키보드 포커스로도 반드시 도달</b>해야 합니다. 고밀도 보드의 행 내 액션도 최소 타깃 24×24px 예외가 없습니다.</p>
+      </div>
+    </article>
+
+    <!-- 15 button-destructive -->
+    <article class="sg-comp">
+      <div class="sg-comp-head"><span class="sg-comp-idx">15</span><span class="sg-comp-name">button-destructive</span><span class="sg-comp-where">파괴 액션 전용</span></div>
+      <div class="sg-comp-stage">
+        <div class="sg-state">
+          <span class="sg-state-label">기본 / 비활성</span>
+          <div class="sg-state-grid" style="align-items:center">
+            <button class="btn btn-destructive" type="button">워크 아이템 삭제</button>
+            <button class="btn btn-destructive" type="button" disabled aria-disabled="true">워크 아이템 삭제</button>
+            <span class="sg-caption">비활성 사유: 승인 대기 중인 요청은 중복 실행할 수 없습니다.</span>
+          </div>
+        </div>
+      </div>
+      <div class="sg-comp-rules">
+        <p class="sg-rule"><b>시각 규칙 — DESIGN.md</b>danger 배경 + danger-foreground 텍스트(라이트 6.47:1, 다크 약 8.5:1) + rounded md. 파괴 액션에만 씁니다.</p>
+        <p class="sg-rule"><b>행동 규칙 — EXPERIENCE.md</b>항상 확인 다이얼로그와 결합하고, 워크 아이템 삭제는 우회 불가 승인 플로우를 거칩니다 — 승인 전에는 실행되지 않습니다.</p>
+      </div>
+    </article>
+  </section>
+
+  <!-- ═══════ 07. Do's and Don'ts ═══════ -->
+  <section class="sg-sec" id="dos">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">07</span>Do's and Don'ts</h2>
+      <p class="sg-lede t-body-sm">DESIGN.md의 표를 그대로 옮기고, 판단이 갈리는 5쌍은 실물로 나란히 보여줍니다.</p>
+    </div>
+
+    <!-- 쌍 1 -->
+    <h3 class="sg-sub-head t-heading-sm">① AI 초안 구분</h3>
+    <div class="sg-dd">
+      <div class="sg-dd-card sg-dd-do">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Do</div>
+        <div class="sg-dd-stage">
+          <div class="ai-draft-card">
+            <div class="adc-head"><span class="ai-draft-badge">AI 초안</span><span class="adc-title">번들 내보내기 엔드포인트 정의</span></div>
+            <span class="t-body-sm ink-secondary">AI 초안 — 근거: 아키텍처 결정 기록 §4.2</span>
+            <div class="adc-actions"><button class="btn btn-secondary" type="button">승인</button><button class="btn btn-secondary" type="button">수정</button><button class="btn btn-secondary" type="button">폐기</button></div>
+          </div>
+        </div>
+        <p class="sg-dd-why">사람이 확정하기 전의 AI 산출물은 바이올렛 계열 + ai-draft-badge + 파선 테두리로 구분합니다.</p>
+      </div>
+      <div class="sg-dd-card sg-dd-dont">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>Don't</div>
+        <div class="sg-dd-stage">
+          <div class="work-item-card is-todo">
+            <span class="wic-title">번들 내보내기 엔드포인트 정의</span>
+            <div class="wic-meta"><span class="wic-id">WGL-163</span><span class="wic-points">3</span></div>
+          </div>
+        </div>
+        <p class="sg-dd-why">같은 초안을 일반 카드로 렌더하면 미확정 산출물이 정본과 섞입니다. 확정 후에도 바이올렛을 남기는 것 역시 금지입니다.</p>
+      </div>
+    </div>
+
+    <!-- 쌍 2 -->
+    <h3 class="sg-sub-head t-heading-sm">② 앰버는 소면적</h3>
+    <div class="sg-dd">
+      <div class="sg-dd-card sg-dd-do">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Do</div>
+        <div class="sg-dd-stage">
+          <div class="sg-box" style="padding:var(--s-3)">
+            <div class="sg-row" style="align-items:center;justify-content:space-between">
+              <span class="t-heading-sm">컨텍스트 번들</span>
+              <button class="btn btn-primary" type="button">내보내기</button>
+            </div>
+            <p class="t-body-sm ink-secondary" style="margin:var(--s-2) 0 0">이 패널에서 앰버는 주 버튼 하나뿐입니다.</p>
+          </div>
+        </div>
+        <p class="sg-dd-why">앰버는 주 버튼, 미읽음 도트, 처리 필요 테두리, 활성 내비게이션에만 씁니다.</p>
+      </div>
+      <div class="sg-dd-card sg-dd-dont">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>Don't</div>
+        <div class="sg-dd-stage">
+          <div class="sg-bad-banner">
+            <span class="t-heading-sm">컨텍스트 번들이 준비되었습니다</span>
+            <p class="t-body-sm" style="margin:var(--s-2) 0 0">배너·헤더·카드 배경에 앰버를 대면적으로 깔았습니다.</p>
+          </div>
+        </div>
+        <p class="sg-dd-why">앰버 대면적은 "지금 주의를 둘 곳"의 신호를 소모시킵니다. 경고 의미로 앰버를 쓰는 교차 사용도 금지입니다.</p>
+      </div>
+    </div>
+
+    <!-- 쌍 3 -->
+    <h3 class="sg-sub-head t-heading-sm">③ 권한·감사 UI는 무장식</h3>
+    <div class="sg-dd">
+      <div class="sg-dd-card sg-dd-do">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Do</div>
+        <div class="sg-dd-stage">
+          <div class="approval-request-card">
+            <div class="arc-head"><span class="arc-title">「API 컨벤션」 v2를 팀 문서로 승격</span></div>
+            <span class="t-body-sm ink-secondary">요청 주체: 지훈(사람)</span>
+            <span class="arc-policy">policy.doc.promote — 승인 필요</span>
+            <div class="arc-actions"><button class="btn btn-primary" type="button">승인</button><button class="btn btn-secondary" type="button">반려</button></div>
+          </div>
+        </div>
+        <p class="sg-dd-why">중성 슬레이트, 표준 테두리, 텍스트 중심. 감사 로그는 행위 기록이지 감시가 아닙니다.</p>
+      </div>
+      <div class="sg-dd-card sg-dd-dont">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>Don't</div>
+        <div class="sg-dd-stage">
+          <div class="sg-bad-flare">
+            <span class="t-heading-sm" style="color:var(--c-accent-strong)">축하합니다. 승인 점수가 올랐습니다</span>
+            <span class="t-body-sm ink-secondary">이번 주 승인 7건 · 팀 내 2위</span>
+            <div class="sg-row"><button class="btn btn-primary" type="button">계속 승인하기</button></div>
+          </div>
+        </div>
+        <p class="sg-dd-why">축하 카피·컬러 플레어·순위는 형식적 승인을 유도하고 개인 성과 지표로 읽힙니다. 카운터 지표의 성과화도 금지입니다.</p>
+      </div>
+    </div>
+
+    <!-- 쌍 4 -->
+    <h3 class="sg-sub-head t-heading-sm">④ 색 단독 전달 금지</h3>
+    <div class="sg-dd">
+      <div class="sg-dd-card sg-dd-do">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Do</div>
+        <div class="sg-dd-stage">
+          <div class="sg-row" style="align-items:center">
+            <span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중</span>
+            <span class="job-status-chip is-failed"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>실패</span>
+            <span class="doc-status-badge is-team">팀 문서</span>
+            <span class="blocked-flag"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg>블로킹됨</span>
+          </div>
+        </div>
+        <p class="sg-dd-why">상태·등급·초안 여부는 색 + 텍스트 라벨(또는 아이콘·파선)의 이중 부호화로 전달합니다.</p>
+      </div>
+      <div class="sg-dd-card sg-dd-dont">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>Don't</div>
+        <div class="sg-dd-stage">
+          <div class="sg-row" style="align-items:center">
+            <span class="sg-bad-dot" style="background:var(--c-running)" aria-hidden="true"></span>
+            <span class="sg-bad-dot" style="background:var(--c-danger)" aria-hidden="true"></span>
+            <span class="sg-bad-dot" style="background:var(--c-doc-team)" aria-hidden="true"></span>
+            <span class="sg-bad-dot" style="background:var(--c-warning)" aria-hidden="true"></span>
+          </div>
+          <span class="t-body-sm ink-secondary">색 점만으로 상태와 등급을 전달합니다.</span>
+        </div>
+        <p class="sg-dd-why">색각 이상 사용자에게 상태가 전달되지 않고, 스크린리더에는 아무것도 남지 않습니다.</p>
+      </div>
+    </div>
+
+    <!-- 쌍 5 -->
+    <h3 class="sg-sub-head t-heading-sm">⑤ 정적 카드에 그림자 금지</h3>
+    <div class="sg-dd">
+      <div class="sg-dd-card sg-dd-do">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Do</div>
+        <div class="sg-dd-stage">
+          <div class="sg-dense-stack">
+            <div class="work-item-card is-running"><span class="wic-title">컨텍스트 번들 내보내기 API</span><div class="wic-meta"><span class="wic-id">WGL-142</span></div></div>
+            <div class="work-item-card is-review"><span class="wic-title">번들 출처 앵커 파서 정리</span><div class="wic-meta"><span class="wic-id">WGL-138</span></div></div>
+          </div>
+        </div>
+        <p class="sg-dd-why">정적 카드는 테두리 1px과 표면 톤 차로 구분합니다. 그림자는 팝오버·다이얼로그·드래그 중인 카드에만 씁니다.</p>
+      </div>
+      <div class="sg-dd-card sg-dd-dont">
+        <div class="sg-dd-head"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg>Don't</div>
+        <div class="sg-dd-stage">
+          <div class="sg-dense-stack">
+            <div class="work-item-card is-running sg-shadow-bad"><span class="wic-title">컨텍스트 번들 내보내기 API</span><div class="wic-meta"><span class="wic-id">WGL-142</span></div></div>
+            <div class="work-item-card is-review sg-shadow-bad"><span class="wic-title">번들 출처 앵커 파서 정리</span><div class="wic-meta"><span class="wic-id">WGL-138</span></div></div>
+          </div>
+        </div>
+        <p class="sg-dd-why">고밀도 보드에서 카드마다 그림자를 쌓으면 깊이 신호가 소음이 됩니다.</p>
+      </div>
+    </div>
+
+    <h3 class="sg-sub-head t-heading-sm">전체 표 — DESIGN.md Do's and Don'ts</h3>
+    <div class="sg-box" style="padding:0;overflow-x:auto">
+      <table class="table">
+        <thead><tr><th style="width:50%">Do</th><th style="width:50%">Don't</th></tr></thead>
+        <tbody>
+          <tr><td><b>사람이 확정하기 전의 AI 산출물은 항상 바이올렛 계열 + ai-draft-badge + 파선 테두리로 구분합니다</b></td><td>AI 초안을 일반 카드와 같은 모양으로 렌더하거나, 확정 후에도 바이올렛을 남깁니다</td></tr>
+          <tr><td>앰버 액센트는 소면적(주 버튼, 미읽음 도트, 처리 필요 테두리, 활성 내비)에만 씁니다</td><td>앰버를 배너·헤더·카드 배경 등 대면적으로 깔거나, 경고(warning) 의미로 씁니다</td></tr>
+          <tr><td><b>감사 로그·권한 게이트·승인 UI는 장식하지 않습니다</b> — 중성 슬레이트, 표준 테두리, 텍스트 중심</td><td>승인·감사 화면에 일러스트·축하 모션·컬러 플레어를 얹습니다</td></tr>
+          <tr><td>라이트 표면 위 앰버 텍스트는 <code class="sg-code">accent-strong</code>(7.09:1)으로 씁니다</td><td><code class="sg-code">accent</code> 원색(#F59E0B)을 텍스트로 씁니다(대비 미달)</td></tr>
+          <tr><td>상태·등급은 색 + 텍스트 라벨(또는 아이콘) 이중 부호화로 전달합니다</td><td>색 단독으로 상태를 전달합니다</td></tr>
+          <tr><td>문서가 보이는 모든 곳에 doc-status-badge를 동행합니다</td><td>등급 표시 없이 문서 내용을 노출합니다</td></tr>
+          <tr><td>출처는 provenance-chip(JetBrains Mono)으로 쓰고, 근거 없음도 명시합니다</td><td>근거 부재를 칩 생략으로 숨깁니다</td></tr>
+          <tr><td><code class="sg-code">ink-muted</code>는 base/raised 표면에서만 쓰고, sunken 위는 <code class="sg-code">ink-secondary</code> 이상을 씁니다</td><td>sunken 표면에 <code class="sg-code">ink-muted</code> 텍스트를 씁니다(4.34:1 미달)</td></tr>
+          <tr><td>고밀도 서피스는 dense 토큰, 읽기 서피스는 표준 토큰으로 밀도를 일관되게 유지합니다</td><td>한 서피스 안에서 밀도를 섞습니다</td></tr>
+          <tr><td>정적 카드는 테두리+톤으로, 그림자는 부유 요소에만 씁니다</td><td>보드 카드마다 그림자를 쌓습니다</td></tr>
+          <tr><td>shadcn 기본 컴포넌트는 기본값 그대로 상속합니다</td><td>브랜드 레이어 밖의 shadcn 토큰을 임의로 커스터마이즈합니다</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ═══════ 08. 접근성 기준선 ═══════ -->
+  <section class="sg-sec" id="a11y">
+    <div class="sg-sec-head">
+      <h2 class="t-heading"><span class="sg-num">08</span>접근성 기준선</h2>
+      <p class="sg-lede t-body-sm">EXPERIENCE.md Accessibility Floor — WCAG 2.2 AA를 행동 요건으로 삼습니다. 아래 6개 항목은 구현 수용 기준입니다.</p>
+    </div>
+
+    <div class="sg-box">
+      <div class="sg-check">
+        <span class="sg-check-mark" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+        <div class="sg-check-body">
+          <div class="sg-check-title">키보드 전 기능 완주</div>
+          <p class="sg-check-text" style="margin:0">분해 실행, 승인·반려, 번들 내보내기, 잡 취소, 보드 카드 이동이 포인터 없이 완주됩니다. 서피스 이동은 <code class="sg-code">g b/d/w/c/n/j</code>, 전역 검색은 <code class="sg-code">/</code>, 보드 카드 컬럼 이동은 <code class="sg-code">[</code>/<code class="sg-code">]</code>로 드래그와 동등하게 가능합니다. 포커스 순서는 읽기 순서와 일치합니다.</p>
+        </div>
+      </div>
+
+      <div class="sg-check">
+        <span class="sg-check-mark" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+        <div class="sg-check-body">
+          <div class="sg-check-title">포커스 가시성</div>
+          <p class="sg-check-text" style="margin:0 0 var(--s-3)">shadcn <code class="sg-code">ring</code> 토큰을 상속한 <code class="sg-code">--focus-ring</code>이 모든 인터랙티브 요소에 걸리고, 포커스가 가려지지 않습니다(WCAG 2.2 Focus Not Obscured).</p>
+          <div class="sg-row" style="align-items:center">
+            <button class="btn btn-secondary sg-focus-static" type="button">포커스 링 — 상시 표시 예시</button>
+            <button class="btn btn-secondary" type="button">Tab으로 이 버튼에 포커스해 보십시오</button>
+            <span class="sg-caption">라이트는 accent-strong, 다크는 accent 링입니다.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sg-check">
+        <span class="sg-check-mark" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+        <div class="sg-check-body">
+          <div class="sg-check-title">스크린리더 낭독 · aria-live</div>
+          <p class="sg-check-text" style="margin:0 0 var(--s-3)">서피스 진입 시 이름과 개요를 낭독합니다("스프린트 보드, 진행 중 스프린트 1, 카드 24"). ai-draft-badge는 "AI 초안, 사람 확정 전"으로 낭독하고, job-status-chip 상태 변화와 노티 도착은 <code class="sg-code">aria-live=polite</code>로 고지합니다 — 잡 완료가 포커스를 옮기지 않는 대신 낭독은 보장합니다. approval-request-card는 요청 주체와 근거 정책까지 낭독합니다.</p>
+          <div class="sg-box" style="padding:var(--s-3)" aria-live="polite">
+            <div class="sg-row" style="align-items:center">
+              <span class="job-status-chip is-done"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>완료</span>
+              <span class="t-body-sm">#1042 분해 잡</span>
+            </div>
+            <p class="sg-caption" style="margin:var(--s-2) 0 0">낭독 문자열: "분해 잡 #1042, 완료. 스토리 초안 6건이 도착했습니다."</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="sg-check">
+        <span class="sg-check-mark" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+        <div class="sg-check-body">
+          <div class="sg-check-title">모션 감소</div>
+          <p class="sg-check-text" style="margin:0 0 var(--s-3)">OS 설정을 존중합니다. 초안→확정 전환 페이드, 잡 스피너 회전, 토스트 슬라이드를 즉시 전환·정적 표시로 대체합니다(<code class="sg-code">tokens.css</code>의 <code class="sg-code">prefers-reduced-motion</code> 블록이 기준선을 담당합니다).</p>
+          <div class="sg-row" style="align-items:center">
+            <span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중</span>
+            <span class="sg-caption">모션 감소 설정에서는 이 스피너가 회전하지 않고 정적으로 표시됩니다.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sg-check">
+        <span class="sg-check-mark" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+        <div class="sg-check-body">
+          <div class="sg-check-title">타깃 크기 24×24px</div>
+          <p class="sg-check-text" style="margin:0 0 var(--s-3)">인터랙티브 타깃은 최소 24×24px입니다(WCAG 2.2 Target Size). 고밀도 보드의 행 내 액션도 예외가 없습니다.</p>
+          <div class="sg-row" style="align-items:center">
+            <span class="sg-target-guide"><button class="btn btn-ghost" type="button"><svg class="ic" aria-hidden="true"><use href="#i-copy"/></svg>출처 복사</button></span>
+            <span class="sg-caption"><code class="sg-code">.btn</code> 기본 min-height는 28px로 기준선을 넘습니다.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sg-check">
+        <span class="sg-check-mark" aria-hidden="true"><svg class="ic"><use href="#i-check"/></svg></span>
+        <div class="sg-check-body">
+          <div class="sg-check-title">색 비의존</div>
+          <p class="sg-check-text" style="margin:0 0 var(--s-3)">상태·등급·초안 여부는 색 + 텍스트/아이콘/형태(파선)의 이중 부호화입니다 — DESIGN.md 하드 룰과 동일합니다.</p>
+          <div class="sg-row" style="align-items:center">
+            <span class="ai-draft-badge">AI 초안</span>
+            <span class="blocked-flag"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg>블로킹됨</span>
+            <span class="job-status-chip is-cancelled"><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg>취소</span>
+            <span class="doc-status-badge is-draft">초안</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sg-note">
+      <b>대비 수치의 출처.</b> 이 페이지의 모든 대비 값은 DESIGN.md Colors 본문의 실측치입니다. 새 조합을 만들 때는 스파인에 수치를 먼저 기록하고, 라이트/다크 두 모드 모두에서 AA(4.5:1)를 확인한 뒤 tokens.css에 반영합니다.
+    </div>
+  </section>
+
+</div>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

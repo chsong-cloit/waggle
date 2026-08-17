@@ -1,0 +1,43 @@
+---
+topic: Waggle — 개발팀용 AI 통합 플랫폼의 SPEC 커널 (확정 PRD·UX·아키텍처 계약의 증류)
+updated: 2026-08-17T13:59
+---
+
+- (event) create 시작 — 입력: prd.md+addendum(PRD), DESIGN/EXPERIENCE(UX final), ARCHITECTURE-SPINE+skill-system-design(아키텍처 final, 최신 수정본). 슬러그 waggle은 상류 산출물에서 상속
+- (direction) 사용자 지시: 질문 없이 자율 진행(express 증류), 꼭 필요한 질문만 종료 시 일괄 — 스토리 분해 제안도 종료 시로 이동
+- (decision) SPEC 언어 한국어 — config document_output_language는 English이나 상류 계약 전체가 한국어라 인용 정합 우선
+- (decision) 상류 확정 산출물 6종 전부 adopted companion 채택(prd.md, addendum.md, DESIGN.md, EXPERIENCE.md, ARCHITECTURE-SPINE.md, skill-system-design.md) — 구조화된 사전 분류를 신뢰, 커널은 증류만 담당
+- (decision) 브레인스토밍 산출물(brainstorm-intent, tech-integration)·research-market·reconcile/review/validation 기록은 companion 제외 — PRD·스파인에 흡수됐거나 프로세스 메타데이터, 추적 링크는 PRD가 보유
+- (decision) 문서 간 충돌 해소: 스파인 [DEVIATION](AD-8 메시=불변 스냅샷 동기화, CRDT는 초안 공동편집 한정)과 [SUPERSEDES](AD-10 Electron+브라우저 SPA)를 결정본으로 채택 — 최신이며 사용자 지시 근거. 원본 PRD·UX 갱신 여부는 종료 질문으로
+- (capability) CAP-1 팀 컨텍스트 허브(FR-1·2·5) — 승인 게이트 통과 문서만 팀 문서, 개인 문서 승격 순환
+- (capability) CAP-2 MCP 컨텍스트 서버(FR-3) — 표준 MCP 클라이언트가 최신 승인 스냅샷 조회
+- (capability) CAP-3 컨텍스트 번들(FR-4) — 클릭 한 번 풀 컨텍스트 바이브코딩 착수, 출처·부적합률
+- (capability) CAP-4 AI 스프린트 보드(FR-6·7·8) — Jira 핵심 동등 + 근거 딸린 AI 분해·추정 초안
+- (capability) CAP-5 캘린더·회의 연동(FR-11·12) — 상호 표시 + 가시성 3단 서버 투영
+- (capability) CAP-6 잡 레일+노티 수신함(FR-16·17) — 무간섭 백그라운드 + 단일 수신함
+- (capability) CAP-7 비개발자 워크스페이스(FR-18·19) — 사내 LLM 채팅 + 계획 승인형 샌드박스 코드인터프리터
+- (capability) CAP-8 권한 게이트+감사(FR-22·23) — 단락 파이프라인, 우회 불가 3종 하드코딩, append-only 감사
+- (capability) CAP-9 스킬 시스템(AD-17) — PRD FR 목록 밖에서 아키텍처가 신설한 역량, 스킬=승인 게이트를 지나는 문서. 커널에 승격해 CAP 부여
+- (capability) CAP-10 파티모드 3의식(FR-13..15, v1.x) — 역할 패널 토론, 확정은 사람
+- (capability) CAP-11 DoD 검증+신호 전이(FR-9·10, v1.x) — 기본 비강제, 원클릭 확인
+- (capability) CAP-12 컨텍스트 메시+프레즌스(FR-20·21, v1.x) — AD-8 해석(스냅샷 복제)으로 서술, opt-out 보장
+- (constraint) 데이터 주권: 플랫폼 LLM 호출은 사내 vLLM 단일 경로(llm-gateway)+이그레스 차단, 외부 LLM 경로 금지 (NFR-1, AD-3, AD-15)
+- (constraint) Claude Agent SDK 사용 불가 — agent-runtime 단일 자체 루프, 기능별 자체 루프 금지 (AD-4)
+- (constraint) IP: claude-code-im은 패턴 참조만, 코드 복사 금지 (PRD §8)
+- (constraint) AI 산출물=초안·확정=사람, 미확정은 정본 컬렉션 진입 불가, 우회 불가 3종 코드 하드코딩 (AD-6)
+- (constraint) 배포 계층은 계약 통과 불변 스냅샷만, Markdown+frontmatter 고정 (AD-8·9) / 비대화형 AI는 잡 레일만 (AD-2·5) / 통합은 MCP 어댑터만 (NFR-6) / Keycloak 단일 인가 (AD-12) / Compose 단일 호스트·스택은 스파인 표 (AD-15) / 감사 append-only 동기 기록 (AD-7) / UI는 shadcn 델타+WCAG AA, UX 스파인 우선
+- (decision) 비목표 9종: PRD §5의 6종 + 멀티테넌시 제외(§2.2) + 감시 UI 금지(§8) + 별도 CLI 없음(AD-10)
+- (decision) 성공 신호: SM-1(번들 착수 60%)·SM-2(초안 수용 50%)·SM-3(비개발자 25%) + SM-C1 상한(90%) + UJ-3 MVP 단독 완주·UJ-1 실클라이언트 재현 시연
+- (assumption) 단일 팀/조직 설치형·사내망 전제 / MVP 접점=웹 SPA(브라우저+Electron)+MCP / MVP 승격 수동·DoD 기본 비강제 / 지표 목표치는 가설 / SSO는 Keycloak 페더레이션 흡수
+- (question) vLLM 모델·컨텍스트·동시 용량 — 파일럿 전 인프라팀 확인 필수 (PRD §11.5, 스파인 Open 1)
+- (question) BMad·gstack 자산 라이선스·재배포 조건 — CAP-9 시딩 전 검토 필수 (스파인 Open 5)
+- (question) 외부 캘린더 도입 시점·Capacity Planning 범위 (§11.1) / Role Lens·Two-way Doc Loop 자동화 채택 (§11.4) / 정식 명칭 (§11.7) / 과금·라이선스 모델 (§11.9) / CRDT·프레즌스 전송·hybrid 정책은 메시 에픽으로 의도적 연기 (§11.2)
+- (note) 해소 확인: §11.6 SSO→AD-12 흡수, §11.8 접점→UX·AD-10 해소, Org Skill Registry→AD-17 전진 흡수
+- (event) Self-validate pass 1(정합성) 통과 — CAP 12종 전부 intent+success 보유, intent는 WHAT 유지(구현 규칙은 Constraints가 AD 인용으로 담당), 제약 12줄 전부 설계를 구부림, 비목표 9종, 성공 신호는 측정치+시연 기준으로 검증 가능, CAP ID 유일, companion 경로 6종 전부 해석 확인
+- (event) Self-validate pass 2(보존) 통과 — 하중 부담 주장은 커널 또는 companion 6종에 전부 수록. PRD §11 미해결 9건 전수 추적(5건 open questions, 2건 assumptions로 해소 기록, §11.2는 의도적 연기, Org Skill Registry는 AD-17 흡수). Wrapper-only 드롭: reconcile/review/validation 프로세스 기록(발견 사항은 final 문서 반영 완료 확인), brainstorm.html·architecture-deck.html·목업 3종(EXPERIENCE가 삽화로 참조), research-market·tech-integration·brainstorm-intent(상류 문서에 흡수, PRD·addendum이 추적 링크 보유)
+- (event) SPEC.md 렌더 완료 — CAP 12종(MVP 9 + v1.x 3), adopted companion 6종, spec-authored companion 0종(상류가 이미 콘텐츠 타입별로 분리 완료), 종료 질문 3건 사용자 대기(원본 동기화·스킬 시딩 방침·다음 단계)
+- (event) SPEC update(2026-08-17) — 재기획 전파: Why에 패리티·스킬 레일·두 갈래 바이브코딩, CAP-2(FR-38 편입)·CAP-3(6형)·CAP-4(패리티+FR-37)·CAP-8(4종)·CAP-9(스킬 레일 재정의, FR-27·28) 개정, CAP-13(내장 코딩 세션, 필수) 신설 — CAP 13종. Constraints(하네스 청사진·4종·AD-1..23), Non-goals(생태계 비호환·병행 갈래·브리지), Success signal(SM-6·SM-1 개정), Assumptions(SUPERSEDES 수용 완료 반영·접점 두 갈래), Open(패리티 매트릭스·브리지 형태 추가)
+- (event) EPICS 개정 완료 — 인벤토리 FR-27~38 추가+FR-26 필수 표기, v1.x 재구성: 확장 에픽 14(스킬 레일)·15(Desktop 접점)·16(AI 매트릭스)·17(패리티 1차)·18(패리티 2차) 신설 + 기존 10~13 랭크 배정. 원칙: Epic 1~9(구현 완료) 재개봉 금지 — 완료 기록 보존 위해 확장 에픽으로 추가. 스토리 분해는 각 에픽 착수 시(stepsCompleted 2 유지)
+- (event) 전 계층 전파 완료 검증: FR 1~38·AD 1~23 참조 전 문서 유효, 링크 73건 무결, 우회 불가 4종 정본 문서 동기화(목업·discovery는 역사 기록으로 미수정 — 스파인 우선 주석 보유), 문서 지도·인텐트 status=absorbed 갱신
+- (change) [정정] Epic 14 서술 오류 수정 — '이 에픽에서 하네스가 처음 지어진다'는 사실과 다름: agent-runtime·orchestration·skills·llm-gateway·jobs는 Epic 6(구현 완료)에서 이미 섰다. Epic 14의 실제 신규분은 스킬 수급 경로+사용자 표면+AD-23 input 프리미티브. Epic 12의 'Epic 14 의존'도 제거(독립 착수 가능, 랭크는 제품 우선순위이지 기술 선후가 아님)
+- (event) Epic 14 스토리 분해 완료(5종): 14.1 커스텀 스킬 등록 → 14.2 실행·진행 표면 → 14.3 실행 중 질문(AD-23 input) → 14.4 산출물 승격 → 14.5 팩 임포트. 순서 근거는 산출물 의존(등록→태울 스킬 존재→런의 대기 지점→승격 대상→일괄 편의). 검증: 미래 스토리 의존 0건, FR-27·28 전량 커버, frontmatter stepsCompleted=[1,2,3]+storiesDecomposed=[14]

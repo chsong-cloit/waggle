@@ -1,0 +1,22 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+
+# pnpm 10+ 는 아래 설정들을 package.json 이 아니라 이 파일에서 읽는다.
+# 로컬과 컨테이너가 같은 pnpm(= root package.json 의 `packageManager`)을 쓰지 않으면
+# lockfile 이 서로 어긋난다 — 둘을 반드시 함께 유지한다.
+
+# electron-to-chromium 은 browserslist 경유 전이 의존이고 매일 갱신된다.
+# 공급망 정책(minimumReleaseAge)을 통과하는 판으로 고정한다.
+overrides:
+  electron-to-chromium: 1.5.406
+
+# 설치 시 스크립트 실행을 허용하는 패키지 화이트리스트.
+# 여기 없는 패키지의 postinstall 은 실행되지 않는다 — 공급망 방어의 기본값이다
+# (아키텍처 컨벤션: "공급망 이력 회피", DEPENDENCIES.md 교훈 승계).
+allowBuilds:
+  electron: true # 런타임 바이너리 내려받기
+  esbuild: true # 플랫폼별 네이티브 바이너리 배치
+  electron-winstaller: true # Windows 인스톨러용 7-Zip 아키텍처 선택
+  '@prisma/engines': true # Prisma 쿼리 엔진 바이너리
+  prisma: true # Prisma CLI 엔진 배치

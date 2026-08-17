@@ -1,0 +1,650 @@
+// Waggle 데이터 모델.
+//
+// 계약의 단일 출처는 `@waggle/contracts` 의 zod 스키마이고 **이 파일은 수동 정합**이다
+// (생성기 파생 금지 — 아키텍처 컨벤션).
+//
+// 규칙:
+//  - PK 는 ULID(26자 Crockford base32). DB 이름은 snake_case, TS 는 camelCase.
+//  - **모듈 경계를 넘는 FK 제약 금지** — ULID soft reference + 소유 모듈 query port 로 존재 검증.
+//    같은 모듈 안(project↔project_member, doc↔doc_version)에서만 관계를 건다.
+//  - 엔티티 소유(AD-1): work-graph(Project·ProjectMember) / context-hub(Doc·DocVersion)
+//    / safety(ApprovalRequest·AuditEvent) / notify(Notification) / api(SseOutbox)
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/client"
+}
+
+// Prisma 7 부터 `url` 은 스키마에서 지원되지 않는다 —
+// 마이그레이션 연결은 `prisma.config.ts`, 런타임 연결은 드라이버 어댑터가 소유한다.
+datasource db {
+  provider = "postgresql"
+}
+
+/// work-graph 소유. 워크 그래프의 최상위 단위이자 접근 권한·노티 구독의 스코프(FR-25).
+model Project {
+  id          String          @id @db.Char(26)
+  key         String          @unique @db.VarChar(10)
+  name        String          @db.VarChar(120)
+  description String          @default("")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+  members     ProjectMember[]
+
+  @@map("project")
+}
+
+model ProjectMember {
+  projectId String   @map("project_id") @db.Char(26)
+  userId    String   @map("user_id")
+  username  String
+  name      String
+  joinedAt  DateTime @default(now()) @map("joined_at")
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
+  @@map("project_member")
+}
+
+/// context-hub 소유. 상태는 draft → in_review → team 이고 team 도달은 승인 게이트 경유만(AD-8).
+model Doc {
+  id         String @id @db.Char(26)
+  /// soft reference — work-graph 소유 엔티티라 FK 를 걸지 않는다.
+  projectId  String @map("project_id") @db.Char(26)
+  kind       String @db.VarChar(16)
+  visibility String @db.VarChar(16)
+  status     String @db.VarChar(16)
+  title      String @db.VarChar(200)
+  ownerId    String @map("owner_id")
+  ownerName  String @map("owner_name")
+
+  /// 최신 리비전(초안 포함). 낙관적 잠금의 기준값이기도 하다.
+  headRevision Int @map("head_revision")
+
+  /// 마지막으로 **승인된** 리비전. 배포 계층(MCP·메시)이 소비하는 것은 오직 이것이다.
+  approvedRevision Int? @map("approved_revision")
+
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+  versions  DocVersion[]
+  sections  DocSection[]
+
+  @@index([projectId, status])
+  @@index([ownerId])
+  @@map("doc")
+}
+
+/// 팀 문서 **승인 스냅샷의 절 색인** (FR-24).
+///
+/// 색인 대상은 승인본뿐이다 — 배포 계층이 소비하는 것은 오직 승인 스냅샷이라는 AD-8·AD-9 를
+/// 질의 표면에도 그대로 적용한다. 미승인 초안을 색인하면 "아직 팀 합의가 아닌 내용"이
+/// 답변의 근거로 인용되고, 그 순간 승인 게이트는 우회된다.
+///
+/// `tsv` 는 마이그레이션에서 GENERATED ALWAYS 컬럼으로 만든다(Prisma 는 생성 컬럼을
+/// 표현하지 못하므로 Unsupported 로 선언하고 SQL 이 진실이다).
+model DocSection {
+  id        String @id @db.Char(26)
+  docId     String @map("doc_id") @db.Char(26)
+  projectId String @map("project_id") @db.Char(26)
+  /// 색인된 승인 리비전. 재승인 시 이 문서의 절은 통째로 교체된다.
+  revision  Int
+  ordinal   Int
+  /// 인용 앵커 — `WGL-DOC#배포-절차` 형태로 답변에 그대로 실린다.
+  anchor    String @db.VarChar(200)
+  heading   String @db.VarChar(300)
+  content   String
+
+  /// `GENERATED ALWAYS ... STORED` 컬럼. 정의의 진실은 마이그레이션 SQL 이다 —
+  /// Prisma 는 생성 컬럼을 표현하지 못하므로 `Unsupported` 로 **존재만** 선언한다.
+  /// 선언을 빼면 `migrate diff` 가 매번 이 컬럼과 아래 색인들을 DROP 하려 든다.
+  ///
+  /// 그래도 diff 는 `ALTER COLUMN "tsv" DROP DEFAULT` 한 줄을 계속 낸다 — 생성 표현식을
+  /// 기본값으로 보기 때문이다. **적용하면 안 되는 줄이다.** 이 저장소의 마이그레이션은
+  /// diff 출력을 그대로 붙여넣지 않고 사람이 읽고 만든다.
+  tsv Unsupported("tsvector")?
+
+  doc Doc @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@unique([docId, ordinal])
+  @@index([projectId])
+  @@index([tsv], type: Gin)
+  // 한국어 조사 변형용 폴백 경로의 색인(AD-14 결정적 신호).
+  @@index([content(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([heading(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("doc_section")
+}
+
+/// 리비전은 append-only 다 — 초안 변경도 이력으로 쌓여 되돌리기를 지원한다(FR-1).
+/// 승인된 리비전은 불변 content-addressed 스냅샷이며 정체성은 서수가 아니라 contentHash 다.
+model DocVersion {
+  id           String    @id @db.Char(26)
+  docId        String    @map("doc_id") @db.Char(26)
+  revision     Int
+  content      String
+  frontmatter  Json      @default("{}")
+  contentHash  String    @map("content_hash") @db.Char(64)
+  authorId     String    @map("author_id")
+  authorName   String    @map("author_name")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  approvedAt   DateTime? @map("approved_at")
+  approvedBy   String?   @map("approved_by")
+  /// 되돌리기로 만들어진 리비전이면 원본 리비전 번호.
+  restoredFrom Int?      @map("restored_from")
+  doc          Doc       @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@unique([docId, revision])
+  @@index([contentHash])
+  @@map("doc_version")
+}
+
+/// safety 단독 소유. 문서 승격의 계약 승인(FR-2)도 kind=promotion 인 게이트 ask 의 특수형이다 —
+/// 한 액션에 승인 요청은 정확히 1건(AD-6).
+model ApprovalRequest {
+  id              String    @id @db.Char(26)
+  projectId       String    @map("project_id") @db.Char(26)
+  kind            String    @db.VarChar(24)
+  actionType      String    @map("action_type") @db.VarChar(64)
+  subjectType     String    @map("subject_type") @db.VarChar(24)
+  subjectId       String    @map("subject_id") @db.Char(26)
+  subjectLabel    String    @map("subject_label")
+  subjectRevision Int?      @map("subject_revision")
+  requesterId     String    @map("requester_id")
+  requesterName   String    @map("requester_name")
+  requesterKind   String    @map("requester_kind") @db.VarChar(16)
+  reviewerId      String?   @map("reviewer_id")
+  state           String    @db.VarChar(16)
+  /// 사람의 반려에는 사유가 필수다(FR-2 — 사유가 감사 로그에 기록).
+  reason          String?
+  voidReason      String?   @map("void_reason") @db.VarChar(32)
+  /// 정책 설정으로도 자동 허용으로 바꿀 수 없는 액션인가(우회 불가 3종).
+  immune          Boolean
+  createdAt       DateTime  @default(now()) @map("created_at")
+  resolvedAt      DateTime? @map("resolved_at")
+
+  @@index([projectId, state])
+  @@index([subjectType, subjectId])
+  @@index([reviewerId, state])
+  @@map("approval_request")
+}
+
+/// safety 단독 소유. **append-only** — 마이그레이션이 UPDATE/DELETE 를 DB 층에서 막는다(AD-7).
+/// 기록은 행위가 일어나는 트랜잭션 안에서 동기 호출로 남긴다(도메인 이벤트 경유 적재 금지).
+model AuditEvent {
+  id          String   @id @db.Char(26)
+  projectId   String?  @map("project_id") @db.Char(26)
+  at          DateTime @default(now())
+  actorKind   String   @map("actor_kind") @db.VarChar(16)
+  /// 에이전트 액션도 런의 개시 사용자에게 귀속된다(AD-12).
+  actorUserId String?  @map("actor_user_id")
+  actorLabel  String   @map("actor_label")
+  action      String
+  /// 정책 축은 mutating 항목에만 있다 — 조회형 감사에는 actionType 이 없다.
+  actionType  String?  @map("action_type") @db.VarChar(64)
+  decision    String?  @db.VarChar(16)
+  subjectType String?  @map("subject_type") @db.VarChar(24)
+  subjectId   String?  @map("subject_id") @db.Char(26)
+  /// 재구성의 재료 — 정책 ID·스냅샷 해시·런/스텝 ID 등.
+  evidence    Json     @default("{}")
+
+  @@index([projectId, at])
+  @@index([actorUserId, at])
+  @@index([actionType, at])
+  @@map("audit_event")
+}
+
+/// notify 단독 소유. 유입은 열거된 도메인 이벤트 구독뿐이다(AD-1 — notify 로 향하는 쓰기 화살표 없음).
+model Notification {
+  id             String    @id @db.Char(26)
+  userId         String    @map("user_id")
+  projectId      String?   @map("project_id") @db.Char(26)
+  kind           String    @db.VarChar(32)
+  title          String
+  body           String    @default("")
+  deepLink       String    @map("deep_link")
+  /// 처리 필요 항목은 처리 전까지 상단 고정이고 읽어도 내려가지 않는다.
+  actionRequired Boolean   @map("action_required")
+  readAt         DateTime? @map("read_at")
+  resolvedAt     DateTime? @map("resolved_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([userId, resolvedAt])
+  @@map("notification")
+}
+
+/// api 이벤트 프로젝터 소유. 도메인 이벤트 버스와 **별개의 사용자 스코프 아웃박스**다(AD-11).
+/// 재접속은 seq 커서 리플레이로 복구한다. 리플레이 윈도(7일) 경과분은 프루닝 가능.
+model SseOutbox {
+  seq       BigInt   @id @default(autoincrement())
+  userId    String   @map("user_id")
+  type      String   @db.VarChar(64)
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, seq])
+  @@index([createdAt])
+  @@map("sse_outbox")
+}
+
+/// work-graph 소유. 에픽 ⊃ 스토리 ⊃ 태스크의 3계층(FR-6).
+/// 표시 ID `WGL-<n>` 는 **팀 전역 단조 시퀀스**로 최초 INSERT 시 채번하며
+/// 결번은 허용하되 재사용하지 않는다(컨벤션).
+model WorkItem {
+  id        String  @id @db.Char(26)
+  projectId String  @map("project_id") @db.Char(26)
+  /// 프로젝트 키와 합쳐 `WGL-142` 를 만든다.
+  number    Int
+  kind      String  @db.VarChar(8)
+  title     String  @db.VarChar(300)
+  body      String  @default("")
+  status    String  @db.VarChar(24)
+  /// 승인 전 초안은 백로그(정본 컬렉션)에 진입하지 않는다(FR-7).
+  draft     Boolean @default(false)
+  /// AI 초안의 근거(AD-14). 초안 화면이 근거를 보여줄 수 있으려면 **영속되어야** 한다 —
+  /// 도구 인자로만 받고 버리면 승인 시점에 사람이 무엇을 근거로 판단할지 알 수 없다.
+  provenance Json   @default("[]")
+  /// 이 항목을 만든 런 — 초안에서 실행 기록으로 되짚을 수 있어야 한다.
+  originRunId String? @map("origin_run_id") @db.Char(26)
+
+  /// AI 추정 제안(FR-8). `points` 는 사람이 수락해야 채워진다 — 제안이 정본을 덮지 않는다.
+  proposedPoints      Int?   @map("proposed_points")
+  proposalProvenance  Json   @default("[]") @map("proposal_provenance")
+
+  /// urgent | high | normal | low — 상태(칸반 열)와 직교하는 축이다.
+  priority   String  @default("normal") @db.VarChar(8)
+  points     Int?
+  assigneeId String? @map("assignee_id")
+  assignee   String? @db.VarChar(80)
+  labels     String[] @default([])
+
+  parentId  String? @map("parent_id") @db.Char(26)
+  parent    WorkItem?  @relation("hierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children  WorkItem[] @relation("hierarchy")
+
+  sprintId String? @map("sprint_id") @db.Char(26)
+  sprint   Sprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+
+  blocks     WorkItemLink[] @relation("blocker")
+  blockedBy  WorkItemLink[] @relation("blocked")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([projectId, number])
+  /// 초안 검토 큐는 보드 질의와 조회 패턴이 다르다.
+  @@index([projectId, draft])
+  @@index([projectId, priority])
+  @@index([projectId, status])
+  @@index([sprintId])
+  @@index([assigneeId])
+  @@map("work_item")
+}
+
+/// 블로킹 관계. 같은 모듈 안이므로 FK 를 건다.
+model WorkItemLink {
+  blockerId String   @map("blocker_id") @db.Char(26)
+  blockedId String   @map("blocked_id") @db.Char(26)
+  blocker   WorkItem @relation("blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   WorkItem @relation("blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@map("work_item_link")
+}
+
+model Sprint {
+  id        String     @id @db.Char(26)
+  projectId String     @map("project_id") @db.Char(26)
+  name      String     @db.VarChar(120)
+  goal      String     @default("")
+  state     String     @db.VarChar(16)
+  startsOn  DateTime?  @map("starts_on") @db.Date
+  endsOn    DateTime?  @map("ends_on") @db.Date
+  items     WorkItem[]
+  createdAt DateTime   @default(now()) @map("created_at")
+  updatedAt DateTime   @updatedAt @map("updated_at")
+
+  @@index([projectId, state])
+  @@map("sprint")
+}
+
+/// `WGL-<n>` 채번용 프로젝트별 카운터. 원자적 증가로 결번 없이 단조 증가시킨다.
+model WorkItemCounter {
+  projectId String @id @map("project_id") @db.Char(26)
+  next      Int    @default(1)
+
+  @@map("work_item_counter")
+}
+
+/// context-hub 소유. 스토리당 1개(FR-4).
+/// `scope` 는 팀 가시 표면에 개인 문서가 섞이는 것을 막는다(AD-14):
+/// `team` 번들에는 승인 팀 스냅샷·공개 데이터만 들어간다.
+model Bundle {
+  id           String       @id @db.Char(26)
+  projectId    String       @map("project_id") @db.Char(26)
+  /// soft reference — work-graph 소유.
+  workItemId   String       @unique @map("work_item_id") @db.Char(26)
+  scope        String       @db.VarChar(8)
+  /// 마지막 재구성 시각. 번들은 파생물이라 언제든 다시 만들 수 있다.
+  builtAt      DateTime     @default(now()) @map("built_at")
+  items        BundleItem[]
+
+  @@index([projectId])
+  @@map("bundle")
+}
+
+/// 번들 항목. **모든 항목은 출처를 가진다** — 출처 없는 항목은 스키마상 만들 수 없다(AD-14).
+model BundleItem {
+  id         String  @id @db.Char(26)
+  bundleId   String  @map("bundle_id") @db.Char(26)
+  bundle     Bundle  @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  /// team_doc | code_path | similar_story | acceptance
+  section    String  @db.VarChar(24)
+  title      String
+  /// 출처 3형: doc_anchor | work_item | code_path
+  provenanceKind String @map("provenance_kind") @db.VarChar(16)
+  provenanceRef  String @map("provenance_ref")
+  /// 어떤 결정적 신호로 뽑혔는지 — 재구성·설명 가능성의 근거다(AD-14).
+  signal     String  @db.VarChar(32)
+  content    String  @default("")
+
+  /// 담당자의 부적합 표시. 부적합률로 집계된다(SM-1 견제).
+  unfitReason String? @map("unfit_reason") @db.VarChar(16)
+  unfitBy     String? @map("unfit_by")
+  unfitAt     DateTime? @map("unfit_at")
+
+  @@index([bundleId, section])
+  @@map("bundle_item")
+}
+
+/// calendar 소유 (FR-11·12).
+/// 가시성 3단은 **서버가 투영해** 내려보낸다 — 클라이언트 필터링 금지(AD-16).
+model CalendarEvent {
+  id         String   @id @db.Char(26)
+  projectId  String?  @map("project_id") @db.Char(26)
+  ownerId    String   @map("owner_id")
+  ownerName  String   @map("owner_name")
+  title      String   @db.VarChar(200)
+  /// public | busy_only(기본) | private
+  visibility String   @db.VarChar(16)
+  startsAt   DateTime @map("starts_at")
+  endsAt     DateTime @map("ends_at")
+  links      CalendarLink[]
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([ownerId, startsAt])
+  @@index([projectId, startsAt])
+  @@map("calendar_event")
+}
+
+/// 회의 ↔ 워크 아이템 상호 연결(FR-12). 워크 아이템은 soft reference 다(다른 모듈 소유).
+model CalendarLink {
+  eventId    String        @map("event_id") @db.Char(26)
+  workItemId String        @map("work_item_id") @db.Char(26)
+  event      CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, workItemId])
+  @@index([workItemId])
+  @@map("calendar_link")
+}
+
+/// orchestration 소유. **AI 작업의 단위는 런 하나다**(AD-18) — 기능 모듈은 런을 시작시킬 뿐이고
+/// 그 밖의 AI 실행 경로는 없다. 런은 스텝 트리이며 하위 런(팬아웃)을 가질 수 있다.
+model Run {
+  id        String @id @db.Char(26)
+  projectId String @map("project_id") @db.Char(26)
+  /// personal | team — 스킬 가림·초안 시험 실행의 유일한 판정 키. 하위 런도 승계한다.
+  kind      String @db.VarChar(16)
+  /// 무엇이 이 런을 시작했나(폴리모픽 참조).
+  originKind String @map("origin_kind") @db.VarChar(24)
+  originId   String? @map("origin_id") @db.Char(26)
+
+  skillName String @map("skill_name") @db.VarChar(120)
+  /// 실행 중 재승인이 지시를 바꾸지 않도록 시작 시점 스냅샷을 핀한다(AD-17).
+  pinnedSkillHash String @map("pinned_skill_hash") @db.Char(64)
+
+  /// 대기 / 실행 / 승인 대기 / 완료 / 실패 / 취소 — 6종(AD-18).
+  /// `awaiting_approval` 이 17자이므로 24를 잡는다.
+  state String @db.VarChar(24)
+  /// completed | failed | verify_exhausted | cancelled_by_user | cancelled_by_parent | rejected
+  /// 재시도 버튼은 `failed` 에만 렌더된다 — 반려·검증 소진을 재시도로 우회할 수 없다.
+  terminalReason String? @map("terminal_reason") @db.VarChar(32)
+
+  /// 에이전트 액션의 귀속 기준. 재시도·재개가 누구에 의해 트리거되든 불변이다(AD-12).
+  initiatorId   String @map("initiator_id")
+  initiatorName String @map("initiator_name")
+  initiatorRole String @map("initiator_role") @db.VarChar(16)
+
+  /// interactive > ceremony > batch. frontmatter 로 **낮출 수만** 있다(AD-3).
+  priorityClass String @map("priority_class") @db.VarChar(16)
+
+  /// 취소 정본은 **DB 플래그**다 — 하위 런이 다른 워커에 분산되므로 프로세스 내
+  /// AbortController 만으로는 불충분하다(AD-18).
+  cancelRequested Boolean @default(false) @map("cancel_requested")
+
+  parentRunId  String? @map("parent_run_id") @db.Char(26)
+  parent       Run?    @relation("subRuns", fields: [parentRunId], references: [id], onDelete: Cascade)
+  subRuns      Run[]   @relation("subRuns")
+  steps        RunStep[]
+
+  params    Json     @default("{}")
+  output    Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([projectId, state])
+  @@index([initiatorId, createdAt])
+  @@index([parentRunId])
+  @@map("run")
+}
+
+/// 스텝 트리의 노드. `kind` 는 AD-19 의 프리미티브 4종뿐이다 —
+/// 임의 반복·조건 분기·동적 코드는 선언 불가다(경계가 정적이어야 취소 범위·재개 지점·
+/// 감사 재구성·비용 예측이 성립한다).
+model RunStep {
+  id     String @id @db.Char(26)
+  runId  String @map("run_id") @db.Char(26)
+  run    Run    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  /// 선언 순서.
+  ordinal Int
+  stepKey String @map("step_key") @db.VarChar(64)
+  /// step | fanout | verify | approval
+  kind    String @db.VarChar(16)
+  /// interactive(api·SSE) | background(worker·잡). **approval 이후는 항상 background** 다.
+  mode    String @db.VarChar(16)
+  persona String? @db.VarChar(64)
+  /// 스텝 베이스라인 ∩ step.allowed_tools — 도구를 넓히는 경로는 없다(AD-20).
+  allowedTools String[] @default([]) @map("allowed_tools")
+
+  state   String  @db.VarChar(24)
+  /// 최신 시도가 정본(upsert), 실패 시도는 attempt 이력으로 보존한다.
+  attempt Int     @default(1)
+  output  Json?
+  error   String?
+
+  /// sideEffect: final 도구의 **실행 전 의도 기록** — 있으면 자동 재실행 대상에서 제외된다.
+  intentRecordedAt DateTime? @map("intent_recorded_at")
+
+  approvalRequestId String? @map("approval_request_id") @db.Char(26)
+
+  startedAt  DateTime? @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+  attempts   RunStepAttempt[]
+
+  @@unique([runId, stepKey])
+  @@index([runId, ordinal])
+  @@map("run_step")
+}
+
+model RunStepAttempt {
+  id        String   @id @db.Char(26)
+  stepId    String   @map("step_id") @db.Char(26)
+  step      RunStep  @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  attempt   Int
+  state     String   @db.VarChar(24)
+  error     String?
+  output    Json?
+  startedAt DateTime @default(now()) @map("started_at")
+  endedAt   DateTime? @map("ended_at")
+
+  @@unique([stepId, attempt])
+  @@map("run_step_attempt")
+}
+
+/// llm-gateway 소유. 사용량 계측 — **개인별로 집계하지 않는다**(§8 프라이버시).
+/// 과금이 아니라 용량 관리 목적이다.
+model LlmUsage {
+  id            String   @id @db.Char(26)
+  projectId     String?  @map("project_id") @db.Char(26)
+  priorityClass String   @map("priority_class") @db.VarChar(16)
+  model         String   @db.VarChar(80)
+  promptTokens     Int   @map("prompt_tokens")
+  completionTokens Int   @map("completion_tokens")
+  latencyMs        Int   @map("latency_ms")
+  outcome       String   @db.VarChar(16)
+  at            DateTime @default(now())
+
+  @@index([at])
+  @@index([priorityClass, at])
+  @@map("llm_usage")
+}
+
+/* ── workspace (FR-18·19) ─────────────────────────────── */
+
+/// 비개발자 워크스페이스의 채팅 세션. `workspace` 모듈 소유(AD-1).
+/// 세션은 **개인 스코프**다 — 소유자 외에는 조회되지 않는다.
+model ChatSession {
+  id        String @id @db.Char(26)
+  projectId String @map("project_id") @db.Char(26)
+  ownerId   String @map("owner_id")
+  ownerName String @map("owner_name")
+  title     String @db.VarChar(200)
+
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  archivedAt DateTime? @map("archived_at")
+
+  messages   ChatMessage[]
+  docs       ChatSessionDoc[]
+  executions CodeExecution[]
+
+  @@index([projectId, ownerId])
+  @@map("chat_session")
+}
+
+model ChatMessage {
+  id        String @id @db.Char(26)
+  sessionId String @map("session_id") @db.Char(26)
+  role      String @db.VarChar(12)
+  content   String
+  /// 이 답이 AI 저하 상태에서 만들어졌는가 — 화면이 사후에도 구분할 수 있어야 한다(NFR-4).
+  degraded  Boolean @default(false)
+  /// 인용 근거. 첨부 문서를 쓴 답변은 어느 문서 어느 리비전을 봤는지 남긴다(AD-14).
+  provenance Json @default("[]")
+
+  createdAt DateTime    @default(now()) @map("created_at")
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("chat_message")
+}
+
+/// 세션에 첨부된 팀 문서. **첨부 시점의 승인 리비전을 고정**한다 —
+/// 대화 도중 문서가 바뀌어도 이미 나눈 대화의 근거는 그 판이다(AD-8).
+model ChatSessionDoc {
+  sessionId String @map("session_id") @db.Char(26)
+  docId     String @map("doc_id") @db.Char(26)
+  revision  Int
+  addedAt   DateTime @default(now()) @map("added_at")
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, docId])
+  @@map("chat_session_doc")
+}
+
+/// 코드인터프리터 실행 (FR-19, AD-13).
+///
+/// 계획(`plan` + `code`)은 승인 전에 만들어지고 **승인 전에는 실행되지 않는다**.
+/// 상태 전이: planned → (승인) approved → running → succeeded|failed, 또는 planned → discarded.
+model CodeExecution {
+  id        String @id @db.Char(26)
+  sessionId String @map("session_id") @db.Char(26)
+  projectId String @map("project_id") @db.Char(26)
+  requestedBy String @map("requested_by")
+  /// 사용자가 승인 화면에서 읽는 자연어 계획. 코드와 함께 제시된다.
+  plan      String
+  code      String
+  state     String @db.VarChar(16)
+
+  approvalRequestId String? @map("approval_request_id") @db.Char(26)
+  stdout            String  @default("")
+  stderr            String  @default("")
+  exitCode          Int?    @map("exit_code")
+  /// 표·차트 산출물 메타(파일명·종류·크기). 파일 자체는 런 작업 디렉터리에 있다.
+  artifacts         Json    @default("[]")
+  durationMs        Int?    @map("duration_ms")
+  error             String?
+
+  createdAt  DateTime  @default(now()) @map("created_at")
+  startedAt  DateTime? @map("started_at")
+  finishedAt DateTime? @map("finished_at")
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("code_execution")
+}
+
+/* ── 코딩 에이전트 세션 (FR-26) ───────────────────────── */
+
+/// Claude Code / Codex 형 에이전트 세션. 사내 vLLM 위에서 돌고, 스토리의 참고 자료를
+/// 로드한 채 시작한다. 작업공간은 샌드박스의 세션 디렉터리이고 **임시**다 —
+/// 남길 것은 문서·워크 아이템으로 나가야 한다.
+model CodingSession {
+  id         String  @id @db.Char(26)
+  projectId  String  @map("project_id") @db.Char(26)
+  /// 어느 작업에서 시작했는가. 참고 자료를 이 항목에서 가져온다.
+  workItemId String? @map("work_item_id") @db.Char(26)
+  ownerId    String  @map("owner_id")
+  ownerName  String  @map("owner_name")
+  title      String  @db.VarChar(200)
+  state      String  @default("open") @db.VarChar(12)
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  closedAt  DateTime? @map("closed_at")
+
+  turns CodingTurn[]
+
+  @@index([projectId, ownerId])
+  @@map("coding_session")
+}
+
+/// 세션의 한 발언 — 사용자/에이전트/도구.
+model CodingTurn {
+  id        String @id @db.Char(26)
+  sessionId String @map("session_id") @db.Char(26)
+  role      String @db.VarChar(12)
+  content   String @default("")
+
+  /// 도구 호출 턴일 때의 이름·인자·결과. 승인 대기 중이면 결과가 비어 있다.
+  toolName   String? @map("tool_name") @db.VarChar(40)
+  toolInput  Json    @default("{}") @map("tool_input")
+  toolResult Json?   @map("tool_result")
+  /// 파일 편집 승인 화면이 보여줄 이전 내용 — 무엇이 바뀌는지 알아야 승인이 의미를 갖는다.
+  toolBefore String? @map("tool_before")
+
+  /// 승인이 필요한 도구는 여기 요청 id 가 붙고, 승인 전까지 실행되지 않는다(FR-22).
+  approvalRequestId String? @map("approval_request_id") @db.Char(26)
+  /// `awaiting_approval` 이 17자다 — 폭을 좁게 잡으면 승인 대기 자체가 저장되지 않는다.
+  state             String  @default("done") @db.VarChar(24)
+  degraded          Boolean @default(false)
+
+  createdAt DateTime      @default(now()) @map("created_at")
+  session   CodingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("coding_turn")
+}

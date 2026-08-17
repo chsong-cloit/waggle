@@ -1,0 +1,198 @@
+# Waggle 로컬/파일럿 스택.
+#
+# AD-15: 배포 단위는 **단일 호스트의 Docker Compose 스택 하나**이고 dev/파일럿/운영이
+# 동일 형상이다(설정만 env 로 분리). 이 파일은 그 형상의 첫 조각 — identity 경로만 세운
+# 상태이고 worker·sandbox·mcp-server·reverse-proxy 는 해당 에픽에서 붙는다.
+#
+# ⚠ 이 구성은 **로컬 개발 전용**이다: TLS 없음, Keycloak `start-dev`, 시드 계정 비밀번호가
+#   realm JSON 에 평문으로 들어 있다. 운영 형상은 Caddy TLS 종단 + `start` + 시크릿 주입이며
+#   realm 시드는 쓰지 않는다.
+
+name: waggle
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-waggle}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-waggle_dev_only}
+      POSTGRES_DB: waggle
+      WAGGLE_APP_PASSWORD: ${WAGGLE_APP_PASSWORD:-waggle_app_dev_only}
+    volumes:
+      # PostgreSQL 18 이미지부터 마운트 지점은 `/var/lib/postgresql` 이다(하위에 메이저 버전
+      # 디렉터리를 둬서 pg_upgrade --link 가 마운트 경계를 넘지 않게 한다).
+      # `/var/lib/postgresql/data` 에 걸면 기동을 거부한다.
+      - pgdata:/var/lib/postgresql
+      - ./postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-waggle} -d waggle']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # AD-12: 인증·인가의 발급 주체는 이 Keycloak 하나다.
+  # 플랫폼은 리소스 서버이며 자체 크리덴셜 저장소를 만들지 않는다.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.7
+    command: ['start-dev', '--import-realm', '--http-port=8080']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin_dev_only}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER:-waggle}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-waggle_dev_only}
+      KC_HEALTH_ENABLED: 'true'
+      KC_HOSTNAME_STRICT: 'false'
+    volumes:
+      - ./keycloak/realm-waggle-dev.json:/opt/keycloak/data/import/realm-waggle.json:ro
+    ports:
+      - '${KEYCLOAK_PORT:-8080}:8080'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # 26.x 이미지에는 curl/wget 이 없다 — 내장 JRE 로 소켓만 열어 본다.
+      test:
+        [
+          'CMD-SHELL',
+          'exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 && cat <&3 | head -1 | grep -q 200',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # 개발용 OpenAI 호환 LLM 스텁.
+  # AD-3 이 vLLM 호출을 llm-gateway 단일 포트로 격리했으므로, 개발·CI 에서는 결정적으로
+  # 응답하는 대역을 쓴다. 운영은 `LLM_BASE_URL` 을 사내 vLLM 으로 바꾸기만 하면 되고
+  # 제품 코드는 변하지 않는다. **이그레스 차단(AD-15) 아래에서도 동작하는 유일한 형태다.**
+  llm:
+    image: node:24-alpine
+    command: ['node', '/app/server.mjs']
+    working_dir: /app
+    environment:
+      PORT: 8000
+    volumes:
+      - ./llm-stub/server.mjs:/app/server.mjs:ro
+    ports:
+      - '${LLM_PORT:-8000}:8000'
+    healthcheck:
+      test: ['CMD-SHELL', 'node -e "fetch(\"http://127.0.0.1:8000/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # AD-2: 단일 서버 이미지에 진입점 2개(api / worker).
+  # AD-15: 마이그레이션은 **api·worker 기동 전 전용 스텝에서 1회** 실행한다.
+  # api 와 worker 가 각자 마이그레이션을 돌리면 동시 기동 시 경합한다.
+  # `restart: 'no'` + `service_completed_successfully` 로 "성공해야 다음이 뜬다"를 강제한다.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+      # prisma CLI 를 가진 전용 스테이지 — 런타임 이미지에는 없다.
+      target: migrate
+    restart: 'no'
+    environment:
+      # 스키마 변경은 **소유자 롤**로 한다 — 런타임 롤은 감사 로그를 못 고치므로(AD-7)
+      # 마이그레이션도 못 돌린다.
+      DATABASE_URL_OWNER: ${DATABASE_URL_OWNER:-postgresql://waggle:waggle_dev_only@postgres:5432/waggle?schema=public}
+    command: ['npx', 'prisma', 'migrate', 'deploy']
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      # 컨텍스트는 저장소 루트다 — 서버가 워크스페이스 패키지(@waggle/contracts)에 의존한다.
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+      # **명시 필수**: 기본 타깃은 Dockerfile 의 마지막 스테이지이고 그것은 `migrate` 다.
+      # 빼면 api 가 마이그레이션만 돌고 종료한다.
+      target: runtime
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # 리소스 서버가 토큰을 검증할 발급자. 컨테이너 내부에서는 서비스명으로 붙고,
+      # 브라우저가 받는 토큰의 iss 는 호스트 주소이므로 둘 다 알려 준다.
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/waggle}
+      OIDC_JWKS_URI: ${OIDC_JWKS_URI:-http://keycloak:8080/realms/waggle/protocol/openid-connect/certs}
+      OIDC_AUDIENCE: waggle-api
+      # 런타임은 감사 로그를 UPDATE/DELETE 할 수 없는 롤로 붙는다(AD-7).
+      DATABASE_URL: ${DATABASE_URL_APP:-postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5273,http://localhost:5274}
+      # AD-3: 게이트웨이의 baseURL 은 **사내 vLLM 단일 허용 목록**이다.
+      # 플랫폼에 외부 LLM API 경로를 두지 않는다(NFR-1).
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
+      LLM_MODEL: ${LLM_MODEL:-waggle-stub-1}
+      SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
+    ports:
+      - '${API_PORT:-3000}:3000'
+    networks: [default, sandbox-net]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      llm:
+        condition: service_healthy
+
+  # AD-2 의 두 번째 진입점. **같은 이미지**이고 CMD 만 다르다 —
+  # 무거운 AI 작업이 api 의 대화형 응답성을 잠식하지 않게 프로세스를 가른다(NFR-2).
+  worker:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+      target: runtime
+    command: ['node', 'dist/entry/worker.js']
+    environment:
+      NODE_ENV: production
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/waggle}
+      OIDC_JWKS_URI: ${OIDC_JWKS_URI:-http://keycloak:8080/realms/waggle/protocol/openid-connect/certs}
+      OIDC_AUDIENCE: waggle-api
+      DATABASE_URL: ${DATABASE_URL_APP:-postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
+      LLM_MODEL: ${LLM_MODEL:-waggle-stub-1}
+      SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
+    networks: [default, sandbox-net]
+    depends_on:
+      api:
+        condition: service_started
+
+  # AD-13: 코드인터프리터 격리. **`sandbox-net` 하나에만** 붙는다 —
+  # 그 네트워크가 `internal: true` 라 컨테이너에 외부로 나가는 경로가 아예 없다.
+  # 이그레스 차단을 애플리케이션 코드가 아니라 **배포 형상**이 강제한다(AD-15).
+  sandbox:
+    build:
+      context: ./sandbox
+    environment:
+      SANDBOX_CPU_SECONDS: ${SANDBOX_CPU_SECONDS:-10}
+      SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-512}
+      SANDBOX_WALL_SECONDS: ${SANDBOX_WALL_SECONDS:-30}
+      SANDBOX_SESSION_WALL_SECONDS: ${SANDBOX_SESSION_WALL_SECONDS:-120}
+      SANDBOX_SESSIONS_ROOT: /workspaces
+    networks: [sandbox-net]
+    # 포트를 호스트에 노출하지 않는다 — 호출자는 api·worker 뿐이다.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+      - /home/sandbox:size=64m
+      # 코딩 세션 작업공간(FR-26). tmpfs 라 컨테이너가 죽으면 사라진다 —
+      # 세션은 임시 작업 공간이지 저장소가 아니다. 남길 것은 문서·워크 아이템으로 나간다.
+      - /workspaces:size=1g,uid=10001,gid=10001
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  default:
+  # 외부 경로 없음. 이 네트워크에만 붙은 컨테이너는 인터넷·호스트 어디로도 못 나간다.
+  sandbox-net:
+    internal: true
+
+volumes:
+  pgdata:

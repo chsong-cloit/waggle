@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 관리 (권한 정책 · 감사 로그)</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   screen-admin — 관리: 권한 게이트 정책 + 감사 로그 (FR-22, FR-23)
+   이 목업을 지배하는 스파인 섹션:
+   - DESIGN.md: Do's and Don'ts 하드 룰 "감사 로그·권한 게이트·승인 UI는
+     장식하지 않는다 — 중성 슬레이트, 표준 테두리, 텍스트 중심"(일러스트·
+     축하 모션·컬러 플레어 금지), Colors(앰버는 활성 내비게이션과 주 버튼
+     1개에만 — 본문 데이터 영역의 액센트 면적은 0), Components:
+     button-primary·secondary·ghost, Typography(mono는 정책 ID·잡 ID 등
+     기계 참조값 전용), Elevation & Depth(테두리·톤만)
+   - EXPERIENCE.md: Information Architecture #8(감사 로그 탭은 전 팀원,
+     정책·팀 계정 탭은 권한 보유자), AI Trust & Provenance(권한 게이트의
+     UX — 우회 불가 3종은 "허용" 옵션 자체가 렌더되지 않는다 / 감사
+     가시성), State Patterns(관리 행: 빈 상태 없음 · 정책 편집 fail-closed ·
+     권한 없음은 탭 자체를 숨김), Voice and Tone(사실만, 감시·성과 뉘앙스
+     금지), Inspiration & Anti-patterns(생산성 감시 UI 금지 — §8 프라이버시)
+   페이지 고유 레이아웃만 정의한다 — tokens.css의 변수·클래스는 재정의하지 않는다.
+   ============================================================ */
+
+.admin { max-width: 1240px; }
+
+/* 탭 — 무장식: 중성 밑줄만, 컬러 플레어 없음 */
+.tabs { display: flex; align-items: stretch; gap: var(--s-1); border-bottom: 1px solid var(--c-border); margin-bottom: var(--s-4); }
+.tab { display: inline-flex; align-items: center; gap: 6px; padding: var(--s-2) var(--s-3); margin-bottom: -1px; border: 0; background: transparent; color: var(--c-ink-secondary); font-size: var(--t-body-sm-size); border-bottom: 2px solid transparent; }
+.tab[aria-selected="true"] { color: var(--c-ink-primary); font-weight: 600; border-bottom-color: var(--c-ink-primary); }
+.tabs .scope-note { margin-left: auto; align-self: center; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+.gov-note { margin: 0 0 var(--s-4); padding: var(--s-3); background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); font-size: var(--t-body-sm-size); line-height: 1.6; color: var(--c-ink-secondary); }
+.gov-note strong { color: var(--c-ink-primary); font-weight: 600; }
+
+/* 정책 테이블 */
+.table-wrap { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; margin-bottom: var(--s-4); }
+.table td { vertical-align: top; }
+.group-row td { background: var(--c-surface-sunken); color: var(--c-ink-secondary); font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); }
+.group-row .g-sub { display: block; margin-top: 2px; font-weight: 400; letter-spacing: 0; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.action-name { font-size: var(--t-body-sm-size); font-weight: 500; display: flex; align-items: center; gap: 6px; }
+.action-desc { display: block; margin-top: 2px; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.policy-id { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+
+.choices { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
+.choice { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; font-size: var(--t-body-sm-size); color: var(--c-ink-primary); }
+.choice input { width: 14px; height: 14px; accent-color: var(--c-ink-secondary); margin: 0; }
+.locked-caption { display: flex; align-items: center; gap: 6px; margin-top: var(--s-2); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.lock-mark { flex: none; }
+
+.applies { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.changed { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.changed a { color: var(--c-ink-secondary); text-decoration: underline; text-underline-offset: 2px; }
+
+.form-foot { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.form-foot .cap { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 감사 로그 필터 */
+.filters { display: flex; align-items: flex-end; gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-3); padding: var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.field select, .field .date-input { min-height: 28px; padding: 3px var(--s-2); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); color: var(--c-ink-primary); font-family: var(--font-ui); font-size: var(--t-body-sm-size); }
+.field .date-input { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); display: inline-flex; align-items: center; }
+.filters .right { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+/* 감사 로그 테이블 */
+.log-time { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); white-space: nowrap; }
+.actor { display: flex; align-items: center; gap: 6px; font-size: var(--t-body-sm-size); }
+.log-action { font-size: var(--t-body-sm-size); }
+.log-target { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.basis { display: flex; flex-direction: column; gap: 2px; font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.pager { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.pager .btns { margin-left: auto; display: flex; gap: var(--s-2); }
+.immutable { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--s-3); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+.chip-link { text-decoration: none; }
+.rail-item .ico svg { display: block; margin: 0 auto; }
+
+/* 스펙 노트(핸드오프 크롬 — 제품 UI 아님) */
+.spec-note { max-width: 1440px; margin: var(--s-10) auto var(--s-10); padding: var(--s-6); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); }
+.spec-note h2 { margin: 0 0 var(--s-3); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.spec-note h3 { margin: var(--s-4) 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.spec-note ul { margin: 0; padding-left: 18px; font-size: var(--t-body-sm-size); line-height: 1.65; color: var(--c-ink-secondary); }
+.spec-note code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+</style>
+</head>
+<body>
+
+<!-- ── 섹션 1: 권한 정책 탭 (수진 = 권한 보유자 시점) ───────── -->
+<div class="mock-caption">
+  <h2>관리 — 권한 정책 탭 (수진 = 권한 보유자 시점)</h2>
+  <p>액션 유형별로 허용 / 승인 필요 / 거부를 고른다. 우회 불가 3종(워크 아이템 삭제, 외부 발신, 팀 문서 승격 확정)은 <strong>"허용" 옵션 자체가 렌더되지 않는다</strong> — 비활성이 아니라 부재다. 장식 금지 하드 룰이 가장 강하게 적용되는 화면이므로 앰버는 "정책 저장" 주 버튼 하나로 제한하고, 게이트는 자물쇠와 텍스트 캡션만으로 전달한다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/admin/policies</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="관리 — 권한 정책">
+        <div class="admin">
+          <div class="page-head">
+            <div>
+              <h1>관리</h1>
+              <p class="sub">에이전트 액션의 권한 게이트 정책과 감사 로그를 관리합니다.</p>
+            </div>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="관리 탭">
+            <button class="tab" type="button" role="tab" aria-selected="true">권한 정책</button>
+            <button class="tab" type="button" role="tab" aria-selected="false">감사 로그</button>
+            <button class="tab" type="button" role="tab" aria-selected="false">팀 계정</button>
+            <span class="scope-note">권한 정책·팀 계정 탭은 권한 보유자에게만 표시됩니다. 감사 로그 탭은 팀 전원이 열람합니다.</span>
+          </div>
+
+          <p class="gov-note">
+            <strong>권한 게이트 정책</strong> — 에이전트가 수행할 수 있는 액션의 처리 방식을 정합니다.
+            <strong>허용</strong>은 즉시 실행, <strong>승인 필요</strong>는 승인 요청이 노티로 이동한 뒤 사람이 처리할 때까지 실행되지 않음, <strong>거부</strong>는 실행하지 않음을 뜻합니다.
+            모든 정책 변경은 감사 로그에 기록됩니다.
+          </p>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col" style="width:31%">액션 유형</th>
+                  <th scope="col" style="width:33%">정책</th>
+                  <th scope="col" style="width:18%">적용 대상</th>
+                  <th scope="col" style="width:18%">최근 변경</th>
+                </tr>
+              </thead>
+              <tbody>
+
+                <tr class="group-row">
+                  <td colspan="4">
+                    일반 액션
+                    <span class="g-sub">팀이 정책을 정할 수 있습니다.</span>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name">워크 아이템 상태 전이</span>
+                    <span class="action-desc">에이전트가 카드 상태를 이동시키는 액션</span>
+                    <span class="policy-id">board/transition</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="워크 아이템 상태 전이 정책">
+                      <label class="choice"><input type="radio" name="p-transition">허용</label>
+                      <label class="choice"><input type="radio" name="p-transition" checked>승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-transition">거부</label>
+                    </div>
+                  </td>
+                  <td class="applies">에이전트</td>
+                  <td class="changed">수진 · 08-13 09:10<br><a href="#">감사 로그에서 보기</a></td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name">스토리 초안 생성</span>
+                    <span class="action-desc">에픽 분해 잡이 초안을 만드는 액션 — 승인 전 백로그에 들어가지 않음</span>
+                    <span class="policy-id">board/decompose</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="스토리 초안 생성 정책">
+                      <label class="choice"><input type="radio" name="p-decompose" checked>허용</label>
+                      <label class="choice"><input type="radio" name="p-decompose">승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-decompose">거부</label>
+                    </div>
+                  </td>
+                  <td class="applies">에이전트</td>
+                  <td class="changed">기본값 — 변경 이력 없음</td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name">추정 제안 생성</span>
+                    <span class="action-desc">유사 완료 스토리 근거로 포인트를 제안하는 액션 — 확정은 사람</span>
+                    <span class="policy-id">board/estimate</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="추정 제안 생성 정책">
+                      <label class="choice"><input type="radio" name="p-estimate" checked>허용</label>
+                      <label class="choice"><input type="radio" name="p-estimate">승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-estimate">거부</label>
+                    </div>
+                  </td>
+                  <td class="applies">에이전트</td>
+                  <td class="changed">기본값 — 변경 이력 없음</td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name">코드인터프리터 실행</span>
+                    <span class="action-desc">워크스페이스 샌드박스에서 코드를 실행하는 액션</span>
+                    <span class="policy-id">workspace/code-interpreter</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="코드인터프리터 실행 정책">
+                      <label class="choice"><input type="radio" name="p-ci">허용</label>
+                      <label class="choice"><input type="radio" name="p-ci" checked>승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-ci">거부</label>
+                    </div>
+                    <div class="locked-caption">실행 계획을 사람이 승인한 뒤에만 코드가 실행됩니다.</div>
+                  </td>
+                  <td class="applies">에이전트</td>
+                  <td class="changed">수진 · 08-11 10:04<br><a href="#">감사 로그에서 보기</a></td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name">컨텍스트 번들 내보내기</span>
+                    <span class="action-desc">팀 문서(승인본) 범위의 번들을 MCP 리소스·스니펫으로 노출</span>
+                    <span class="policy-id">context/bundle-export</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="컨텍스트 번들 내보내기 정책">
+                      <label class="choice"><input type="radio" name="p-bundle" checked>허용</label>
+                      <label class="choice"><input type="radio" name="p-bundle">승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-bundle">거부</label>
+                    </div>
+                  </td>
+                  <td class="applies">사람 · 에이전트</td>
+                  <td class="changed">기본값 — 변경 이력 없음</td>
+                </tr>
+
+                <tr class="group-row">
+                  <td colspan="4">
+                    우회 불가 액션
+                    <span class="g-sub">이 작업은 항상 사람의 승인이 필요합니다. "허용" 정책은 제공되지 않습니다.</span>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name"><span class="lock-mark" aria-hidden="true">🔒</span>워크 아이템 삭제</span>
+                    <span class="action-desc">삭제는 확인 다이얼로그와 사람 승인을 함께 거칩니다.</span>
+                    <span class="policy-id">board/delete-work-item</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="워크 아이템 삭제 정책">
+                      <label class="choice"><input type="radio" name="p-delete" checked>승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-delete">거부</label>
+                    </div>
+                    <div class="locked-caption"><span class="lock-mark" aria-hidden="true">🔒</span>이 작업은 항상 사람의 승인이 필요합니다.</div>
+                  </td>
+                  <td class="applies">사람 · 에이전트</td>
+                  <td class="changed">변경 불가 항목</td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name"><span class="lock-mark" aria-hidden="true">🔒</span>외부 발신</span>
+                    <span class="action-desc">메일·메신저 등 팀 밖으로 나가는 모든 발신</span>
+                    <span class="policy-id">external/send</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="외부 발신 정책">
+                      <label class="choice"><input type="radio" name="p-send" checked>승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-send">거부</label>
+                    </div>
+                    <div class="locked-caption"><span class="lock-mark" aria-hidden="true">🔒</span>이 작업은 항상 사람의 승인이 필요합니다.</div>
+                  </td>
+                  <td class="applies">사람 · 에이전트</td>
+                  <td class="changed">변경 불가 항목</td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="action-name"><span class="lock-mark" aria-hidden="true">🔒</span>팀 문서 승격 확정</span>
+                    <span class="action-desc">개인 문서를 팀 문서로 확정 — 승격 시점부터 팀원의 AI에 배포됨</span>
+                    <span class="policy-id">docs/promote-team-doc</span>
+                  </td>
+                  <td>
+                    <div class="choices" role="radiogroup" aria-label="팀 문서 승격 확정 정책">
+                      <label class="choice"><input type="radio" name="p-promote" checked>승인 필요</label>
+                      <label class="choice"><input type="radio" name="p-promote">거부</label>
+                    </div>
+                    <div class="locked-caption"><span class="lock-mark" aria-hidden="true">🔒</span>이 작업은 항상 사람의 승인이 필요합니다.</div>
+                  </td>
+                  <td class="applies">사람 · 에이전트</td>
+                  <td class="changed">변경 불가 항목</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="form-foot">
+            <button class="btn btn-primary btn-lg" type="button">정책 저장</button>
+            <button class="btn btn-secondary" type="button">변경 취소</button>
+            <span class="cap">저장하면 변경 내용이 감사 로그에 기록됩니다. 정책 서버에 연결할 수 없을 때는 편집이 잠깁니다.</span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 섹션 2: 감사 로그 탭 (지훈 = 일반 팀원 시점) ─────────── -->
+<div class="mock-caption">
+  <h2>관리 — 감사 로그 탭 (지훈 = 일반 팀원 시점)</h2>
+  <p>감사 로그는 전 팀원이 열람한다(FR-23). 권한이 없는 <strong>권한 정책·팀 계정 탭은 비활성이 아니라 렌더되지 않는다</strong> — State Patterns의 permission-denied 규칙(항목 자체를 숨김). 무장식 테이블 + 필터(주체·기간·정책·잡)만 제공하고, 개인별 성과 집계 뷰는 어디에도 두지 않는다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/admin/audit</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="지훈 (백엔드)">지</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="관리 — 감사 로그">
+        <div class="admin">
+          <div class="page-head">
+            <div>
+              <h1>관리</h1>
+              <p class="sub">감사 로그를 열람합니다.</p>
+            </div>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="관리 탭">
+            <button class="tab" type="button" role="tab" aria-selected="true">감사 로그</button>
+            <span class="scope-note">감사 로그는 팀 전원이 열람할 수 있습니다.</span>
+          </div>
+
+          <p class="gov-note">
+            감사 로그는 사람과 에이전트의 <strong>행위 기록</strong>입니다. 개인별 성과 집계나 순위 뷰는 제공하지 않습니다.
+          </p>
+
+          <div class="filters" role="group" aria-label="감사 로그 필터">
+            <div class="field">
+              <label for="f-actor">주체</label>
+              <select id="f-actor">
+                <option selected>전체</option>
+                <option>사람</option>
+                <option>에이전트</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-from">기간</label>
+              <span class="date-input" id="f-from">2026-08-10 → 2026-08-15</span>
+            </div>
+            <div class="field">
+              <label for="f-policy">정책</label>
+              <select id="f-policy">
+                <option selected>전체</option>
+                <option>docs/promote-team-doc</option>
+                <option>board/decompose</option>
+                <option>board/transition</option>
+                <option>workspace/code-interpreter</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-job">잡</label>
+              <select id="f-job">
+                <option selected>전체</option>
+                <option>#1043</option>
+                <option>#1042</option>
+                <option>#1041</option>
+                <option>#1039</option>
+              </select>
+            </div>
+            <div class="right">
+              <button class="btn btn-secondary" type="button">필터 적용</button>
+              <button class="btn btn-ghost" type="button">초기화</button>
+            </div>
+          </div>
+
+          <p class="immutable"><span class="lock-mark" aria-hidden="true">🔒</span>이 로그는 추가 전용입니다. 기록을 수정하거나 삭제할 수 없습니다.</p>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col" style="width:13%">시각</th>
+                  <th scope="col" style="width:19%">행위 주체</th>
+                  <th scope="col" style="width:26%">액션</th>
+                  <th scope="col" style="width:20%">대상</th>
+                  <th scope="col" style="width:22%">근거</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="log-time">2026-08-15 10:14:03</td>
+                  <td><span class="actor"><span class="tag">에이전트</span> 코드인터프리터</span></td>
+                  <td class="log-action">샌드박스 코드 실행 시작</td>
+                  <td class="log-target">스프린트 12–14 상태 이력 (읽기 전용)</td>
+                  <td><span class="basis"><span>잡 #1043</span><span>정책: workspace/code-interpreter</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-15 10:14:00</td>
+                  <td><span class="actor"><span class="tag">사람</span> 민아</span></td>
+                  <td class="log-action">코드 실행 계획 승인</td>
+                  <td class="log-target">워크스페이스 세션 #512</td>
+                  <td><span class="basis"><span>잡 #1043</span><span>정책: workspace/code-interpreter — 승인 필요</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-15 09:52:10</td>
+                  <td><span class="actor"><span class="tag">사람</span> 수진</span></td>
+                  <td class="log-action">스토리 초안 4건 승인 · 1건 폐기 · 1건 수정</td>
+                  <td class="log-target">에픽 WGL-120</td>
+                  <td><span class="basis"><span>잡 #1042</span><span>정책: board/decompose</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-15 09:36:20</td>
+                  <td><span class="actor"><span class="tag">에이전트</span> 분해 잡</span></td>
+                  <td class="log-action">스토리 초안 6건 생성 (승인 전, 백로그 미진입)</td>
+                  <td class="log-target">에픽 WGL-120</td>
+                  <td><span class="basis"><span>잡 #1042</span><span>정책: board/decompose — 허용</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-14 16:38:44</td>
+                  <td><span class="actor"><span class="tag">사람</span> 지훈</span></td>
+                  <td class="log-action">잡 취소 (하위 작업 2건 연쇄 중단)</td>
+                  <td class="log-target">에픽 WGL-118</td>
+                  <td><span class="basis"><span>잡 #1039</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-14 16:20:07</td>
+                  <td><span class="actor"><span class="tag">사람</span> 수진</span></td>
+                  <td class="log-action">팀 문서 승격 승인</td>
+                  <td class="log-target">「API 컨벤션」 v4</td>
+                  <td><span class="basis"><span>정책: docs/promote-team-doc</span><span>우회 불가 — 항상 사람 승인</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-14 11:05:31</td>
+                  <td><span class="actor"><span class="tag">사람</span> 수진</span></td>
+                  <td class="log-action">팀 문서 승격 반려 (사유 기록됨)</td>
+                  <td class="log-target">「릴리스 체크리스트 초안」</td>
+                  <td><span class="basis"><span>정책: docs/promote-team-doc</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-13 14:02:12</td>
+                  <td><span class="actor"><span class="tag">에이전트</span> 추정 보조 잡</span></td>
+                  <td class="log-action">실행 실패 — 사내 LLM 응답 시간 초과</td>
+                  <td class="log-target">스토리 WGL-145</td>
+                  <td><span class="basis"><span>잡 #1041</span><span>정책: board/estimate — 허용</span></span></td>
+                </tr>
+                <tr>
+                  <td class="log-time">2026-08-13 09:10:02</td>
+                  <td><span class="actor"><span class="tag">사람</span> 수진</span></td>
+                  <td class="log-action">정책 변경: 워크 아이템 상태 전이 → 승인 필요</td>
+                  <td class="log-target">팀 권한 게이트 정책</td>
+                  <td><span class="basis"><span>정책: board/transition</span></span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pager">
+            <span>1–9 / 전체 214건 · 2026-08-10 ~ 2026-08-15</span>
+            <span class="btns">
+              <button class="btn btn-secondary" type="button" aria-disabled="true">이전</button>
+              <button class="btn btn-secondary" type="button">다음</button>
+            </span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 스펙 노트 ───────────────────────────────────────────── -->
+<section class="spec-note" aria-label="스펙 노트">
+  <h2>스펙 노트 — 관리 (권한 정책 · 감사 로그)</h2>
+
+  <h3>실현 FR</h3>
+  <ul>
+    <li><strong>FR-22 [MVP]</strong> — 액션 유형별 권한 게이트 정책(허용 / 승인 필요 / 거부), 우회 불가 3종은 "허용" 옵션 부재.</li>
+    <li><strong>FR-23 [MVP]</strong> — 감사 로그: 주체(사람/에이전트)·시각·액션·대상·근거(잡·정책) 기록, 관리자와 팀원 모두 열람, 필터(주체·기간·정책·잡).</li>
+    <li><strong>FR-2 / FR-5 [MVP]</strong> — 팀 문서 승격 승인·반려(사유 포함)의 기록 표면.</li>
+    <li><strong>FR-16 / FR-19 [MVP]</strong> — 잡 취소·코드인터프리터 계획 승인의 기록.</li>
+    <li><strong>NFR-5</strong> — AI 관여 산출물·결정의 추적 가능성.</li>
+  </ul>
+
+  <h3>지배 스파인 섹션</h3>
+  <ul>
+    <li><strong>DESIGN.md</strong> — Do's and Don'ts 하드 룰(<em>감사 로그·권한 게이트·승인 UI는 장식하지 않는다</em>), Colors(데이터 영역 액센트 면적 0 — 앰버는 레일 활성 표시·노티 배지·주 버튼 1개에만), Typography(<code>mono-sm</code>은 정책 ID·잡 ID·타임스탬프 등 기계 참조값 전용), Elevation &amp; Depth(테두리·톤만, 그림자 없음), Shapes(<code>sm</code> 배지·인풋 / <code>md</code> 카드·버튼), Components(<code>button-primary</code> 1개 = 정책 저장).</li>
+    <li><strong>EXPERIENCE.md</strong> — Information Architecture #8, AI Trust &amp; Provenance(권한 게이트의 UX — 우회 불가 3종의 "허용" 옵션 부재 / 감사 가시성 — 감사 로그 탭 전 팀원 열람), State Patterns(관리 행: 빈 상태 없음, 정책 편집 fail-closed, permission-denied는 탭 자체를 숨김), Voice and Tone("이 작업은 항상 사람의 승인이 필요합니다" · 사실만 기록), Inspiration &amp; Anti-patterns(생산성 감시 UI 금지 — §8 프라이버시), Accessibility Floor(radiogroup 라벨링, 타깃 24px, 색 비의존).</li>
+  </ul>
+
+  <h3>스파인과 어긋나 조정한 판단</h3>
+  <ul>
+    <li><strong>우회 불가 행의 "거부" 옵션</strong> — 스파인은 "허용" 옵션의 부재만 규정한다. 승인 필요 하나만 남기면 라디오 그룹이 선택지 없는 장식이 되므로 <em>승인 필요(기본 선택) / 거부</em> 2지선다로 렌더했다. 팀이 더 보수적인 쪽으로만 이동할 수 있고, 게이트를 느슨하게 만들 수는 없다는 의미가 형태로 남는다.</li>
+    <li><strong>비활성 컨트롤을 쓰지 않음</strong> — 우회 불가 행에 <code>disabled</code> 컨트롤을 하나도 두지 않았다. 비활성 컨트롤은 "언젠가 켤 수 있다"는 오해를 만들기 때문이며, 이는 "비활성이 아니라 부재" 규칙의 직역이다.</li>
+    <li><strong>일반 팀원 시점의 탭 렌더</strong> — 지훈 시점 섹션에서 권한 정책·팀 계정 탭 자체를 마크업에서 제거했다(숨김 처리나 흐린 표시가 아님). 대신 "감사 로그는 팀 전원이 열람할 수 있습니다."라는 중립 문구 하나만 남겨, 없는 권한을 광고하지 않으면서 열람 권한 범위는 분명히 했다.</li>
+    <li><strong>상단 바 아바타</strong> — 섹션 2는 지훈 시점이므로 아바타 이니셜만 "지"로 바뀐다. 레일·검색·잡 인디케이터·노티 벨 구성은 다른 화면과 완전히 동일하다.</li>
+    <li><strong>팀 사용량</strong> — 스파인은 팀 사용량 가시화를 관리 화면에 둔다. 이 목업은 요청 범위(정책·감사 로그 2탭)를 따랐고, 사용량 요약은 잡 센터 목업에 용량 관리 목적으로 렌더했다. 관리 화면에 기간별 상세를 둘 경우에도 개인별 집계 뷰는 만들지 않는다.</li>
+  </ul>
+</section>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

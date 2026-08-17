@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 노티 수신함</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   screen-inbox — 노티 수신함 (FR-17)
+   이 목업을 지배하는 스파인 섹션:
+   - DESIGN.md: Colors(앰버는 소면적 — 미읽음 도트·처리 필요 좌변에만),
+     Components: noti-item / approval-request-card / job-status-chip /
+     ai-draft-badge / doc-status-badge / button-primary·secondary·ghost,
+     Do's and Don'ts(승인 UI는 장식하지 않는다 · 상태는 색+텍스트 이중 부호화),
+     Layout & Spacing(고밀도 서피스 = 컴팩트 밀도)
+   - EXPERIENCE.md: Information Architecture #6, Background Jobs &
+     Notifications(노티 수신함 규칙 — 읽음/처리됨 2단계, 처리 필요 상단 고정),
+     Component Patterns(noti-item · approval-request-card 반려 사유 필수),
+     State Patterns(노티 수신함 행: empty / offline), Interaction
+     Primitives(승인·반려는 명시적 카드 처리, 원클릭 제외), Voice and Tone,
+     Accessibility Floor(aria-live, 타깃 24px)
+   페이지 고유 레이아웃만 정의한다 — tokens.css의 변수·클래스는 재정의하지 않는다.
+   ============================================================ */
+
+.inbox { max-width: 980px; }
+
+/* 필터 바 — 중립(앰버는 미읽음·처리 필요에만 예약) */
+.filters { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-4); flex-wrap: wrap; }
+.filter { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px var(--s-3); border: 1px solid var(--c-border-strong); border-radius: var(--r-full); background: var(--c-surface-raised); color: var(--c-ink-secondary); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+.filter[aria-pressed="true"] { background: var(--c-surface-sunken); color: var(--c-ink-primary); border-color: var(--c-border-strong); font-weight: 600; }
+.filter .n { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.filters .right { margin-left: auto; display: flex; gap: var(--s-2); }
+
+/* 목록 그룹 */
+.group-label { display: flex; align-items: center; gap: var(--s-2); margin: 0 0 var(--s-2); font-size: var(--t-label-size); font-weight: 600; letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.group-label .hint { font-weight: 400; letter-spacing: 0; color: var(--c-ink-secondary); }
+.list { list-style: none; margin: 0 0 var(--s-6); padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+
+/* 읽음 항목의 도트 자리(미읽음 .noti-dot은 tokens.css 소관) — 정렬 유지용 */
+.noti-dot.is-read { background: transparent; border: 1px solid var(--c-border-strong); }
+
+.noti-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.noti-head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.noti-desc { margin: 0; font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-lh); color: var(--c-ink-secondary); }
+.noti-foot { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.noti-foot .spacer { margin-left: auto; }
+.deeplink { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: var(--t-body-sm-size); font-weight: 500; color: var(--c-accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+.pinned-note { margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-3); background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+/* approval-request-card 내부 배치(시각 스펙은 tokens.css 소관) */
+.arc-kv { display: grid; grid-template-columns: 92px 1fr; gap: var(--s-1) var(--s-3); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-lh); }
+.arc-kv dt { color: var(--c-ink-secondary); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); padding-top: 2px; }
+.arc-kv dd { margin: 0; display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+.arc-note { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.reject-field { border-top: 1px solid var(--c-border); padding-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.reject-field label { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-primary); }
+.reject-input { min-height: 56px; padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-md); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+.mono { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.lock { display: inline-flex; align-items: center; gap: 4px; }
+
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+.chip-link { text-decoration: none; }
+.rail-item .ico svg { display: block; margin: 0 auto; }
+
+/* 빈 상태 — display 램프는 빈 상태 전용(DESIGN.md Typography) */
+.empty-wrap { margin-top: var(--s-8); }
+.empty-wrap .headline { margin: 0 0 var(--s-2); }
+.empty-wrap .sub { margin: 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+/* 스펙 노트(핸드오프 크롬 — 제품 UI 아님) */
+.spec-note { max-width: 1440px; margin: var(--s-10) auto var(--s-10); padding: var(--s-6); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); }
+.spec-note h2 { margin: 0 0 var(--s-3); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.spec-note h3 { margin: var(--s-4) 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.spec-note ul { margin: 0; padding-left: 18px; font-size: var(--t-body-sm-size); line-height: 1.65; color: var(--c-ink-secondary); }
+.spec-note code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+</style>
+</head>
+<body>
+
+<!-- ── 섹션 1: 기본 상태 ───────────────────────────────────── -->
+<div class="mock-caption">
+  <h2>노티 수신함 — 기본 상태</h2>
+  <p>수진(팀 리드) 시점. 단일 수신함에 승인 요청·잡 완료·잡 실패가 모인다. 처리 필요 항목은 처리 전까지 상단 고정이며 읽음 처리로 내려가지 않는다(EXPERIENCE.md Background Jobs &amp; Notifications). 승인·반려는 카드 안에서 인라인 처리하고, 반려는 사유가 필수다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/inbox</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="노티 수신함">
+        <div class="inbox">
+          <div class="page-head">
+            <div>
+              <h1>노티 수신함</h1>
+              <p class="sub">미처리 3건 — 처리 필요 1건, 읽지 않음 2건. 각 항목은 처리 화면으로 이동하는 딥링크를 가집니다.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary" type="button">모두 읽음 처리</button>
+            </div>
+          </div>
+
+          <div class="filters" role="group" aria-label="노티 필터">
+            <button class="filter" type="button" aria-pressed="true">전체 <span class="n">5</span></button>
+            <button class="filter" type="button" aria-pressed="false">처리 필요 <span class="n">1</span></button>
+            <button class="filter" type="button" aria-pressed="false">읽지 않음 <span class="n">2</span></button>
+            <div class="right">
+              <span class="t-caption">읽음은 열람, 처리됨은 요구 행동의 완료를 뜻합니다.</span>
+            </div>
+          </div>
+
+          <!-- ── 처리 필요: 상단 고정 ── -->
+          <h2 class="group-label">처리 필요 — 상단 고정 <span class="hint">처리 전까지 목록 맨 위에 남습니다</span></h2>
+          <p class="pinned-note">처리 필요 항목은 읽음 처리해도 아래로 내려가지 않습니다. 승인 또는 반려로 처리가 끝나면 일반 목록으로 이동합니다.</p>
+
+          <ul class="list">
+            <li class="noti-item is-action-required is-unread">
+              <span class="noti-dot" aria-hidden="true"></span>
+              <div class="noti-body">
+                <div class="noti-head">
+                  <span class="tag">승인 요청</span>
+                  <span class="noti-title">「컨텍스트 번들 API 결정 메모」 팀 문서 승격 요청</span>
+                  <span class="noti-meta">지훈 · 오늘 09:12 · 읽지 않음</span>
+                </div>
+
+                <!-- approval-request-card — 장식 없음(권한·승인 UI 하드 룰) -->
+                <div class="approval-request-card">
+                  <div class="arc-head">
+                    <span class="arc-title">팀 문서 승격 승인 요청</span>
+                    <span class="arc-locked lock" aria-hidden="true">🔒 우회 불가</span>
+                  </div>
+                  <dl class="arc-kv">
+                    <dt>요청 주체</dt>
+                    <dd><span class="tag">사람</span> 지훈 (백엔드)</dd>
+                    <dt>대상 문서</dt>
+                    <dd>
+                      「컨텍스트 번들 API 결정 메모」
+                      <span class="doc-status-badge is-personal">개인 문서</span>
+                      <span class="t-caption" aria-hidden="true">→</span>
+                      <span class="doc-status-badge is-team">팀 문서</span>
+                    </dd>
+                    <dt>요청 사유</dt>
+                    <dd>스토리 <span class="mono">WGL-142</span> 구현 중 확정한 내보내기 계약을 팀 전체에 공유하려 합니다.</dd>
+                    <dt>근거 정책</dt>
+                    <dd><span class="arc-policy">docs/promote-team-doc — 항상 사람 승인 필요</span></dd>
+                  </dl>
+                  <p class="arc-note">이 작업은 항상 사람의 승인이 필요합니다. 승인하면 지금부터 팀원의 AI에 배포됩니다.</p>
+                  <div class="arc-actions">
+                    <button class="btn btn-primary" type="button">승인</button>
+                    <button class="btn btn-secondary" type="button" aria-expanded="true">반려</button>
+                    <a class="btn btn-ghost" href="#">문서 전문 보기</a>
+                    <a class="btn btn-ghost" href="screen-admin.html">감사 로그에서 보기</a>
+                  </div>
+                  <div class="reject-field">
+                    <label for="reject-reason">반려 사유 (필수)</label>
+                    <div class="reject-input" id="reject-reason" role="textbox" aria-required="true">사유를 입력하세요</div>
+                    <div class="arc-actions">
+                      <button class="btn btn-secondary" type="button" aria-disabled="true">반려 확정</button>
+                      <span class="t-caption">사유를 입력하면 활성화됩니다. 사유는 작성자에게 전달되고 감사 로그에 기록됩니다.</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </li>
+          </ul>
+
+          <!-- ── 그 외 ── -->
+          <h2 class="group-label">그 외 <span class="hint">읽으면 목록에 그대로 남고, 미읽음 표시만 사라집니다</span></h2>
+          <ul class="list">
+
+            <!-- 잡 완료 -->
+            <li class="noti-item is-unread">
+              <span class="noti-dot" aria-hidden="true"></span>
+              <div class="noti-body">
+                <div class="noti-head">
+                  <span class="noti-title">잡 #1042 에픽 WGL-120 분해가 완료되었습니다.</span>
+                  <span class="job-status-chip is-done">완료</span>
+                  <span class="noti-meta">분해 잡 · 오늘 09:36 · 읽지 않음</span>
+                </div>
+                <p class="noti-desc">스토리 초안 6건이 도착했습니다. 승인 전에는 백로그에 들어가지 않습니다.</p>
+                <div class="noti-foot">
+                  <a class="deeplink" href="#">에픽 <span class="mono">WGL-120</span> 상세에서 초안 검토 →</a>
+                  <span class="ai-draft-badge">AI 초안 6건</span>
+                  <span class="spacer"></span>
+                  <button class="btn btn-ghost" type="button">읽음 처리</button>
+                </div>
+              </div>
+            </li>
+
+            <!-- 잡 실패 -->
+            <li class="noti-item is-unread">
+              <span class="noti-dot" aria-hidden="true"></span>
+              <div class="noti-body">
+                <div class="noti-head">
+                  <span class="noti-title">잡 #1041 추정 보조가 실패했습니다.</span>
+                  <span class="job-status-chip is-failed">실패</span>
+                  <span class="noti-meta">추정 보조 잡 · 어제 14:02 · 읽지 않음</span>
+                </div>
+                <p class="noti-desc">원인: 사내 LLM 응답 시간 초과. 재시도할 수 있습니다. 스토리 상태는 영향받지 않았습니다.</p>
+                <div class="noti-foot">
+                  <button class="btn btn-secondary" type="button">재시도</button>
+                  <a class="deeplink" href="screen-jobs.html">잡 센터에서 <span class="mono">#1041</span> 보기 →</a>
+                  <a class="deeplink" href="#">발생원 스토리 <span class="mono">WGL-145</span> →</a>
+                  <span class="spacer"></span>
+                  <button class="btn btn-ghost" type="button">읽음 처리</button>
+                </div>
+              </div>
+            </li>
+
+            <!-- 읽음 -->
+            <li class="noti-item">
+              <span class="noti-dot is-read" aria-hidden="true"></span>
+              <div class="noti-body">
+                <div class="noti-head">
+                  <span class="noti-title">잡 #1039 에픽 분해가 취소되었습니다.</span>
+                  <span class="job-status-chip is-cancelled">취소</span>
+                  <span class="noti-meta">취소 주체: 지훈 · 어제 16:40 · 읽음</span>
+                </div>
+                <p class="noti-desc">하위 작업도 함께 중단되었습니다. 같은 조건으로 다시 실행할 수 있습니다.</p>
+                <div class="noti-foot">
+                  <a class="deeplink" href="screen-jobs.html">잡 센터에서 <span class="mono">#1039</span> 보기 →</a>
+                </div>
+              </div>
+            </li>
+
+            <!-- 읽음 + 처리됨 -->
+            <li class="noti-item">
+              <span class="noti-dot is-read" aria-hidden="true"></span>
+              <div class="noti-body">
+                <div class="noti-head">
+                  <span class="tag">처리됨</span>
+                  <span class="noti-title">「API 컨벤션」 팀 문서 승격 요청</span>
+                  <span class="noti-meta">태오 · 08-14 16:20 · 읽음</span>
+                </div>
+                <p class="noti-desc">승인 처리했습니다. 처리 결과는 감사 로그에 기록되었습니다.</p>
+                <div class="noti-foot">
+                  <span class="doc-status-badge is-team">팀 문서</span>
+                  <a class="deeplink" href="screen-admin.html">감사 로그에서 보기 →</a>
+                </div>
+              </div>
+            </li>
+          </ul>
+
+          <p class="t-caption">노티 도착은 <span class="mono">aria-live=polite</span>로 낭독되며 포커스를 옮기지 않습니다.</p>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 섹션 2: 빈 상태 ─────────────────────────────────────── -->
+<div class="mock-caption">
+  <h2>노티 수신함 — 빈 상태</h2>
+  <p>State Patterns의 노티 수신함 empty 셀. 필터 바는 그대로 유지되고, 처리 필요 고정 규칙을 한 줄로 안내한다. 벨 카운트는 0이 되지만 상단 바 구성은 다른 서피스와 동일하다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/inbox</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="노티 수신함 — 빈 상태">
+        <div class="inbox">
+          <div class="page-head">
+            <div>
+              <h1>노티 수신함</h1>
+              <p class="sub">처리할 항목이 없습니다.</p>
+            </div>
+          </div>
+
+          <div class="filters" role="group" aria-label="노티 필터">
+            <button class="filter" type="button" aria-pressed="true">전체 <span class="n">0</span></button>
+            <button class="filter" type="button" aria-pressed="false">처리 필요 <span class="n">0</span></button>
+            <button class="filter" type="button" aria-pressed="false">읽지 않음 <span class="n">0</span></button>
+          </div>
+
+          <div class="card empty-state empty-wrap">
+            <p class="t-display headline">새 알림이 없습니다.</p>
+            <p class="sub">잡이 끝나거나 승인 요청이 도착하면 여기에 모입니다. 처리 필요 항목은 처리 전까지 맨 위에 고정됩니다.</p>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 스펙 노트 ───────────────────────────────────────────── -->
+<section class="spec-note" aria-label="스펙 노트">
+  <h2>스펙 노트 — 노티 수신함</h2>
+
+  <h3>실현 FR</h3>
+  <ul>
+    <li><strong>FR-17 [MVP]</strong> — 잡 완료·승인 요청의 단일 수신함, 항목별 처리 화면 딥링크, 읽음/처리됨 2단계 상태.</li>
+    <li><strong>FR-2 / FR-5 [MVP]</strong> — 팀 문서 승격 승인·반려(반려 사유 필수, 사유는 감사 로그에 기록)의 인라인 처리 표면.</li>
+    <li><strong>FR-16 [MVP]</strong> — 잡 완료/실패/취소 결과의 수신 지점(재시도·잡 센터 딥링크).</li>
+    <li><strong>FR-22 / FR-23 [MVP]</strong> — 우회 불가 액션의 승인 게이트 표시, "감사 로그에서 보기" 링크.</li>
+  </ul>
+
+  <h3>지배 스파인 섹션</h3>
+  <ul>
+    <li><strong>DESIGN.md</strong> — Colors(앰버 소면적: 미읽음 도트 · 처리 필요 좌변 2px), Components: <code>noti-item</code> / <code>approval-request-card</code> / <code>job-status-chip</code> / <code>ai-draft-badge</code> / <code>doc-status-badge</code> / <code>button-primary·secondary·ghost</code>, Do's and Don'ts(승인 UI 무장식 · 상태 이중 부호화 · sunken 위 <code>ink-muted</code> 금지), Typography(display는 빈 상태 전용), Layout &amp; Spacing(고밀도 목록).</li>
+    <li><strong>EXPERIENCE.md</strong> — Information Architecture #6, Background Jobs &amp; Notifications(노티 수신함 규칙: 처리 필요 상단 고정, 읽음/처리됨 2단계, 무간섭 원칙), Component Patterns(<code>noti-item</code> 딥링크 · <code>approval-request-card</code> 반려 사유 필수 · <code>job-status-chip</code>), State Patterns(노티 수신함 행 — empty), Interaction Primitives(승인·반려는 명시적 카드 처리, 원클릭 대상 제외), AI Trust &amp; Provenance(권한 게이트의 UX, 감사 가시성), Voice and Tone, Accessibility Floor(<code>aria-live=polite</code>, 타깃 24px).</li>
+  </ul>
+
+  <h3>구현 메모</h3>
+  <ul>
+    <li>서피스당 주 버튼 1개 원칙: 이 화면의 <code>button-primary</code>는 승인 요청 카드의 "승인" 하나뿐이다. "모두 읽음 처리"는 secondary.</li>
+    <li>미읽음은 tokens.css의 <code>.noti-dot</code>(좌측 앰버 도트), 처리 필요는 <code>.noti-item.is-action-required</code>(좌변 2px 앰버 테두리)로 부호를 분리했다. 두 신호를 같은 좌변 장치로 그리면 "읽지 않음"과 "처리해야 함"의 구분이 무너진다.</li>
+    <li>반려 사유 입력은 반려 버튼을 누른 뒤 카드 내부에서 펼쳐지는 필수 필드다(모달 금지 — 모달 스택 1단 규칙과 무관하게 인라인이 기본). "반려 확정"은 사유 입력 전 <code>aria-disabled</code>.</li>
+    <li>AI 초안은 이 화면에서 렌더하지 않는다 — 초안 검토는 딥링크로 발생원 화면(에픽 상세)에서 수행한다. 수신함은 목록이지 처리 장소가 아니라는 규칙의 유일한 예외가 승인/반려다.</li>
+  </ul>
+</section>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

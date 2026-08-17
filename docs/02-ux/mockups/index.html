@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 디자인 핸드오프 패키지</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /*
+    핸드오프 커버 페이지.
+    지배 스파인: DESIGN.md 전체 · EXPERIENCE.md Foundation / Information Architecture.
+    이 페이지 자체는 제품 UI가 아니라 패키지 안내 문서다.
+  */
+  .wrap { max-width: 1080px; margin: 0 auto; padding: var(--s-10) var(--s-6) var(--s-10); }
+  .hero { border-bottom: 1px solid var(--c-border); padding-bottom: var(--s-6); margin-bottom: var(--s-6); }
+  .hero .mark { display: inline-flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-4); font-weight: 700; letter-spacing: -0.01em; }
+  .hero h1 { margin: 0 0 var(--s-3); font-size: 32px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700; }
+  .hero p { margin: 0; max-width: 72ch; color: var(--c-ink-secondary); }
+  .meta-row { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-4); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s-3); }
+  .screen-card { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-4); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); text-decoration: none; color: inherit; }
+  .screen-card:hover { border-color: var(--c-border-strong); }
+  .screen-card .idx { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-muted); }
+  .screen-card h3 { margin: 0; font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+  .screen-card p { margin: 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+  .screen-card .frs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; padding-top: var(--s-2); }
+  h2.sec { margin: var(--s-10) 0 var(--s-3); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+  h2.sec:first-of-type { margin-top: var(--s-6); }
+  .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--s-3); }
+  .rule { padding: var(--s-4); background: var(--c-surface-raised); border: 1px solid var(--c-border); border-left: 2px solid var(--c-accent); border-radius: var(--r-md); }
+  .rule h4 { margin: 0 0 var(--s-2); font-size: var(--t-body-size); font-weight: 600; }
+  .rule p { margin: 0; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+  .callout { padding: var(--s-4); background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+  .callout strong { color: var(--c-ink-primary); }
+  pre.prompt { margin: 0; padding: var(--s-4); background: var(--c-surface-sunken); border: 1px solid var(--c-border); border-radius: var(--r-md); font-family: var(--font-mono); font-size: var(--t-mono-size); line-height: 1.7; color: var(--c-ink-primary); white-space: pre-wrap; word-break: break-word; }
+  ul.plain { margin: 0; padding-left: 1.15em; font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+  ul.plain li { margin-bottom: var(--s-1); }
+  a.inline { color: var(--c-accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+  footer.pkg { margin-top: var(--s-10); padding-top: var(--s-4); border-top: 1px solid var(--c-border); font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="hero">
+    <div class="mark"><span class="rail-mark">W</span> Waggle</div>
+    <h1>디자인 핸드오프 패키지</h1>
+    <p>개발팀용 AI 통합 플랫폼 Waggle의 MVP 화면 목업 모음입니다. 모든 화면은 <code>DESIGN.md</code>(시각 계약)와 <code>EXPERIENCE.md</code>(행동 계약)에서 파생되었고, 공유 토큰 레이어 <code>tokens.css</code> 하나를 함께 씁니다. 목업은 삽화이고 스파인이 계약입니다 — <strong>충돌하면 스파인이 이깁니다.</strong></p>
+    <div class="meta-row">
+      <span class="tag">MVP 범위</span>
+      <span class="tag">데스크톱 우선 · 1280px+</span>
+      <span class="tag">라이트 / 다크</span>
+      <span class="tag">한국어 UI</span>
+      <span class="doc-status-badge is-team">스파인 status: final</span>
+    </div>
+  </div>
+
+  <div class="callout">
+    <strong>먼저 읽을 것</strong> — 시각 규칙은 <a class="inline" href="../DESIGN.md">DESIGN.md</a>, 행동 규칙은 <a class="inline" href="../EXPERIENCE.md">EXPERIENCE.md</a>가 계약합니다.
+    토큰의 실제 값과 컴포넌트 15종의 전체 상태는 <a class="inline" href="style-guide.html">스타일 가이드</a>에 실물로 있습니다.
+    각 화면 파일 하단의 <strong>스펙 노트</strong>에 그 화면이 실현하는 FR과 지배하는 스파인 섹션이 적혀 있어 근거를 역추적할 수 있습니다.
+  </div>
+
+  <h2 class="sec">화면</h2>
+  <div class="grid">
+    <a class="screen-card" href="style-guide.html">
+      <span class="idx">00 · 기준</span>
+      <h3>스타일 가이드</h3>
+      <p>색·타이포·셰이프·스페이싱 토큰 보드와 컴포넌트 15종의 전체 상태. 대비 실측치와 금지 조합을 함께 표기합니다.</p>
+      <div class="frs"><span class="tag">DESIGN.md 전체</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-doc-hub.html">
+      <span class="idx">01 · 진입</span>
+      <h3>문서 허브</h3>
+      <p>첫 실행 경험의 시작점. 내 AI 연결(MCP) 카드, 팀·개인 문서 목록, 승격 큐, 오프라인 저하 상태.</p>
+      <div class="frs"><span class="tag">FR-1</span><span class="tag">FR-2</span><span class="tag">FR-3</span><span class="tag">FR-5</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-sprint-board.html">
+      <span class="idx">02 · 홈</span>
+      <h3>스프린트 보드</h3>
+      <p>칸반 · 블로킹 표시 · AI 분해 초안 도착 · 검토 게이트("모두 펼쳐 검토") · 오프라인 저하.</p>
+      <div class="frs"><span class="tag">FR-6</span><span class="tag">FR-7</span><span class="tag">FR-8</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-story-detail.html">
+      <span class="idx">03 · 핵심</span>
+      <h3>워크 아이템 상세 + 번들 패널</h3>
+      <p>수용 기준·관계·첨부·개인 문서·연결 회의, 컨텍스트 번들과 내보내기 2형태(MCP 리소스 / 세션 스니펫).</p>
+      <div class="frs"><span class="tag">FR-4</span><span class="tag">FR-5</span><span class="tag">FR-6</span><span class="tag">FR-12</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-workspace.html">
+      <span class="idx">04 · 비개발자</span>
+      <h3>워크스페이스</h3>
+      <p>사내 LLM 채팅과 코드인터프리터. 실행 계획 승인 → 백그라운드 잡 → 완료 노티 → 결과 첨부.</p>
+      <div class="frs"><span class="tag">FR-18</span><span class="tag">FR-19</span><span class="tag">FR-16</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-inbox.html">
+      <span class="idx">05 · 수신</span>
+      <h3>노티 수신함</h3>
+      <p>단일 수신함. 처리 필요 항목 상단 고정, 읽음/처리됨 2단계 상태, 인라인 승인·반려.</p>
+      <div class="frs"><span class="tag">FR-17</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-jobs.html">
+      <span class="idx">06 · 실행</span>
+      <h3>잡 센터</h3>
+      <p>잡 5상태, 취소·재시도, 우선순위 큐와 용량 가시화(과금 아님).</p>
+      <div class="frs"><span class="tag">FR-16</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-admin.html">
+      <span class="idx">07 · 신뢰</span>
+      <h3>관리 — 권한 정책 · 감사 로그</h3>
+      <p>우회 불가 3종은 "허용" 옵션 자체가 부재. 감사 로그는 전 팀원 열람, 개인 성과 집계 없음.</p>
+      <div class="frs"><span class="tag">FR-22</span><span class="tag">FR-23</span></div>
+    </a>
+
+    <a class="screen-card" href="screen-calendar.html">
+      <span class="idx">08 · 일정</span>
+      <h3>캘린더</h3>
+      <p>개인·팀 공개 범위, 회의–워크 아이템 상호 표시.</p>
+      <div class="frs"><span class="tag">FR-11</span><span class="tag">FR-12</span></div>
+    </a>
+  </div>
+
+  <h2 class="sec">이 패키지를 다룰 때의 규칙</h2>
+  <div class="rules">
+    <div class="rule">
+      <h4>스파인이 이깁니다</h4>
+      <p>목업과 <code>DESIGN.md</code>/<code>EXPERIENCE.md</code>가 어긋나면 스파인이 옳습니다. 목업은 스파인의 적용 예이지 스펙이 아닙니다.</p>
+    </div>
+    <div class="rule">
+      <h4>토큰 밖으로 나가지 않습니다</h4>
+      <p>색·타이포·간격·라운드는 <code>tokens.css</code>의 변수만 씁니다. 새 값이 필요하면 목업이 아니라 DESIGN.md에 토큰을 추가해야 합니다.</p>
+    </div>
+    <div class="rule">
+      <h4>미확정 AI 산출물은 반드시 구분됩니다</h4>
+      <p>사람이 확정하기 전의 AI 산출물은 바이올렛 + 파선 테두리 + "AI 초안" 배지 3중 부호화. 확정되는 순간 그 표시는 사라집니다.</p>
+    </div>
+    <div class="rule">
+      <h4>권한·감사 화면은 장식하지 않습니다</h4>
+      <p>중성 슬레이트, 표준 테두리, 텍스트 중심. 일러스트·축하 모션·컬러 플레어를 넣지 않습니다.</p>
+    </div>
+    <div class="rule">
+      <h4>MVP만 그렸습니다</h4>
+      <p>파티모드, DoD 검증, 컨텍스트 메시, 프레즌스, 전이 제안은 v1.x입니다. 스파인에 확장 슬롯만 예약돼 있고 이 목업에는 렌더하지 않습니다.</p>
+    </div>
+    <div class="rule">
+      <h4>수치를 성과로 그리지 않습니다</h4>
+      <p>자동 액션 총량·문서 수·승격 건수를 강조하거나 게이미피케이션하지 않습니다. 중립 수치로만 표시합니다.</p>
+    </div>
+  </div>
+
+  <h2 class="sec">디자인 도구에 넘길 때</h2>
+  <p style="margin:0 0 var(--s-3); font-size: var(--t-body-sm-size); color: var(--c-ink-secondary);">외부 디자인 AI·툴에 이 패키지를 넘긴다면 아래 프롬프트를 함께 주십시오. 스파인 우선 규칙과 범위를 함께 전달해야 결과가 계약 안에 머뭅니다.</p>
+  <pre class="prompt">Waggle(개발팀용 AI 통합 플랫폼)의 화면을 디자인합니다.
+
+계약 문서 2종이 최우선입니다:
+- DESIGN.md — 시각 계약(색·타이포·셰이프·간격 토큰, 컴포넌트 15종, Do's and Don'ts)
+- EXPERIENCE.md — 행동 계약(IA 8 서피스, 컴포넌트 행동, 상태, 접근성, 주요 플로우)
+두 문서와 목업이 어긋나면 문서가 이깁니다. 토큰 밖의 색·크기를 새로 만들지 마십시오.
+
+제품의 요지: 팀이 승인한 문서만 팀원 각자의 AI 도구에 유통하는 컨텍스트 유통망이고,
+그 위에 AI 네이티브 스프린트 보드가 올라갑니다. 화면에는 팀이 합의한 문서,
+AI가 제안한 초안, 사람이 확정한 결정이 섞여 흐르므로 이 셋의 시각적 구분이
+제품의 신뢰 기반입니다. 장식을 절제하고 정보의 등급을 드러내는 데 색을 씁니다.
+
+범위: MVP. 파티모드·DoD 검증·컨텍스트 메시·프레즌스·전이 제안은 v1.x이므로 그리지 않습니다.
+폼팩터: 웹, 데스크톱 우선(1280px+). 축소 화면은 열람과 승인·반려까지만.
+언어: 한국어 UI, 합니다체, 느낌표·이모지 금지.
+접근성: WCAG 2.2 AA — 키보드 완주, 색 단독 전달 금지, 타깃 24×24 이상.</pre>
+
+  <h2 class="sec">패키지 구성</h2>
+  <ul class="plain">
+    <li><code>tokens.css</code> — DESIGN.md에서 파생한 공유 토큰·컴포넌트 레이어. 모든 화면이 이 파일 하나를 참조합니다.</li>
+    <li><code>index.html</code> — 이 문서.</li>
+    <li><code>style-guide.html</code> — 토큰 보드 + 컴포넌트 전체 상태.</li>
+    <li><code>screen-*.html</code> — IA 8 서피스. 각 파일은 기본 상태와 부하가 큰 대체 상태(오프라인·빈 상태 등)를 함께 담습니다.</li>
+    <li>우하단 토글로 라이트/다크를 전환합니다. 토글이 없으면 OS 설정을 따릅니다.</li>
+  </ul>
+
+  <footer class="pkg">
+    Waggle UX · DESIGN.md + EXPERIENCE.md (status: final, 2026-08-15) · 목업 9종 · MVP 범위
+  </footer>
+</div>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

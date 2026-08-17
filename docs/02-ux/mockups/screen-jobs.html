@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 잡 센터</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* ============================================================
+   screen-jobs — 잡 센터 (FR-16)
+   이 목업을 지배하는 스파인 섹션:
+   - DESIGN.md: Components: job-status-chip(5상태 · 항상 텍스트 동반) /
+     offline-badge / button-secondary·ghost / ai-draft-badge,
+     Colors(상태 4색 + 취소는 sunken·ink-secondary — sunken 위 ink-muted 금지),
+     Layout & Spacing(고밀도 테이블), Elevation(테두리·톤으로만 깊이)
+   - EXPERIENCE.md: Information Architecture #7, Background Jobs &
+     Notifications(잡 상태 수명주기 · 우선순위 감각: 대화형 > 의식 >
+     배치 검증 · 팀 사용량은 용량 관리 목적), Component Patterns
+     (job-status-chip / offline-badge), State Patterns(잡 센터 행 —
+     offline-degraded는 "서버 연결 끊김"으로 진행 중 잡 상태 미상),
+     Interaction Primitives(취소는 확인 다이얼로그 없이 즉시, 연쇄 중단),
+     Inspiration & Anti-patterns(카운터 지표의 성과화 금지 — SM-C2)
+   페이지 고유 레이아웃만 정의한다 — tokens.css의 변수·클래스는 재정의하지 않는다.
+   ============================================================ */
+
+.jobs { max-width: 1240px; }
+
+/* 상단 2열: 우선순위 큐 + 팀 사용량 */
+.jobs-top { display: grid; grid-template-columns: 1.15fr 1fr; gap: var(--s-4); margin-bottom: var(--s-5); }
+.block { padding: var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
+.block-head { display: flex; align-items: baseline; gap: var(--s-2); }
+.block-head h2 { margin: 0; font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.block-head .why { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+.queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.queue li { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.queue .rank { flex: none; width: 20px; height: 20px; border-radius: var(--r-full); background: var(--c-surface-sunken); color: var(--c-ink-secondary); display: grid; place-items: center; font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+.queue .name { font-size: var(--t-body-sm-size); font-weight: 500; }
+.queue .desc { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.queue .now { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+/* 사용량 — 중립 수치만(증가를 긍정 신호로 렌더하지 않는다) */
+.usage-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); }
+.usage-cell { padding: var(--s-2) var(--s-3); background: var(--c-surface-base); border: 1px solid var(--c-border); border-radius: var(--r-md); }
+.usage-cell .k { font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); color: var(--c-ink-secondary); }
+.usage-cell .v { font-family: var(--font-mono); font-size: var(--t-mono-size); color: var(--c-ink-primary); }
+.slots { display: flex; align-items: center; gap: var(--s-2); }
+.slot-bar { display: flex; gap: 3px; }
+.slot { width: 34px; height: 8px; border-radius: var(--r-sm); background: var(--c-surface-sunken); border: 1px solid var(--c-border-strong); }
+.slot.is-used { background: var(--c-ink-secondary); border-color: var(--c-ink-secondary); }
+.note { margin: 0; font-size: var(--t-caption-size); line-height: 1.5; color: var(--c-ink-secondary); }
+
+/* 필터 */
+.filters { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-3); flex-wrap: wrap; }
+.filter { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px var(--s-3); border: 1px solid var(--c-border-strong); border-radius: var(--r-full); background: var(--c-surface-raised); color: var(--c-ink-secondary); font-size: var(--t-label-size); font-weight: var(--t-label-weight); letter-spacing: var(--t-label-ls); }
+.filter[aria-pressed="true"] { background: var(--c-surface-sunken); color: var(--c-ink-primary); font-weight: 600; }
+.filters .scope { margin-left: auto; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+
+/* 테이블 */
+.table-wrap { background: var(--c-surface-raised); border: 1px solid var(--c-border); border-radius: var(--r-md); overflow: hidden; }
+.table td, .table th { vertical-align: middle; }
+.table tbody tr:last-child td { border-bottom: 0; }
+.job-id { font-family: var(--font-mono); font-size: var(--t-mono-size); color: var(--c-ink-primary); }
+.job-kind { font-size: var(--t-body-sm-size); font-weight: 500; }
+.src { display: flex; flex-direction: column; gap: 2px; }
+.src a { font-size: var(--t-body-sm-size); color: var(--c-accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+.src .where { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.mono { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); }
+.num { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); color: var(--c-ink-secondary); white-space: nowrap; }
+.cause { display: block; margin-top: 2px; font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.acts { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; justify-content: flex-end; }
+.acts .cap { font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.col-right { text-align: right; }
+.pager { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); font-size: var(--t-caption-size); color: var(--c-ink-secondary); }
+.pager .btns { margin-left: auto; display: flex; gap: var(--s-2); }
+
+/* 오프라인: 상태 미상 — job-status-chip의 제안 확장(스파인 미정의, 스펙 노트 참조) */
+.job-status-chip.is-unknown { background: var(--c-surface-sunken); color: var(--c-ink-secondary); border: 1px solid var(--c-border-strong); }
+.offline-bar { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-4); padding: var(--s-2) var(--s-3); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-md); }
+.offline-bar .last { font-size: var(--t-body-sm-size); color: var(--c-ink-secondary); }
+
+.rail-unread { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-full); background: var(--c-accent); margin-right: 6px; vertical-align: middle; }
+.chip-link { text-decoration: none; }
+.rail-item .ico svg { display: block; margin: 0 auto; }
+
+/* 스펙 노트(핸드오프 크롬 — 제품 UI 아님) */
+.spec-note { max-width: 1440px; margin: var(--s-10) auto var(--s-10); padding: var(--s-6); background: var(--c-surface-raised); border: 1px solid var(--c-border-strong); border-radius: var(--r-lg); }
+.spec-note h2 { margin: 0 0 var(--s-3); font-size: var(--t-heading-size); font-weight: var(--t-heading-weight); }
+.spec-note h3 { margin: var(--s-4) 0 var(--s-2); font-size: var(--t-heading-sm-size); font-weight: var(--t-heading-sm-weight); }
+.spec-note ul { margin: 0; padding-left: 18px; font-size: var(--t-body-sm-size); line-height: 1.65; color: var(--c-ink-secondary); }
+.spec-note code { font-family: var(--font-mono); font-size: var(--t-mono-sm-size); }
+</style>
+</head>
+<body>
+
+<!-- ── 섹션 1: 기본 상태 ───────────────────────────────────── -->
+<div class="mock-caption">
+  <h2>잡 센터 — 기본 상태</h2>
+  <p>잡 5상태(대기·실행 중·완료·실패·취소)가 한 테이블에 모인다. 상단은 우선순위 큐(대화형 &gt; 의식 &gt; 배치 검증)와 팀 사용량 — 용량 관리 목적의 중립 수치이며 과금·성과 평가가 아니다. 실행 중 잡은 취소, 실패 잡은 원인 메시지와 재시도를 행 안에서 처리한다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/jobs</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="잡 센터">
+        <div class="jobs">
+          <div class="page-head">
+            <div>
+              <h1>잡 센터</h1>
+              <p class="sub">실행 중 1 · 대기 1 · 오늘 완료 1 · 실패 1 · 취소 1. 잡은 어떤 화면도 막지 않으며, 완료되면 노티로 알립니다.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary" type="button">새로 고침</button>
+            </div>
+          </div>
+
+          <div class="jobs-top">
+            <!-- 우선순위 큐 -->
+            <section class="card block" aria-label="우선순위 큐">
+              <div class="block-head">
+                <h2>우선순위 큐</h2>
+                <span class="why">사내 LLM 용량이 유한하므로 상위 유형이 먼저 실행됩니다.</span>
+              </div>
+              <ol class="queue">
+                <li>
+                  <span class="rank">1</span>
+                  <span>
+                    <span class="name">대화형</span><br>
+                    <span class="desc">워크스페이스 대화·코드인터프리터 — 사람이 기다리는 잡</span>
+                  </span>
+                  <span class="now"><span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중 1</span></span>
+                </li>
+                <li>
+                  <span class="rank">2</span>
+                  <span>
+                    <span class="name">의식</span><br>
+                    <span class="desc">에픽 분해·추정 보조 등 스프린트 의식에서 시작된 잡</span>
+                  </span>
+                  <span class="now"><span class="job-status-chip is-queued">대기 1</span></span>
+                </li>
+                <li>
+                  <span class="rank">3</span>
+                  <span>
+                    <span class="name">배치 검증</span><br>
+                    <span class="desc">주기 실행 검증 잡 — 여유 용량에서 처리</span>
+                  </span>
+                  <span class="now"><span class="job-status-chip is-queued">대기 0</span></span>
+                </li>
+              </ol>
+            </section>
+
+            <!-- 팀 사용량 -->
+            <section class="card block" aria-label="팀 사용량">
+              <div class="block-head">
+                <h2>팀 사용량</h2>
+                <span class="why">용량 관리 목적</span>
+              </div>
+              <div class="slots">
+                <div class="slot-bar" role="img" aria-label="동시 실행 슬롯 3개 중 2개 사용 중">
+                  <span class="slot is-used"></span><span class="slot is-used"></span><span class="slot"></span>
+                </div>
+                <span class="num">동시 실행 2 / 3</span>
+              </div>
+              <div class="usage-grid">
+                <div class="usage-cell"><div class="k">이번 주 실행</div><div class="v">42건</div></div>
+                <div class="usage-cell"><div class="k">평균 대기</div><div class="v">12초</div></div>
+                <div class="usage-cell"><div class="k">평균 소요</div><div class="v">4분 18초</div></div>
+              </div>
+              <p class="note">사내 LLM 용량 관리를 위한 수치입니다. 과금이나 성과 평가에 사용하지 않으며, 개인별로 집계하지 않습니다. 기간별 상세는 관리 화면에 있습니다.</p>
+            </section>
+          </div>
+
+          <div class="filters" role="group" aria-label="잡 필터">
+            <button class="filter" type="button" aria-pressed="true">전체 <span class="num">5</span></button>
+            <button class="filter" type="button" aria-pressed="false">내 잡</button>
+            <button class="filter" type="button" aria-pressed="false">실행 중</button>
+            <button class="filter" type="button" aria-pressed="false">실패</button>
+            <span class="scope">관리 권한으로 팀 전체 잡을 보고 있습니다.</span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">잡</th>
+                  <th scope="col">발생원</th>
+                  <th scope="col">상태</th>
+                  <th scope="col">시작</th>
+                  <th scope="col">소요</th>
+                  <th scope="col" class="col-right">액션</th>
+                </tr>
+              </thead>
+              <tbody>
+
+                <!-- 실행 중 -->
+                <tr>
+                  <td>
+                    <span class="job-id">#1043</span><br>
+                    <span class="job-kind">코드인터프리터</span><br>
+                    <span class="mono">실행: 민아 · 대화형</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">워크스페이스 세션 「스프린트 완료 추이 분석」</a>
+                      <span class="where">발생 화면: 워크스페이스 · 계획 승인 10:14</span>
+                    </div>
+                  </td>
+                  <td><span class="job-status-chip is-running"><span class="spinner" aria-hidden="true"></span>실행 중</span></td>
+                  <td class="num">오늘 10:14</td>
+                  <td class="num">00:03:12</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-secondary" type="button">취소</button>
+                      <span class="cap">취소하면 하위 작업도 연쇄 중단됩니다.</span>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- 대기 -->
+                <tr>
+                  <td>
+                    <span class="job-id">#1044</span><br>
+                    <span class="job-kind">추정 보조</span><br>
+                    <span class="mono">요청: 수진 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">스토리 <span class="mono">WGL-151</span> 잡 취소 연쇄 중단</a>
+                      <span class="where">발생 화면: 스프린트 보드 · 큐 2번째</span>
+                    </div>
+                  </td>
+                  <td><span class="job-status-chip is-queued">대기</span></td>
+                  <td class="num">—</td>
+                  <td class="num">—</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-ghost" type="button">취소</button>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- 완료 -->
+                <tr>
+                  <td>
+                    <span class="job-id">#1042</span><br>
+                    <span class="job-kind">에픽 분해</span><br>
+                    <span class="mono">요청: 수진 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">에픽 <span class="mono">WGL-120</span> 컨텍스트 유통 기반</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td><span class="job-status-chip is-done">완료</span></td>
+                  <td class="num">오늘 09:30</td>
+                  <td class="num">00:06:41</td>
+                  <td>
+                    <div class="acts">
+                      <span class="ai-draft-badge">AI 초안 6건</span>
+                      <a class="btn btn-secondary" href="#">결과 보기</a>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- 실패 -->
+                <tr>
+                  <td>
+                    <span class="job-id">#1041</span><br>
+                    <span class="job-kind">추정 보조</span><br>
+                    <span class="mono">요청: 태오 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">스토리 <span class="mono">WGL-145</span> 노티 수신함 읽음·처리 상태</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="job-status-chip is-failed">실패</span>
+                    <span class="cause">원인: 사내 LLM 응답 시간 초과. 스토리 상태는 영향받지 않았습니다.</span>
+                  </td>
+                  <td class="num">어제 14:02</td>
+                  <td class="num">00:02:00</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-secondary" type="button">재시도</button>
+                      <a class="btn btn-ghost" href="screen-admin.html">감사 로그에서 보기</a>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- 취소 -->
+                <tr>
+                  <td>
+                    <span class="job-id">#1039</span><br>
+                    <span class="job-kind">에픽 분해</span><br>
+                    <span class="mono">요청: 지훈 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">에픽 <span class="mono">WGL-118</span> 문서 승격 게이트</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="job-status-chip is-cancelled">취소</span>
+                    <span class="cause">취소 주체: 지훈. 하위 작업 2건이 함께 중단되었습니다.</span>
+                  </td>
+                  <td class="num">어제 16:38</td>
+                  <td class="num">00:01:05</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-ghost" type="button">다시 실행</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pager">
+            <span>1–5 / 전체 5건 (최근 7일)</span>
+            <span class="btns">
+              <button class="btn btn-secondary" type="button" aria-disabled="true">이전</button>
+              <button class="btn btn-secondary" type="button" aria-disabled="true">다음</button>
+            </span>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 섹션 2: 오프라인 상태 ───────────────────────────────── -->
+<div class="mock-caption">
+  <h2>잡 센터 — 오프라인 (저하 동작, NFR-4)</h2>
+  <p>State Patterns의 잡 센터 offline-degraded 셀: 진행 중 잡의 상태를 확인할 수 없으므로 "서버 연결 끊김 — 상태 미상"으로 표기하고, 취소·재시도·다시 실행은 비활성화한다. 종료된 잡(완료·실패·취소)은 마지막 동기화본 그대로 보여 준다. 경고이지 오류가 아니므로 danger 계열을 쓰지 않는다.</p>
+</div>
+
+<div class="mock-frame">
+  <div class="mock-browser-bar">
+    <span class="mock-dot"></span><span class="mock-dot"></span><span class="mock-dot"></span>
+    <span class="mock-url">waggle.internal/jobs</span>
+  </div>
+  <div class="app">
+
+    <nav class="rail" aria-label="글로벌 내비게이션">
+      <div class="rail-brand"><span class="rail-mark" aria-hidden="true">W</span><span>Waggle</span></div>
+      <a class="rail-item" href="#board">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.2" y="1.5" width="3.4" height="12" rx="1"/><rect x="5.8" y="1.5" width="3.4" height="8" rx="1"/><rect x="10.4" y="1.5" width="3.4" height="10" rx="1"/></svg></span>
+        보드 <span class="count">g b</span>
+      </a>
+      <a class="rail-item" href="#docs">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M3 1.5h5.5l3.5 3.5v8.5H3z"/><path d="M8.5 1.5V5H12"/><path d="M5 8h5M5 10.5h3.5"/></svg></span>
+        문서 허브 <span class="count">g d</span>
+      </a>
+      <a class="rail-item" href="#workspace">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 3h12v7.5h-6L4.5 13v-2.5h-3z"/></svg></span>
+        워크스페이스 <span class="count">g w</span>
+      </a>
+      <a class="rail-item" href="#calendar">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="12" height="11" rx="1.2"/><path d="M1.5 6h12M4.5 1.2v2.6M10.5 1.2v2.6"/></svg></span>
+        캘린더 <span class="count">g c</span>
+      </a>
+      <a class="rail-item" href="#noti" aria-label="노티, 미처리 3건">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg></span>
+        노티 <span class="count"><span class="rail-unread" aria-hidden="true"></span>g n</span>
+      </a>
+      <a class="rail-item" href="#jobs" aria-current="page">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.2 7.5h2.6l1.9-4.2 2.9 8.4 1.8-4.2h3.4"/></svg></span>
+        잡 <span class="count">g j</span>
+      </a>
+      <a class="rail-item" href="#admin">
+        <span class="ico" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.4 12.8 3.6v4.1c0 3-2.3 5-5.3 5.9-3-.9-5.3-2.9-5.3-5.9V3.6z"/><path d="m5.4 7.6 1.6 1.6 2.8-3"/></svg></span>
+        관리
+      </a>
+      <div class="rail-spacer"></div>
+      <div class="rail-foot"><span>코어 플랫폼 팀</span><span style="margin-left:auto">4명</span></div>
+    </nav>
+
+    <div class="main">
+      <!-- ── 상단 바 (전 화면 공통 크롬) ── -->
+      <header class="topbar">
+        <div class="search" role="search">
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="5.4" cy="5.4" r="3.9"/><path d="m8.3 8.3 3.2 3.2"/></svg>
+          워크 아이템·문서·세션 검색
+          <kbd>/</kbd>
+        </div>
+        <div class="topbar-right">
+          <a class="job-status-chip is-running chip-link" href="#jobs" aria-label="잡 1건 실행 중, 잡 센터 열기"><span class="spinner" aria-hidden="true"></span>잡 1 실행 중</a>
+          <button class="icon-btn" type="button" aria-label="노티 수신함, 미처리 3건">
+            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M7.5 1.6a4 4 0 0 1 4 4v3l1.4 2.4H2.1L3.5 8.6v-3a4 4 0 0 1 4-4z"/><path d="M6 12.6a1.6 1.6 0 0 0 3 0"/></svg>
+            <span class="bell-dot" aria-hidden="true">3</span>
+          </button>
+          <div class="avatar" title="수진 (팀 리드)">수</div>
+        </div>
+      </header>
+
+      <main class="content" aria-label="잡 센터 — 오프라인">
+        <div class="jobs">
+          <div class="page-head">
+            <div>
+              <h1>잡 센터</h1>
+              <p class="sub">서버 연결이 끊겨 진행 중 잡의 상태를 확인할 수 없습니다. 아래는 마지막 동기화본입니다.</p>
+            </div>
+          </div>
+
+          <div class="offline-bar">
+            <span class="offline-badge">오프라인 — 마지막 동기화본</span>
+            <span class="last">마지막 동기화 오늘 09:52</span>
+            <button class="btn btn-ghost" type="button">재연결 시도</button>
+          </div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">잡</th>
+                  <th scope="col">발생원</th>
+                  <th scope="col">상태</th>
+                  <th scope="col">시작</th>
+                  <th scope="col">소요</th>
+                  <th scope="col" class="col-right">액션</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <span class="job-id">#1043</span><br>
+                    <span class="job-kind">코드인터프리터</span><br>
+                    <span class="mono">실행: 민아 · 대화형</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">워크스페이스 세션 「스프린트 완료 추이 분석」</a>
+                      <span class="where">발생 화면: 워크스페이스</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="job-status-chip is-unknown">상태 미상 — 서버 연결 끊김</span>
+                    <span class="cause">09:52 기준 마지막 확인 상태: 실행 중. 재연결되면 실제 상태로 갱신됩니다.</span>
+                  </td>
+                  <td class="num">오늘 10:14</td>
+                  <td class="num">확인 불가</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-secondary" type="button" aria-disabled="true">취소</button>
+                      <span class="cap">서버에 연결되면 다시 사용할 수 있습니다.</span>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="job-id">#1044</span><br>
+                    <span class="job-kind">추정 보조</span><br>
+                    <span class="mono">요청: 수진 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">스토리 <span class="mono">WGL-151</span> 잡 취소 연쇄 중단</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="job-status-chip is-unknown">상태 미상 — 서버 연결 끊김</span>
+                    <span class="cause">09:52 기준 마지막 확인 상태: 대기.</span>
+                  </td>
+                  <td class="num">—</td>
+                  <td class="num">확인 불가</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-ghost" type="button" aria-disabled="true">취소</button>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="job-id">#1042</span><br>
+                    <span class="job-kind">에픽 분해</span><br>
+                    <span class="mono">요청: 수진 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">에픽 <span class="mono">WGL-120</span> 컨텍스트 유통 기반</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td><span class="job-status-chip is-done">완료</span></td>
+                  <td class="num">오늘 09:30</td>
+                  <td class="num">00:06:41</td>
+                  <td>
+                    <div class="acts">
+                      <a class="btn btn-secondary" href="#">결과 보기</a>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="job-id">#1041</span><br>
+                    <span class="job-kind">추정 보조</span><br>
+                    <span class="mono">요청: 태오 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">스토리 <span class="mono">WGL-145</span> 노티 수신함 읽음·처리 상태</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="job-status-chip is-failed">실패</span>
+                    <span class="cause">원인: 사내 LLM 응답 시간 초과.</span>
+                  </td>
+                  <td class="num">어제 14:02</td>
+                  <td class="num">00:02:00</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-secondary" type="button" aria-disabled="true">재시도</button>
+                      <span class="cap">서버에 연결되면 재시도할 수 있습니다.</span>
+                    </div>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td>
+                    <span class="job-id">#1039</span><br>
+                    <span class="job-kind">에픽 분해</span><br>
+                    <span class="mono">요청: 지훈 · 의식</span>
+                  </td>
+                  <td>
+                    <div class="src">
+                      <a href="#">에픽 <span class="mono">WGL-118</span> 문서 승격 게이트</a>
+                      <span class="where">발생 화면: 스프린트 보드</span>
+                    </div>
+                  </td>
+                  <td><span class="job-status-chip is-cancelled">취소</span></td>
+                  <td class="num">어제 16:38</td>
+                  <td class="num">00:01:05</td>
+                  <td>
+                    <div class="acts">
+                      <button class="btn btn-ghost" type="button" aria-disabled="true">다시 실행</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p class="note" style="margin-top:var(--s-3)">우선순위 큐와 팀 사용량은 서버 집계값이므로 오프라인에서는 표시하지 않습니다.</p>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- ── 스펙 노트 ───────────────────────────────────────────── -->
+<section class="spec-note" aria-label="스펙 노트">
+  <h2>스펙 노트 — 잡 센터</h2>
+
+  <h3>실현 FR</h3>
+  <ul>
+    <li><strong>FR-16 [MVP]</strong> — 잡 목록·상태(대기/실행/완료/실패/취소)·취소(하위 작업 연쇄 중단)·재시도, 발생원 딥링크.</li>
+    <li><strong>FR-17 [MVP]</strong> — 잡 결과의 노티 연동(재시도·결과 보기는 노티 딥링크와 동일 목적지).</li>
+    <li><strong>FR-19 [MVP]</strong> — 코드인터프리터 잡이 계획 승인 이후에만 실행되었음을 발생원 표기로 추적(<code>#1043</code> 계획 승인 10:14).</li>
+    <li><strong>FR-23 [MVP]</strong> — 실패 잡 행의 "감사 로그에서 보기".</li>
+    <li><strong>NFR-1 / NFR-2 / NFR-4</strong> — 사내 LLM 단일 실행 주어("사내 LLM 응답 시간 초과"), 무간섭 백그라운드, 오프라인 저하 동작.</li>
+  </ul>
+
+  <h3>지배 스파인 섹션</h3>
+  <ul>
+    <li><strong>DESIGN.md</strong> — Components: <code>job-status-chip</code>(5상태, 항상 텍스트 동반, 취소는 sunken + <code>ink-secondary</code>) / <code>offline-badge</code>(warning 계열, danger 금지) / <code>ai-draft-badge</code> / <code>button-secondary·ghost</code>, Colors(상태 4색), Layout &amp; Spacing(고밀도 테이블), Elevation &amp; Depth(테두리·톤만), Do's and Don'ts(색 단독 상태 전달 금지).</li>
+    <li><strong>EXPERIENCE.md</strong> — Information Architecture #7, Background Jobs &amp; Notifications(잡 상태 수명주기 · 우선순위 감각: 대화형 &gt; 의식 &gt; 배치 검증 · 용량 관리 목적의 사용량 가시화), Component Patterns(<code>job-status-chip</code>, <code>offline-badge</code>), State Patterns(잡 센터 행: offline-degraded = 진행 중 잡 상태 미상, 타인 잡은 관리 권한자 열람), Interaction Primitives(취소는 확인 다이얼로그 없이 즉시), Inspiration &amp; Anti-patterns(카운터 지표의 성과화 금지 — SM-C2), Voice and Tone(원인 + 다음 행동).</li>
+  </ul>
+
+  <h3>스파인과 어긋나 조정한 판단</h3>
+  <ul>
+    <li><strong>팀 사용량의 배치</strong> — 스파인은 "관리 화면에 팀 사용량 가시화"를 둔다. 이 목업은 큐 이해에 필요한 최소 지표(동시 실행 슬롯·주간 실행 수·평균 대기/소요)만 잡 센터에 읽기 전용 요약으로 두고, 기간별 상세는 관리 화면 소관임을 카피로 명시했다. 개인별 집계는 어느 쪽에도 두지 않는다(§8 프라이버시).</li>
+    <li><strong>상태 미상 칩</strong> — 스파인의 <code>job-status-chip</code>은 5상태만 정의한다. 오프라인에서 실행 중/대기 잡을 5상태 중 하나로 단정하면 거짓 정보가 되므로, 같은 칩 형태에 표준 테두리(<code>border-strong</code>) + "상태 미상 — 서버 연결 끊김" 라벨을 얹는 <em>제안 확장</em>(<code>.job-status-chip.is-unknown</code>)을 썼다. 파선은 DESIGN.md Shapes에서 AI 초안 카드에 예약된 형태이므로 쓰지 않았다. 채택 시 DESIGN.md Components의 <code>job-status-chip</code>에 6번째 표기로 승격이 필요하다.</li>
+    <li><strong>대기 잡의 취소</strong> — 스파인은 "실행 중 잡 취소"만 명시한다. 대기 잡의 취소는 파괴적이지 않고 재실행 가능하므로 <code>button-ghost</code>(3차 액션)로만 노출했다.</li>
+    <li><strong>사용량의 시각화 형태</strong> — 증가를 긍정 신호로 읽히게 하는 추세 그래프·상승 강조·축하 카피를 쓰지 않고, 슬롯 점유(2/3)와 중립 수치만 렌더했다(SM-C2 견제).</li>
+  </ul>
+</section>
+
+<button class="theme-toggle" id="themeToggle" type="button" aria-pressed="false">◐ 다크 모드</button>
+<script>
+  (function () {
+    var b = document.getElementById('themeToggle');
+    b.addEventListener('click', function () {
+      var r = document.documentElement;
+      var next = r.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      r.setAttribute('data-theme', next);
+      b.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+      b.textContent = next === 'dark' ? '◑ 라이트 모드' : '◐ 다크 모드';
+    });
+  })();
+</script>
+</body>
+</html>

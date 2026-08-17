@@ -1,0 +1,288 @@
+@import 'tailwindcss';
+
+/* ─────────────────────────────────────────────────────────────
+   Waggle design tokens
+   단일 출처: _bmad-output/planning-artifacts/ux-designs/ux-waggle-2026-08-15/DESIGN.md
+   시안:     "Waggle 전체 화면.dc.html" (다크 모드 전용)
+
+   구조 = 팔레트(DESIGN.md 값 그대로) + 표면 역할(role) 간접층.
+   역할 간접층이 라이트/다크의 표면 배치 반전을 흡수한다:
+     panel  = light: raised / dark: sunken   (내비 레일·사이드 패널·컬럼 컨테이너·테이블)
+     card   = light: base   / dark: base     (패널 안에 놓이는 아이템 카드)
+     inset  = light: sunken / dark: raised   (칩·호버 채움·코드 블록·아바타)
+   ───────────────────────────────────────────────────────────── */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+
+  /* ── Neutral slate ── */
+  --w-surface-base: #f8fafc;
+  --w-surface-raised: #ffffff;
+  --w-surface-sunken: #f1f5f9;
+  --w-ink-primary: #0f172a;
+  --w-ink-secondary: #475569;
+  --w-ink-muted: #64748b;
+  /* border-subtle 은 DESIGN.md에 없는 추가 토큰 — 시안의 다크 헤어라인(#1E293B) 수용용 */
+  --w-border-subtle: #e2e8f0;
+  --w-border: #e2e8f0;
+  --w-border-strong: #cbd5e1;
+
+  /* ── Honey amber accent ── */
+  --w-accent: #f59e0b;
+  --w-accent-foreground: #451a03;
+  --w-accent-strong: #92400e;
+  /* accent-hover 는 DESIGN.md에 없는 추가 토큰.
+     accent-strong 은 "밝은 표면 위 앰버 텍스트"용(대비 7.09:1)이라 버튼 호버로 쓰면
+     라이트 모드에서 버튼이 갈색으로 어두워진다 — 호버는 별도 역할이 필요하다. */
+  --w-accent-hover: #d97706;
+  /* accent-surface 도 추가 토큰 — AD-18이 요구하는 job-status-chip의 6번째 변형
+     `승인 대기`(accent 계열·스피너 없음)를 담을 틴트 표면이 DESIGN.md에 없다. */
+  --w-accent-surface: #fef3c7;
+
+  /* ── AI draft marker ── */
+  --w-ai-draft: #6d28d9;
+  --w-ai-draft-surface: #f5f3ff;
+  --w-ai-draft-border: #c4b5fd;
+
+  /* ── Status ── */
+  --w-success: #15803d;
+  --w-success-surface: #f0fdf4;
+  --w-warning: #a16207;
+  --w-warning-surface: #fefce8;
+  --w-danger: #b91c1c;
+  --w-danger-surface: #fef2f2;
+  --w-danger-foreground: #ffffff;
+  --w-running: #1d4ed8;
+  --w-running-surface: #eff6ff;
+
+  /* ── Doc grade ── */
+  --w-doc-team: #0f766e;
+  --w-doc-team-surface: #f0fdfa;
+  --w-doc-personal: #57534e;
+  --w-doc-personal-surface: #f5f5f4;
+
+  /* ── Solid status ──
+     2px 상태 바·7px 도트처럼 "텍스트가 얹히지 않는" 소면적 색 신호 전용.
+     대비 규칙(틴트 위 텍스트)의 적용 대상이 아니므로 두 모드에서 채도를 유지한다.
+     시안이 다크에서도 이 채도 높은 값을 그대로 쓴다. */
+  --w-solid-neutral: #cbd5e1;
+  --w-solid-running: #1d4ed8;
+  --w-solid-warning: #a16207;
+  --w-solid-danger: #b91c1c;
+  --w-solid-success: #15803d;
+
+  /* ── Surface roles ── */
+  --w-canvas: var(--w-surface-base);
+  --w-panel: var(--w-surface-raised);
+  --w-card: var(--w-surface-base);
+  --w-inset: var(--w-surface-sunken);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --w-surface-base: #0f172a;
+  --w-surface-raised: #1e293b;
+  --w-surface-sunken: #020617;
+  --w-ink-primary: #f1f5f9;
+  --w-ink-secondary: #cbd5e1;
+  --w-ink-muted: #94a3b8;
+  --w-border-subtle: #1e293b;
+  --w-border: #334155;
+  --w-border-strong: #475569;
+
+  --w-accent: #fbbf24;
+  --w-accent-foreground: #451a03;
+  --w-accent-strong: #fcd34d;
+  --w-accent-hover: #fcd34d;
+  --w-accent-surface: #451a03;
+
+  --w-ai-draft: #c4b5fd;
+  --w-ai-draft-surface: #2e1065;
+  --w-ai-draft-border: #6d28d9;
+
+  --w-success: #4ade80;
+  --w-success-surface: #052e16;
+  --w-warning: #facc15;
+  --w-warning-surface: #422006;
+  --w-danger: #fca5a5;
+  --w-danger-surface: #450a0a;
+  --w-danger-foreground: #450a0a;
+  --w-running: #93c5fd;
+  --w-running-surface: #172554;
+
+  --w-doc-team: #5eead4;
+  --w-doc-team-surface: #042f2e;
+  --w-doc-personal: #d6d3d1;
+  --w-doc-personal-surface: #292524;
+
+  --w-solid-neutral: #334155;
+
+  /* 라이트와 반전: 패널이 sunken, 칩이 raised */
+  --w-canvas: var(--w-surface-base);
+  --w-panel: var(--w-surface-sunken);
+  --w-card: var(--w-surface-base);
+  --w-inset: var(--w-surface-raised);
+}
+
+@theme inline {
+  /* 표면 */
+  --color-canvas: var(--w-canvas);
+  --color-panel: var(--w-panel);
+  --color-card: var(--w-card);
+  --color-inset: var(--w-inset);
+  --color-base: var(--w-surface-base);
+  --color-raised: var(--w-surface-raised);
+  --color-sunken: var(--w-surface-sunken);
+
+  /* 잉크 */
+  --color-ink: var(--w-ink-primary);
+  --color-ink-secondary: var(--w-ink-secondary);
+  --color-ink-muted: var(--w-ink-muted);
+
+  /* 선 */
+  --color-line: var(--w-border-subtle);
+  --color-line-mid: var(--w-border);
+  --color-line-strong: var(--w-border-strong);
+
+  /* 액센트 */
+  --color-accent: var(--w-accent);
+  --color-accent-fg: var(--w-accent-foreground);
+  --color-accent-strong: var(--w-accent-strong);
+  --color-accent-hover: var(--w-accent-hover);
+  --color-accent-surface: var(--w-accent-surface);
+
+  /* AI 초안 */
+  --color-ai: var(--w-ai-draft);
+  --color-ai-surface: var(--w-ai-draft-surface);
+  --color-ai-border: var(--w-ai-draft-border);
+
+  /* 상태 */
+  --color-success: var(--w-success);
+  --color-success-surface: var(--w-success-surface);
+  --color-warning: var(--w-warning);
+  --color-warning-surface: var(--w-warning-surface);
+  --color-danger: var(--w-danger);
+  --color-danger-surface: var(--w-danger-surface);
+  --color-danger-fg: var(--w-danger-foreground);
+  --color-running: var(--w-running);
+  --color-running-surface: var(--w-running-surface);
+
+  /* 문서 등급 */
+  --color-doc-team: var(--w-doc-team);
+  --color-doc-team-surface: var(--w-doc-team-surface);
+  --color-doc-personal: var(--w-doc-personal);
+  --color-doc-personal-surface: var(--w-doc-personal-surface);
+
+  /* 서체 */
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* 타이포 램프 — rem 기반(WCAG 1.4.4 200% 확대) */
+  --text-display: 1.5rem;
+  --text-display--line-height: 1.3;
+  --text-display--letter-spacing: -0.015em;
+  --text-display--font-weight: 700;
+  --text-heading: 1.125rem;
+  --text-heading--line-height: 1.4;
+  --text-heading--font-weight: 600;
+  --text-heading-sm: 0.9375rem;
+  --text-heading-sm--line-height: 1.45;
+  --text-heading-sm--font-weight: 600;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.6;
+  --text-body-sm: 0.8125rem;
+  --text-body-sm--line-height: 1.5;
+  --text-label: 0.75rem;
+  --text-label--line-height: 1.4;
+  --text-label--letter-spacing: 0.02em;
+  --text-label--font-weight: 500;
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1.4;
+  --text-mono: 0.8125rem;
+  --text-mono--line-height: 1.6;
+  --text-mono-sm: 0.6875rem;
+  --text-mono-sm--line-height: 1.4;
+
+  /* 형태 — DESIGN.md Shapes (shadcn 기본보다 한 단계 조인 스케일) */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+}
+
+@layer base {
+  * {
+    border-color: var(--w-border-subtle);
+  }
+
+  html {
+    background: var(--w-surface-sunken);
+  }
+
+  body {
+    margin: 0;
+    background: var(--w-canvas);
+    color: var(--w-ink-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: 1.6;
+    font-feature-settings: 'tnum' 1;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Accessibility Floor — 모든 인터랙티브 요소에 AA 대비 포커스 링 */
+  :where(a, button, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
+    outline: 2px solid var(--w-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--w-surface-raised);
+    border-radius: 9999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+}
+
+@layer utilities {
+  @keyframes w-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes w-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.45;
+    }
+  }
+  .animate-w-spin {
+    animation: w-spin 1.1s linear infinite;
+  }
+  .animate-w-pulse {
+    animation: w-pulse 2s ease-in-out infinite;
+  }
+
+  /* 모션 감소 — OS 설정 존중 (Accessibility Floor) */
+  @media (prefers-reduced-motion: reduce) {
+    .animate-w-spin,
+    .animate-w-pulse {
+      animation: none !important;
+    }
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

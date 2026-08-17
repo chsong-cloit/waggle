@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Waggle</title>
+    <!--
+      폰트는 자체 호스팅한다 — 외부 CDN 은 AD-15 의 이그레스 차단과 충돌한다.
+      사내망 배포에서 CDN 이 막히면 글꼴이 통째로 깨지고, 뚫으면 이그레스 정책에 구멍이 난다.
+    -->
+    <link rel="stylesheet" href="/fonts/fonts.css" />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="/fonts/PretendardVariable.woff2"
+      crossorigin
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

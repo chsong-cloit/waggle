@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waggle — 8자춤 브레인스토밍 기록</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐝</text></svg>">
+<style>
+  :root{
+    --bg:#171006;
+    --bg2:#1e1509;
+    --cell:#251a0c;
+    --cell2:#2c2010;
+    --line:#41300f;
+    --line2:#5a4315;
+    --honey:#f5b52e;
+    --honey-hi:#ffd166;
+    --honey-deep:#d98f1b;
+    --cream:#f4e9d4;
+    --muted:#bda57c;
+    --dim:#8a7654;
+    --ink:#241804;
+    --ash:#6b6157;
+    --wax-red:#e26a4a;
+    --hexline:rgba(245,181,46,.06);
+    --glow:rgba(245,181,46,.16);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--bg);
+    color:var(--cream);
+    font-family:"Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",system-ui,-apple-system,sans-serif;
+    line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  body::before{
+    content:"";
+    position:fixed;inset:0;z-index:0;pointer-events:none;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='100' viewBox='0 0 56 100'><path d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66L28 100' fill='none' stroke='%23f5b52e' stroke-opacity='0.055' stroke-width='1'/><path d='M28 0L28 34L0 50L0 84L28 100L56 84L56 50L28 34' fill='none' stroke='%23f5b52e' stroke-opacity='0.03' stroke-width='1'/></svg>");
+    background-size:56px 100px;
+  }
+  .wrap{position:relative;z-index:1;max-width:1060px;margin:0 auto;padding:0 22px}
+  code,.mono{font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
+
+  /* ---------- reveal ---------- */
+  .js .rv{opacity:0;transform:translateY(20px);transition:opacity .7s ease,transform .7s ease}
+  .js .rv.in{opacity:1;transform:none}
+  @media (prefers-reduced-motion:reduce){
+    .js .rv{opacity:1;transform:none;transition:none}
+    *{animation:none!important}
+  }
+
+  /* ---------- hero ---------- */
+  header.hero{
+    position:relative;z-index:1;
+    padding:84px 22px 40px;
+    text-align:center;
+    background:radial-gradient(ellipse 90% 60% at 50% -10%,rgba(245,181,46,.14),transparent 70%);
+  }
+  .hero .kicker{
+    display:inline-flex;align-items:center;gap:10px;
+    font-size:12px;letter-spacing:.22em;color:var(--honey);
+    text-transform:uppercase;font-weight:700;
+    border:1px solid var(--line2);border-radius:999px;
+    padding:7px 18px;background:rgba(245,181,46,.06);
+  }
+  .hero h1{
+    margin:26px 0 4px;
+    font-size:clamp(56px,11vw,104px);
+    letter-spacing:.06em;
+    font-weight:800;line-height:1.05;
+    color:var(--honey);
+    text-shadow:0 0 60px rgba(245,181,46,.35);
+  }
+  .hero .codename-sub{color:var(--dim);font-size:14px;letter-spacing:.35em;text-transform:uppercase}
+  .hero .metaphor{
+    margin:22px auto 0;max-width:620px;
+    color:var(--muted);font-size:15.5px;
+  }
+  .hero .metaphor b{color:var(--honey-hi);font-weight:700}
+  .dance-svg{display:block;margin:8px auto -6px;max-width:520px;width:88%;height:auto}
+  .dance-path{stroke:var(--honey-deep);stroke-opacity:.55;stroke-width:1.6;fill:none;stroke-dasharray:5 9;animation:dash 26s linear infinite}
+  @keyframes dash{to{stroke-dashoffset:-560}}
+  .topic-card{
+    margin:40px auto 0;max-width:760px;text-align:left;
+    background:linear-gradient(160deg,var(--cell2),var(--cell));
+    border:1px solid var(--line2);border-radius:16px;
+    padding:26px 30px;
+    box-shadow:0 18px 60px rgba(0,0,0,.45);
+  }
+  .topic-card .row{display:flex;gap:14px;align-items:baseline;margin:7px 0}
+  .topic-card .lab{flex:0 0 62px;font-size:11px;letter-spacing:.18em;color:var(--honey);font-weight:800;text-transform:uppercase}
+  .topic-card .val{font-size:15px;color:var(--cream)}
+  .meta-strip{
+    display:flex;flex-wrap:wrap;gap:8px 10px;justify-content:center;
+    margin:26px auto 0;font-size:12.5px;color:var(--muted);
+  }
+  .meta-strip span{
+    border:1px solid var(--line);border-radius:999px;padding:5px 14px;
+    background:rgba(0,0,0,.25);
+  }
+  .meta-strip b{color:var(--honey-hi);font-weight:700}
+
+  /* ---------- sections ---------- */
+  section{position:relative;z-index:1;padding:74px 0 10px}
+  .phase-tag{
+    display:inline-flex;align-items:center;gap:9px;
+    font-size:11.5px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;
+    color:var(--honey);
+  }
+  .phase-tag .hexnum{
+    display:inline-grid;place-items:center;
+    width:34px;height:38px;
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    background:var(--honey);color:var(--ink);
+    font-size:13px;font-weight:800;letter-spacing:0;
+  }
+  section h2{margin:14px 0 8px;font-size:clamp(24px,4vw,33px);font-weight:800;letter-spacing:-.01em}
+  .lede{color:var(--muted);font-size:15px;max-width:720px;margin-bottom:30px}
+  .lede b{color:var(--honey-hi);font-weight:700}
+  .count-pill{
+    display:inline-block;margin-left:10px;vertical-align:middle;
+    font-size:11.5px;font-weight:800;color:var(--honey);
+    border:1px solid var(--line2);border-radius:999px;padding:3px 11px;
+    background:rgba(245,181,46,.07);letter-spacing:.05em;
+  }
+
+  /* ---------- primitive hexes ---------- */
+  .hexgrid{
+    display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:10px;padding-bottom:96px;max-width:900px;margin:0 auto;
+  }
+  .hexgrid .hex:nth-child(even){transform:translateY(52%)}
+  .hex{
+    aspect-ratio:0.9;
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    background:linear-gradient(170deg,var(--cell2),var(--cell));
+    display:flex;flex-direction:column;justify-content:center;align-items:center;
+    text-align:center;padding:14% 13%;
+    position:relative;
+  }
+  .hex::before{
+    content:"";position:absolute;inset:2px;
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    background:linear-gradient(170deg,rgba(245,181,46,.1),transparent 45%);
+    pointer-events:none;
+  }
+  .hex .pnum{font-family:"SF Mono",Menlo,monospace;font-size:12px;font-weight:800;color:var(--honey);letter-spacing:.1em;margin-bottom:6px}
+  .hex .pt{font-size:12.5px;line-height:1.45;color:var(--cream)}
+  .hex .pt em{color:var(--muted);font-style:normal;display:block;font-size:11.5px;margin-top:3px}
+  @media (max-width:760px){
+    .hexgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding-bottom:70px}
+  }
+
+  /* ---------- idea cards ---------- */
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(236px,1fr));gap:12px}
+  .card{
+    background:var(--cell);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:16px 17px 15px;
+    position:relative;
+    transition:border-color .25s ease,transform .25s ease;
+  }
+  .card:hover{border-color:var(--line2);transform:translateY(-2px)}
+  .card h3{font-size:14.5px;font-weight:800;color:var(--honey-hi);margin-bottom:6px;line-height:1.35;display:flex;align-items:baseline;gap:7px}
+  .card h3::before{content:"⬡";color:var(--honey-deep);font-size:12px;flex:0 0 auto}
+  .card p{font-size:12.8px;color:var(--muted);line-height:1.58}
+  .badge{
+    display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.08em;
+    border-radius:999px;padding:3px 10px;margin-bottom:9px;
+  }
+  .badge.pollen{background:rgba(245,181,46,.1);color:var(--honey);border:1px solid var(--line2)}
+  .badge.kill{background:rgba(226,106,74,.1);color:var(--wax-red);border:1px solid rgba(226,106,74,.35)}
+  .badge.kill s{opacity:.95}
+  .card.seed{border-color:var(--honey-deep);background:linear-gradient(165deg,#2f2208,var(--cell));box-shadow:0 0 40px rgba(245,181,46,.1)}
+  .card.seed .seedtag{
+    position:absolute;top:-11px;right:12px;
+    background:var(--honey);color:var(--ink);
+    font-size:10.5px;font-weight:800;border-radius:999px;padding:3px 11px;letter-spacing:.05em;
+  }
+  .cards.dense{grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:10px}
+  .cards.dense .card{padding:13px 15px 12px}
+  .cards.dense .card h3{font-size:13.5px}
+  .cards.dense .card p{font-size:12.3px}
+  section.killzone .card{background:#20180f;border-color:#3a2a1c}
+  section.killzone .card h3::before{content:"⌦";color:var(--wax-red)}
+
+  /* ---------- pivot band ---------- */
+  .pivot{
+    margin:90px 0 20px;position:relative;z-index:1;
+    background:
+      radial-gradient(ellipse 70% 90% at 50% 0,rgba(245,181,46,.16),transparent 60%),
+      linear-gradient(180deg,#231604,#1c1206);
+    border-top:1px solid var(--line2);
+    border-bottom:1px solid var(--line2);
+    padding:70px 0 66px;
+  }
+  .pivot .turn-ico{font-size:34px;line-height:1;margin-bottom:14px;display:block}
+  .pivot .pv-kicker{font-size:12px;font-weight:800;letter-spacing:.24em;color:var(--honey);text-transform:uppercase}
+  .pivot h2{font-size:clamp(26px,4.6vw,38px);margin:12px 0 14px;font-weight:800}
+  .pivot .story{max-width:740px;color:var(--muted);font-size:15.5px}
+  .pivot .story b{color:var(--honey-hi)}
+  .pivot .story .strike-note{
+    display:block;margin-top:14px;padding:13px 18px;border-left:3px solid var(--wax-red);
+    background:rgba(226,106,74,.07);border-radius:0 10px 10px 0;
+    color:#dcc8b4;font-size:14px;
+  }
+  .core-list{margin:34px 0 8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+  .core{
+    display:flex;gap:13px;align-items:flex-start;
+    background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:12px;
+    padding:14px 16px;
+  }
+  .core .cnum{
+    flex:0 0 30px;height:34px;display:grid;place-items:center;
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    background:var(--honey);color:var(--ink);font-weight:800;font-size:13px;
+  }
+  .core p{font-size:13.4px;color:var(--cream);line-height:1.55}
+  .core p b{color:var(--honey-hi)}
+  .open-q{margin-top:34px;display:flex;flex-wrap:wrap;gap:12px}
+  .open-q .q{
+    flex:1 1 280px;
+    border:1.5px dashed var(--honey-deep);border-radius:14px;
+    padding:16px 20px;background:rgba(245,181,46,.05);
+  }
+  .open-q .q .ql{font-size:11px;font-weight:800;letter-spacing:.18em;color:var(--honey);text-transform:uppercase;margin-bottom:5px}
+  .open-q .q .qt{font-size:16.5px;font-weight:800;color:var(--cream)}
+  .open-q .q .qhint{font-size:12px;color:var(--dim);margin-top:5px}
+
+  /* ---------- solution matrix ---------- */
+  .matrix{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:8px}
+  @media (max-width:820px){.matrix{grid-template-columns:1fr}}
+  .mcol h3{font-size:17px;font-weight:800;color:var(--honey-hi);margin-bottom:4px}
+  .mcol .msub{font-size:12.5px;color:var(--dim);margin-bottom:14px}
+  .mrow{
+    display:flex;gap:12px;align-items:flex-start;
+    border:1px solid var(--line);border-radius:11px;background:var(--cell);
+    padding:12px 14px;margin-bottom:9px;position:relative;
+  }
+  .mrow .mid{
+    flex:0 0 auto;font-family:"SF Mono",Menlo,monospace;font-size:11px;font-weight:800;
+    color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:2px 7px;margin-top:2px;
+  }
+  .mrow .mt{font-size:13.6px;font-weight:800;color:var(--cream)}
+  .mrow .md{font-size:12.4px;color:var(--muted);line-height:1.55;margin-top:2px}
+  .mrow.pick{border-color:var(--honey-deep);background:linear-gradient(160deg,#2e2109,var(--cell));box-shadow:0 0 30px rgba(245,181,46,.08)}
+  .mrow.pick .mid{color:var(--ink);background:var(--honey);border-color:var(--honey)}
+  .mtag{
+    position:absolute;top:-9px;right:12px;font-size:10px;font-weight:800;letter-spacing:.06em;
+    border-radius:999px;padding:2px 10px;
+  }
+  .mtag.sel{background:var(--honey);color:var(--ink)}
+  .mtag.ext{background:transparent;border:1px solid var(--honey-deep);color:var(--honey)}
+  .mtag.later{background:transparent;border:1px solid var(--ash);color:var(--ash)}
+  .mnote{
+    margin-top:14px;font-size:12.8px;color:var(--muted);
+    border-left:3px solid var(--honey-deep);padding:10px 16px;
+    background:rgba(245,181,46,.05);border-radius:0 10px 10px 0;
+  }
+  .mnote b{color:var(--honey-hi)}
+
+  /* ---------- decision cards ---------- */
+  .decisions{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:6px}
+  @media (max-width:820px){.decisions{grid-template-columns:1fr}}
+  .decision{
+    border:1.5px solid var(--honey-deep);
+    border-radius:18px;
+    background:
+      radial-gradient(ellipse 120% 80% at 50% -20%,rgba(245,181,46,.14),transparent 55%),
+      linear-gradient(165deg,#2b1f0b,#221807);
+    padding:28px 28px 26px;
+    box-shadow:0 20px 60px rgba(0,0,0,.5),0 0 50px rgba(245,181,46,.07);
+    position:relative;overflow:hidden;
+  }
+  .decision::after{
+    content:"⬡";position:absolute;right:-18px;bottom:-34px;font-size:150px;color:rgba(245,181,46,.05);line-height:1;
+  }
+  .decision .dq{font-size:12px;font-weight:800;letter-spacing:.16em;color:var(--honey);text-transform:uppercase;margin-bottom:8px}
+  .decision h3{font-size:21px;font-weight:800;color:var(--cream);line-height:1.35;margin-bottom:6px}
+  .decision h3 b{color:var(--honey-hi)}
+  .decision .da{font-size:13.6px;color:var(--muted);line-height:1.6;margin-bottom:16px}
+  .chiprow{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+  .chip{
+    font-size:12px;font-weight:700;color:var(--ink);background:var(--honey);
+    border-radius:999px;padding:5px 13px;
+  }
+  .chip.ghost{background:transparent;color:var(--honey);border:1px solid var(--honey-deep)}
+  .decision .dfoot{font-size:12.3px;color:var(--dim);border-top:1px dashed var(--line2);padding-top:12px}
+  .decision .dfoot b{color:var(--honey)}
+
+  /* ---------- cluster honeycomb ---------- */
+  .comb-wrap{margin:26px auto 10px}
+  .comb{--hw:196px;--hh:calc(var(--hw) * 1.155)}
+  .comb .crow{display:flex;justify-content:center;gap:9px}
+  .comb .crow + .crow{margin-top:calc(var(--hh) * -0.225)}
+  .chex{
+    width:var(--hw);height:var(--hh);flex:0 0 auto;
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    background:linear-gradient(170deg,var(--cell2),var(--cell));
+    display:flex;flex-direction:column;justify-content:center;align-items:center;
+    text-align:center;padding:20% 15%;
+  }
+  .chex .cl{font-family:"SF Mono",Menlo,monospace;font-size:12px;font-weight:800;color:var(--honey);margin-bottom:6px;letter-spacing:.08em}
+  .chex .cn{font-size:14px;font-weight:800;color:var(--cream);line-height:1.35}
+  .chex .cd{font-size:11.3px;color:var(--muted);margin-top:5px;line-height:1.4}
+  .chex.core-hex{
+    background:linear-gradient(170deg,var(--honey-hi),var(--honey-deep));
+  }
+  .chex.core-hex .cn{color:var(--ink);font-size:19px;letter-spacing:.12em}
+  .chex.core-hex .cd{color:rgba(36,24,4,.75);font-weight:700}
+  @media (max-width:700px){
+    .comb .crow{flex-direction:column;align-items:center;gap:10px}
+    .comb .crow + .crow{margin-top:10px}
+    .chex{width:100%;max-width:420px;height:auto;clip-path:none;border-radius:13px;border:1px solid var(--line2);padding:16px 20px}
+    .chex.core-hex{order:-1}
+  }
+
+  /* ---------- layers ---------- */
+  .layers{max-width:760px;margin:40px auto 0;display:flex;flex-direction:column;gap:8px}
+  .layer{
+    display:flex;gap:16px;align-items:center;
+    border:1px solid var(--line2);border-radius:12px;
+    padding:15px 20px;background:var(--cell);
+  }
+  .layer .ln{
+    flex:0 0 44px;text-align:center;font-family:"SF Mono",Menlo,monospace;
+    font-weight:800;font-size:14px;color:var(--honey);
+  }
+  .layer .lt{font-size:14.5px;font-weight:800;color:var(--cream)}
+  .layer .ld{font-size:12.6px;color:var(--muted)}
+  .layer:nth-child(1){margin:0 17%}
+  .layer:nth-child(2){margin:0 11.5%}
+  .layer:nth-child(3){margin:0 6%}
+  .layer:nth-child(4){margin:0;border-color:var(--honey-deep);background:linear-gradient(160deg,#2c2009,var(--cell))}
+  @media (max-width:640px){.layer:nth-child(1),.layer:nth-child(2),.layer:nth-child(3){margin:0}}
+  .layers-note{max-width:760px;margin:16px auto 0;text-align:center;font-size:12.8px;color:var(--dim)}
+  .layers-note b{color:var(--honey)}
+
+  /* ---------- MoSCoW ---------- */
+  .moscow{display:flex;flex-direction:column;gap:14px;margin-top:10px}
+  .tier{
+    border-radius:16px;padding:24px 26px;
+    border:1px solid var(--line);background:var(--cell);
+  }
+  .tier .thead{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap}
+  .tier .tbadge{
+    width:44px;height:50px;display:grid;place-items:center;flex:0 0 auto;
+    clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
+    font-weight:800;font-size:17px;
+  }
+  .tier .tname{font-size:18px;font-weight:800}
+  .tier .tdesc{font-size:12.5px;color:var(--dim)}
+  .titems{display:flex;flex-wrap:wrap;gap:9px}
+  .titem{font-size:13px;font-weight:700;border-radius:10px;padding:9px 15px;line-height:1.4}
+  .tier.must{
+    border:1.5px solid var(--honey);
+    background:
+      radial-gradient(ellipse 130% 100% at 50% -30%,rgba(245,181,46,.2),transparent 60%),
+      linear-gradient(165deg,#2f2208,#241a08);
+    box-shadow:0 0 60px rgba(245,181,46,.1);
+  }
+  .tier.must .tbadge{background:var(--honey);color:var(--ink)}
+  .tier.must .tname{color:var(--honey-hi)}
+  .tier.must .titem{background:var(--honey);color:var(--ink);font-size:14px;padding:11px 18px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  .tier.should .tbadge{background:transparent;border:2px solid var(--honey);color:var(--honey)}
+  .tier.should .tname{color:var(--cream)}
+  .tier.should .titem{border:1.5px solid var(--honey-deep);color:var(--honey-hi);background:rgba(245,181,46,.06)}
+  .tier.could .tbadge{background:transparent;border:2px dashed var(--line2);color:var(--muted)}
+  .tier.could .tname{color:var(--muted)}
+  .tier.could .titem{border:1.5px dashed var(--line2);color:var(--muted);background:transparent}
+  .tier.wont{
+    background:repeating-linear-gradient(-45deg,#1d1710 0 10px,#191310 10px 20px);
+    border-color:#332a20;
+  }
+  .tier.wont .tbadge{background:#332a20;color:var(--ash)}
+  .tier.wont .tname{color:var(--ash)}
+  .tier.wont .titem{border:1px solid #3a3128;color:var(--ash);background:rgba(0,0,0,.3);text-decoration:line-through;text-decoration-color:rgba(226,106,74,.6)}
+  .tier.wont .tdesc{color:#6d6156}
+
+  /* ---------- closing ---------- */
+  .closing{
+    margin:100px 0 0;padding:90px 0 80px;position:relative;z-index:1;
+    text-align:center;
+    background:
+      radial-gradient(ellipse 80% 70% at 50% 100%,rgba(245,181,46,.13),transparent 65%),
+      linear-gradient(180deg,transparent,#1d1405);
+    border-top:1px solid var(--line);
+  }
+  .closing .cq-mark{font-size:30px;color:var(--honey-deep);letter-spacing:.4em;margin-bottom:20px}
+  .closing blockquote{
+    max-width:780px;margin:0 auto;
+    font-size:clamp(21px,3.6vw,30px);font-weight:800;line-height:1.55;color:var(--cream);
+  }
+  .closing blockquote b{color:var(--honey);text-shadow:0 0 30px rgba(245,181,46,.4)}
+  .closing .csub{max-width:640px;margin:24px auto 0;font-size:14.5px;color:var(--muted)}
+  .closing .csub b{color:var(--honey-hi)}
+  .closing .stack-line{
+    margin:36px auto 0;max-width:720px;font-size:12.3px;color:var(--dim);
+    display:flex;flex-wrap:wrap;justify-content:center;gap:7px;
+  }
+  .closing .stack-line span{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-family:"SF Mono",Menlo,monospace;font-size:11px}
+  footer{
+    position:relative;z-index:1;text-align:center;
+    padding:34px 22px 46px;font-size:12px;color:#6d5f46;
+    background:#1d1405;
+  }
+  footer .bee{font-size:16px;display:block;margin-bottom:8px}
+  .divider{
+    position:relative;z-index:1;text-align:center;color:var(--honey-deep);
+    font-size:15px;letter-spacing:1.4em;padding-left:1.4em;
+    margin:64px 0 -8px;opacity:.55;user-select:none;
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ HERO ============ -->
+<header class="hero">
+  <span class="kicker">🐝 BMad Brainstorming Keepsake · 2026-08-15</span>
+  <h1>WAGGLE</h1>
+  <div class="codename-sub">codename · waggle dance</div>
+
+  <svg class="dance-svg" viewBox="0 0 600 220" aria-hidden="true">
+    <path id="dancepath" class="dance-path" d="M300,110 C355,32 520,32 520,110 C520,188 355,188 300,110 C245,32 80,32 80,110 C80,188 245,188 300,110 Z"/>
+    <circle r="6.5" fill="#ffd166">
+      <animateMotion dur="10s" repeatCount="indefinite" rotate="auto">
+        <mpath href="#dancepath"/>
+      </animateMotion>
+    </circle>
+    <circle r="13" fill="none" stroke="#ffd166" stroke-opacity=".35" stroke-width="1">
+      <animateMotion dur="10s" repeatCount="indefinite">
+        <mpath href="#dancepath"/>
+      </animateMotion>
+    </circle>
+  </svg>
+
+  <p class="metaphor">
+    좋은 꿀을 찾은 벌은 벌집으로 돌아와 <b>8자춤</b>을 춥니다.
+    동료들에게 방향과 거리를 알리는 이 춤처럼 —
+    <b>팀이 합의한 문서가 모든 구성원의 AI에게 흐르는 플랫폼</b>이 이 세션의 도착지였습니다.
+  </p>
+
+  <div class="topic-card rv">
+    <div class="row"><span class="lab">주제</span><span class="val">claude-code-im 저장소의 기술 자산(에이전트 루프 · 도구 시스템 · Ink 터미널 UI · MCP · 권한 시스템)을 활용한 완전히 새로운 프로그램 아이디어</span></div>
+    <div class="row"><span class="lab">목표</span><span class="val">단순 클론이나 개선이 아닌, <b style="color:var(--honey-hi)">이 기술 스택으로만 가능한</b> 발전된 신규 프로그램 발굴</span></div>
+  </div>
+
+  <div class="meta-strip rv">
+    <span>모드 <b>autonomous</b></span>
+    <span>기법 <b>5개</b></span>
+    <span>아이디어 <b>66개</b></span>
+    <span>클러스터 <b>6개</b></span>
+    <span>상태 <b>complete</b></span>
+  </div>
+</header>
+
+<!-- ============ 01 PRIMITIVES ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">01</span> 기초 육각방</span>
+      <h2>여덟 개의 근본 프리미티브</h2>
+      <p class="lede">벌집은 육각방에서 시작합니다. 세션의 첫 통찰 — 이 저장소가 가진 <b>여덟 개의 근본 단위</b>가 이후 모든 아이디어의 밀랍이 되었습니다.</p>
+    </div>
+    <div class="hexgrid rv">
+      <div class="hex"><div class="pnum">P1</div><div class="pt">자율 에이전트 루프 + auto-compact<em>시간·일 단위 장기 실행</em></div></div>
+      <div class="hex"><div class="pnum">P2</div><div class="pt">Ink = 터미널용 React 리코실러<em>리치 실시간 인터랙티브 TUI</em></div></div>
+      <div class="hex"><div class="pnum">P3</div><div class="pt">MCP 클라이언트<em>모든 데이터·툴에 표준 연결</em></div></div>
+      <div class="hex"><div class="pnum">P4</div><div class="pt">권한 게이트 도구 시스템<em>안전·감사 가능한 실제 액션</em></div></div>
+      <div class="hex"><div class="pnum">P5</div><div class="pt">AgentTool 서브에이전트<em>병렬 다중 에이전트</em></div></div>
+      <div class="hex"><div class="pnum">P6</div><div class="pt">스트리밍 + 재시도<em>견고한 서비스 계층</em></div></div>
+      <div class="hex"><div class="pnum">P7</div><div class="pt">슬래시 커맨드<em>확장 프레임워크</em></div></div>
+      <div class="hex"><div class="pnum">P8</div><div class="pt">터미널 네이티브<em>SSH · 헤드리스 · 스크립트 가능</em></div></div>
+    </div>
+  </div>
+</section>
+
+<div class="divider">⬡ ⬡ ⬡</div>
+
+<!-- ============ 02 FIRST PRINCIPLES ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">02</span> 기법 1 · First Principles Thinking</span>
+      <h2>프리미티브에서 다시 짓기 <span class="count-pill">아이디어 16</span></h2>
+      <p class="lede">"코딩 도구"라는 완성품을 잊고, 여덟 프리미티브만 손에 쥔 채 처음부터 다시 지었습니다. 첫 벌떼가 흩어져 모아온 열여섯 송이입니다.</p>
+    </div>
+    <div class="cards rv">
+      <div class="card"><h3>TermOS</h3><p>Ink 리코실러를 '터미널용 에이전트 OS'로. 메일 분류·캘린더·인프라 헬스·할일 패널이 각자 자기 갱신하는 에이전트이고, 리코실러가 자동 리플로우하는 완전한 에이전트 워크스페이스.</p></div>
+      <div class="card"><h3>Ambient Ops Daemon</h3><p>장기 실행 루프가 MCP로 로그·메트릭을 24/7 감시하다 이상 감지 시 스스로 조사하고 수정안을 제시. 명령 없이도 도는 상시 인프라 부조종사.</p></div>
+      <div class="card"><h3>Reasoning Time-Machine</h3><p>auto-compact가 조사 히스토리를 보존하는 점을 역이용 — 에이전트 자신의 추론 타임라인을 Ink UI에서 스크럽. 결론이 아니라 '어떻게 생각했나'를 되감는 디버거.</p></div>
+      <div class="card"><h3>Second-Brain OS</h3><p>노트·파일·메시지를 전부 MCP로 연결, 에이전트가 스스로 재구성하는 살아있는 개인 지식 그래프를 유지하고 터미널 TUI로 질의하는 자율 정리형 세컨드 브레인.</p></div>
+      <div class="card"><h3>Agent War-Room</h3><p>AgentTool로 보안·성능·비용·UX 전문 에이전트 패널을 스폰, 분할 Ink 창에서 실시간 토론. 사용자는 논쟁을 지켜보고 중재만.</p></div>
+      <div class="card"><h3>Intent Shell</h3><p>bash를 대체하는 자연어 셸. 의도를 말하면 권한 시스템이 실제 액션을 하나씩 게이트하고, 터미널이 계획→diff→실행 루프를 보여줌.</p></div>
+      <div class="card"><h3>Self-writing Runbook 엔진</h3><p>에이전트가 해결한 모든 사건이 재생 가능한 runbook으로 코드화. 도구 시스템이 실행하고 권한 계층이 안전을 보장 — 인시던트가 곧 실행 가능 자산.</p></div>
+      <div class="card"><h3>Non-coder Operator</h3><p>변호사·회계사가 의도를 말하면 에이전트가 그들의 SaaS를 MCP로 조작하고 터미널이 감사 추적을 표시하는 비개발자용 자율 업무 운영자.</p></div>
+      <div class="card"><h3>Terminal Dungeon Master</h3><p>Ink이 세계를 렌더, 에이전트 루프가 게임 로직과 내레이터, MCP가 실제 데이터(날씨·캘린더)를 게임 이벤트로 주입 — 당신의 삶이 배경이 되는 터미널 RPG.</p></div>
+      <div class="card"><h3>System Cartographer</h3><p>아무 repo·인프라를 가리키면 서브에이전트들이 병렬로 매핑, 탐색 가능한 인터랙티브 아키텍처 지도를 터미널에 렌더. 신규 입사자 온보딩 자동화.</p></div>
+      <div class="card"><h3>Refactor-While-You-Sleep</h3><p>영원히 돌며 auto-compact로 컨텍스트를 관리하고, 밤새 작은 PR로 코드베이스 건강을 유지하는 자율 정원사 데몬. 권한 게이트가 안전선.</p></div>
+      <div class="card"><h3>Decision Companion</h3><p>이직·집 같은 복잡한 결정을 장기 컨텍스트로 붙들고 MCP로 데이터를 수집, 결정 트리를 실시간 렌더하며 며칠에 걸쳐 함께 숙고.</p></div>
+      <div class="card"><h3>Living Documentation</h3><p>문서가 정적 파일이 아니라 코드·인프라에 MCP로 연결된 에이전트. 항상 최신이며, 질문하면 실시간 검증 후 답하는 '살아있는 문서'.</p></div>
+      <div class="card"><h3>Permission-as-Product</h3><p>권한·감사 계층만 떼어내 '자율 에이전트를 위한 안전 게이트웨이' 미들웨어로 제품화. 어떤 에이전트든 앞단에 붙여 리스크 예산·승인 워크플로 제공.</p></div>
+      <div class="card"><h3>Headless Fleet Orchestrator</h3><p>터미널 네이티브·헤드리스 특성으로 수백 개 에이전트를 SSH로 각 서버에 뿌리고, 중앙 Ink 콘솔이 함대를 지휘.</p></div>
+      <div class="card"><h3>Compaction-native 초장문 작가</h3><p>auto-compact 덕에 무한 길이 산출물 — 소설·논문·감사보고서 — 을 일관되게 이어 쓰는 초장문 작가 에이전트.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 CROSS-POLLINATION ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">03</span> 기법 2 · Cross-Pollination</span>
+      <h2>타화수분 — 다른 들판의 꽃가루 <span class="count-pill">아이디어 10</span></h2>
+      <p class="lede">벌이 먼 들판의 꽃가루를 옮기듯, 관제탑·응급실·카지노·법정·재즈 밴드에서 구조를 빌려왔습니다. 이 중 <b>양봉의 8자춤</b>이 훗날 코드명의 씨앗이 됩니다.</p>
+    </div>
+    <div class="cards rv">
+      <div class="card"><span class="badge pollen">항공 관제</span><h3>ATC Console for Agents</h3><p>수십 개 자율 에이전트를 레이더 화면에 띄우고 충돌(같은 파일·리소스 경합)을 예측·분리하고 착륙 순서를 지정하는 에이전트 트래픽 컨트롤.</p></div>
+      <div class="card"><span class="badge pollen">응급실 트리아지</span><h3>Triage Room</h3><p>들어오는 모든 이슈·알림·티켓을 ER처럼 중증도 분류해 즉시 처치·대기·퇴원 판정. 도구 시스템이 실제 처치를 수행하고 Ink이 환자 보드를 렌더.</p></div>
+      <div class="card"><span class="badge pollen">카지노</span><h3>Risk Table</h3><p>각 자율 액션에 배당률과 베팅 한도를 부여, 권한 시스템이 '하우스'로서 리스크 예산 소진 시 딜을 중단. 에이전트 자율성을 도박 경제학으로 통제.</p></div>
+      <div class="card seed"><span class="seedtag">🐝 Waggle의 씨앗</span><span class="badge pollen">양봉</span><h3>Hive Mind Repo</h3><p>수십 개 워커 에이전트가 코드베이스를 돌며 꿀(개선점)을 물어와 중앙에 축적하고, 8자춤처럼 좋은 지점을 서로에게 알리는 스티그머지 기반 집단 개선.</p></div>
+      <div class="card"><span class="badge pollen">법정</span><h3>Adversarial Court</h3><p>모든 중요한 변경에 검사 에이전트와 변호사 에이전트를 붙이고 판사 에이전트가 판결. 전체 심리 기록이 감사 로그가 되는 코드 리뷰의 사법화.</p></div>
+      <div class="card"><span class="badge pollen">재즈 밴드</span><h3>Improv Ensemble</h3><p>에이전트들이 리드와 백업을 교대하며 하나의 산출물을 즉흥 연주하듯 제작. Ink이 각 파트의 실시간 소절을 표시하고 사람은 지휘봉만.</p></div>
+      <div class="card"><span class="badge pollen">미슐랭 주방</span><h3>Brigade System</h3><p>수셰프·파티시에처럼 역할 고정 에이전트 계층. 티켓 레일에 주문이 걸리면 각자 자기 스테이션만 담당하고 헤드셰프 에이전트가 플레이팅 검수.</p></div>
+      <div class="card"><span class="badge pollen">항해 · 등대</span><h3>Dead Reckoning Navigator</h3><p>목표만 주면 에이전트가 스스로 현재 위치를 추정하고 항로를 매시간 재계산, 표류 시 경보. 장기 프로젝트의 자율 항법 장치.</p></div>
+      <div class="card"><span class="badge pollen">면역계</span><h3>Codebase Immune System</h3><p>항체 에이전트가 상시 순찰하며 이상 패턴을 기억(면역 기억), 같은 버그 유형이 재발하면 즉시 격리·중화하는 학습형 방어 체계.</p></div>
+      <div class="card"><span class="badge pollen">고고학</span><h3>Repo Archaeology</h3><p>git 히스토리를 지층으로 읽어 '왜 이 코드가 이렇게 됐나'를 발굴. 사라진 의사결정을 복원해 터미널에 발굴 현장처럼 렌더.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 04 KILL THE CROWN JEWEL ============ -->
+<section class="killzone">
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">04</span> 기법 3 · Kill the Crown Jewel</span>
+      <h2>가장 소중한 것을 지우기 <span class="count-pill">아이디어 8</span></h2>
+      <p class="lede">코드 편집, 터미널, 채팅, 심지어 사람까지 — 당연한 것을 하나씩 지울 때마다 벌집의 벽 너머로 새로운 방이 드러났습니다.</p>
+    </div>
+    <div class="cards rv">
+      <div class="card"><span class="badge kill"><s>코드 편집</s> 삭제</span><h3>Read-Only Oracle</h3><p>아무것도 쓰지 않고 오직 이해만 제공. 거대 레거시를 무한 탐색해 '이걸 건드리면 뭐가 깨지나'를 답하는 영향 분석 전용 엔진. 쓰기 권한 0이라 기업 도입 장벽도 0.</p></div>
+      <div class="card"><span class="badge kill"><s>터미널</s> 삭제</span><h3>Voice-First Agent</h3><p>출력이 음성·앰비언트. 운전·산책 중 "어제 배포 어땠어?"에 에이전트가 MCP로 조회해 답하고 승인도 음성으로. vendor/audio-capture가 이미 있음.</p></div>
+      <div class="card"><span class="badge kill"><s>채팅</s> 삭제</span><h3>Zero-Prompt Agent</h3><p>프롬프트 창이 없음. 캘린더·git·메일 신호만으로 무엇이 필요한지 스스로 추론해 결과물을 미리 놓아두는, 요청받지 않는 에이전트.</p></div>
+      <div class="card"><span class="badge kill"><s>사람</s> 삭제</span><h3>Agent-to-Agent Marketplace</h3><p>사람 사용자가 없고 에이전트끼리 MCP로 일감을 주고받는 노동 시장. 권한 시스템이 계약과 에스크로 역할.</p></div>
+      <div class="card"><span class="badge kill"><s>파일시스템</s> 삭제</span><h3>Stateless Field Agent</h3><p>로컬 파일 없이 전부 MCP 원격 리소스만으로 동작. 노트북에 아무것도 남지 않는 규제 산업(금융·의료)용 무흔적 에이전트.</p></div>
+      <div class="card"><span class="badge kill"><s>LLM 호출</s> 최소화</span><h3>Recorded Agent</h3><p>한 번 잘 해낸 세션을 결정론적 스크립트로 컴파일해 이후엔 LLM 없이 초저가·초고속 재생. 에이전트를 '녹화'해 프로덕션에 배포.</p></div>
+      <div class="card"><span class="badge kill"><s>속도</s> 삭제</span><h3>Slow Agent</h3><p>일부러 몇 주에 걸쳐 생각하는 에이전트. 매일 조금씩 자료를 모으고 관점을 뒤집으며 숙성시킨 뒤 한 달 뒤 보고서 제출 — 즉답의 반대편 제품.</p></div>
+      <div class="card"><span class="badge kill"><s>신뢰</s> 삭제</span><h3>Zero-Trust Agent Sandbox</h3><p>에이전트를 절대 믿지 않는 전제로 모든 도구 호출에 증명·재현·롤백을 강제. 감사자가 사후에 모든 액션을 재실행해 검증 가능.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PIVOT ============ -->
+<div class="pivot">
+  <div class="wrap">
+    <div class="rv">
+      <span class="turn-ico">↩︎</span>
+      <div class="pv-kicker">The Pivot · 8자춤의 방향 전환</div>
+      <h2>진짜 꿀이 있는 곳</h2>
+      <p class="story">
+        서른네 개의 아이디어가 쌓였을 때, 사용자가 세션을 멈춰 세웠습니다.
+        <span class="strike-note">"목적과 의도를 먼저 묻지 않고 자율 생성만 진행했다" — 코치가 발산에 취해 있는 동안, 정작 물어야 할 질문을 놓치고 있었던 것입니다.</span>
+        방향을 확인하자 진짜 주제가 드러났습니다. <b>개발팀을 위한 AI 통합 플랫폼</b> —
+        BMad·gstack 스타일의 문서 기반 AI 활용을 팀 전체로 확장하는 비전이었습니다.
+        이 순간부터 세션의 모든 춤이 이 좌표를 향합니다.
+      </p>
+    </div>
+
+    <div class="core-list rv">
+      <div class="core"><span class="cnum">1</span><p><b>팀 문서 → 각자의 AI.</b> 개인 문서가 아니라 팀이 만든 문서를 팀원 각자의 AI에 공유·활용해, 같은 목표로 프로젝트를 진행하는 바이브코더 AI.</p></div>
+      <div class="core"><span class="cnum">2</span><p><b>스프린트 보드 직접 제작.</b> Jira는 AI 역량이 부족하다 — Jira와 동일 기능의 스프린트 관리 프로그램을 직접 만든다.</p></div>
+      <div class="core"><span class="cnum">3</span><p><b>문서 기반 설계 보조.</b> 사내 확정 BMad·gstack 문서를 기반으로 역할별 에픽·스토리·태스크 설계를 AI가 보조.</p></div>
+      <div class="core"><span class="cnum">4</span><p><b>문서 순환 고리.</b> 스토리·태스크에서 개인 문서가 생성되고, 그것이 다시 바이브코딩의 입력으로 순환.</p></div>
+      <div class="core"><span class="cnum">5</span><p><b>캘린더 연동.</b> 계정별 스케줄 관리 — 회의와 공유를 스토리와 연동해 날짜·시간을 표시.</p></div>
+      <div class="core"><span class="cnum">6</span><p><b>비개발자 워크스페이스.</b> 기획·PM용 일반 LLM 호출 + 코드인터프리터(프로세스 설계 → 파이썬 실행 → 결과).</p></div>
+      <div class="core"><span class="cnum">7</span><p><b>백그라운드 실행.</b> 타 기능에 간섭하지 않는 백그라운드 실행, 완료 시 노티로 처리.</p></div>
+    </div>
+
+    <div class="open-q rv">
+      <div class="q">
+        <div class="ql">미해결 질문 1</div>
+        <div class="qt">P2P 기능은 어느 부분에 넣을까?</div>
+        <div class="qhint">→ 세션 후반, 솔루션 매트릭스로 전수 탐색</div>
+      </div>
+      <div class="q">
+        <div class="ql">미해결 질문 2</div>
+        <div class="qt">파티모드는 어느 부분에 넣을까?</div>
+        <div class="qhint">→ 세션 후반, 솔루션 매트릭스로 전수 탐색</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 05 HMW ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">05</span> 기법 4 · How Might We + Concept Blending</span>
+      <h2>여섯 기둥 위의 꿀 모으기 <span class="count-pill">아이디어 19</span></h2>
+      <p class="lede">플랫폼의 기둥 — <b>팀 문서 허브 · AI 스프린트 보드 · 문서↔코딩 순환 · 캘린더 · 비개발자 워크스페이스 · 백그라운드 실행</b> — 마다 "우리가 어떻게 하면"을 물으며 이 저장소의 실제 서브시스템과 섞었습니다.</p>
+    </div>
+    <div class="cards dense rv">
+      <div class="card"><h3>Team Context Server</h3><p>팀 확정 BMad·gstack 문서(PRD·아키텍처·스토리)를 MCP 서버로 노출 — 팀원 각자의 Claude·커서가 같은 컨텍스트 소스에 연결. entrypoints/mcp.ts를 그대로 재활용.</p></div>
+      <div class="card"><h3>Context Contract</h3><p>팀 문서에 '승인 게이트' — merge된 문서만 팀 AI에 배포. 문서 변경도 PR처럼 리뷰. 권한 파이프라인(deny→ask→allow)을 문서 배포 정책에 이식.</p></div>
+      <div class="card"><h3>Role Lens</h3><p>같은 팀 문서를 역할별 투영으로 — 개발자에겐 기술 계약, PM에겐 요구사항, QA에겐 수용 기준만. 에이전트가 역할 프로필로 자동 발췌.</p></div>
+      <div class="card"><h3>Story Context Bundle</h3><p>스토리 생성 시 관련 팀 문서 조각 + 코드 경로 + 과거 유사 스토리를 자동 패키징. 클릭 한 번으로 로컬 AI 세션이 풀 컨텍스트로 시작.</p></div>
+      <div class="card"><h3>AI Sprint Board</h3><p>에픽→스토리→태스크 분해를 사내 문서 기반으로 AI가 초안, 사람이 승인. bmad-create-epics-and-stories 플로우를 보드 UI에 내장.</p></div>
+      <div class="card"><h3>Two-way Doc Loop</h3><p>스토리 진행 중 생긴 개인 문서(구현 노트·결정)가 완료 시 팀 문서로 승격 제안 — 개인→팀 지식 역류 파이프라인.</p></div>
+      <div class="card"><h3>Progress-from-Signals</h3><p>스토리 상태를 사람이 옮기지 않음 — git 커밋·PR·CI 신호를 MCP로 읽어 에이전트가 상태 전이를 제안. '보드 업데이트' 업무 자체를 소멸.</p></div>
+      <div class="card"><h3>Estimation Memory</h3><p>과거 스프린트의 스토리→실제 소요 데이터를 축적, 신규 스토리 포인트를 근거와 함께 제안. 오래된 스프린트는 auto-compact처럼 요약 보존.</p></div>
+      <div class="card"><h3>DoD Verifier</h3><p>수용 기준을 기계 검증 가능 체크리스트로 변환 — 완료 선언 시 백그라운드 에이전트가 코드·테스트 근거를 수집해 통과 여부 리포트.</p></div>
+      <div class="card"><h3>Meeting-to-Board</h3><p>회의록을 파싱해 결정→문서 반영, 액션아이템→태스크 생성, 일정→캘린더 등록까지 원스톱. 회의가 끝나면 보드는 이미 갱신되어 있음.</p></div>
+      <div class="card"><h3>Capacity-aware Planning</h3><p>팀원별 캘린더(회의·휴가)를 읽어 스프린트 실가용 시간을 계산 — 오버커밋 경고와 재배분안 제시.</p></div>
+      <div class="card"><h3>Analyst Workspace</h3><p>기획·PM용 화면 — 자연어 요청→프로세스 설계→파이썬 작성·실행→표·차트. headless 모드(claude -p, cli/print.ts)를 작업 워커로 재활용.</p></div>
+      <div class="card"><h3>Background Job Rail</h3><p>무거운 AI 작업(분석·문서 생성·DoD 검증)을 백그라운드 큐로 — withRetry의 '529 시 즉시 포기' 정책과 3단 AbortController 취소 트리를 잡 러너에 이식.</p></div>
+      <div class="card"><h3>Notification Inbox</h3><p>백그라운드 완료·승인 요청·리뷰 도착을 한 곳에 모으는 수신함. '완료된 것 처리'가 유일한 인터럽트 — 나머지는 조용히 진행.</p></div>
+      <div class="card"><h3>Approval Queue</h3><p>권한 게이트에 걸린 자율 액션만 사람에게 승인 요청으로 — bypass 면역 단계(어떤 모드로도 못 뚫는 안전선)를 팀 정책으로 확장.</p></div>
+      <div class="card"><h3>Org Skill Registry</h3><p>사내 스킬(BMad·gstack 커스텀)을 팀 저장소로 관리·배포 — 슬래시 커맨드 2단 지연 로딩과 '사용자 스킬이 내장을 가림' 우선순위를 조직 단위로.</p></div>
+      <div class="card"><h3>Sprint Compaction</h3><p>조직 지식에 5계층 압축 적용 — 최근 스프린트는 원문, 오래된 것은 microcompact, 분기 지나면 요약만. 조직 기억이 무한히 쌓여도 컨텍스트는 유한.</p></div>
+      <div class="card"><h3>Blocker Radar</h3><p>스토리 간 의존·블로커를 상시 감시 — 블로킹 체인이 임계를 넘으면 관련자에게만 노티 + 해소안 제안.</p></div>
+      <div class="card"><h3>Onboarding Autopilot</h3><p>신규 입사자가 보드에 합류하면 팀 문서 + 최근 스프린트 + 담당 예정 코드영역으로 개인화된 온보딩 문서와 첫 스토리를 자동 구성.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 06 SOLUTION MATRIX ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">06</span> 기법 5 · Solution Matrix</span>
+      <h2>벌집 격자 전수 탐색 <span class="count-pill">아이디어 13</span></h2>
+      <p class="lede">피벗에서 남은 두 질문 — P2P와 파티모드의 자리 — 를 후보 위치 격자로 펼쳐 전수 탐색했습니다. 황금 테두리가 <b>채택된 방</b>입니다.</p>
+    </div>
+    <div class="matrix rv">
+      <div class="mcol">
+        <h3>P2P 후보 7</h3>
+        <div class="msub">P2P를 어디에 넣을 수 있는가</div>
+        <div class="mrow pick"><span class="mtag sel">채택</span><span class="mid">P2P-1</span><div><div class="mt">Context Mesh</div><div class="md">팀 문서·스토리 컨텍스트를 중앙 서버 없이 팀원 머신 간 CRDT로 복제. 온프레미스·보안 민감 조직에 강점, 오프라인에도 각자의 AI가 최신 팀 컨텍스트 보유.</div></div></div>
+        <div class="mrow pick"><span class="mtag sel">채택</span><span class="mid">P2P-2</span><div><div class="mt">Agent-to-Agent Delegation</div><div class="md">내 로컬 에이전트가 모듈 소유자의 에이전트에게 P2P로 질문·작업 위임 — AgentTool 서브에이전트 스폰을 네트워크 너머로 확장.</div></div></div>
+        <div class="mrow"><span class="mid">P2P-3</span><div><div class="mt">Peer Review Relay</div><div class="md">스토리 완료 시 동료의 AI가 먼저 P2P로 프리리뷰(사내 리뷰 스킬 실행) — 사람 리뷰는 요약만. 리뷰 부하를 피어 간 분산.</div></div></div>
+        <div class="mrow"><span class="mtag later">MVP 이후</span><span class="mid">P2P-4</span><div><div class="mt">Idle Compute Pool</div><div class="md">백그라운드 잡(DoD 검증·분석)을 유휴 상태인 동료 머신에 P2P 분배 — 팀 전체가 하나의 에이전트 클러스터.</div></div></div>
+        <div class="mrow"><span class="mid">P2P-5</span><div><div class="mt">Pair Vibe-coding</div><div class="md">두 사람의 에이전트 세션을 P2P로 연결해 드라이버·내비게이터 페어코딩 — 같은 스토리 컨텍스트 번들 위에서 실시간 공동 작업.</div></div></div>
+        <div class="mrow pick"><span class="mtag sel">채택</span><span class="mid">P2P-6</span><div><div class="mt">Presence Gossip</div><div class="md">누가 어떤 스토리·파일을 작업 중인지 P2P 프레즌스로 전파 — 같은 파일 두 명, 충돌 예정 사전 경고. ATC 관제탑의 P2P 버전.</div></div></div>
+        <div class="mrow"><span class="mid">P2P-7</span><div><div class="mt">Skill·패턴 교환</div><div class="md">성공한 작업 패턴을 스킬로 코드화해 에이전트끼리 P2P로 공유 — 팀의 암묵지가 에이전트 간 직접 전파.</div></div></div>
+        <div class="mnote"><b>평가.</b> 본질 가치가 가장 큰 곳은 P2P-1 + P2P-2 — '팀 문서를 각자의 AI에 공유'라는 핵심1을 중앙 서버 의존 없이 구현해 차별화 축이 됨. P2P-6은 저비용 고효용 보너스, P2P-4는 매력적이나 MVP 이후.</div>
+      </div>
+      <div class="mcol">
+        <h3>파티모드 후보 6</h3>
+        <div class="msub">역할 페르소나 패널을 어디에 소환하는가</div>
+        <div class="mrow pick"><span class="mtag sel">채택</span><span class="mid">파티-1</span><div><div class="mt">Epic Kickoff Party</div><div class="md">에픽 착수 시 PM·아키텍트·시니어개발·QA 페르소나가 라운드테이블 설계 토론 → 결과가 스토리 분해 초안. bmad-party-mode를 '에픽 생성' 버튼에 내장.</div></div></div>
+        <div class="mrow pick"><span class="mtag sel">채택</span><span class="mid">파티-2</span><div><div class="mt">Planning Poker Party</div><div class="md">역할 에이전트들이 근거를 들고 포인트를 던지고, 격차가 크면 토론 — 사람은 최종 낙찰만. Estimation Memory와 결합.</div></div></div>
+        <div class="mrow pick"><span class="mtag sel">채택</span><span class="mid">파티-3</span><div><div class="mt">Retro Party</div><div class="md">스프린트 회고를 데이터(속도·블로커·리뷰 시간)를 든 에이전트 패널이 진행 — 품질·속도·팀웰빙, 각자 다른 렌즈로 논쟁.</div></div></div>
+        <div class="mrow"><span class="mtag ext">확장</span><span class="mid">파티-4</span><div><div class="mt">PR Court</div><div class="md">중요 PR에 검사(결함 주장)·변호(정당화)·판사(판정) 에이전트 심리 — Adversarial Court를 리뷰 게이트에 배치.</div></div></div>
+        <div class="mrow"><span class="mid">파티-5</span><div><div class="mt">Meeting Ghost Panel</div><div class="md">회의에 불참한 역할의 에이전트가 그 관점으로 참석해 의견 개진 — 회의록에 '부재 역할의 관점' 섹션 자동 추가.</div></div></div>
+        <div class="mrow"><span class="mtag ext">확장</span><span class="mid">파티-6</span><div><div class="mt">기획자 아이디어션 파티</div><div class="md">비개발자 워크스페이스에서 신기능 기획 시 페르소나 패널(타깃 유저·경쟁사 PM·데이터 분석가)이 브레인스토밍 상대.</div></div></div>
+        <div class="mnote"><b>평가.</b> 가장 자연스러운 곳은 계획 의식(ceremony) 3종 — 에픽 킥오프·플래닝 포커·회고. 공통 패턴: <b>"사람이 혼자 결정하던 의식마다 역할 패널을 소환한다."</b></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 07 DECISIONS ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">07</span> 수렴 · 두 질문의 답</span>
+      <h2>8자춤이 가리킨 좌표</h2>
+      <p class="lede">피벗에서 남겨진 두 개의 미해결 질문이, 격자 탐색 끝에 확정된 자리를 찾았습니다.</p>
+    </div>
+    <div class="decisions rv">
+      <div class="decision">
+        <div class="dq">Q1 · P2P는 어디에?</div>
+        <h3>팀 컨텍스트 계층의 <b>기반 인프라</b>로</h3>
+        <p class="da">가장 위가 아니라 가장 아래에 — 팀 문서가 흐르는 배관 자체를 P2P로 만듭니다.</p>
+        <div class="chiprow">
+          <span class="chip">Context Mesh — 문서·스토리 번들 CRDT 복제</span>
+          <span class="chip">Agent Delegation — 피어 에이전트 위임</span>
+          <span class="chip">Presence Gossip — 작업 충돌 경고</span>
+        </div>
+        <div class="dfoot">중앙 서버는 <b>선택형(hybrid)</b> — 있어도 되고 없어도 되는 구조 자체가 차별화 포인트.</div>
+      </div>
+      <div class="decision">
+        <div class="dq">Q2 · 파티모드는 어디에?</div>
+        <h3>스프린트 <b>의식(ceremony) 3곳</b>에 내장</h3>
+        <p class="da">사람이 혼자 결정하던 의식마다 역할 패널을 소환한다 — 이것이 파티모드의 자리입니다.</p>
+        <div class="chiprow">
+          <span class="chip">에픽 킥오프 — 역할 패널의 분해 초안 토론</span>
+          <span class="chip">플래닝 포커 — 추정 토론</span>
+          <span class="chip">회고 — 데이터 든 패널</span>
+        </div>
+        <div class="dfoot">확장으로 <b>PR Court</b>와 <b>기획자 아이디어션 파티</b>가 대기.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 08 CLUSTERS + LAYERS ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">08</span> 수렴 · 구조</span>
+      <h2>예순여섯 아이디어, 여섯 개의 방</h2>
+      <p class="lede">발산된 66개의 아이디어가 여섯 클러스터로 수렴해 하나의 벌집을 이뤘습니다. 중심에는 Waggle이 있습니다.</p>
+    </div>
+
+    <div class="comb-wrap rv">
+      <div class="comb">
+        <div class="crow">
+          <div class="chex"><div class="cl">CLUSTER A</div><div class="cn">팀 컨텍스트 계층</div><div class="cd">문서 SoT · MCP 배포 · P2P 메시</div></div>
+          <div class="chex"><div class="cl">CLUSTER B</div><div class="cn">워크 그래프</div><div class="cd">스프린트 보드 + 캘린더</div></div>
+        </div>
+        <div class="crow">
+          <div class="chex"><div class="cl">CLUSTER C</div><div class="cn">에이전트 의식</div><div class="cd">파티모드 · 리뷰</div></div>
+          <div class="chex core-hex"><div class="cl">CORE</div><div class="cn">WAGGLE</div><div class="cd">팀의 AI 통합 플랫폼</div></div>
+          <div class="chex"><div class="cl">CLUSTER D</div><div class="cn">비개발자 워크스페이스</div><div class="cd">일반 LLM · 코드인터프리터</div></div>
+        </div>
+        <div class="crow">
+          <div class="chex"><div class="cl">CLUSTER E</div><div class="cn">실행 레일</div><div class="cd">백그라운드 · 노티 · 승인</div></div>
+          <div class="chex"><div class="cl">CLUSTER F</div><div class="cn">앰비언트</div><div class="cd">온보딩 · 프레즌스</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rv" style="margin-top:64px">
+      <h2 style="font-size:22px">그리고 네 개의 지층</h2>
+      <p class="lede" style="margin-bottom:22px">클러스터를 수직으로 자르면 플랫폼은 네 계층으로 수렴합니다 — 안전이 가장 위를 덮고, 팀 컨텍스트가 모든 것을 떠받칩니다.</p>
+      <div class="layers">
+        <div class="layer"><span class="ln">L4</span><div><div class="lt">안전 계층</div><div class="ld">권한 게이트 · 승인 큐 · 감사 로그</div></div></div>
+        <div class="layer"><span class="ln">L3</span><div><div class="lt">에이전트 계층</div><div class="ld">역할 에이전트 · 파티모드 · 백그라운드 잡 · 코드인터프리터</div></div></div>
+        <div class="layer"><span class="ln">L2</span><div><div class="lt">워크 그래프 계층</div><div class="ld">에픽 · 스토리 · 태스크 + 캘린더</div></div></div>
+        <div class="layer"><span class="ln">L1</span><div><div class="lt">팀 컨텍스트 계층</div><div class="ld">문서 SoT + MCP 배포 + P2P 메시</div></div></div>
+      </div>
+      <p class="layers-note">네 계층 모두 <b>claude-code-im의 기존 서브시스템에 1:1 대응</b>됩니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 09 MOSCOW ============ -->
+<section>
+  <div class="wrap">
+    <div class="rv">
+      <span class="phase-tag"><span class="hexnum">09</span> 클라이맥스 · 수확</span>
+      <h2>MoSCoW — 범위 확정</h2>
+      <p class="lede">세션의 마지막 결정. 어떤 방에 꿀을 채우고, 어떤 방을 봉인할 것인가.</p>
+    </div>
+    <div class="moscow rv">
+      <div class="tier must">
+        <div class="thead">
+          <span class="tbadge">M</span>
+          <div><div class="tname">Must — 가득 채운 방</div><div class="tdesc">이것 없이는 Waggle이 아니다</div></div>
+        </div>
+        <div class="titems">
+          <span class="titem">팀 컨텍스트 서버 (MCP)</span>
+          <span class="titem">AI 스프린트 보드</span>
+          <span class="titem">스토리 컨텍스트 번들</span>
+          <span class="titem">백그라운드 잡 레일</span>
+          <span class="titem">노티 인박스</span>
+          <span class="titem">비개발자 LLM · 코드인터프리터</span>
+          <span class="titem">캘린더 기본</span>
+        </div>
+      </div>
+      <div class="tier should">
+        <div class="thead">
+          <span class="tbadge">S</span>
+          <div><div class="tname">Should — 다음에 채울 방</div><div class="tdesc">차별화를 완성하는 두 번째 물결</div></div>
+        </div>
+        <div class="titems">
+          <span class="titem">파티모드 3의식</span>
+          <span class="titem">P2P 메시 1단계</span>
+          <span class="titem">신호 기반 상태 전이</span>
+          <span class="titem">DoD 검증</span>
+          <span class="titem">승인 큐</span>
+        </div>
+      </div>
+      <div class="tier could">
+        <div class="thead">
+          <span class="tbadge">C</span>
+          <div><div class="tname">Could — 비워둔 방</div><div class="tdesc">여유가 생기면 채운다</div></div>
+        </div>
+        <div class="titems">
+          <span class="titem">추정 메모리</span>
+          <span class="titem">미팅 고스트 패널</span>
+          <span class="titem">PR Court</span>
+          <span class="titem">온보딩 오토파일럿</span>
+          <span class="titem">유휴 컴퓨트 풀</span>
+        </div>
+      </div>
+      <div class="tier wont">
+        <div class="thead">
+          <span class="tbadge">W</span>
+          <div><div class="tname">Won't — 봉인한 방</div><div class="tdesc">이번 비전에서는 다루지 않는다</div></div>
+        </div>
+        <div class="titems">
+          <span class="titem">음성 인터페이스</span>
+          <span class="titem">에이전트 노동시장</span>
+          <span class="titem">풀 P2P 전용화</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CLOSING ============ -->
+<div class="closing">
+  <div class="wrap rv">
+    <div class="cq-mark">⬡⬡⬡</div>
+    <blockquote>
+      이 플랫폼의 본질은 'Jira 대체'가 아니라,<br>
+      팀의 합의된 문서가 모든 구성원의 AI에 흐르게 하는<br>
+      <b>컨텍스트 유통망</b>이다.
+    </blockquote>
+    <p class="csub">
+      보드·캘린더·파티모드·코드인터프리터는 그 유통망 위의 <b>소비자</b>일 뿐입니다.
+      그리고 claude-code-im 저장소는 유통망의 전 구간을 이미 보유하고 있습니다.
+    </p>
+    <div class="stack-line">
+      <span>MCP 서버 모드</span>
+      <span>에이전트 루프</span>
+      <span>권한 게이트</span>
+      <span>백그라운드 헤드리스</span>
+      <span>Ink UI</span>
+      <span>스킬 시스템</span>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <span class="bee">🐝</span>
+  Waggle · BMad 브레인스토밍 세션 기념 아티팩트 · 2026-08-15 · 기법 5종 · 아이디어 66 · 수렴 완료<br>
+  꿀을 찾은 벌은 돌아와 춤을 춥니다 — 다음 춤은 PRD에서.
+</footer>
+
+<script>
+document.documentElement.classList.add('js');
+(function(){
+  if(!('IntersectionObserver' in window)){
+    document.querySelectorAll('.rv').forEach(function(el){el.classList.add('in')});
+    return;
+  }
+  var io=new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}
+    });
+  },{threshold:.06,rootMargin:'0px 0px -40px 0px'});
+  document.querySelectorAll('.rv').forEach(function(el){io.observe(el)});
+})();
+</script>
+</body>
+</html>

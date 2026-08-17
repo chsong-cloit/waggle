@@ -1,0 +1,66 @@
+# Waggle 서버 이미지 — AD-2 "단일 이미지, 진입점 2개"의 그 이미지.
+# 지금은 api 만 CMD 로 걸려 있고, worker 는 같은 이미지에서 다른 진입점으로 뜬다.
+#
+# 빌드 컨텍스트는 **저장소 루트**다 — 서버가 `@waggle/contracts` 워크스페이스 패키지에
+# 의존하므로 워크스페이스 밖에서는 설치가 성립하지 않는다.
+
+FROM node:24-alpine AS build
+RUN corepack enable
+WORKDIR /repo
+
+# 매니페스트만 먼저 복사해 의존성 레이어를 캐시한다.
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY packages/contracts/package.json packages/contracts/
+COPY apps/server/package.json apps/server/
+RUN pnpm install --frozen-lockfile --filter @waggle/server...
+
+COPY packages/contracts packages/contracts
+COPY apps/server apps/server
+
+# Prisma 클라이언트는 생성물이라 저장소에 없다 — 타입 검사 전에 만들어야 한다.
+RUN pnpm --filter @waggle/server exec prisma generate
+RUN pnpm --filter @waggle/contracts build && pnpm --filter @waggle/server build
+# 시드 스킬은 `.md` 선언이라 tsc 산출물에 포함되지 않는다 — 이미지에 동봉한다(AD-17).
+RUN cp -R apps/server/src/seed-skills apps/server/dist/seed-skills
+
+# 평면 런타임 트리로 모은다.
+RUN pnpm --filter @waggle/server deploy --prod --legacy /out
+
+# `deploy` 가 남기지 못하는 두 가지를 직접 채운다:
+#  ① 워크스페이스 패키지 — 저장소 밖을 가리키는 **깨진 심링크**로 남으므로 실물 복사로 대체한다.
+#  ② Prisma 생성물(.prisma) — 생성물이라 패키지 파일 목록에 없다.
+RUN rm -rf /out/node_modules/@waggle/contracts && \
+    mkdir -p /out/node_modules/@waggle/contracts && \
+    cp packages/contracts/package.json /out/node_modules/@waggle/contracts/ && \
+    cp -R packages/contracts/dist /out/node_modules/@waggle/contracts/dist && \
+    mkdir -p /out/node_modules/.prisma && \
+    cp -R apps/server/node_modules/.prisma/. /out/node_modules/.prisma/
+
+FROM node:24-alpine AS runtime
+ENV NODE_ENV=production
+WORKDIR /app
+# 루트로 돌지 않는다.
+USER node
+COPY --from=build --chown=node:node /out/node_modules ./node_modules
+COPY --from=build --chown=node:node /out/dist ./dist
+COPY --from=build --chown=node:node /out/package.json ./
+# 마이그레이션 실행용(AD-15: api·worker 기동 전 전용 스텝에서 1회).
+COPY --from=build --chown=node:node /repo/apps/server/prisma ./prisma
+COPY --from=build --chown=node:node /repo/apps/server/prisma.config.ts ./
+EXPOSE 3000
+CMD ["node", "dist/entry/api.js"]
+
+# ── 마이그레이션 전용 이미지 ─────────────────────────────────
+#
+# ⚠ 이 스테이지가 **마지막**이므로 Docker 의 기본 타깃이 된다. compose 의 api·worker 는
+#   반드시 `target: runtime` 을 명시해야 한다 — 빼면 서버가 마이그레이션만 돌고 종료한다.
+#
+# 런타임 이미지와 분리하는 이유: `prisma` CLI 는 devDependency 라 `deploy --prod` 트리에
+# 없고, **넣어서도 안 된다** — api·worker 컨테이너가 스키마를 바꿀 수 있으면 "마이그레이션은
+# 전용 스텝에서 1회"(AD-15)가 형식만 남는다. 도구를 못 갖게 하는 편이 규칙보다 강하다.
+FROM node:24-alpine AS migrate
+ENV NODE_ENV=production
+WORKDIR /repo
+COPY --from=build /repo /repo
+WORKDIR /repo/apps/server
+CMD ["npx", "prisma", "migrate", "deploy"]
