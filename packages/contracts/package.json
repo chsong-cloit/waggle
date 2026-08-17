@@ -16,10 +16,13 @@
       "default": "./dist/desktop-bridge.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/"
   },
   "dependencies": {
     "zod": "^4.4.0"
