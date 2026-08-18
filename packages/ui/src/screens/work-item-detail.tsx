@@ -1,13 +1,17 @@
-import type { Doc, WorkItemKind, WorkItemPriority, WorkItemStatus } from '@waggle/contracts'
+import { useState } from 'react'
+import type { CustomFieldDef, Doc, WorkItemKind, WorkItemPriority, WorkItemStatus } from '@waggle/contracts'
+import { ActivityLog } from '@/components/activity-log'
 import { Button } from '@/components/button'
 import { ContextBundlePanel } from '@/components/context-bundle-panel'
 import { DocStatusBadge } from '@/components/doc-status-badge'
 import { FieldRow, InlineSelect, InlineText, LabelsField } from '@/components/field'
 import { Icon, icons } from '@/components/icon'
+import { IssueLinksPanel } from '@/components/issue-links-panel'
 import { OfflineBadge } from '@/components/offline-badge'
 import { SectionHeading } from '@/components/primitives'
 import { cn } from '@/lib/cn'
 import { useSelectedWorkItem } from '@/lib/selection'
+import { useIssueExtension } from '@/lib/use-issue-extension'
 import { useMembers } from '@/lib/use-members'
 import { useWorkItem } from '@/lib/use-work-item'
 import {
@@ -19,6 +23,9 @@ import {
   STATUS_LABEL,
   STATUS_ORDER,
 } from '@/lib/work-item-meta'
+
+/** 상세 화면 하단 탭 — FR-31 활동 이력 탭 추가. */
+type DetailTab = 'description' | 'activity' | 'links'
 
 const CHECKBOX = /^\s*[-*]\s*\[( |x|X)\]\s*(.+)$/
 
@@ -51,6 +58,9 @@ export function WorkItemDetail() {
   const detail = useWorkItem(selectedId)
   const members = useMembers()
   const item = detail.item
+  // FR-31: 활동 이력·워치·투표·이슈 링크
+  const extension = useIssueExtension(selectedId)
+  const [tab, setTab] = useState<DetailTab>('description')
 
   if (!selectedId || (!detail.loading && !item)) {
     return (
@@ -95,6 +105,34 @@ export function WorkItemDetail() {
           onSave={(title) => detail.patch({ title })}
           className="-ml-2 text-[1.6rem] font-bold leading-tight tracking-[-0.02em]"
         />
+
+        {/* FR-31: 워치·투표 — 이슈 참여 버튼 */}
+        <div className="flex items-center gap-2">
+          <Button
+            variant={extension.watching ? 'outline' : 'ghost'}
+            size="sm"
+            aria-pressed={extension.watching}
+            onClick={() => void extension.toggleWatch()}
+          >
+            <span aria-hidden="true">{extension.watching ? '👁' : '👁‍🗨'}</span>
+            {extension.watching ? '워치 중' : '워치'}
+            {extension.watcherCount > 0 && (
+              <span className="font-mono text-mono-sm text-ink-muted">{extension.watcherCount}</span>
+            )}
+          </Button>
+          <Button
+            variant={extension.voted ? 'outline' : 'ghost'}
+            size="sm"
+            aria-pressed={extension.voted}
+            onClick={() => void extension.toggleVote()}
+          >
+            <span aria-hidden="true">{extension.voted ? '▲' : '△'}</span>
+            투표
+            {extension.voteCount > 0 && (
+              <span className="font-mono text-mono-sm text-ink-muted">{extension.voteCount}</span>
+            )}
+          </Button>
+        </div>
 
         <section className="flex max-w-[46rem] flex-col rounded-lg border border-line bg-panel px-3.5 py-2.5">
           <FieldRow label="상태">
@@ -175,60 +213,20 @@ export function WorkItemDetail() {
           <FieldRow label="라벨">
             <LabelsField labels={item.labels} onSave={(labels) => detail.patch({ labels })} />
           </FieldRow>
-        </section>
 
-        <section className="flex max-w-[46rem] flex-col gap-1.5">
-          <SectionHeading rule={false}>설명</SectionHeading>
-          <p className="m-0 text-label text-ink-muted">
-            <code className="rounded bg-inset px-1 font-mono">- [ ] 항목</code> 으로 쓰면 아래
-            수용 기준 목록에 나타납니다.
-          </p>
-          <InlineText
-            ariaLabel="설명"
-            multiline
-            value={item.body}
-            placeholder="무엇을 만들고, 무엇이 되면 끝인지 적으세요."
-            onSave={(body) => detail.patch({ body })}
-            className="-ml-2 text-body-sm"
-          />
+          {/* FR-31: 커스텀 필드 값 — 프로젝트에 정의된 커스텀 필드별 값 편집 */}
+          {extension.customFieldValues.map((cfv) => (
+            <FieldRow key={cfv.fieldId} label={cfv.fieldName}>
+              <CustomFieldValueEditor
+                fieldType={cfv.fieldType}
+                options={cfv.options}
+                value={cfv.value}
+                onChange={(v) => void extension.upsertCustomFieldValue(cfv.fieldId, v)}
+                onDelete={() => void extension.deleteCustomFieldValue(cfv.fieldId)}
+              />
+            </FieldRow>
+          ))}
         </section>
-
-        {criteria.length > 0 && (
-          <section className="flex max-w-[46rem] flex-col gap-2">
-            <SectionHeading rule={false}>수용 기준</SectionHeading>
-            <div className="flex flex-col gap-px overflow-hidden rounded-md border border-line bg-line">
-              {criteria.map((c) => (
-                <button
-                  key={c.line}
-                  type="button"
-                  onClick={() => void detail.patch({ body: toggleAcceptance(item.body, c.line) })}
-                  className="flex w-full cursor-pointer items-start gap-2.5 bg-panel px-[13px] py-[11px] text-left transition-colors hover:bg-card"
-                >
-                  <span
-                    className={cn(
-                      'mt-px flex size-4 flex-none items-center justify-center rounded-sm border text-[0.625rem]',
-                      c.met
-                        ? 'border-success bg-success-surface text-success'
-                        : 'border-line-strong text-ink-muted',
-                    )}
-                    aria-hidden="true"
-                  >
-                    {c.met ? '✓' : ''}
-                  </span>
-                  <span
-                    className={cn(
-                      'text-body-sm leading-[1.55]',
-                      c.met ? 'text-ink-muted line-through' : 'text-ink-secondary',
-                    )}
-                  >
-                    <span className="sr-only">{c.met ? '충족: ' : '미충족: '}</span>
-                    {c.text}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
 
         <section className="flex max-w-[46rem] flex-col gap-2">
           <SectionHeading rule={false}>내 메모</SectionHeading>
@@ -282,6 +280,107 @@ export function WorkItemDetail() {
             )}
           </div>
         </section>
+
+        {/* FR-31: 탭 — 설명·활동 이력·이슈 링크 */}
+        <section className="flex max-w-[46rem] flex-col gap-3">
+          <div className="flex gap-1 border-b border-line" role="tablist">
+            {([
+              { id: 'description', label: '설명' },
+              { id: 'activity', label: `활동 이력${extension.activity.length > 0 ? ` (${extension.activity.length})` : ''}` },
+              { id: 'links', label: `이슈 링크${extension.links.length > 0 ? ` (${extension.links.length})` : ''}` },
+            ] as const).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  'cursor-pointer border-b-2 px-3 py-2 text-body-sm font-medium transition-colors',
+                  tab === t.id
+                    ? 'border-accent text-ink'
+                    : 'border-transparent text-ink-muted hover:text-ink-secondary',
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'description' && (
+            <>
+              <section className="flex flex-col gap-1.5">
+                <SectionHeading rule={false}>설명</SectionHeading>
+                <p className="m-0 text-label text-ink-muted">
+                  <code className="rounded bg-inset px-1 font-mono">- [ ] 항목</code> 으로 쓰면 수용 기준 목록에 나타납니다.
+                </p>
+                <InlineText
+                  ariaLabel="설명"
+                  multiline
+                  value={item.body}
+                  placeholder="무엇을 만들고, 무엇이 되면 끝인지 적으세요."
+                  onSave={(body) => detail.patch({ body })}
+                  className="-ml-2 text-body-sm"
+                />
+              </section>
+
+              {criteria.length > 0 && (
+                <section className="flex flex-col gap-2">
+                  <SectionHeading rule={false}>수용 기준</SectionHeading>
+                  <div className="flex flex-col gap-px overflow-hidden rounded-md border border-line bg-line">
+                    {criteria.map((c) => (
+                      <button
+                        key={c.line}
+                        type="button"
+                        onClick={() => void detail.patch({ body: toggleAcceptance(item.body, c.line) })}
+                        className="flex w-full cursor-pointer items-start gap-2.5 bg-panel px-[13px] py-[11px] text-left transition-colors hover:bg-card"
+                      >
+                        <span
+                          className={cn(
+                            'mt-px flex size-4 flex-none items-center justify-center rounded-sm border text-[0.625rem]',
+                            c.met
+                              ? 'border-success bg-success-surface text-success'
+                              : 'border-line-strong text-ink-muted',
+                          )}
+                          aria-hidden="true"
+                        >
+                          {c.met ? '✓' : ''}
+                        </span>
+                        <span
+                          className={cn(
+                            'text-body-sm leading-[1.55]',
+                            c.met ? 'text-ink-muted line-through' : 'text-ink-secondary',
+                          )}
+                        >
+                          <span className="sr-only">{c.met ? '충족: ' : '미충족: '}</span>
+                          {c.text}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+
+          {tab === 'activity' && (
+            <section className="flex flex-col gap-2">
+              <SectionHeading rule={false}>활동 이력</SectionHeading>
+              <ActivityLog entries={extension.activity} />
+            </section>
+          )}
+
+          {tab === 'links' && (
+            <section className="flex flex-col gap-2">
+              <IssueLinksPanel
+                links={extension.links}
+                currentItemId={item.id}
+                onCreateLink={(input) => extension.createLink(input).then(() => undefined)}
+                onRemoveLink={(linkId) => extension.removeLink(linkId)}
+              />
+            </section>
+          )}
+        </section>
       </div>
 
       <ContextBundlePanel
@@ -312,6 +411,74 @@ function PersonalDoc({ doc, onPromote }: { doc: Doc; onPromote: () => void }) {
           동료 한 명이 확인하면 팀 문서가 되고, 그때부터 팀원의 AI가 이 문서를 참고합니다
         </span>
       </div>
+    </div>
+  )
+}
+
+/**
+ * 커스텀 필드 값 편집기 (FR-31) — 필드 타입별로 적절한 입력 컨트롤을 렌더한다.
+ * text: 텍스트 입력, number: 숫자 입력, select: 드롭다운, date: 날짜, user: 텍스트(userId).
+ */
+function CustomFieldValueEditor({
+  fieldType,
+  options,
+  value,
+  onChange,
+  onDelete,
+}: {
+  fieldType: CustomFieldDef['type']
+  options: string[]
+  value: unknown
+  onChange: (v: unknown) => void
+  onDelete: () => void
+}) {
+  const strValue = value === null || value === undefined ? '' : String(value)
+
+  return (
+    <div className="flex items-center gap-2">
+      {fieldType === 'select' ? (
+        <select
+          value={strValue}
+          onChange={(e) => onChange(e.target.value || null)}
+          className="cursor-pointer rounded-md border border-line bg-card px-2 py-1 text-body-sm text-ink hover:border-line-strong focus:border-accent focus:outline-none"
+        >
+          <option value="">—</option>
+          {options.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+      ) : fieldType === 'number' ? (
+        <input
+          type="number"
+          value={strValue === '' ? '' : Number(strValue)}
+          placeholder="—"
+          onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+          className="w-24 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-ink hover:border-line-strong focus:border-accent focus:outline-none"
+        />
+      ) : fieldType === 'date' ? (
+        <input
+          type="date"
+          value={strValue}
+          onChange={(e) => onChange(e.target.value || null)}
+          className="rounded-md border border-line bg-card px-2 py-1 text-body-sm text-ink hover:border-line-strong focus:border-accent focus:outline-none"
+        />
+      ) : (
+        <input
+          type="text"
+          value={strValue}
+          placeholder="—"
+          onChange={(e) => onChange(e.target.value || null)}
+          className="w-40 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-ink hover:border-line-strong focus:border-accent focus:outline-none"
+        />
+      )}
+      <button
+        type="button"
+        onClick={onDelete}
+        className="cursor-pointer text-ink-muted hover:text-warning"
+        aria-label="커스텀 필드 값 삭제"
+      >
+        <Icon paths={['M6 6l12 12', 'M18 6L6 18']} size={14} />
+      </button>
     </div>
   )
 }

@@ -16,6 +16,7 @@ import { ApprovalService } from '../safety/approval.service.js'
 import { AuditService } from '../safety/audit.service.js'
 import { ConfirmRegistry } from '../safety/confirm-registry.js'
 import { ProjectService } from '../work-graph/project.service.js'
+import { SkillService } from '../skills/skill.service.js'
 import { DocIndexService } from './doc-index.service.js'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -42,6 +43,7 @@ export class DocService implements OnModuleInit {
     private readonly confirm: ConfirmRegistry,
     private readonly bus: EventBus,
     private readonly index: DocIndexService,
+    private readonly skills: SkillService,
   ) {}
 
   /**
@@ -138,6 +140,8 @@ export class DocService implements OnModuleInit {
           ownerName: actor.name,
           headRevision: 1,
           approvedRevision: null,
+          originRunId: input.originRunId ?? null,
+          originSkillHash: input.originSkillHash ?? null,
           versions: {
             create: {
               id: ulid(),
@@ -304,6 +308,18 @@ export class DocService implements OnModuleInit {
       throw new BadRequestException('이미 승인된 리비전입니다')
     }
 
+    // **스킬 문서 승격 시 매니페스트 검증** (AD-17, 설계 §2).
+    // 승격 요청 전에 검증해 반려 사유를 작성자에게 전달한다.
+    if (doc.kind === 'skill') {
+      const result = this.skills.validateForPromotion(version.content)
+      if (!result.ok) {
+        throw new BadRequestException({
+          message: '스킬 매니페스트 검증 실패',
+          rejections: result.rejections,
+        })
+      }
+    }
+
     const request = await this.approvals.open({
       projectId: doc.projectId,
       kind: 'promotion',
@@ -375,7 +391,12 @@ export class DocService implements OnModuleInit {
         decision: 'allow',
         subjectType: 'doc',
         subjectId: docId,
-        evidence: { revision: target },
+        evidence: {
+          revision: target,
+          // 스킬 실행 산출물인 경우 실행 출처 기록 (AD-17, FR-27).
+          originRunId: doc.originRunId,
+          originSkillHash: doc.originSkillHash,
+        },
       })
     })
 
@@ -394,5 +415,11 @@ export class DocService implements OnModuleInit {
       projectId: doc.projectId,
       payload: { docId, revision: target, title: doc.title, ownerId: doc.ownerId },
     })
+
+    // **스킬 문서 승격 확정 시 스킬 인덱스 리로드** (AD-17).
+    // 승인된 스킬이 실행 가능 목록에 즉시 반영된다.
+    if (doc.kind === 'skill') {
+      await this.skills.reloadTeamSkills()
+    }
   }
 }

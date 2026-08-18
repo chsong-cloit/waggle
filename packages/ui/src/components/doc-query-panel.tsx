@@ -58,7 +58,7 @@ export function DocQueryPanel({ projectId }: { projectId: string | null }) {
           id="doc-query-input"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void ask()}
+          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void ask()}
           placeholder="예: 배포 승인은 누가 하나요?"
           className="min-w-[240px] flex-1 rounded-md border border-line-mid bg-card px-3 py-2 text-body-sm text-ink placeholder:text-ink-muted"
         />

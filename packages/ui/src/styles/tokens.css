@@ -273,6 +273,14 @@
     animation: w-pulse 2s ease-in-out infinite;
   }
 
+  /* 데스크톱 창 드래그 — macOS hiddenInset 타이틀바 보상 (AD-10 씬 셸) */
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
   /* 모션 감소 — OS 설정 존중 (Accessibility Floor) */
   @media (prefers-reduced-motion: reduce) {
     .animate-w-spin,

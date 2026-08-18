@@ -23,6 +23,9 @@ export const ActionType = z.enum([
   // 코딩 에이전트 (FR-26)
   'code.edit_file',
   'code.run_command',
+  'code.exit_plan_mode',
+  'code.enter_worktree',
+  'code.exit_worktree',
   // 외부
   'external.send',
 ])
@@ -161,6 +164,24 @@ export const POLICY_CATALOG: readonly PolicyCatalogEntry[] = [
     sideEffect: 'final',
     defaultDecision: 'ask',
     description: '에이전트의 명령 실행 — 승인 전 실행 불가',
+  },
+  {
+    actionType: 'code.exit_plan_mode',
+    sideEffect: 'final',
+    defaultDecision: 'ask',
+    description: '플랜 모드 종료 — 승인 후 planMode 해제 및 루프 재개',
+  },
+  {
+    actionType: 'code.enter_worktree',
+    sideEffect: 'final',
+    defaultDecision: 'ask',
+    description: '워크트리 진입 — 격리 작업 공간 생성',
+  },
+  {
+    actionType: 'code.exit_worktree',
+    sideEffect: 'final',
+    defaultDecision: 'ask',
+    description: '워크트리 종료 — 작업 공간 정리',
   },
   {
     actionType: 'external.send',

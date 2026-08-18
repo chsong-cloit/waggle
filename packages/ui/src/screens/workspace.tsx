@@ -182,7 +182,7 @@ export function Workspace() {
               aria-label="메시지"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && send()}
+              onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && send()}
               placeholder="보드·문서·캘린더와 엮어 물어보세요"
               className="min-w-[200px] flex-1 rounded-md border border-line-mid bg-card px-3 py-2 text-body-sm text-ink placeholder:text-ink-muted"
             />

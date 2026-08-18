@@ -9,7 +9,7 @@
 export const oidcConfig = {
   issuer: import.meta.env.VITE_OIDC_ISSUER ?? 'http://localhost:8080/realms/waggle',
   clientId: import.meta.env.VITE_OIDC_CLIENT_ID ?? 'waggle-spa',
-  apiUrl: import.meta.env.VITE_API_URL ?? 'http://localhost:3000',
+  apiUrl: import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? '' : 'http://localhost:3000'),
 }
 
 export const endpoints = {

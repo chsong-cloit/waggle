@@ -30,8 +30,11 @@ export const ParamItems = z
 export type ParamItems = z.infer<typeof ParamItems>
 
 /**
- * 허용 키는 `type · required · enum · items · default` **다섯뿐**이다.
- * `.strict()` 가 그 외 키를 파싱 실패로 만든다 — 이것이 "닫힌 DSL"의 집행 지점이다.
+ * 허용 키는 `type · required · enum · items · default · label · help · placeholder`
+ * **여덟**이다. `.strict()` 가 그 외 키를 파싱 실패로 만든다 — 이것이 "닫힌 DSL"의 집행 지점이다.
+ *
+ * `label · help · placeholder` 는 **UI 표시용 메타데이터**다 — 컴파일러가 검증 스키마에
+ * 옮기지 않고 폼 렌더에서만 쓴다. 일반인이 params 키(`workItemId` 등)를 그대로 보는 것을 막는다.
  */
 export const ParamSpec = z
   .object({
@@ -40,6 +43,12 @@ export const ParamSpec = z
     enum: z.array(EnumMember).min(1).optional(),
     items: ParamItems.optional(),
     default: z.unknown().optional(),
+    /** UI 폼 라벨 — 없으면 params 키를 그대로 쓴다. */
+    label: z.string().min(1).max(120).optional(),
+    /** UI 폼 도움말 — 필드 아래 부 설명. */
+    help: z.string().min(1).max(300).optional(),
+    /** UI 입력 placeholder. */
+    placeholder: z.string().min(1).max(200).optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {
@@ -137,6 +146,11 @@ export const SkillStepDecl = z
 
     /** approval — 등록된 `mutating` + `sideEffect: final` 도구 이름. */
     action: z.string().min(1).optional(),
+
+    /** input (AD-23) — 사람에게 렌더되는 질문 문면. 보간 소스는 params·직전 스텝 output으로 폐쇄(M-1). */
+    prompt: z.string().min(1).optional(),
+    /** input (AD-23) — 응답 형식. contracts 배포 스키마 이름 참조. */
+    schema: z.string().min(1).optional(),
   })
   .strict()
   .superRefine((step, ctx) => {
@@ -148,6 +162,9 @@ export const SkillStepDecl = z
     }
     if (step.kind === 'verify' && (step.rules ?? []).length === 0) {
       ctx.addIssue({ code: 'custom', message: `${step.id}: verify 스텝에 rules 가 없습니다` })
+    }
+    if (step.kind === 'input' && !step.prompt) {
+      ctx.addIssue({ code: 'custom', message: `${step.id}: input 스텝에 prompt 가 없습니다` })
     }
   })
 export type SkillStepDecl = z.infer<typeof SkillStepDecl>
@@ -193,6 +210,7 @@ export const SkillRejectionCode = z.enum([
   'skill_ref_cycle',
   'interpolation_in_static_field',
   'approval_inside_fanout',
+  'input_inside_fanout',
   'approval_action_not_final',
   'fanout_domain_invalid',
   'duplicate_step_id',
@@ -501,6 +519,13 @@ function checkFanout(steps: SkillStepDecl[], ctx: SkillValidationContext, reject
           message: `팬아웃 하위에는 approval 을 둘 수 없습니다 — 합류 후 단일 approval 로 두세요`,
         })
       }
+      if (other.kind === 'input' && other.id.startsWith(scope)) {
+        rejections.push({
+          code: 'input_inside_fanout',
+          field: `steps.${other.id}`,
+          message: `팬아웃 하위에는 input 을 둘 수 없습니다 — 폭 N 이 질문 N 건이 되는 것을 금지합니다(AD-23)`,
+        })
+      }
     }
   }
 }
@@ -518,3 +543,53 @@ function checkStepIds(steps: SkillStepDecl[], rejections: SkillRejection[]): voi
     seen.add(step.id)
   }
 }
+
+/* ── 팩 임포트 (Story 14.5) ─────────────────────────────────── */
+
+/**
+ * 외부 스킬 팩(BMad, gstack 등)을 Waggle 스킬 문서로 변환·임포트한다.
+ *
+ * 팩은 스킬 매니페스트 배열이다. 각 매니페스트는 `SkillManifest` 검증을 통과해야 하며,
+ * 임포트 시 모든 스킬이 검증을 통과하거나 전체가 거부된다(all-or-nothing).
+ */
+export const PackSkillEntry = z
+  .object({
+    /** 스킬 매니페스트 — frontmatter 내용. */
+    manifest: z.record(z.string(), z.unknown()),
+    /** 스킬 본문 지시문. */
+    body: z.string().default(''),
+  })
+  .strict()
+export type PackSkillEntry = z.infer<typeof PackSkillEntry>
+
+export const ImportPack = z
+  .object({
+    /** 팩 출처 식별자 — 'bmad' | 'gstack' | 'custom'. */
+    source: z.enum(['bmad', 'gstack', 'custom']),
+    /** 임포트할 스킬 목록. */
+    skills: z.array(PackSkillEntry).min(1),
+  })
+  .strict()
+export type ImportPack = z.infer<typeof ImportPack>
+
+/** 팩 임포트 결과 — 스킬별 성공/실패. */
+export const ImportPackResult = z
+  .object({
+    imported: z.array(z.string()),
+    rejected: z
+      .array(
+        z.object({
+          name: z.string(),
+          rejections: z.array(
+            z.object({
+              code: z.string(),
+              field: z.string(),
+              message: z.string(),
+            }),
+          ),
+        }),
+      )
+      .default([]),
+  })
+  .strict()
+export type ImportPackResult = z.infer<typeof ImportPackResult>

@@ -1,7 +1,8 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { BrowserWindow, Notification, app, ipcMain, session, shell } from 'electron'
+import { BrowserWindow, Notification, app, dialog, ipcMain, session, shell } from 'electron'
+import { startLocalBroker, stopLocalBroker, getBrokerStatus } from './local-broker.js'
 
 /**
  * Waggle 데스크톱 셸 — main 프로세스.
@@ -284,6 +285,34 @@ function registerIpc(): void {
     if (typeof count !== 'number' || !Number.isFinite(count)) return
     app.setBadgeCount(Math.max(0, Math.trunc(count)))
   })
+
+  /* ── 로컬 실행 평면 브로커 (AD-21) ─────────────────────── */
+
+  /** 디렉토리 선택 다이얼로그 — 사용자가 로컬 프로젝트를 지목한다. */
+  ipcMain.handle('waggle:select-workdir', async () => {
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: '코딩 세션에 연결할 프로젝트 디렉토리를 선택하세요',
+      properties: ['openDirectory'],
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  /** 로컬 브로커 시작 — 선택한 workdir 에서 파일 읽기·쓰기·명령 실행. */
+  ipcMain.handle('waggle:start-broker', async (_event, workdir: unknown, apiKey: unknown) => {
+    if (typeof workdir !== 'string' || typeof apiKey !== 'string') {
+      throw new Error('workdir와 apiKey가 필요합니다')
+    }
+    const url = await startLocalBroker(workdir, apiKey)
+    return { url, workdir }
+  })
+
+  ipcMain.handle('waggle:stop-broker', () => {
+    stopLocalBroker()
+    return true
+  })
+
+  ipcMain.handle('waggle:broker-status', () => getBrokerStatus())
 }
 
 /* ── 수명주기 ──────────────────────────────────────────── */

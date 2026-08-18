@@ -25,6 +25,8 @@ export class NotifyService implements OnModuleInit {
   onModuleInit(): void {
     this.bus.on('approval_request.created', async (event) => {
       const p = event.payload as Record<string, string | null>
+      // kind=question 은 스킬 input 스텝 질문 — run_question 노티로 발송한다(AD-23).
+      const isQuestion = p.kind === 'question'
       // 검토자가 지정되면 그 사람에게, 아니면 프로젝트 관리 권한자에게 간다.
       const recipients = p.reviewerId ? [p.reviewerId] : await this.projectRecipients(event.projectId, p.requesterId)
       for (const userId of recipients) {
@@ -32,9 +34,13 @@ export class NotifyService implements OnModuleInit {
         await this.create({
           userId,
           projectId: event.projectId,
-          kind: 'approval_request',
-          title: `승인 요청 — ${p.subjectLabel ?? ''}`,
-          body: `요청 주체 ${p.requesterName ?? ''}`,
+          kind: isQuestion ? 'run_question' : 'approval_request',
+          title: isQuestion
+            ? `스킬 질문 — ${p.subjectLabel ?? ''}`
+            : `승인 요청 — ${p.subjectLabel ?? ''}`,
+          body: isQuestion
+            ? (p.prompt ?? '')
+            : `요청 주체 ${p.requesterName ?? ''}`,
           deepLink: p.deepLink ?? '/docs',
         })
       }

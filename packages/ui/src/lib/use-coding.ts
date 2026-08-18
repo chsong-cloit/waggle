@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { CodingSession, CodingTurn, WorkspaceEntry } from '@waggle/contracts'
+import type { CodingSession, CodingTurn, ProjectCodingConfig, ProgressFile, WorkspaceEntry } from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
 import { useActiveProjectId } from '@/lib/project'
 import { useStream } from '@/lib/use-stream'
@@ -10,11 +10,11 @@ export interface SessionDetail extends CodingSession {
 }
 
 /**
- * 코딩 세션 (FR-26).
+ * 코딩 에이전트 세션 (FR-26).
  *
- * 승인 대기 턴은 사용자가 알림에서 승인해야 이어진다. 승인은 이 화면 밖에서 일어나므로
- * 스트림으로 밀려오는 승인 처리 신호에 맞춰 다시 읽는다 — 사용자가 새로고침하게 두면
- * "승인했는데 아무 일도 안 일어난다"로 읽힌다.
+ * 프로젝트 코딩 설정이 영구적으로 물린다 — 세션 시작 시 자동으로 읽어 적용한다.
+ * 승인 대기 턴은 사용자가 알림에서 승인해야 이어진다.
+ * 플랜 모드는 런타임 토글 — 헤더의 📋 버튼으로 중간에 켜고 끈다.
  */
 export function useCoding() {
   const projectId = useActiveProjectId()
@@ -26,11 +26,26 @@ export function useCoding() {
     active: null as SessionDetail | null,
     thinking: false,
   })
+  const [config, setConfig] = useState<ProjectCodingConfig | null>(null)
+  const [configLoading, setConfigLoading] = useState(false)
 
   const loadSession = useCallback(async (sessionId: string) => {
     const active = await api.get<SessionDetail>(`/api/coding-sessions/${sessionId}`)
     setState((s) => ({ ...s, active }))
   }, [])
+
+  const loadConfig = useCallback(async () => {
+    if (!projectId) return
+    setConfigLoading(true)
+    try {
+      const cfg = await api.get<ProjectCodingConfig>(`/api/projects/${projectId}/coding-config`)
+      setConfig(cfg)
+    } catch {
+      // 설정이 없으면 기본값 — 세션 시작 시 서버가 자동 생성한다.
+    } finally {
+      setConfigLoading(false)
+    }
+  }, [projectId])
 
   const load = useCallback(
     async (sessionId?: string) => {
@@ -55,9 +70,9 @@ export function useCoding() {
 
   useEffect(() => {
     void load()
-  }, [load])
+    void loadConfig()
+  }, [load, loadConfig])
 
-  // 승인이 처리되면 세션이 이어서 진행된다 — 그 결과를 받아 온다.
   useStream(['approval_request.resolved', 'notification.created'], () => {
     setState((s) => {
       if (s.active) void loadSession(s.active.id)
@@ -65,13 +80,25 @@ export function useCoding() {
     })
   })
 
+  /** 프로젝트 코딩 설정 갱신 — 프로젝트에 영구적으로 저장된다. */
+  const updateConfig = useCallback(
+    async (input: Partial<ProjectCodingConfig>) => {
+      if (!projectId) return
+      const updated = await api.put<ProjectCodingConfig>(`/api/projects/${projectId}/coding-config`, input)
+      setConfig(updated)
+      return updated
+    },
+    [projectId],
+  )
+
+  /** 세션 시작 — projectId만. 나머지는 프로젝트 설정에서 자동 적용. */
   const start = useCallback(
-    async (title: string, workItemId?: string) => {
+    async (opts: { title?: string; workItemId?: string }) => {
       if (!projectId) return
       const created = await api.post<CodingSession>('/api/coding-sessions', {
         projectId,
-        title,
-        ...(workItemId ? { workItemId } : {}),
+        ...(opts.title ? { title: opts.title } : {}),
+        ...(opts.workItemId ? { workItemId: opts.workItemId } : {}),
       })
       await load(created.id)
       return created
@@ -104,5 +131,42 @@ export function useCoding() {
     [load],
   )
 
-  return { ...state, projectId, reload: load, select: loadSession, start, send, close }
+  /** 세션 런타임 업데이트 — 플랜 모드를 중간에 켜고 끈다. */
+  const update = useCallback(
+    async (sessionId: string, patch: { planMode?: boolean }) => {
+      const updated = await api.patch<CodingSession>(`/api/coding-sessions/${sessionId}`, patch)
+      await loadSession(updated.id)
+      return updated
+    },
+    [loadSession],
+  )
+
+  /** 파일 읽기 — UI 파일 뷰어가 트리에서 파일을 클릭했을 때 쓴다. */
+  const readFile = useCallback(async (sessionId: string, path: string) => {
+    return api.get<{ content: string; path: string }>(
+      `/api/coding-sessions/${sessionId}/files/${encodeURIComponent(path)}`,
+    )
+  }, [])
+
+  /** progress.md 조회 — 이어가기 배너용. */
+  const getProgress = useCallback(async (sessionId: string) => {
+    return api.get<ProgressFile>(`/api/coding-sessions/${sessionId}/progress`)
+  }, [])
+
+  return {
+    ...state,
+    projectId,
+    config,
+    configLoading,
+    reload: load,
+    select: loadSession,
+    start,
+    send,
+    close,
+    update,
+    updateConfig,
+    readFile,
+    getProgress,
+    reloadConfig: loadConfig,
+  }
 }

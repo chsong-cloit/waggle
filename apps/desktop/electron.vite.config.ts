@@ -25,7 +25,13 @@ export default defineConfig({
     // 포트를 고정한다. strictPort 없이 두면 electron-vite 가 "다른 포트로 옮긴다"고
     // 출력해 놓고 실제로는 원래 포트에 바인딩하는 경우가 있어, main 이 받는
     // ELECTRON_RENDERER_URL 과 실제 서버 포트가 어긋난다(창이 빈 채로 뜬다).
-    server: { port: 5274, strictPort: true },
+    server: {
+      port: 5274,
+      strictPort: true,
+      proxy: {
+        '/api': 'http://localhost:3000',
+      },
+    },
     build: {
       // electron-vite 는 renderer 도 미니파이하지 않고 넘긴다 — 명시적으로 켠다.
       // (main·preload 는 스택 트레이스를 위해 기본 비미니파이로 둔다.)

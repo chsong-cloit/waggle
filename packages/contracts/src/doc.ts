@@ -34,6 +34,10 @@ export const Doc = z.object({
   headRevision: z.number().int().positive(),
   /** 마지막으로 **승인된** 리비전. 배포 계층이 소비하는 것은 오직 이것이다. */
   approvedRevision: z.number().int().positive().nullable(),
+  /** 스킬 실행 산출물인 경우 런 ID — provenance-chip이 실행 출처를 표시한다(AD-17). */
+  originRunId: Ulid.nullable(),
+  /** 스킬 실행 산출물인 경우 스킬 스냅샷 해시. */
+  originSkillHash: z.string().nullable(),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 })
@@ -71,6 +75,10 @@ export const CreateDoc = z.object({
   kind: DocKind.default('doc'),
   /** 개인 문서로 시작할지. 팀 문서 등급은 승인 게이트로만 도달한다. */
   visibility: DocVisibility.default('personal'),
+  /** 스킬 실행 산출물인 경우 런 ID — provenance-chip이 실행 출처를 표시한다(AD-17). */
+  originRunId: Ulid.optional(),
+  /** 스킬 실행 산출물인 경우 스킬 스냅샷 해시 — 실행 중 재승인이 지시를 바꾸지 않는다. */
+  originSkillHash: z.string().optional(),
 })
 export type CreateDoc = z.infer<typeof CreateDoc>
 
@@ -87,7 +95,7 @@ export const RequestPromotion = z.object({
   revision: z.number().int().positive().optional(),
   reviewerId: z.string().min(1).optional(),
   note: z.string().max(1000).optional(),
-})
+}).default({})
 export type RequestPromotion = z.infer<typeof RequestPromotion>
 
 export const RestoreRevision = z.object({

@@ -30,7 +30,10 @@ function release(): void {
 }
 
 /** 지정한 이벤트가 오면 `onEvent` 를 부른다. 연결 상태도 함께 돌려준다. */
-export function useStream(types: readonly string[], onEvent: () => void): { connected: boolean } {
+export function useStream(
+  types: readonly string[],
+  onEvent: (payload: unknown) => void,
+): { connected: boolean } {
   const [connected, setConnected] = useState(false)
   // 핸들러가 매 렌더 새로 만들어져도 구독을 다시 걸지 않는다 — 재구독은 이벤트 유실을 만든다.
   const handler = useRef(onEvent)
@@ -42,7 +45,7 @@ export function useStream(types: readonly string[], onEvent: () => void): { conn
     const offs = key
       .split(',')
       .filter(Boolean)
-      .map((t) => stream.on(t, () => handler.current()))
+      .map((t) => stream.on(t, (payload) => handler.current(payload)))
     offs.push(stream.onStatus(setConnected))
     return () => {
       for (const off of offs) off()

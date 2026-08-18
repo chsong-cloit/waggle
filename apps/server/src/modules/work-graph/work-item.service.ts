@@ -7,10 +7,13 @@ import type {
   Principal,
   Provenance,
   UpdateWorkItem,
+  WorkItemStatus,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { AuditService } from '../safety/audit.service.js'
 import { ProjectService } from './project.service.js'
+import { WorkflowService } from './workflow.service.js'
+import { IssueExtensionService } from './issue-extension.service.js'
 
 /**
  * 워크 아이템·스프린트 (FR-6) — Jira 핵심 동등.
@@ -24,6 +27,8 @@ export class WorkItemService {
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
     private readonly audit: AuditService,
+    private readonly workflow: WorkflowService,
+    private readonly issueExt: IssueExtensionService,
   ) {}
 
   /**
@@ -142,8 +147,35 @@ export class WorkItemService {
     if (!item) throw new NotFoundException('워크 아이템을 찾을 수 없습니다')
     await this.projects.assertMember(item.projectId, actor.id)
 
+    // 상태 전이가 있으면 워크플로 규칙 검증 (FR-30)
+    if (input.status !== undefined && input.status !== item.status) {
+      await this.workflow.validateTransition(
+        item.projectId,
+        item.status as WorkItemStatus,
+        input.status,
+        { ...item, ...input },
+      )
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const row = await tx.workItem.update({ where: { id }, data: input })
+
+      // 활동 이력 기록 (FR-31) — 변경된 필드의 before→after
+      const changes: Array<{ field: string; from: string | null; to: string | null }> = []
+      for (const [field, newVal] of Object.entries(input)) {
+        const oldVal = (item as Record<string, unknown>)[field]
+        if (oldVal !== newVal) {
+          changes.push({
+            field,
+            from: oldVal === null || oldVal === undefined ? null : String(oldVal),
+            to: newVal === null || newVal === undefined ? null : String(newVal),
+          })
+        }
+      }
+      if (changes.length > 0) {
+        await this.issueExt.recordActivity(tx, id, actor, changes)
+      }
+
       await this.audit.record(tx, {
         projectId: item.projectId,
         actorKind: 'human',

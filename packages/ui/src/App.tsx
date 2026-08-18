@@ -5,6 +5,7 @@ import { useSession, type Session } from '@/lib/auth'
 import { SCREEN_BY_KBD, type ScreenId } from '@/lib/screens'
 import { Login } from '@/screens/login'
 import { SprintBoard } from '@/screens/sprint-board'
+import { Issues } from '@/screens/issues'
 import { WorkItemDetail } from '@/screens/work-item-detail'
 import { DocHub } from '@/screens/doc-hub'
 import { Coding } from '@/screens/coding'
@@ -12,7 +13,9 @@ import { Workspace } from '@/screens/workspace'
 import { Calendar } from '@/screens/calendar'
 import { Inbox } from '@/screens/inbox'
 import { JobCenter } from '@/screens/job-center'
-import { Admin } from '@/screens/admin'
+import { Reports } from '@/screens/reports'
+import { Releases } from '@/screens/releases'
+import { Settings } from '@/screens/settings'
 
 /**
  * UX-DR18 키보드 완주성: `g` 다음에 서피스 키를 눌러 이동한다(`g b/d/w/c/n/j`).
@@ -71,13 +74,16 @@ type ViewContext = { navigate: (id: ScreenId) => void; session: Session }
 const SCREEN_VIEWS: Record<ScreenId, (ctx: ViewContext) => ReactNode> = {
   board: ({ navigate }) => <SprintBoard onNavigate={navigate} />,
   detail: () => <WorkItemDetail />,
+  issues: ({ navigate }) => <Issues onNavigate={navigate} />,
   docs: ({ session }) => <DocHub session={session} />,
   coding: () => <Coding />,
   workspace: () => <Workspace />,
   calendar: () => <Calendar />,
   inbox: ({ navigate }) => <Inbox onNavigate={navigate} />,
   jobs: () => <JobCenter />,
-  admin: ({ session }) => <Admin session={session} />,
+  reports: () => <Reports />,
+  releases: () => <Releases />,
+  settings: ({ session }) => <Settings session={session} />,
 }
 
 export default function App() {
@@ -94,7 +100,7 @@ export default function App() {
 
   if (!booted && !session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas text-label text-ink-muted">
+      <div className="drag-region flex min-h-screen items-center justify-center bg-canvas text-label text-ink-muted">
         세션을 확인하고 있습니다
       </div>
     )
@@ -105,11 +111,13 @@ export default function App() {
   const Screen = SCREEN_VIEWS[screen]
 
   return (
-    <div className="flex h-screen min-h-[840px] overflow-hidden bg-canvas text-ink">
+    <div className="flex h-screen overflow-hidden bg-canvas text-ink">
       <NavRail current={screen} onNavigate={navigate} session={session} onSignOut={signOut} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onNavigate={navigate} session={session} />
-        <Screen navigate={navigate} session={session} />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Screen navigate={navigate} session={session} />
+        </div>
       </div>
     </div>
   )

@@ -6,7 +6,12 @@ origin: waggle/builtin
 persona: architect
 priority_class: batch
 params:
-  workItemId: { type: string, required: true }
+  workItemId:
+    type: string
+    required: true
+    label: 작업 항목 ID
+    help: '포인트를 제안할 스토리의 식별자입니다 (예: S-42).'
+    placeholder: S-42
 allowed_tools: [search_similar_stories, propose_estimate]
 ---
 

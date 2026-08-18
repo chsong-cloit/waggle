@@ -11,7 +11,7 @@ import { ActionType } from './policy.js'
  * `void` 는 런이 취소·실패로 종결해 미해소 요청이 무효화된 상태다 — 노티는 처리됨으로
  * 내려가고 승인·반려 액션이 렌더되지 않는다. 사유 필수는 **사람의 반려**에만 적용된다.
  */
-export const ApprovalKind = z.enum(['promotion', 'gate_action', 'transition'])
+export const ApprovalKind = z.enum(['promotion', 'gate_action', 'transition', 'question'])
 export type ApprovalKind = z.infer<typeof ApprovalKind>
 
 export const ApprovalState = z.enum(['pending', 'approved', 'rejected', 'void'])
@@ -23,7 +23,7 @@ export const ApprovalRequest = z.object({
   kind: ApprovalKind,
   actionType: ActionType,
   /** 대상 식별자 — 모듈 경계를 넘으므로 soft reference 다. */
-  subjectType: z.enum(['doc', 'work_item', 'code_execution', 'coding_turn']),
+  subjectType: z.enum(['doc', 'work_item', 'code_execution', 'coding_turn', 'run_step']),
   subjectId: Ulid,
   subjectLabel: z.string().min(1),
   /** 승격 대상 리비전 등 액션별 부가 정보. */
@@ -55,6 +55,11 @@ export const ResolveApproval = z.discriminatedUnion('decision', [
     decision: z.literal('reject'),
     /** 반려는 사유 입력이 필수다 — 빈 문자열을 허용하지 않는다. */
     reason: z.string().min(1, '반려 사유가 필요합니다').max(1000),
+  }),
+  z.object({
+    decision: z.literal('respond'),
+    /** input 스텝 질문에 대한 응답 데이터(AD-23). */
+    response: z.record(z.string(), z.unknown()),
   }),
 ])
 export type ResolveApproval = z.infer<typeof ResolveApproval>

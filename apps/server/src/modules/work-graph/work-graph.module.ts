@@ -6,6 +6,7 @@ import {
   Module,
   Param,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -13,24 +14,55 @@ import {
 import {
   AddProjectMember,
   BoardQuery,
+  CreateAutomationRule,
+  CreateComponent,
+  CreateCustomField,
+  CreateIssueLink,
   CreateProject,
+  CreateRelease,
+  CreateSavedFilter,
   CreateSprint,
   CreateWorkItem,
   LinkWorkItems,
   ResolveDrafts,
   ResolveEstimate,
+  StructuredQuery,
+  UpdateAutomationRule,
+  UpdateBoardConfig,
+  UpdateNotificationScheme,
+  UpdatePermissionScheme,
+  UpdateProjectCodingConfig,
+  UpdateWorkflowConfig,
   UpdateWorkItem,
 } from '@waggle/contracts'
 import { AuthGuard, type AuthedRequest } from '../identity/auth.guard.js'
 import { ZodPipe } from '../../zod.pipe.js'
 import { PROJECT_QUERY_PORT, type ProjectQueryPort } from '../safety/ports.js'
+import { AutomationService } from './automation.service.js'
+import { BoardConfigService } from './board-config.service.js'
+import { IssueExtensionService } from './issue-extension.service.js'
 import { ProjectService } from './project.service.js'
+import { ReleaseService } from './release.service.js'
+import { ReportService } from './report.service.js'
+import { SavedFilterService } from './saved-filter.service.js'
+import { SchemeService } from './scheme.service.js'
 import { WorkItemService } from './work-item.service.js'
+import { WorkflowService } from './workflow.service.js'
 
 @Controller('api/projects')
 @UseGuards(AuthGuard)
 class ProjectController {
-  constructor(private readonly projects: ProjectService) {}
+  constructor(
+    private readonly projects: ProjectService,
+    private readonly boardConfig: BoardConfigService,
+    private readonly issueExt: IssueExtensionService,
+    private readonly savedFilters: SavedFilterService,
+    private readonly workflow: WorkflowService,
+    private readonly releases: ReleaseService,
+    private readonly reports: ReportService,
+    private readonly automation: AutomationService,
+    private readonly schemes: SchemeService,
+  ) {}
 
   @Get()
   list(@Req() req: AuthedRequest) {
@@ -64,12 +96,231 @@ class ProjectController {
   ) {
     return this.projects.addMember(id, body, req.principal!)
   }
+
+  /** 프로젝트 코딩 설정 조회 (AD-21). */
+  @Get(':id/coding-config')
+  getCodingConfig(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.projects.getCodingConfig(id, req.principal!)
+  }
+
+  /** 프로젝트 코딩 설정 갱신 — 프로젝트에 영구적으로 물린다. */
+  @Put(':id/coding-config')
+  updateCodingConfig(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdateProjectCodingConfig)) body: UpdateProjectCodingConfig,
+  ) {
+    return this.projects.updateCodingConfig(id, body, req.principal!)
+  }
+
+  /** 보드 설정 조회 (FR-32). */
+  @Get(':id/board-config')
+  getBoardConfig(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.boardConfig.get(id, req.principal!)
+  }
+
+  /** 보드 설정 갱신 — 스윔레인·WIP 제한·퀵필터. */
+  @Put(':id/board-config')
+  updateBoardConfig(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdateBoardConfig)) body: UpdateBoardConfig,
+  ) {
+    return this.boardConfig.update(id, body, req.principal!)
+  }
+
+  /* ── 커스텀 필드 (FR-31) ─────────────────────────────── */
+
+  /** 커스텀 필드 정의 목록. */
+  @Get(':id/custom-fields')
+  listCustomFields(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.listCustomFields(id, req.principal!)
+  }
+
+  /** 커스텀 필드 정의 생성. */
+  @Post(':id/custom-fields')
+  createCustomField(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(CreateCustomField)) body: CreateCustomField,
+  ) {
+    return this.issueExt.createCustomField(id, body, req.principal!)
+  }
+
+  /* ── 저장 필터 (FR-29) ───────────────────────────────── */
+
+  /** 저장 필터 목록 — 공유 필터는 모두가, 비공유는 작성자만. */
+  @Get(':id/saved-filters')
+  listSavedFilters(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.savedFilters.list(id, req.principal!)
+  }
+
+  /** 저장 필터 생성. */
+  @Post(':id/saved-filters')
+  createSavedFilter(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(CreateSavedFilter)) body: CreateSavedFilter,
+  ) {
+    return this.savedFilters.create(id, body, req.principal!)
+  }
+
+  /* ── 구조화 질의 실행 (FR-29) ────────────────────────── */
+
+  /** 구조화 질의 실행 — JQL 상당의 AND 조건으로 워크 아이템을 조회. */
+  @Post(':id/query')
+  executeQuery(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(StructuredQuery)) body: StructuredQuery,
+  ) {
+    return this.savedFilters.executeQuery(
+      { ...body, projectId: id },
+      req.principal!,
+    )
+  }
+
+  /* ── 워크플로 설정 (FR-30) ──────────────────────────── */
+
+  /** 워크플로 설정 조회 — 전이 규칙. */
+  @Get(':id/workflow')
+  getWorkflow(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.workflow.get(id, req.principal!)
+  }
+
+  /** 워크플로 설정 갱신 — 허용 전이 규칙 정의. */
+  @Put(':id/workflow')
+  updateWorkflow(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdateWorkflowConfig)) body: UpdateWorkflowConfig,
+  ) {
+    return this.workflow.update(id, body, req.principal!)
+  }
+
+  /* ── 릴리스 (FR-35) ──────────────────────────────────── */
+
+  /** 릴리스 목록. */
+  @Get(':id/releases')
+  listReleases(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.releases.listReleases(id, req.principal!)
+  }
+
+  /** 릴리스 생성. */
+  @Post(':id/releases')
+  createRelease(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(CreateRelease)) body: CreateRelease,
+  ) {
+    return this.releases.createRelease(id, body, req.principal!)
+  }
+
+  /* ── 컴포넌트 (FR-35) ────────────────────────────────── */
+
+  /** 컴포넌트 목록. */
+  @Get(':id/components')
+  listComponents(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.releases.listComponents(id, req.principal!)
+  }
+
+  /** 컴포넌트 생성. */
+  @Post(':id/components')
+  createComponent(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(CreateComponent)) body: CreateComponent,
+  ) {
+    return this.releases.createComponent(id, body, req.principal!)
+  }
+
+  /* ── 리포트 (FR-33) ──────────────────────────────────── */
+
+  /** 번다운 리포트 — 스프린트별 남은 포인트 추이. */
+  @Get(':id/reports/burndown')
+  burndown(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Query('sprintId') sprintId: string,
+  ) {
+    return this.reports.burndown(id, sprintId, req.principal!)
+  }
+
+  /** 벨로시티 리포트 — 종료된 스프린트별 완료 포인트. */
+  @Get(':id/reports/velocity')
+  velocity(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.reports.velocity(id, req.principal!)
+  }
+
+  /** 누적 흐름도 — 일자별 상태별 항목 수 (최근 90일). */
+  @Get(':id/reports/cumulative-flow')
+  cumulativeFlow(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.reports.cumulativeFlow(id, req.principal!)
+  }
+
+  /* ── 자동화 규칙 (FR-34) ──────────────────────────────── */
+
+  /** 자동화 규칙 목록. */
+  @Get(':id/automation-rules')
+  listAutomationRules(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.automation.list(id, req.principal!)
+  }
+
+  /** 자동화 규칙 생성. */
+  @Post(':id/automation-rules')
+  createAutomationRule(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(CreateAutomationRule)) body: CreateAutomationRule,
+  ) {
+    return this.automation.create(id, body, req.principal!)
+  }
+
+  /* ── 권한 스킴 (FR-36) ─────────────────────────────────── */
+
+  /** 권한 스킴 조회 — 역할→권한 매핑. */
+  @Get(':id/permission-scheme')
+  getPermissionScheme(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.schemes.getPermissionScheme(id, req.principal!)
+  }
+
+  /** 권한 스킴 갱신 — 역할→권한 매핑 수정. */
+  @Put(':id/permission-scheme')
+  updatePermissionScheme(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdatePermissionScheme)) body: UpdatePermissionScheme,
+  ) {
+    return this.schemes.updatePermissionScheme(id, body, req.principal!)
+  }
+
+  /* ── 알림 스킴 (FR-36) ─────────────────────────────────── */
+
+  /** 알림 스킴 조회 — 이벤트→수신자 매핑. */
+  @Get(':id/notification-scheme')
+  getNotificationScheme(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.schemes.getNotificationScheme(id, req.principal!)
+  }
+
+  /** 알림 스킴 갱신 — 이벤트→수신자 규칙 수정. */
+  @Put(':id/notification-scheme')
+  updateNotificationScheme(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdateNotificationScheme)) body: UpdateNotificationScheme,
+  ) {
+    return this.schemes.updateNotificationScheme(id, body, req.principal!)
+  }
 }
 
 @Controller('api')
 @UseGuards(AuthGuard)
 class WorkItemController {
-  constructor(private readonly items: WorkItemService) {}
+  constructor(
+    private readonly items: WorkItemService,
+    private readonly issueExt: IssueExtensionService,
+    private readonly automation: AutomationService,
+  ) {}
 
   /** 칸반 보드 — 텍스트·구조 필터(담당자/라벨/스프린트)를 함께 받는다(FR-6). */
   @Get('board')
@@ -156,15 +407,131 @@ class WorkItemController {
   closeSprint(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.items.closeSprint(id, req.principal!)
   }
+
+  /* ── 이슈 확장 (FR-31) ──────────────────────────────── */
+
+  /** 활동 이력 — 이슈의 모든 필드 변경. 감사 로그와 별개 표면. */
+  @Get('work-items/:id/activity')
+  listActivity(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.listActivity(id, req.principal!)
+  }
+
+  /** 워치 토글 — 이미 워치 중이면 해제, 아니면 워치. */
+  @Post('work-items/:id/watch')
+  toggleWatch(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.toggleWatch(id, req.principal!)
+  }
+
+  /** 워처 목록. */
+  @Get('work-items/:id/watchers')
+  listWatchers(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.listWatchers(id, req.principal!)
+  }
+
+  /** 투표 토글 — 이미 투표했으면 취소, 아니면 투표. */
+  @Post('work-items/:id/vote')
+  toggleVote(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.toggleVote(id, req.principal!)
+  }
+
+  /** 투표수 조회. */
+  @Get('work-items/:id/votes')
+  getVotes(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.getVotes(id, req.principal!)
+  }
+
+  /** 이슈 링크 생성 — blocks/relates/duplicates/clones (FR-31). */
+  @Post('work-items/:id/links')
+  createLink(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(CreateIssueLink)) body: CreateIssueLink,
+  ) {
+    return this.issueExt.createLink(id, body, req.principal!)
+  }
+
+  /** 이슈 링크 목록 — 양방향 모두. */
+  @Get('work-items/:id/links')
+  listLinks(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.listLinks(id, req.principal!)
+  }
+
+  /** 이슈 링크 삭제. */
+  @Post('work-items/:id/links/:linkId/delete')
+  deleteLink(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('linkId') linkId: string,
+  ) {
+    return this.issueExt.deleteLink(id, linkId, req.principal!)
+  }
+
+  /* ── 자동화 규칙 (FR-34) — 규칙 단위 엔드포인트 ─────── */
+
+  /** 자동화 규칙 갱신 — 부분 갱신. 활성화 토글 포함. */
+  @Put('automation-rules/:ruleId')
+  updateAutomationRule(
+    @Req() req: AuthedRequest,
+    @Param('ruleId') ruleId: string,
+    @Body(new ZodPipe(UpdateAutomationRule)) body: UpdateAutomationRule,
+  ) {
+    return this.automation.update(ruleId, body, req.principal!)
+  }
+
+  /** 자동화 규칙 실행 이력 조회. */
+  @Get('automation-rules/:ruleId/executions')
+  listAutomationExecutions(
+    @Req() req: AuthedRequest,
+    @Param('ruleId') ruleId: string,
+  ) {
+    return this.automation.listExecutions(ruleId, req.principal!)
+  }
+
+  /* ── 커스텀 필드 값 (FR-31) ─────────────────────────────── */
+
+  /** 이슈의 커스텀 필드 값 목록. */
+  @Get('work-items/:id/custom-field-values')
+  listCustomFieldValues(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.issueExt.listCustomFieldValues(id, req.principal!)
+  }
+
+  /** 커스텀 필드 값 upsert — 저장/갱신. */
+  @Post('work-items/:id/custom-field-values/:fieldId')
+  upsertCustomFieldValue(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+    @Body() body: { value: unknown },
+  ) {
+    return this.issueExt.upsertCustomFieldValue(id, fieldId, body.value, req.principal!)
+  }
+
+  /** 커스텀 필드 값 삭제. */
+  @Post('work-items/:id/custom-field-values/:fieldId/delete')
+  deleteCustomFieldValue(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('fieldId') fieldId: string,
+  ) {
+    return this.issueExt.deleteCustomFieldValue(id, fieldId, req.principal!)
+  }
 }
 
-/** work-graph — PROJECT(Epic 1) + WORK_ITEM·SPRINT(Epic 3). */
+/** work-graph — PROJECT(Epic 1) + WORK_ITEM·SPRINT(Epic 3) + FR-29~35. */
 @Global()
 @Module({
   controllers: [ProjectController, WorkItemController],
   providers: [
     ProjectService,
     WorkItemService,
+    BoardConfigService,
+    IssueExtensionService,
+    SavedFilterService,
+    WorkflowService,
+    ReportService,
+    ReleaseService,
+    AutomationService,
+    SchemeService,
     // safety 는 이 토큰만 알고 work-graph 를 import 하지 않는다(AD-1).
     {
       provide: PROJECT_QUERY_PORT,
@@ -174,6 +541,18 @@ class WorkItemController {
       inject: [ProjectService],
     },
   ],
-  exports: [ProjectService, WorkItemService, PROJECT_QUERY_PORT],
+  exports: [
+    ProjectService,
+    WorkItemService,
+    BoardConfigService,
+    IssueExtensionService,
+    SavedFilterService,
+    WorkflowService,
+    ReportService,
+    ReleaseService,
+    AutomationService,
+    SchemeService,
+    PROJECT_QUERY_PORT,
+  ],
 })
 export class WorkGraphModule {}

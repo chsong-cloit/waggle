@@ -8,7 +8,9 @@ import { DocStatusBadge } from '@/components/doc-status-badge'
 import { Icon, icons } from '@/components/icon'
 import { McpConnectCard } from '@/components/mcp-connect-card'
 import { OfflineBadge } from '@/components/offline-badge'
+import { ProvenanceChip } from '@/components/provenance-chip'
 import { SectionHeading } from '@/components/primitives'
+import { SkillLauncher } from '@/components/skill-launcher'
 import type { Session } from '@/lib/auth'
 import { useDocHub } from '@/lib/use-doc-hub'
 import type { DocGrade } from '@/lib/view-types'
@@ -33,6 +35,7 @@ export function DocHub({ session }: { session: Session }) {
   const hub = useDocHub()
   const [busy, setBusy] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [showSkillLauncher, setShowSkillLauncher] = useState(false)
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key)
@@ -69,9 +72,20 @@ export function DocHub({ session }: { session: Session }) {
         >
           새 문서
         </Button>
+        <Button
+          variant="secondary"
+          aria-disabled={!hub.projectId || busy !== null}
+          onClick={() => setShowSkillLauncher((v) => !v)}
+        >
+          스킬로 생성
+        </Button>
       </div>
 
       <DocQueryPanel projectId={hub.projectId} />
+
+      {showSkillLauncher && (
+        <SkillLauncher onClose={() => setShowSkillLauncher(false)} />
+      )}
 
       {hub.error && (
         <div role="alert" className="rounded-md border border-line bg-danger-surface px-3 py-2.5 text-body-sm text-danger">
@@ -136,6 +150,10 @@ export function DocHub({ session }: { session: Session }) {
                   </button>
                   {/* 문서 내용이 보이는 모든 곳에 등급 배지가 동행한다. */}
                   <DocStatusBadge grade={gradeOf(doc)} />
+                  {/* 스킬 실행 산출물인 경우 provenance-chip으로 실행 출처 표시 (AD-17, FR-27) */}
+                  {doc.originRunId && (
+                    <ProvenanceChip label={`런 ${doc.originRunId.slice(-6)}`} />
+                  )}
                   <span className="min-w-9 text-right font-mono text-mono-sm text-ink-muted">
                     r{doc.headRevision}
                   </span>

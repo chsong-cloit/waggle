@@ -8,6 +8,8 @@ import {
 import { Button } from '@/components/button'
 import { Icon, icons } from '@/components/icon'
 import { OfflineBadge } from '@/components/offline-badge'
+import { SchemePanel } from '@/components/scheme-panel'
+import { WorkflowPanel } from '@/components/workflow-panel'
 import { cn } from '@/lib/cn'
 import type { Session } from '@/lib/auth'
 import { useAdmin, type ProjectWithMembers } from '@/lib/use-admin'
@@ -24,7 +26,7 @@ const ACTOR_TONE: Record<ActorKind, string> = {
   system: 'bg-card text-ink-muted',
 }
 
-const TABS = ['활동 기록', 'AI 권한', '팀원'] as const
+const TABS = ['활동 기록', 'AI 권한', '워크플로', '권한 · 알림', '팀원'] as const
 
 const GRID = 'grid grid-cols-[78px_minmax(160px,1fr)_minmax(220px,2fr)_minmax(150px,1fr)] gap-3.5'
 
@@ -88,7 +90,9 @@ export function Admin({ session }: { session: Session }) {
 
       {active === 0 && <AuditTab admin={admin} />}
       {active === 1 && isAdmin && <PolicyTab />}
-      {active === 2 && isAdmin && <TeamTab project={admin.project} />}
+      {active === 2 && isAdmin && <WorkflowTab />}
+      {active === 3 && isAdmin && <SchemeTab />}
+      {active === 4 && isAdmin && <TeamTab project={admin.project} />}
     </main>
   )
 }
@@ -249,6 +253,24 @@ AI가 할 수 있는 일과, 각각에 사람 승인이 필요한지를 정리�
       </div>
     </div>
   )
+}
+
+/**
+ * FR-36: 권한 · 알림 스킴 탭.
+ *
+ * SchemePanel 컴포넌트를 래핑 — 권한 스킴(역할×권한 매트릭스)과 알림 스킴(이벤트→수신자)을 관리한다.
+ */
+function SchemeTab() {
+  return <SchemePanel />
+}
+
+/**
+ * FR-30: 워크플로 구성 탭.
+ *
+ * WorkflowPanel 컴포넌트를 래핑 — 상태 전이 규칙과 조건을 관리한다.
+ */
+function WorkflowTab() {
+  return <WorkflowPanel />
 }
 
 /**

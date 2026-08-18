@@ -251,6 +251,58 @@ class DomainTools implements OnModuleInit {
         return { workItemId: args.workItemId, points: args.points, draft: true }
       },
     })
+
+    // 스킬 실행 산출물 — 초안 문서 생성 (Story 14.2, FR-27).
+    // 스킬이 만든 산출물은 항상 초안 상태로 생성되며 provenance-chip에 실행 출처가 남는다.
+    this.registry.register({
+      name: 'create_draft_doc',
+      ownerModule: 'context-hub',
+      gateClass: 'mutating',
+      actionType: 'doc.create_draft',
+      sideEffect: 'draft',
+      description: '스킬 실행 산출물로 초안 문서를 생성한다. 초안 상태로만 생성되며 승격은 사람이 한다.',
+      parameters: z.object({
+        title: z.string().min(1).max(200),
+        content: z.string().min(1),
+        kind: z.enum(['doc', 'skill']).default('doc'),
+        provenance: z
+          .array(z.object({ kind: z.enum(['doc_anchor', 'work_item', 'code_path']), ref: z.string() }))
+          .min(1),
+      }),
+      run: async (args, ctx) => {
+        const run = await this.prisma.run.findUnique({ where: { id: ctx.runId } })
+        const { ulid } = await import('ulid')
+        const { createHash } = await import('node:crypto')
+        const docId = ulid()
+        const doc = await this.prisma.doc.create({
+          data: {
+            id: docId,
+            projectId: ctx.projectId,
+            kind: args.kind,
+            visibility: 'personal',
+            status: 'draft',
+            title: args.title,
+            ownerId: ctx.initiatorId,
+            ownerName: ctx.initiatorName,
+            headRevision: 1,
+            approvedRevision: null,
+            originRunId: ctx.runId,
+            originSkillHash: run?.pinnedSkillHash ?? null,
+            versions: {
+              create: {
+                id: ulid(),
+                revision: 1,
+                content: args.content,
+                contentHash: createHash('sha256').update(args.content, 'utf8').digest('hex'),
+                authorId: ctx.initiatorId,
+                authorName: ctx.initiatorName,
+              },
+            },
+          },
+        })
+        return { id: doc.id, title: doc.title, draft: true, runId: ctx.runId }
+      },
+    })
   }
 }
 

@@ -28,6 +28,8 @@ const schema = z.object({
   LLM_BASE_URL: z.string().url().default('http://llm:8000/v1'),
   /** 모델명은 설정값이다 — 코드에 하드코딩하지 않는다(AD-3). */
   LLM_MODEL: z.string().min(1).default('waggle-stub-1'),
+  /** vLLM API 키 — 스텁은 빈 값이어도 동작한다. */
+  LLM_API_KEY: z.string().default(''),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
 
   /**

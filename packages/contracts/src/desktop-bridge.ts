@@ -59,6 +59,20 @@ export interface DesktopBridge {
 
   /** 자동 업데이트 상태 변화 구독. 반환값은 구독 해제 함수. */
   onUpdateStatus(handler: (status: UpdateStatus) => void): () => void
+
+  /* ── 로컬 실행 평면 브로커 (AD-21) ─────────────────────── */
+
+  /** 로컬 프로젝트 디렉토리 선택 다이얼로그. */
+  selectWorkdir(): Promise<string | null>
+
+  /** 로컬 브로커 시작 — workdir 파일 읽기·쓰기·명령 실행. */
+  startBroker(workdir: string, apiKey: string): Promise<{ url: string; workdir: string }>
+
+  /** 로컬 브로커 중지. */
+  stopBroker(): Promise<boolean>
+
+  /** 로컬 브로커 상태. */
+  brokerStatus(): Promise<{ running: boolean; workdir: string | null }>
 }
 
 declare global {

@@ -1,6 +1,7 @@
 import { Button } from '@/components/button'
 import { Icon, icons } from '@/components/icon'
-import { isDesktop } from '@waggle/contracts/desktop'
+import { cn } from '@/lib/cn'
+import { desktop as getDesktopBridge, isDesktop } from '@waggle/contracts/desktop'
 
 /**
  * 로그인 — 인가 서버로 향하는 **리다이렉트 진입점**.
@@ -22,11 +23,15 @@ export function Login({
   error?: string | null
 }) {
   const desktop = isDesktop()
+  const isMac = getDesktopBridge()?.platform === 'darwin'
 
   return (
     <main
       aria-label="로그인"
-      className="flex min-h-screen flex-col items-center justify-center gap-8 bg-canvas px-6 py-12"
+      className={cn(
+        'flex min-h-screen flex-col items-center justify-center gap-8 bg-canvas px-6 py-12',
+        isMac && 'drag-region pt-[40px]',
+      )}
     >
       <div className="flex w-full max-w-[420px] flex-col gap-6">
         <div className="flex items-center gap-2.5">
@@ -36,7 +41,7 @@ export function Login({
           <span className="text-heading tracking-[-0.01em]">Waggle</span>
         </div>
 
-        <div className="flex flex-col gap-7 rounded-lg border border-line bg-panel p-7">
+        <div className="no-drag flex flex-col gap-7 rounded-lg border border-line bg-panel p-7">
           <div className="flex flex-col gap-2.5">
             <h1 className="m-0 text-display">팀 컨텍스트에 연결합니다</h1>
             <p className="m-0 text-body-sm leading-relaxed text-ink-secondary">

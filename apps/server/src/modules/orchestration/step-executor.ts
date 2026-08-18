@@ -77,10 +77,14 @@ export class StepExecutor {
           return await this.runVerify(run, next, declared)
         case 'approval':
           return await this.runApproval(run, next, declared)
-        default:
+        case 'fanout':
           // fanout 노드 자신은 조정 지점이라 잡을 갖지 않는다 — 물질화 때 하위 스텝으로 펼쳐진다.
           await this.finishStep(next.id, 'done', null)
           return 'progressed'
+        case 'input':
+          return await this.runInput(run, next, skill, declared)
+        default:
+          throw new Error(`알 수 없는 스텝 종류입니다: ${next.kind}`)
       }
     } catch (error) {
       if (LlmGateway.isBudgetExhausted(error)) {
@@ -257,6 +261,84 @@ export class StepExecutor {
         role: 'member',
       },
       requesterKind: 'agent',
+    })
+
+    await this.prisma.runStep.update({
+      where: { id: step.id },
+      data: { state: 'awaiting_approval', approvalRequestId: request.id },
+    })
+    await this.prisma.run.update({ where: { id: run.id }, data: { state: 'awaiting_approval' } })
+    return 'progressed'
+  }
+
+  /**
+   * `input` (AD-23) — 백그라운드 런이 사람에게 질문한다.
+   *
+   * 질문은 APPROVAL_REQUEST kind=question 으로 노티 수신함에 도착한다(FR-17).
+   * 런은 `승인 대기`로 전이해 워커 슬롯을 점유하지 않는다(AD-18).
+   * 응답은 선언된 schema 로 검증되고 통과분만 RUN_STEP 산출물로 확정된다.
+   */
+  private async runInput(
+    run: { id: string; projectId: string; initiatorId: string; initiatorName: string },
+    step: { id: string; stepKey: string },
+    _skill: ReturnType<SkillService['get']>,
+    declared: { prompt?: string; schema?: string } | undefined,
+  ): Promise<'progressed'> {
+    // 이미 질문이 열려 있으면(재시도 시) 기존 요청을 재사용한다 — 다시 묻지 않는다(AD-18).
+    const existing = await this.prisma.runStep.findUnique({ where: { id: step.id } })
+    if (existing?.approvalRequestId) {
+      const req = await this.prisma.approvalRequest.findUnique({
+        where: { id: existing.approvalRequestId },
+      })
+      if (req?.state === 'pending') {
+        // 아직 응답 대기 중 — 승인 대기로 전이한다.
+        await this.prisma.runStep.update({
+          where: { id: step.id },
+          data: { state: 'awaiting_approval' },
+        })
+        await this.prisma.run.update({ where: { id: run.id }, data: { state: 'awaiting_approval' } })
+        return 'progressed'
+      }
+      // 응답이 도착한 경우 — schema 검증 후 산출물로 확정한다.
+      if (req?.state === 'approved' && req.responsePayload) {
+        await this.finishStep(step.id, 'done', {
+          response: req.responsePayload,
+          prompt: declared?.prompt,
+          schema: declared?.schema,
+        })
+        return 'progressed'
+      }
+      // 반려·void — 런 종결. 재시도 버튼은 failed 에만 렌더된다.
+      if (req?.state === 'rejected' || req?.state === 'void') {
+        await this.finishStep(
+          step.id,
+          'failed',
+          null,
+          `input 스텝 응답이 ${req.state === 'void' ? '만료' : '반려'}되었습니다`,
+        )
+        await this.terminate(run.id, 'failed', req.state === 'void' ? 'expired' : 'rejected')
+        return 'progressed'
+      }
+    }
+
+    // 새 질문 생성 — prompt 보간은 params·직전 스텝 output으로 폐쇄(M-1).
+    const prompt = declared?.prompt ?? step.stepKey
+    const request = await this.approvals.open({
+      projectId: run.projectId,
+      kind: 'question',
+      actionType: 'run.input' as never,
+      subjectType: 'run_step',
+      subjectId: step.id,
+      subjectLabel: `스킬 질문 — ${step.stepKey}`,
+      requester: {
+        id: run.initiatorId,
+        username: run.initiatorId,
+        name: run.initiatorName,
+        role: 'member',
+      },
+      requesterKind: 'agent',
+      prompt,
+      responseSchema: declared?.schema ?? undefined,
     })
 
     await this.prisma.runStep.update({

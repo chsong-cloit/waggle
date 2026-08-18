@@ -11,6 +11,7 @@ import type { ScreenId } from '@/lib/screens'
 const KIND_CHIP: Record<Notification['kind'], { label: string; className: string }> = {
   approval_request: { label: '처리 필요', className: 'bg-accent-surface text-accent' },
   promotion_proposal: { label: '처리 필요', className: 'bg-accent-surface text-accent' },
+  run_question: { label: '스킬 질문', className: 'bg-accent-surface text-accent' },
   approval_resolved: { label: '정보', className: 'bg-inset text-ink-secondary' },
   doc_promoted: { label: '정보', className: 'bg-inset text-ink-secondary' },
   job_completed: { label: '완료', className: 'bg-success-surface text-success' },

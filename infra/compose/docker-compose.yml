@@ -126,12 +126,17 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5273,http://localhost:5274}
       # AD-3: 게이트웨이의 baseURL 은 **사내 vLLM 단일 허용 목록**이다.
       # 플랫폼에 외부 LLM API 경로를 두지 않는다(NFR-1).
+      # 스텁 → 실제 vLLM 전환: LLM_BASE_URL, LLM_MODEL, LLM_API_KEY 만 바꾼다.
       LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
       LLM_MODEL: ${LLM_MODEL:-waggle-stub-1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     ports:
       - '${API_PORT:-3000}:3000'
     networks: [default, sandbox-net]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -156,8 +161,12 @@ services:
       DATABASE_URL: ${DATABASE_URL_APP:-postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
       LLM_MODEL: ${LLM_MODEL:-waggle-stub-1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     networks: [default, sandbox-net]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       api:
         condition: service_started
@@ -170,7 +179,7 @@ services:
       context: ./sandbox
     environment:
       SANDBOX_CPU_SECONDS: ${SANDBOX_CPU_SECONDS:-10}
-      SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-512}
+      SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1024}
       SANDBOX_WALL_SECONDS: ${SANDBOX_WALL_SECONDS:-30}
       SANDBOX_SESSION_WALL_SECONDS: ${SANDBOX_SESSION_WALL_SECONDS:-120}
       SANDBOX_SESSIONS_ROOT: /workspaces

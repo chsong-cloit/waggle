@@ -12,6 +12,7 @@ import { IsoDateTime, Ulid } from './common.js'
 export const NotificationKind = z.enum([
   'approval_request', // 처리 필요
   'promotion_proposal', // 처리 필요
+  'run_question', // 처리 필요 — 스킬 input 스텝 질문 (AD-23)
   'approval_resolved', // 정보
   'doc_promoted', // 정보
   'job_completed', // 정보
@@ -23,6 +24,7 @@ export type NotificationKind = z.infer<typeof NotificationKind>
 export const ACTION_REQUIRED_KINDS = [
   'approval_request',
   'promotion_proposal',
+  'run_question',
 ] as const satisfies readonly NotificationKind[]
 
 export const isActionRequired = (kind: NotificationKind): boolean =>

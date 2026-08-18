@@ -12,9 +12,13 @@ RUN apt-get update && \
     useradd -m -u 10001 sandbox
 
 # matplotlib 은 헤드리스 백엔드가 필요하다 — 없으면 차트 저장에서 죽는다.
+# OpenBLAS 스레드를 1로 제한 — pandas·matplotlib 로드 시 512MB 제한에서
+# 다중 스레드 메모리 할당 실패(OpenBLAS error: Memory allocation failed)를 막는다.
 ENV MPLBACKEND=Agg \
     HOME=/home/sandbox \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1
 
 WORKDIR /app
 COPY server.mjs ./

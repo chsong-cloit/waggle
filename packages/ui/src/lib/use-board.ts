@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Sprint, UpdateWorkItem, WorkItem, WorkItemKind, WorkItemStatus } from '@waggle/contracts'
+import type {
+  BoardConfig,
+  Sprint,
+  SwimlaneField,
+  UpdateWorkItem,
+  WorkItem,
+  WorkItemKind,
+  WorkItemStatus,
+} from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
 import { useActiveProjectId } from '@/lib/project'
+import { KIND_LABEL, PRIORITY_LABEL } from '@/lib/work-item-meta'
 
 export interface BoardItem extends WorkItem {
   displayId: string
@@ -17,6 +26,37 @@ export const COLUMNS: ReadonlyArray<{ status: WorkItemStatus; name: string }> = 
   { status: 'done', name: '완료' },
 ]
 
+/** 스윔레인 필드별 라벨. */
+export const SWIMLANE_LABEL: Record<SwimlaneField, string> = {
+  assignee: '담당자',
+  priority: '우선순위',
+  kind: '종류',
+  label: '라벨',
+}
+
+/** 스윔레인 값 추출 — 필드별로 아이템에서 값을 꺼낸다. */
+export function swimlaneValue(item: BoardItem, field: SwimlaneField): string {
+  switch (field) {
+    case 'assignee':
+      return item.assignee ?? '미배정'
+    case 'priority':
+      return PRIORITY_LABEL[item.priority]
+    case 'kind':
+      return KIND_LABEL[item.kind]
+    case 'label':
+      return item.labels.length > 0 ? item.labels[0] : '라벨 없음'
+  }
+}
+
+/** 보드 설정 기본값 — API 가 설정을 돌려주지 않을 때. */
+const DEFAULT_BOARD_CONFIG: BoardConfig = {
+  projectId: '',
+  swimlaneField: null,
+  wipLimits: { backlog: null, in_progress: null, review: null, done: null },
+  quickFilters: [],
+  updatedAt: '',
+}
+
 export function useBoard() {
   const activeProjectId = useActiveProjectId()
   const [state, setState] = useState({
@@ -26,20 +66,31 @@ export function useBoard() {
     projectId: null as string | null,
     sprints: [] as Sprint[],
     items: [] as BoardItem[],
+    boardConfig: DEFAULT_BOARD_CONFIG,
   })
 
   const load = useCallback(async (projectId?: string) => {
     const active = projectId ?? activeProjectId
     try {
       if (!active) {
-        setState((s) => ({ ...s, loading: false, offline: false, error: null, projectId: null, items: [], sprints: [] }))
+        setState((s) => ({
+          ...s,
+          loading: false,
+          offline: false,
+          error: null,
+          projectId: null,
+          items: [],
+          sprints: [],
+          boardConfig: DEFAULT_BOARD_CONFIG,
+        }))
         return
       }
-      const [items, sprints] = await Promise.all([
+      const [items, sprints, boardConfig] = await Promise.all([
         api.get<BoardItem[]>(`/api/board?projectId=${active}`),
         api.get<Sprint[]>(`/api/sprints?projectId=${active}`),
+        api.get<BoardConfig>(`/api/projects/${active}/board-config`).catch(() => DEFAULT_BOARD_CONFIG),
       ])
-      setState({ loading: false, offline: false, error: null, projectId: active, items, sprints })
+      setState({ loading: false, offline: false, error: null, projectId: active, items, sprints, boardConfig })
     } catch (e) {
       const offline = e instanceof ApiError && e.isOffline
       // 저하 동작(NFR-4): 마지막으로 받은 보드를 지우지 않는다.
@@ -124,7 +175,32 @@ export function useBoard() {
     [load, state.projectId],
   )
 
+  /** 보드 설정 갱신 — 스윔레인·WIP·퀵필터. */
+  const updateBoardConfig = useCallback(
+    async (input: Partial<Pick<BoardConfig, 'swimlaneField' | 'wipLimits' | 'quickFilters'>>) => {
+      const active = state.projectId
+      if (!active) return
+      try {
+        const updated = await api.put<BoardConfig>(`/api/projects/${active}/board-config`, input)
+        setState((s) => ({ ...s, boardConfig: updated }))
+      } catch (e) {
+        // 실패해도 보드는 그대로 쓸 수 있다.
+      }
+    },
+    [state.projectId],
+  )
+
   const activeSprint = state.sprints.find((s) => s.state === 'active') ?? null
 
-  return { ...state, activeSprint, reload: load, move, create, patch, startSprint, createSprint }
+  return {
+    ...state,
+    activeSprint,
+    reload: load,
+    move,
+    create,
+    patch,
+    startSprint,
+    createSprint,
+    updateBoardConfig,
+  }
 }

@@ -100,6 +100,18 @@ export class ToolRegistry implements OnApplicationBootstrap {
     return this.tools.get(name)
   }
 
+  /** 등록된 전체 도구 이름 — 스킬 승격 검증용(AD-20). */
+  allNames(): string[] {
+    return [...this.tools.keys()]
+  }
+
+  /** `mutating` + `sideEffect: final` 도구 이름 — approval.action 정의역 검증용. */
+  finalActionToolNames(): string[] {
+    return [...this.tools.values()]
+      .filter((t) => t.gateClass === 'mutating' && t.sideEffect === 'final')
+      .map((t) => t.name)
+  }
+
   /**
    * **런 베이스라인** — `allowed_tools` 미선언 스텝의 유효 집합.
    * 기본은 `readonly` 전체 + `sideEffect: draft` 도구다.

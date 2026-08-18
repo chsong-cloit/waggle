@@ -31,8 +31,8 @@ export type RunKind = z.infer<typeof RunKind>
 export const PriorityClass = z.enum(['interactive', 'ceremony', 'batch'])
 export type PriorityClass = z.infer<typeof PriorityClass>
 
-/** AD-19 오케스트레이션 프리미티브 — 정확히 4종. 그 외 제어 구조는 선언 불가다. */
-export const StepKind = z.enum(['step', 'fanout', 'verify', 'approval'])
+/** AD-19 오케스트레이션 프리미티브 — 정확히 5종(2026-08-17 개정, input 추가). 그 외 제어 구조는 선언 불가다. */
+export const StepKind = z.enum(['step', 'fanout', 'verify', 'approval', 'input'])
 export type StepKind = z.infer<typeof StepKind>
 
 export const StepMode = z.enum(['interactive', 'background'])

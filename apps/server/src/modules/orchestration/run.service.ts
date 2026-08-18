@@ -29,8 +29,15 @@ export class RunService {
     await this.projects.assertMember(input.projectId, actor.id)
     const skill = this.skills.get(input.skillName)
 
+    // params 검증 — compileParams() 로 만든 zod 스키마로 사용자 입력을 검증한다(설계 §1.3).
+    const validatedParams = this.skills.validateParams(input.skillName, input.params)
+
+    // `skill: <name>` 참조 전개 — 런 시작 **전**에 수행한다(AD-17).
+    // 전개 후 트리에 input 이 팬아웃 하위에 있으면 거부한다(AD-23).
+    const expandedSteps = this.skills.expandSkillRefs(skill)
+
     const runId = ulid()
-    const steps = this.materialize(skill.steps, input.params)
+    const steps = this.materialize(expandedSteps, validatedParams)
 
     const run = await this.prisma.$transaction(async (tx) => {
       const created = await tx.run.create({
@@ -48,7 +55,7 @@ export class RunService {
           initiatorName: actor.name,
           initiatorRole: actor.role,
           priorityClass: skill.priorityClass,
-          params: input.params as never,
+          params: validatedParams as never,
           steps: {
             create: steps.map((s, i) => ({
               id: ulid(),
@@ -81,6 +88,7 @@ export class RunService {
           // "어느 스킬 어느 판으로 만들었나"가 재구성 가능해야 한다(NFR-5).
           skillHash: skill.contentHash,
           steps: steps.length,
+          params: validatedParams,
         },
       })
       return created

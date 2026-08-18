@@ -20,6 +20,7 @@ import {
   UpdateDoc,
 } from '@waggle/contracts'
 import { AuthGuard, type AuthedRequest } from '../identity/auth.guard.js'
+import { SkillsModule } from '../skills/skills.module.js'
 import { WorkGraphModule } from '../work-graph/work-graph.module.js'
 import { ZodPipe } from '../../zod.pipe.js'
 import { BundleService } from './bundle.service.js'
@@ -175,7 +176,7 @@ class BundleItemController {
 }
 
 @Module({
-  imports: [WorkGraphModule],
+  imports: [WorkGraphModule, SkillsModule],
   controllers: [DocController, DocQueryController, BundleController, BundleItemController],
   providers: [DocService, BundleService, DocIndexService, DocQueryService],
   exports: [DocService, BundleService, DocIndexService],

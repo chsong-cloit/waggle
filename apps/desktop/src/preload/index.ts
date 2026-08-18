@@ -40,6 +40,14 @@ const bridge = {
 
   onUpdateStatus: (handler: (status: UpdateStatus) => void): (() => void) =>
     subscribe<UpdateStatus>('waggle:update-status', handler),
+
+  /* ── 로컬 실행 평면 브로커 (AD-21) ─────────────────────── */
+  selectWorkdir: (): Promise<string | null> => ipcRenderer.invoke('waggle:select-workdir'),
+  startBroker: (workdir: string, apiKey: string): Promise<{ url: string; workdir: string }> =>
+    ipcRenderer.invoke('waggle:start-broker', workdir, apiKey),
+  stopBroker: (): Promise<boolean> => ipcRenderer.invoke('waggle:stop-broker'),
+  brokerStatus: (): Promise<{ running: boolean; workdir: string | null }> =>
+    ipcRenderer.invoke('waggle:broker-status'),
 } satisfies DesktopBridge
 
 contextBridge.exposeInMainWorld('waggle', bridge)

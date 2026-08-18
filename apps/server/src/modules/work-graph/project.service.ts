@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
-import type { AddProjectMember, CreateProject, Principal } from '@waggle/contracts'
+import type { AddProjectMember, CreateProject, Principal, UpdateProjectCodingConfig } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { AuditService } from '../safety/audit.service.js'
 
@@ -116,5 +116,113 @@ export class ProjectService {
       })
       return row
     })
+  }
+
+  /* ── 코딩 설정 (AD-21) ─────────────────────────────────── */
+
+  /** 프로젝트 코딩 설정 조회 — 없으면 기본값으로 생성한다. */
+  async getCodingConfig(projectId: string, actor: Principal) {
+    await this.assertMember(projectId, actor.id)
+    const config = await this.prisma.projectCodingConfig.findUnique({
+      where: { projectId },
+    })
+    if (config) return config
+    // 기본값으로 생성
+    return this.prisma.projectCodingConfig.create({
+      data: { projectId },
+    })
+  }
+
+  /** 프로젝트 코딩 설정 갱신 — upsert 로 없으면 만든다. */
+  async updateCodingConfig(projectId: string, input: UpdateProjectCodingConfig, actor: Principal) {
+    await this.assertMember(projectId, actor.id)
+    return this.prisma.$transaction(async (tx) => {
+      const config = await tx.projectCodingConfig.upsert({
+        where: { projectId },
+        create: {
+          projectId,
+          ...(input.localWorkdir !== undefined ? { localWorkdir: input.localWorkdir } : {}),
+          ...(input.autoApproved !== undefined ? { autoApproved: input.autoApproved } : {}),
+          ...(input.approvalMode !== undefined ? { approvalMode: input.approvalMode } : {}),
+          ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+          ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
+          ...(input.topP !== undefined ? { topP: input.topP } : {}),
+          ...(input.topK !== undefined ? { topK: input.topK } : {}),
+          ...(input.repetitionPenalty !== undefined ? { repetitionPenalty: input.repetitionPenalty } : {}),
+          ...(input.effort !== undefined ? { effort: input.effort } : {}),
+          ...(input.autoContext !== undefined ? { autoContext: input.autoContext } : {}),
+          ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
+          ...(input.brokerUrl !== undefined ? { brokerUrl: input.brokerUrl } : {}),
+          ...(input.brokerApiKey !== undefined ? { brokerApiKey: input.brokerApiKey } : {}),
+          ...(input.commandAllowlist !== undefined ? { commandAllowlist: input.commandAllowlist } : {}),
+          ...(input.mcpServers !== undefined ? { mcpServers: input.mcpServers as object } : {}),
+        },
+        update: {
+          ...(input.localWorkdir !== undefined ? { localWorkdir: input.localWorkdir } : {}),
+          ...(input.autoApproved !== undefined ? { autoApproved: input.autoApproved } : {}),
+          ...(input.approvalMode !== undefined ? { approvalMode: input.approvalMode } : {}),
+          ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+          ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
+          ...(input.topP !== undefined ? { topP: input.topP } : {}),
+          ...(input.topK !== undefined ? { topK: input.topK } : {}),
+          ...(input.repetitionPenalty !== undefined ? { repetitionPenalty: input.repetitionPenalty } : {}),
+          ...(input.effort !== undefined ? { effort: input.effort } : {}),
+          ...(input.autoContext !== undefined ? { autoContext: input.autoContext } : {}),
+          ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
+          ...(input.brokerUrl !== undefined ? { brokerUrl: input.brokerUrl } : {}),
+          ...(input.brokerApiKey !== undefined ? { brokerApiKey: input.brokerApiKey } : {}),
+          ...(input.commandAllowlist !== undefined ? { commandAllowlist: input.commandAllowlist } : {}),
+          ...(input.mcpServers !== undefined ? { mcpServers: input.mcpServers as object } : {}),
+        },
+      })
+      return config
+    })
+  }
+
+  /** 세션 시작 시 자동으로 읽는 설정 — 부작용 없는 query port. */
+  async getCodingConfigForSession(projectId: string): Promise<{
+    localWorkdir: string | null
+    brokerUrl: string | null
+    brokerApiKey: string | null
+    autoApproved: boolean
+    approvalMode: string
+    commandAllowlist: string[]
+    temperature: number | null
+    maxTokens: number | null
+    topP: number | null
+    topK: number | null
+    repetitionPenalty: number | null
+    effort: 'low' | 'medium' | 'high'
+    autoContext: boolean
+    systemPrompt: string
+    mcpServers: Array<{ url: string; name: string; apiKey?: string }>
+  }> {
+    const config = await this.prisma.projectCodingConfig.findUnique({
+      where: { projectId },
+    })
+    if (!config) {
+      return {
+        localWorkdir: null,
+        brokerUrl: null,
+        brokerApiKey: null,
+        autoApproved: true,
+        approvalMode: 'off',
+        commandAllowlist: [],
+        temperature: null,
+        maxTokens: null,
+        topP: null,
+        topK: null,
+        repetitionPenalty: null,
+        effort: 'medium',
+        autoContext: true,
+        systemPrompt: '',
+        mcpServers: [],
+      }
+    }
+    return {
+      ...config,
+      effort: (config.effort as 'low' | 'medium' | 'high' | null) ?? 'medium',
+      mcpServers: (config.mcpServers as Array<{ url: string; name: string; apiKey?: string }>) ?? [],
+    }
   }
 }

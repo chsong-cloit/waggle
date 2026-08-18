@@ -23,7 +23,7 @@ import { PROJECT_QUERY_PORT, type ProjectQueryPort } from './ports.js'
 
 export interface OpenApprovalInput {
   projectId: string
-  kind: 'promotion' | 'gate_action' | 'transition'
+  kind: 'promotion' | 'gate_action' | 'transition' | 'question'
   actionType: ActionType
   subjectType: ApprovalRequest['subjectType']
   subjectId: string
@@ -32,6 +32,10 @@ export interface OpenApprovalInput {
   requester: Principal
   requesterKind: 'human' | 'agent'
   reviewerId?: string | null
+  /** input 스텝 질문 프롬프트 — kind=question 일 때 사용(AD-23). */
+  prompt?: string
+  /** input 스텝 응답 schema 이름 — kind=question 일 때 사용(AD-23). */
+  responseSchema?: string
 }
 
 /**
@@ -91,6 +95,8 @@ export class ApprovalService {
           reviewerId: input.reviewerId ?? null,
           state: 'pending',
           immune: verdict.immune,
+          prompt: input.prompt ?? null,
+          responseSchema: input.responseSchema ?? null,
         },
       })
 
@@ -132,11 +138,12 @@ export class ApprovalService {
       throw new ForbiddenException('지정된 검토자만 처리할 수 있습니다')
     }
 
-    const approved = decision.decision === 'approve'
+    const approved = decision.decision === 'approve' || decision.decision === 'respond'
 
     // 확정 액션은 승인 트랜잭션과 분리해 먼저 실행한다 — 확정이 실패하면 요청은 pending 으로
     // 남아 사용자가 다시 처리할 수 있다(승인만 기록되고 실행은 안 된 상태를 만들지 않는다).
-    if (approved) {
+    // input 스텝 응답(respond)은 확정 액션 없이 응답 데이터만 저장한다(AD-23).
+    if (decision.decision === 'approve') {
       await this.confirm.run(request.actionType as ActionType, {
         approvalRequestId: request.id,
         projectId: request.projectId,
@@ -147,12 +154,19 @@ export class ApprovalService {
       })
     }
 
+    const responsePayload =
+      decision.decision === 'respond' ? (decision.response as never) : undefined
+    const rejectReason =
+      decision.decision === 'reject' ? decision.reason : null
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const row = await tx.approvalRequest.update({
         where: { id },
         data: {
           state: approved ? 'approved' : 'rejected',
-          reason: approved ? null : decision.reason,
+          reason: approved ? null : rejectReason,
+          // input 스텝 응답 데이터 저장(AD-23).
+          responsePayload,
           resolvedAt: new Date(),
         },
       })
