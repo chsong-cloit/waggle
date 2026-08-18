@@ -1,31 +1,90 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
 import type {
   AutomationActionType,
   AutomationExecution,
   AutomationRule,
   CreateAutomationRule,
+  DomainEventName,
   Principal,
   QueryCondition,
+  QueryOperator,
   TriggerType,
   UpdateAutomationRule,
+  WorkItemStatus,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
+import { EventBus, type DomainEventEnvelope } from '../../events/event-bus.js'
 import { ProjectService } from './project.service.js'
+import { WorkflowService } from './workflow.service.js'
+
+/** 트리거를 발화시키는 워크 그래프 이벤트 → 트리거 종류 매핑 (FR-34). */
+const TRIGGER_FOR_EVENT: Partial<Record<DomainEventName, TriggerType>> = {
+  'work_item.created': 'item_created',
+  'work_item.status_changed': 'item_status_changed',
+  'work_item.assigned': 'item_assigned',
+  'sprint.started': 'sprint_started',
+  'sprint.closed': 'sprint_closed',
+}
+
+/** applyAction 이 다루는 워크 아이템의 최소 형태. */
+type FiringItem = {
+  id: string
+  projectId: string
+  title: string
+  status: string
+  kind: string
+  priority: string
+  assigneeId: string | null
+  assignee: string | null
+  reporterId: string | null
+  points: number | null
+  labels: string[]
+  sprintId: string | null
+  parentId: string | null
+  epicId: string | null
+}
 
 /**
  * 자동화 규칙 (FR-34) — 트리거·조건·액션.
  *
- * 규칙은 프로젝트 단위로 관리되며, 트리거 이벤트가 발화하면 잡 레일(FR-16)을 타고
- * 실행된다. 권한 게이트(FR-22)를 통과한 액션만 수행한다.
- * 현재 트리거 발화는 이벤트 수신 시 실행 이력(pending)을 큐에 적재하는 임시 구현이다.
+ * 규칙은 프로젝트 단위로 관리된다. 워크 그래프가 커밋 이후 발행하는 도메인 이벤트를 구독해
+ * 트리거를 발화시키고, 규칙 조건(AND)을 워크 아이템에 대조한 뒤 매칭되면 액션을 실행한다.
+ *
+ * **루프 방지**: 자동화가 일으킨 변경은 도메인 이벤트에 `automationRuleId` 를 실어 발행하고,
+ * 이 구독은 그 표식이 있는 이벤트를 무시한다 — 자동화 액션은 다른 규칙을 다시 발화시키지
+ * 않는다(사람의 행동만 자동화의 시작점이다). 이것이 규칙 간 핑퐁을 원천에서 막는다.
+ *
+ * 다루는 액션은 전부 **우회 불가 액션이 아니다**(전이·배정·라벨·포인트·노티) — 확정
+ * 부작용이 없으므로 승인 게이트(AD-13) 없이 바로 실행한다. send_notification 은 notify 로의
+ * 직접 쓰기를 피해(AD-1) 이벤트를 발행하고 notify 가 노티를 만든다.
  */
 @Injectable()
-export class AutomationService {
+export class AutomationService implements OnModuleInit {
+  private readonly logger = new Logger(AutomationService.name)
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
+    private readonly bus: EventBus,
+    private readonly workflow: WorkflowService,
   ) {}
+
+  onModuleInit(): void {
+    for (const name of Object.keys(TRIGGER_FOR_EVENT) as DomainEventName[]) {
+      this.bus.on(name, (event) => this.onDomainEvent(event))
+    }
+  }
+
+  /** 도메인 이벤트 → 트리거 발화. 자동화가 일으킨 이벤트는 무시한다(루프 방지). */
+  private async onDomainEvent(event: DomainEventEnvelope): Promise<void> {
+    if (event.payload.automationRuleId) return
+    if (!event.projectId) return
+    const trigger = TRIGGER_FOR_EVENT[event.name]
+    if (!trigger) return
+    const workItemId = typeof event.payload.workItemId === 'string' ? event.payload.workItemId : null
+    await this.fireTrigger(event.projectId, trigger, workItemId)
+  }
 
   /* ── 규칙 CRUD ─────────────────────────────────────────── */
 
@@ -108,18 +167,13 @@ export class AutomationService {
     return rows.map((r) => this.toExecutionDto(r))
   }
 
-  /* ── 트리거 발화 (임시: 큐 적재) ───────────────────────── */
+  /* ── 트리거 발화 ───────────────────────────────────────── */
 
   /**
-   * 트리거 발화 — 지정한 트리거 타입에 매칭되는 활성 규칙을 찾아
-   * 실행 이력(pending)을 큐에 적재한다.
+   * 트리거 발화 — 트리거에 매칭되는 활성 규칙을 찾아 조건을 대조하고 액션을 실행한다.
    *
-   * 임시 구현: 실제 액션 실행은 잡 레일(FR-16) 워커가 담당한다.
-   * 여기서는 매칭되는 규칙을 찾아 pending 상태의 실행 레코드만 만든다.
-   *
-   * @param projectId  프로젝트 ID
-   * @param trigger    트리거 종류
-   * @param workItemId 트리거된 워크 아이템 ID (없으면 null)
+   * 매칭된 규칙마다 실행 레코드를 남긴다(done/failed + 결과). 조건이 안 맞으면 실행 자체를
+   * 만들지 않는다 — 실행 이력은 "실제로 무언가 한" 기록이어야 한다.
    */
   async fireTrigger(
     projectId: string,
@@ -127,21 +181,227 @@ export class AutomationService {
     workItemId: string | null,
   ): Promise<void> {
     const rules = await this.prisma.automationRule.findMany({
-      where: { projectId, trigger, enabled: true },
+      where: { projectId, trigger, enabled: true, draft: false },
     })
+    if (rules.length === 0) return
+
+    const item = workItemId ? await this.loadItem(workItemId) : null
 
     for (const rule of rules) {
-      await this.prisma.automationExecution.create({
-        data: {
-          id: ulid(),
-          ruleId: rule.id,
-          projectId,
-          workItemId,
-          state: 'pending',
-          gatePassed: false,
-        },
+      const conditions = (rule.conditions as QueryCondition[]) ?? []
+      // 아이템 없는 트리거(스프린트)에 아이템 조건이 걸려 있으면 매칭 실패로 본다.
+      const matched = item ? this.matchesConditions(item, conditions) : conditions.length === 0
+      if (!matched) continue
+
+      const exec = await this.prisma.automationExecution.create({
+        data: { id: ulid(), ruleId: rule.id, projectId, workItemId, state: 'running', gatePassed: true },
       })
+      try {
+        const outcome = item
+          ? await this.applyAction(rule, item)
+          : { ok: true, result: '아이템 없는 트리거 — 액션 생략' }
+        await this.prisma.automationExecution.update({
+          where: { id: exec.id },
+          data: {
+            state: outcome.ok ? 'done' : 'failed',
+            result: outcome.result,
+            completedAt: new Date(),
+          },
+        })
+      } catch (e) {
+        this.logger.error({ err: e, ruleId: rule.id }, '자동화 액션 실패')
+        await this.prisma.automationExecution.update({
+          where: { id: exec.id },
+          data: { state: 'failed', result: String((e as Error).message ?? e), completedAt: new Date() },
+        })
+      }
     }
+  }
+
+  private async loadItem(id: string): Promise<FiringItem | null> {
+    return this.prisma.workItem.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        projectId: true,
+        title: true,
+        status: true,
+        kind: true,
+        priority: true,
+        assigneeId: true,
+        assignee: true,
+        reporterId: true,
+        points: true,
+        labels: true,
+        sprintId: true,
+        parentId: true,
+        epicId: true,
+      },
+    })
+  }
+
+  /** 조건(AND) 전부 만족하는가. */
+  private matchesConditions(item: FiringItem, conditions: QueryCondition[]): boolean {
+    return conditions.every((c) => this.evalCondition(this.fieldValue(item, c.field), c.operator, c.value))
+  }
+
+  private fieldValue(item: FiringItem, field: string): unknown {
+    switch (field) {
+      case 'status':
+        return item.status
+      case 'priority':
+        return item.priority
+      case 'assignee':
+        return item.assigneeId
+      case 'kind':
+        return item.kind
+      case 'label':
+        return item.labels
+      case 'sprint':
+        return item.sprintId
+      case 'points':
+        return item.points
+      case 'parentId':
+        return item.parentId
+      case 'epicId':
+        return item.epicId
+      default:
+        // createdAt/updatedAt 는 트리거 시점 조건으로 의미가 옅어 지원하지 않는다.
+        return null
+    }
+  }
+
+  private evalCondition(actual: unknown, op: QueryOperator, value: unknown): boolean {
+    const arr = Array.isArray(value) ? value : null
+    const empty = actual === null || actual === undefined || (Array.isArray(actual) && actual.length === 0)
+    switch (op) {
+      case 'eq':
+        return Array.isArray(actual) ? actual.includes(value) : actual === value
+      case 'neq':
+        return Array.isArray(actual) ? !actual.includes(value) : actual !== value
+      case 'in':
+        return arr ? (Array.isArray(actual) ? actual.some((a) => arr.includes(a)) : arr.includes(actual as string)) : false
+      case 'not_in':
+        return arr ? !(Array.isArray(actual) ? actual.some((a) => arr.includes(a)) : arr.includes(actual as string)) : true
+      case 'contains':
+        if (Array.isArray(actual)) return actual.includes(value)
+        return typeof actual === 'string' && typeof value === 'string' && actual.includes(value)
+      case 'gt':
+        return typeof actual === 'number' && typeof value === 'number' && actual > value
+      case 'lt':
+        return typeof actual === 'number' && typeof value === 'number' && actual < value
+      case 'gte':
+        return typeof actual === 'number' && typeof value === 'number' && actual >= value
+      case 'lte':
+        return typeof actual === 'number' && typeof value === 'number' && actual <= value
+      case 'is_null':
+        return empty
+      case 'is_not_null':
+        return !empty
+      default:
+        return false
+    }
+  }
+
+  /**
+   * 액션 실행 — 전부 우회 불가 액션이 아니라 바로 수행한다. 변경 후 도메인 이벤트를
+   * `automationRuleId` 표식과 함께 발행한다(notify 는 처리하고 자동화는 무시 → 루프 방지).
+   */
+  private async applyAction(
+    rule: { id: string; action: string; actionParams: unknown },
+    item: FiringItem,
+  ): Promise<{ ok: boolean; result: string }> {
+    const params = (rule.actionParams as Record<string, string>) ?? {}
+    const action = rule.action as AutomationActionType
+    switch (action) {
+      case 'transition': {
+        const status = params.status
+        if (!status) return { ok: false, result: 'status 파라미터가 없습니다' }
+        if (status === item.status) return { ok: true, result: `이미 ${status}` }
+        try {
+          await this.workflow.validateTransition(
+            item.projectId,
+            item.status as WorkItemStatus,
+            status as WorkItemStatus,
+            item,
+          )
+        } catch (e) {
+          return { ok: false, result: `전이 불가: ${(e as Error).message}` }
+        }
+        await this.prisma.workItem.update({ where: { id: item.id }, data: { status } })
+        await this.emitItem('work_item.status_changed', item, rule.id, { status })
+        return { ok: true, result: `상태 → ${status}` }
+      }
+      case 'assign': {
+        const assigneeId = params.assigneeId
+        if (!assigneeId) return { ok: false, result: 'assigneeId 파라미터가 없습니다' }
+        await this.prisma.workItem.update({
+          where: { id: item.id },
+          data: { assigneeId, assignee: params.assignee ?? item.assignee },
+        })
+        await this.emitItem('work_item.assigned', { ...item, assigneeId }, rule.id, {})
+        return { ok: true, result: `담당자 → ${assigneeId}` }
+      }
+      case 'add_label': {
+        const label = params.label
+        if (!label) return { ok: false, result: 'label 파라미터가 없습니다' }
+        if (item.labels.includes(label)) return { ok: true, result: `이미 라벨 ${label}` }
+        await this.prisma.workItem.update({
+          where: { id: item.id },
+          data: { labels: [...item.labels, label] },
+        })
+        await this.emitItem('work_item.updated', item, rule.id, {})
+        return { ok: true, result: `라벨 +${label}` }
+      }
+      case 'set_points': {
+        const points = Number(params.points)
+        if (!Number.isInteger(points) || points < 0) {
+          return { ok: false, result: 'points 파라미터가 올바르지 않습니다' }
+        }
+        await this.prisma.workItem.update({ where: { id: item.id }, data: { points } })
+        await this.emitItem('work_item.updated', item, rule.id, {})
+        return { ok: true, result: `포인트 → ${points}` }
+      }
+      case 'send_notification': {
+        await this.bus.emit({
+          name: 'automation.notify',
+          at: new Date(),
+          projectId: item.projectId,
+          payload: {
+            workItemId: item.id,
+            title: item.title,
+            assigneeId: item.assigneeId,
+            message: params.message ?? '',
+            automationRuleId: rule.id,
+          },
+        })
+        return { ok: true, result: '노티 발송' }
+      }
+      default:
+        return { ok: false, result: `알 수 없는 액션: ${action}` }
+    }
+  }
+
+  /** 자동화 변경 이벤트 발행 — actorId 없음(사람 행위자 없음), automationRuleId 표식으로 재발화 차단. */
+  private async emitItem(
+    name: DomainEventName,
+    item: FiringItem,
+    ruleId: string,
+    extra: Record<string, unknown>,
+  ): Promise<void> {
+    await this.bus.emit({
+      name,
+      at: new Date(),
+      projectId: item.projectId,
+      payload: {
+        workItemId: item.id,
+        title: item.title,
+        assigneeId: item.assigneeId,
+        reporterId: item.reporterId,
+        automationRuleId: ruleId,
+        ...extra,
+      },
+    })
   }
 
   /* ── 매핑 ──────────────────────────────────────────────── */

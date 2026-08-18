@@ -97,6 +97,25 @@ export class NotifyService implements OnModuleInit {
     for (const name of Object.keys(SCHEME_EVENT_MAP) as DomainEventName[]) {
       this.bus.on(name, (event) => this.dispatchSchemeNotification(event))
     }
+
+    // 자동화 send_notification 액션 (FR-34) — 자동화는 노티를 직접 못 만들므로(AD-1) 이벤트로
+    // 넘긴다. 대상은 아이템 담당자다(담당자가 없으면 보낼 곳이 없어 조용히 넘어간다).
+    this.bus.on('automation.notify', async (event) => {
+      const p = event.payload
+      const userId = typeof p.assigneeId === 'string' ? p.assigneeId : null
+      if (!userId || !event.projectId) return
+      const title = typeof p.title === 'string' ? p.title : ''
+      const message = typeof p.message === 'string' && p.message ? p.message : '자동화 규칙이 실행되었습니다'
+      const workItemId = typeof p.workItemId === 'string' ? p.workItemId : null
+      await this.create({
+        userId,
+        projectId: event.projectId,
+        kind: 'item_changed',
+        title: `자동화 — ${title}`,
+        body: message,
+        deepLink: workItemId ? `/work-items/${workItemId}` : '/board',
+      })
+    })
   }
 
   /* ── 알림 스킴 발송 (FR-36) ────────────────────────────── */
