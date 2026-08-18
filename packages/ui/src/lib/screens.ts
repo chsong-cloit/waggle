@@ -13,6 +13,7 @@ export type ScreenId =
   | 'jobs'
   | 'reports'
   | 'releases'
+  | 'roadmap'
   | 'settings'
 
 export interface ScreenDef {
@@ -43,6 +44,7 @@ export const SCREENS: readonly ScreenDef[] = [
   { id: 'jobs', label: 'AI 실행 기록', icon: 'jobs', kbd: 'j' },
   { id: 'reports', label: '리포트', icon: 'jobs', kbd: 'r' },
   { id: 'releases', label: '릴리스', icon: 'bundle', kbd: 'v' },
+  { id: 'roadmap', label: '로드맵', icon: 'jobs', kbd: 'o' },
   { id: 'settings', label: '프로젝트 설정', icon: 'admin' },
 ]
 

@@ -16,6 +16,7 @@ import { Inbox } from '@/screens/inbox'
 import { JobCenter } from '@/screens/job-center'
 import { Reports } from '@/screens/reports'
 import { Releases } from '@/screens/releases'
+import { Roadmap } from '@/screens/roadmap'
 import { Settings } from '@/screens/settings'
 
 /**
@@ -85,6 +86,7 @@ const SCREEN_VIEWS: Record<ScreenId, (ctx: ViewContext) => ReactNode> = {
   jobs: () => <JobCenter />,
   reports: () => <Reports />,
   releases: () => <Releases />,
+  roadmap: () => <Roadmap />,
   settings: ({ session }) => <Settings session={session} />,
 }
 
