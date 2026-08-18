@@ -1,6 +1,6 @@
 /** Epic 14 E2E — 스킬 시스템 확장 (FR-27/28, AD-17/20/23). */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -51,7 +51,7 @@ await setDirectGrant(admin, true)
 
 try {
   const jihoon = await userToken('jihoon')
-  const key = `SKILL${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `SKILL${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '스킬 시스템' })
   const projectId = proj.body.id
 

@@ -1,6 +1,6 @@
 /** Epic 6 E2E — AI 실행 레일(FR-16, AD-3/4/5/17/18/19). */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -51,7 +51,7 @@ await setDirectGrant(admin, true)
 
 try {
   const jihoon = await userToken('jihoon')
-  const key = `RUN${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `RUN${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '런 검증' })
   const projectId = proj.body.id
   const epic = await call(jihoon, 'POST', '/api/work-items', { projectId, kind: 'epic', title: '번들 파이프라인' })

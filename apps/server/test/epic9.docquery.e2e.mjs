@@ -7,8 +7,8 @@
  *  ③ **AI 가 죽어도 질의는 동작한다** — 요약만 포기하고 원문 절을 그대로 준다.
  *  ④ 인용은 **리비전을 가리킨다** — 문서가 그 뒤 바뀌어도 근거는 그 판이다.
  */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -62,7 +62,7 @@ await setDirectGrant(admin, true)
 try {
   const jihoon = await userToken('jihoon')
   const sujin = await userToken('sujin')
-  const key = `QRY${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `QRY${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '문서 질의 검증' })
   const projectId = proj.body.id
   const sujinMe = await call(sujin, 'GET', '/api/me')

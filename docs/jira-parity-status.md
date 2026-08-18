@@ -1,6 +1,7 @@
 # Jira 패리티 구현 상태 (FR-29~36)
 
-> 2026-08-18 기준. 코드 전수 조사 결과.
+> `74cd7bd` 기준 (2026-08-18 20:01). 코드 전수 조사 결과.
+> 직전 개정(16:22)은 커밋 `499f51e`·`74cd7bd` 이전이라 P0 3건·P1 3건을 실제보다 낮게 적고 있었다.
 
 ## 요약
 
@@ -8,34 +9,39 @@
 |------|--------|--------|
 | contracts (스키마) | FR-29~36 전부 | — |
 | Prisma (모델/마이그레이션) | FR-29~36 전부 (16 모델) | — |
-| server (서비스/API) | FR-29~36 전부 (49 엔드포인트) | — |
-| UI (화면/hook/컴포넌트) | 부분 구현 | **워크플로 구성 UI, 백로그 탭 정리, 커스텀 필드 값 편집 UI** |
+| server (서비스/API) | FR-29~36 전부 (49 엔드포인트) | **저장 필터 삭제, 릴리스 아이템 배정** |
+| UI (화면/hook/컴포넌트) | FR-29~36 주요 표면 전부 | 커스텀 필드 **정의** 관리 UI |
+| 실제 적용(배선) | — | **권한 스킴, 알림 스킴, 자동화 트리거 발화** |
 
-**핵심 문제**: API와 데이터 모델은 전부 있지만, 사용자가 쓸 수 있는 UI가 매칭되지 않는 항목이 있음.
+**핵심 문제가 바뀌었다.** 이전 개정의 문제는 "API는 있는데 UI가 없다"였고 그건 해소됐다.
+지금 남은 문제는 두 종류다.
+
+1. **저장은 되는데 아무도 안 읽는 설정** — 권한 스킴·알림 스킴. 관리자가 값을 바꿔도 런타임 동작이 변하지 않는다.
+2. **반쪽 배선** — hook 함수는 있는데 서버 라우트도 UI 호출부도 없는 기능 2건.
 
 ---
 
 ## FR-29: 구조화 질의 + 저장 필터 (JQL 상당)
 
-### 백엔드 ✅
+### 백엔드 ⚠️
 | 항목 | 파일 | 상태 |
 |------|------|------|
 | contracts 스키마 | `contracts/src/work-item.ts` — `StructuredQuery`, `QueryCondition`, `QueryOperator`, `QueryField`, `SavedFilter`, `CreateSavedFilter` | ✅ |
 | Prisma 모델 | `saved_filter` | ✅ |
-| 서버 서비스 | `saved-filter.service.ts` — 목록/생성/구조화 질의 실행(QueryCondition→Prisma where 번역) | ✅ |
-| API 엔드포인트 | `GET /api/projects/:id/saved-filters`, `POST /api/projects/:id/saved-filters`, `POST /api/projects/:id/query` | ✅ |
+| 서버 서비스 | `saved-filter.service.ts` — 목록/생성/구조화 질의 실행 | ✅ |
+| API 엔드포인트 | `GET /api/projects/:id/saved-filters`, `POST .../saved-filters`, `POST /api/projects/:id/query` | ✅ |
+| 저장 필터 삭제 | — | ❌ **라우트·서비스 메서드 없음** |
 
-### 프론트엔드 ⚠️
+### 프론트엔드 ✅
 | 항목 | 파일 | 상태 | 비고 |
 |------|------|------|------|
-| hook | `use-saved-filters.ts` | ✅ | 목록 조회·생성 |
-| 화면 | `issues.tsx` | ⚠️ | 저장 필터 선택 UI는 있으나, JQL 빌더(조건 조합 UI) 없음 — 현재는 드롭다운 필터만 |
-| 컴포넌트 | — | ❌ | **JQL 조건 빌더 컴포넌트 없음** — 필드/연산자/값을 조합해 QueryCondition을 만드는 UI |
+| hook | `use-saved-filters.ts` | ⚠️ | 목록·생성 ✅. `remove()`는 존재하나 **없는 엔드포인트를 부르고 호출부도 없음** |
+| 화면 | `issues.tsx` | ✅ | 저장 필터 선택 + 조건 빌더 |
+| JQL 조건 빌더 | `issues.tsx:445~` | ✅ | 필드·연산자·값 조합, 조건 추가/삭제, 저장 |
 
 ### 미구현
-- [ ] JQL 조건 빌더 UI — 필드 선택 → 연산자 선택 → 값 입력 → 조건 추가 → 저장
-- [ ] 저장 필터 삭제 UI
-- [ ] 저장 필터 공유 토글 UI
+- [ ] 저장 필터 삭제 — 서버 `POST /api/projects/:id/saved-filters/:filterId/delete` + `SavedFilterService.remove()` + `issues.tsx` 삭제 버튼 (hook `remove()`는 이미 이 경로를 가정하고 있음)
+- [ ] 저장 필터 공유 토글 UI (생성 시 `shared` 지정은 되나 사후 변경 불가)
 
 ---
 
@@ -44,24 +50,20 @@
 ### 백엔드 ✅
 | 항목 | 파일 | 상태 |
 |------|------|------|
-| contracts 스키마 | `WorkflowConfig`, `TransitionRule`, `UpdateWorkflowConfig` | ✅ |
+| contracts 스키마 | `WorkflowConfig`, `TransitionRule`, `UpdateWorkflowConfig`, `StatusCategory` | ✅ |
 | Prisma 모델 | `workflow_config` | ✅ |
 | 서버 서비스 | `workflow.service.ts` — 설정 조회/갱신(upsert), 전이 검증 | ✅ |
 | API 엔드포인트 | `GET /api/projects/:id/workflow`, `PUT /api/projects/:id/workflow` | ✅ |
 
-### 프론트엔드 ❌
+### 프론트엔드 ✅
 | 항목 | 파일 | 상태 | 비고 |
 |------|------|------|------|
-| hook | — | ❌ | **use-workflow.ts 없음** |
-| 화면 | — | ❌ | **워크플로 구성 화면 없음** — 상태 다이어그램, 전이 규칙 편집 UI |
-| 컴포넌트 | — | ❌ | **전이 규칙 에디터 없음** — from→to 테이블, 조건 편집 |
+| hook | `use-workflow.ts` | ✅ | 설정 로드·갱신 |
+| 컴포넌트 | `workflow-panel.tsx` | ✅ | 상태 집합 편집, 전이 규칙 from→to 편집, 상태 카테고리 지정 |
+| 보드 연동 | `sprint-board.tsx`, `use-board.ts` | ✅ | 보드 열이 `WorkflowConfig.states`에서 옴 |
 
-### 미구현
-- [ ] `use-workflow.ts` hook
-- [ ] 워크플로 구성 패널 — 상태 간 전이 규칙 시각화 + 편집
-- [ ] 전이 규칙 추가/삭제 UI
-- [ ] 전이 조건 편집 UI (담당자 있어야 함 등)
-- [ ] 보드에서 상태 전이 시 워크플로 규칙 검증 연동
+### 이슈
+- 없음. (상태 리터럴 하드코딩 금지 규칙은 `AGENTS.md` 워크 그래프 절 참조)
 
 ---
 
@@ -70,140 +72,106 @@
 ### 백엔드 ✅
 | 항목 | 파일 | 상태 |
 |------|------|------|
-| contracts 스키마 | `IssueLink`, `LinkType`, `CreateIssueLink`, `ActivityEntry`, `Watch`, `Vote`, `CustomFieldDef`, `CustomFieldType`, `CreateCustomField` | ✅ |
+| contracts 스키마 | `IssueLink`, `LinkType`, `ActivityEntry`, `Watch`, `Vote`, `CustomFieldDef`, `CustomFieldType` | ✅ |
 | Prisma 모델 | `issue_link`, `activity_log`, `watch`, `vote`, `custom_field_def`, `custom_field_value` | ✅ |
-| 서버 서비스 | `issue-extension.service.ts` — 활동 이력, 워치 토글/목록, 투표 토글/집계, 이슈 링크 CRUD, 커스텀 필드 정의 | ✅ |
-| API 엔드포인트 | `GET/POST /api/work-items/:id/activity`, `/watch`, `/watchers`, `/vote`, `/votes`, `/links`, `POST /api/work-items/:id/links/:linkId/delete`, `GET/POST /api/projects/:id/custom-fields` | ✅ |
+| 서버 서비스 | `issue-extension.service.ts` | ✅ |
+| 활동 이력 자동 기록 | `work-item.service.ts:299` → `issueExt.recordActivity(tx, ...)` | ✅ |
 
 ### 프론트엔드 ⚠️
 | 항목 | 파일 | 상태 | 비고 |
 |------|------|------|------|
-| hook | `use-issue-extension.ts` | ✅ | 활동 이력, 워치, 투표, 이슈 링크 |
-| 컴포넌트 | `activity-log.tsx` | ✅ | 타임라인 형태 |
-| 컴포넌트 | `issue-links-panel.tsx` | ✅ | blocks/relates/duplicates/clones |
-| 화면 | `work-item-detail.tsx` | ✅ | 워치/투표 버튼, 3탭(설명/활동/링크) |
-| 커스텀 필드 값 편집 | — | ❌ | **커스텀 필드 정의 목록/생성 UI는 있으나, 이슈별 값 편집 UI 없음** |
-| 활동 이력 기록 | — | ❌ | **서버에 기록 로직 있으나, work-item.service.ts update 시 ActivityLog 작성 안 됨** — issue-extension.service.ts에 recordActivity 메서드는 있으나 호출 안 됨 |
+| hook | `use-issue-extension.ts` | ✅ | 활동·워치·투표·링크·커스텀 필드 값 |
+| 컴포넌트 | `activity-log.tsx`, `issue-links-panel.tsx` | ✅ | |
+| 화면 | `work-item-detail.tsx` | ✅ | 워치/투표, 3탭, 하위 항목 섹션 |
+| 커스텀 필드 **값** 편집 | `work-item-detail.tsx:450` `CustomFieldValueEditor` | ✅ | 타입별 입력 + 삭제 |
+| 커스텀 필드 **정의** 관리 | — | ❌ | `GET/POST /api/projects/:id/custom-fields`를 **UI가 아무도 안 부름** |
 
 ### 미구현
-- [ ] 커스텀 필드 정의 목록/생성 UI (프로젝트 설정 화면)
-- [ ] 이슈별 커스텀 필드 값 편집 UI (work-item-detail.tsx)
-- [ ] 활동 이력 자동 기록 — WorkItemService.update()에서 IssueExtensionService.recordActivity() 호출 연동
-- [ ] 워치한 이슈 변경 시 노티 발송 (FR-17 연동)
+- [ ] 커스텀 필드 정의 목록/생성 UI — 프로젝트 설정(`admin.tsx` 또는 `settings.tsx`) 탭. 서버는 이미 있음
+- [ ] 워치한 이슈 변경 시 노티 발송 — FR-36 알림 스킴 적용과 같이 처리해야 함 (`notification_scheme`에 `recipientType: 'watchers'` 규칙이 이미 있으나 발송이 안 읽음)
+- [ ] `use-issue-extension.ts:68` 주석 정리 — "워치·투표는 404(미구현)" 라 적혀 있으나 서버에 `GET /watchers`·`GET /votes` 둘 다 있음
 
 ---
 
 ## FR-32: 보드 고도화 (스윔레인·WIP·퀵필터)
 
-### 백엔드 ✅
-| 항목 | 파일 | 상태 |
-|------|------|------|
-| contracts 스키마 | `BoardConfig`, `SwimlaneField`, `QuickFilter`, `UpdateBoardConfig` | ✅ |
-| Prisma 모델 | `board_config` | ✅ |
-| 서버 서비스 | `board-config.service.ts` — GET/PUT | ✅ |
-| API 엔드포인트 | `GET/PUT /api/projects/:id/board-config` | ✅ |
-
-### 프론트엔드 ✅
-| 항목 | 파일 | 상태 | 비고 |
-|------|------|------|------|
-| hook | `use-board.ts` | ✅ | 보드 설정 로드, updateBoardConfig, swimlaneValue |
-| 화면 | `sprint-board.tsx` | ✅ | 스윔레인 렌더링, WIP 제한 표시/초과 경고, 퀵필터 버튼 |
-| 보드 설정 패널 | `sprint-board.tsx` 내 `BoardConfigPanel` | ✅ | 스윔레인 필드 선택, WIP 입력, 퀵필터 관리 |
+### 백엔드 ✅ / 프론트엔드 ✅
+`board-config.service.ts` + `use-board.ts` + `sprint-board.tsx`(`BoardConfigPanel`). 스윔레인·WIP 초과 경고·퀵필터 전부 동작.
 
 ### 이슈
-- [ ] 백로그 탭 중복 — `sprint-board.tsx`에 `Tab = 'board' | 'backlog'`이 있는데 별도 `backlog.tsx`를 만들어 NavRail에 등록함. 백로그는 보드의 탭이지 별도 내비 항목이 아님 (Jira 구조 위반)
-- [ ] 백로그 탭이 진짜 Jira 백로그가 아님 — 단순 `sprintId === null` 필터링만 하고, 스프린트 플래닝(좌측 스프린트 컬럼 + 드래그 배정)이 없음
+- ~~백로그 중복~~ — 해소됨. `backlog.tsx` 삭제, `screens.ts`·`App.tsx` 참조 0건. 백로그는 `sprint-board.tsx`의 탭
+- ~~백로그 탭이 가짜~~ — 해소됨. 드래그 배정(`onDragStart`/`dropTarget`)으로 스프린트↔백로그 이동 구현
 
 ---
 
 ## FR-33: 리포트 (번다운/벨로시티/누적 흐름도)
 
-### 백엔드 ✅
-| 항목 | 파일 | 상태 |
-|------|------|------|
-| contracts 스키마 | `ReportType`, `BurndownPoint`, `VelocityEntry`, `CumulativeFlowPoint` | ✅ |
-| 서버 서비스 | `report.service.ts` — 번다운, 벨로시티, 누적 흐름도 데이터 집계 | ✅ |
-| API 엔드포인트 | `GET /api/projects/:id/reports/burndown`, `/velocity`, `/cumulative-flow` | ✅ |
-
-### 프론트엔드 ✅
-| 항목 | 파일 | 상태 | 비고 |
-|------|------|------|------|
-| hook | `use-reports.ts` | ✅ | 리포트 타입별 지연 로딩 |
-| 컴포넌트 | `report-view.tsx` | ✅ | SVG 차트 3종 (번다운 선형, 벨로시티 막대, 누적 흐름 영역) |
-| 화면 | `reports.tsx` | ✅ | 리포트 타입 메뉴, 스프린트 선택, 차트 영역 |
+### 백엔드 ✅ / 프론트엔드 ✅
+`report.service.ts` + `use-reports.ts` + `report-view.tsx`(SVG 차트 3종) + `reports.tsx`.
+리포트 축이 `WorkflowConfig`의 상태 집합을 따르도록 `74cd7bd`에서 재편됨.
 
 ### 이슈
-- 없음
+- 없음. (컨트롤 차트는 FR-33 원문에 있으나 v1 범위에서 빠짐 — 필요 시 별도 스토리)
 
 ---
 
 ## FR-34: 자동화 규칙
 
-### 백엔드 ✅
+### 백엔드 ⚠️
 | 항목 | 파일 | 상태 |
 |------|------|------|
-| contracts 스키마 | `AutomationRule`, `TriggerType`, `AutomationActionType`, `CreateAutomationRule`, `UpdateAutomationRule`, `AutomationExecution` | ✅ |
-| Prisma 모델 | `automation_rule`, `automation_execution` | ✅ |
-| 서버 서비스 | `automation.service.ts` — 규칙 CRUD, 실행 이력, 트리거 발화(임시: pending 레코드 적재) | ✅ |
-| API 엔드포인트 | `GET/POST /api/projects/:id/automation-rules`, `PUT /api/automation-rules/:ruleId`, `GET /api/automation-rules/:ruleId/executions` | ✅ |
+| contracts·Prisma·CRUD API | `automation_rule`, `automation_execution`, `automation.service.ts` | ✅ |
+| **트리거 실제 발화** | `automation.service.ts:115~` | ❌ **임시 구현** — 매칭 규칙을 찾아 `pending` 실행 레코드만 만들고 끝. 잡 큐·런 레일 연동 없음 |
 
 ### 프론트엔드 ✅
-| 항목 | 파일 | 상태 | 비고 |
-|------|------|------|------|
-| hook | `use-automation.ts` | ✅ | 규칙 목록, 생성, 토글, 실행 이력 |
-| 컴포넌트 | `automation-panel.tsx` | ✅ | 규칙 목록, 토글 스위치, AI 초안 배지, 실행 이력 |
-| 화면 | `sprint-board.tsx`에 자동화 버튼 | ✅ | 보드 설정 옆 |
+`use-automation.ts` + `automation-panel.tsx`(규칙 목록·토글·실행 이력) + `sprint-board.tsx` 자동화 버튼.
 
-### 이슈
-- [ ] 실제 트리거 발화 로직 — 이벤트 버스 수신 → 규칙 매칭 → 잡 큐 적재 → 실행. 현재는 pending 레코드만 만들고 잡 레일(FR-16) 연동 안 됨
-- [ ] 권한 게이트(FR-22) 통과 로직 — 자동화 액션이 권한 게이트를 거치는 로직
+### 미구현
+- [ ] 트리거 발화 — 이벤트 → 규칙 매칭 → 잡 큐 적재 → 런 레일 실행 (AD-22: 실행은 런, 액션은 게이트 경유)
+- [ ] 루프 방지 — origin 체인·빈도 상한 (Epic 18 수용 기준)
+- [ ] 권한 게이트(FR-22) 통과 — 우회 불가 액션은 자동화로 자동 확정되지 않아야 함
 - [ ] AI 자연어→규칙 초안 생성
 
 ---
 
 ## FR-35: 릴리스와 컴포넌트
 
-### 백엔드 ✅
-| 항목 | 파일 | 상태 |
-|------|------|------|
-| contracts 스키마 | `Release`, `ReleaseState`, `CreateRelease`, `Component`, `CreateComponent` | ✅ |
-| Prisma 모델 | `release`, `component` | ✅ |
-| 서버 서비스 | `release.service.ts` — 릴리스 목록/생성, 컴포넌트 목록/생성 | ✅ |
-| API 엔드포인트 | `GET/POST /api/projects/:id/releases`, `GET/POST /api/projects/:id/components` | ✅ |
+### 백엔드 ⚠️
+`release.service.ts` — 릴리스 목록/생성, 컴포넌트 목록/생성 ✅.
+**릴리스에 아이템 배정하는 라우트·서비스 메서드가 없다** ❌.
 
-### 프론트엔드 ✅
+### 프론트엔드 ⚠️
 | 항목 | 파일 | 상태 | 비고 |
 |------|------|------|------|
-| hook | `use-releases.ts` | ✅ | 릴리스·컴포넌트 조회, 릴리스 생성 |
+| hook | `use-releases.ts` | ⚠️ | 조회·생성 ✅. `addItemToRelease()`는 **없는 엔드포인트를 부르고 호출부도 없음** |
 | 화면 | `releases.tsx` | ✅ | 릴리스/컴포넌트 탭, 상태 칩, 생성 폼 |
 
 ### 미구현
-- [ ] 릴리스에 아이템 배정/해제 UI
-- [ ] 에픽 타임라인(로드맵 뷰) — 에픽 기간·의존 관계 시각화
-- [ ] 릴리스 노트 AI 초안 생성
+- [ ] 릴리스 아이템 배정/해제 — 서버 `POST /api/projects/:id/releases/:releaseId/items` + 해제 라우트 + `ReleaseService` 메서드 + `releases.tsx` UI (hook `addItemToRelease()`가 이미 이 경로를 가정)
+- [ ] 에픽 타임라인(로드맵 뷰) — 코드 없음
+- [ ] 릴리스 노트 AI 초안 생성 — 코드 없음
 
 ---
 
 ## FR-36: 권한·알림 스킴
 
-### 백엔드 ✅
+### 백엔드 ⚠️
 | 항목 | 파일 | 상태 |
 |------|------|------|
-| contracts 스키마 | `Permission`, `PermissionScheme`, `UpdatePermissionScheme`, `NotificationEvent`, `NotificationRule`, `NotificationScheme`, `UpdateNotificationScheme` | ✅ |
-| Prisma 모델 | `permission_scheme`, `notification_scheme` | ✅ |
-| 서버 서비스 | `scheme.service.ts` — 권한 스킴 CRUD, 알림 스킴 CRUD | ✅ |
-| API 엔드포인트 | `GET/PUT /api/projects/:id/permission-scheme`, `GET/PUT /api/projects/:id/notification-scheme` | ✅ |
+| contracts·Prisma·CRUD API | `permission_scheme`, `notification_scheme`, `scheme.service.ts` | ✅ |
+| **권한 스킴 적용** | — | ❌ `permissionScheme` 참조가 `scheme.service.ts` **밖에 0건** |
+| **알림 스킴 적용** | — | ❌ `notificationScheme` 참조가 `scheme.service.ts` **밖에 0건** |
+
+현재 실제 권한 검사는 `ProjectService.assertMember()` 하나뿐이다 — **프로젝트 멤버냐 아니냐의 이진 판정**.
+역할×권한 매트릭스를 admin UI에서 저장해도 API 동작은 달라지지 않는다.
+인증 자체가 없는 건 아니지만, 관리 화면이 **실제와 다른 상태를 보여준다**.
 
 ### 프론트엔드 ✅
-| 항목 | 파일 | 상태 | 비고 |
-|------|------|------|------|
-| hook | `use-schemes.ts` | ✅ | 권한·알림 스킴 로드/갱신 |
-| 컴포넌트 | `scheme-panel.tsx` | ✅ | 역할×권한 매트릭스, 이벤트→수신자 매핑 |
-| 화면 | `admin.tsx`에 권한·알림 탭 | ✅ | |
+`use-schemes.ts` + `scheme-panel.tsx`(역할×권한 매트릭스, 이벤트→수신자 매핑) + `admin.tsx` 탭.
 
 ### 미구현
-- [ ] 권한 스킴 실제 적용 — API 요청 시 권한 검증 로직에 연동 (현재는 스킴 저장만 되고, 실제 권한 검사에 안 쓰임)
-- [ ] 알림 스킴 실제 적용 — 노티 발송 시 스킴 규칙에 따라 수신자 결정 (현재는 notify.service.ts의 하드코딩 로직)
+- [ ] 권한 스킴 적용 — `assertMember` 위에 역할×권한 판정을 얹고, 변이 라우트가 이를 경유하게 함
+- [ ] 알림 스킴 적용 — `notify.service.ts` 하드코딩 수신자 로직을 스킴 규칙 평가로 교체 (`recipientType: watchers/assignee/reporter/role`)
 
 ---
 
@@ -211,32 +179,30 @@
 
 | ScreenId | 라벨 | 파일 | Jira 대응 | 이슈 |
 |----------|------|------|-----------|------|
-| `board` | 스프린트 보드 | `sprint-board.tsx` | Board + Backlog 탭 | 백로그 탭이 가짜 (필터링만) |
-| `backlog` | 백로그 | `backlog.tsx` (삭제됨) | — | **중복 — 제거 필요**. screens.ts, App.tsx에 남아있음 |
-| `detail` | 작업 상세 | `work-item-detail.tsx` | Issue Detail | ✅ |
-| `issues` | 이슈 트래킹 | `issues.tsx` | Issues & Filters | ✅ (JQL 빌더 없음) |
-| `reports` | 리포트 | `reports.tsx` | Reports | ✅ |
-| `releases` | 릴리스 | `releases.tsx` | Releases | ✅ |
-| `admin` | 기록 · 설정 | `admin.tsx` | Project Settings | 워크플로 구성 탭 없음 |
+| `board` | 스프린트 보드 | `sprint-board.tsx` | Board + Backlog 탭 | 없음 |
+| `detail` | 작업 상세 | `work-item-detail.tsx` | Issue Detail | 없음 |
+| `issues` | 이슈 트래킹 | `issues.tsx` | Issues & Filters | 저장 필터 삭제 버튼 없음 |
+| `reports` | 리포트 | `reports.tsx` | Reports | 없음 |
+| `releases` | 릴리스 | `releases.tsx` | Releases | 아이템 배정 UI 없음 |
+| `admin` | 기록 · 설정 | `admin.tsx` | Project Settings | 커스텀 필드 정의 탭 없음 |
+| `my-chat` | 내 AI 챗 | `my-chat.tsx` | (Jira 외) | 없음 |
 
 ---
 
 ## 전체 미구현 항목 (우선순위 순)
 
-### P0 — 구조 문제 (즉시 수정)
-1. **백로그 중복 제거** — `backlog.tsx` 삭제됨, screens.ts/App.tsx 정리 필요
-2. **백로그 탭 진짜 구현** — `sprint-board.tsx` 백로그 탭을 Jira 백로그(스프린트 플래닝)로 재작성: 좌측 스프린트 컬럼 + 우측 백로그 리스트 + 드래그 배정
-3. **워크플로 구성 UI** — `use-workflow.ts` + 워크플로 패널 (admin 화면 또는 별도)
+### P0 — 저장되지만 적용되지 않는 설정 (관리 화면이 거짓 신호를 준다)
+1. **권한 스킴 적용** — 역할×권한 매트릭스를 실제 권한 검사에 연결
+2. **알림 스킴 적용** — 노티 발송 수신자를 스킴 규칙으로 결정 (워치 노티가 여기 딸려 온다)
 
-### P1 — 기능 연동
-4. **활동 이력 자동 기록** — WorkItemService.update()에서 ActivityLog 작성
-5. **커스텀 필드 값 편집 UI** — work-item-detail.tsx에서 커스텀 필드 값 입력
-6. **JQL 조건 빌더 UI** — 필드/연산자/값 조합 UI
-7. **권한 스킴 실제 적용** — API 권한 검증에 연동
-8. **알림 스킴 실제 적용** — 노티 발송 시 수신자 결정에 연동
+### P1 — 반쪽 배선 (hook만 있고 서버·UI 양단이 빈 기능)
+3. **저장 필터 삭제** — 서버 라우트 + 서비스 메서드 + 삭제 버튼
+4. **릴리스 아이템 배정/해제** — 서버 라우트 + 서비스 메서드 + 배정 UI
+5. **커스텀 필드 정의 관리 UI** — 서버는 있고 UI만 없음
 
 ### P2 — 확장 기능
-9. **자동화 트리거 실제 발화** — 이벤트 버스 → 잡 큐 → 실행
-10. **에픽 타임라인(로드맵 뷰)**
-11. **릴리스 노트 AI 초안**
-12. **AI 자연어→자동화 규칙 초안**
+6. **자동화 트리거 실제 발화** — 이벤트 → 잡 큐 → 런 레일 (AD-22, 루프 방지 포함). 이 에픽에서 구조적으로 가장 무겁다
+7. **에픽 타임라인(로드맵 뷰)**
+8. **릴리스 노트 AI 초안**
+9. **AI 자연어→자동화 규칙 초안**
+10. **저장 필터 공유 토글**

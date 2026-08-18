@@ -4,8 +4,8 @@
  * 이 스위트가 지키는 것은 "상태와 타입이 **데이터**"라는 계약이다. 이전 판은 4상태·3타입이
  * 코드에 박혀 있었고, 그래서 팀이 열을 늘릴 수도 버그를 백로그에 넣을 수도 없었다.
  */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)

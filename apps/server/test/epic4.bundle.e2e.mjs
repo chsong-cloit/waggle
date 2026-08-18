@@ -1,6 +1,6 @@
 /** Epic 4 E2E — 컨텍스트 번들(FR-4, AD-14). LLM 없이 결정적 신호만으로 구성된다. */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -76,7 +76,7 @@ try {
   const sujin = await userToken('sujin')
   const claims = JSON.parse(Buffer.from(sujin.split('.')[1], 'base64url').toString())
 
-  const key = `BDL${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `BDL${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '번들 검증' })
   const projectId = proj.body.id
   await call(jihoon, 'POST', `/api/projects/${projectId}/members`, {

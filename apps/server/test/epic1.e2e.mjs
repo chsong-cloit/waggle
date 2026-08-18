@@ -4,8 +4,8 @@
  * 토큰 발급을 위해 waggle-spa 의 direct grant 를 **일시적으로** 켰다가 반드시 되돌린다.
  * (realm 영구 변경 없이 자동화 테스트를 돌리기 위한 조치)
  */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -87,7 +87,7 @@ try {
   const sujin = await userToken('sujin')
 
   console.log('\n▶ 프로젝트 (FR-25)')
-  const key = `WGL${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `WGL${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '컨텍스트 유통망' })
   check(proj.status === 201 || proj.status === 200, `프로젝트 생성 (${proj.status})`)
   const projectId = proj.body?.id

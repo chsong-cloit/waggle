@@ -7,8 +7,8 @@
  *  - v1 에 쓰기 도구가 없다
  *  - 조회가 감사 로그에 남는다
  */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -120,7 +120,7 @@ try {
   check(meta.authorization_servers?.[0]?.includes('/realms/waggle'), 'RFC 9728 메타데이터가 인가 서버를 가리킴')
 
   console.log('\n▶ 준비: 승인 문서 1건 + 미승인 문서 1건')
-  const key = `MCP${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `MCP${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await rest(jihoon, 'POST', '/api/projects', { key, name: 'MCP 검증' })
   const projectId = proj.body.id
   const claims = JSON.parse(Buffer.from(sujin.split('.')[1], 'base64url').toString())
@@ -174,7 +174,7 @@ try {
   check(toolCount === 0, `v1 에 쓰기 도구 없음 (도구 ${toolCount}개)`)
 
   console.log('\n▶ 격리 — 다른 프로젝트 사용자')
-  const outsiderKey = `OUT${Math.floor(Date.now() / 1000) % 100000}`
+  const outsiderKey = `OUT${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const outsiderProj = await rest(sujin, 'POST', '/api/projects', { key: outsiderKey, name: '수진 전용' })
   check(outsiderProj.status === 201, '수진 전용 프로젝트 생성')
   const sujinList = await mcp(sujin, 'resources/list', {}, 5)

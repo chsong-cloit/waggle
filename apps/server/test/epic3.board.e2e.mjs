@@ -1,6 +1,6 @@
 /** Epic 3 E2E — 워크 아이템·스프린트(FR-6). */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -76,7 +76,7 @@ try {
   const jihoon = await userToken('jihoon')
   const sujin = await userToken('sujin')
 
-  const key = `BRD${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `BRD${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '보드 검증' })
   const projectId = proj.body.id
 

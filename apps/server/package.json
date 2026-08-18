@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node dist/entry/api.js",
     "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput & node --watch dist/entry/api.js",
-    "test:e2e": "for f in test/*.e2e.mjs; do echo \"\\n=== $f ===\"; node \"$f\" || exit 1; done"
+    "test:e2e": "node test/run-all.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",

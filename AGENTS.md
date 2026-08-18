@@ -9,7 +9,9 @@ pnpm build:contracts          # contracts 빌드 (선행 필요 — 다른 패�
 pnpm typecheck                # 전체 typecheck (contracts 빌드 후 4패키지)
 pnpm build                    # UI 빌드
 pnpm build:desktop            # 데스크톱 빌드
-pnpm test:e2e                 # 서버 E2E (test/*.e2e.mjs 10스위트)
+pnpm e2e:up                   # E2E 전용 스택 기동 (스텁 LLM, 포트 53000/58080)
+pnpm test:e2e                 # 서버 E2E (12스위트 326단언) — 위 스택을 향해 실행
+pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
 ```
 
@@ -64,7 +66,7 @@ apps/
 | `workspace` | 비개발자 워크스페이스·채팅·코드인터프리터 (Epic 8) |
 
 - Prisma 스키마: `prisma/schema.prisma` (마이그레이션 15개, forward-only)
-- E2E 테스트: `test/epic*.e2e.mjs` (10스위트, 247 단언)
+- E2E 테스트: `test/*.e2e.mjs` (12스위트, 326 단언) — 러너는 `test/run-all.mjs`
 - 시드 스킬: `src/seed-skills/*.md` (story-estimate, epic-decompose)
 
 ### @waggle/ui (`packages/ui/`)
@@ -115,6 +117,37 @@ apps/
 - **팀 / 개인** — `ChatSession.scope`. 개인 대화는 `projectId=null` 이며 팀 문서가 붙지 않고
   코드 실행이 열리지 않는다(승인·감사를 귀속시킬 프로젝트가 없다).
 
+## E2E 스택 (2026-08-18 분리)
+
+**스택이 둘이다. E2E 는 반드시 전용 스택을 향해 돌린다.**
+
+| 스택 | 프로젝트 | 포트 (api/kc/pg/llm) | LLM |
+|------|----------|----------------------|-----|
+| 기본 (앱·데스크톱) | `waggle` | 3000 / 8080 / 5432 / 8000 | `infra/compose/.env` 의 사내 vLLM |
+| E2E | `waggle-e2e` | 53000 / 58080 / 55432 / 58000 | llm-stub (결정적) |
+
+```bash
+pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
+```
+
+**왜 나눴나.** E2E 는 llm-stub 의 `[[TOOL:name]]` 지시자로 특정 도구 호출을 강제하는 방식으로
+쓰여 있다(12 스위트 중 6 개가 이 지시자에 의존). 실제 모델은 그 지시자를 따를 의무가 없다 —
+도구가 부적절하다고 판단하면 무시하고 다른 도구를 부르거나 텍스트로 답한다. 그래서 기본 스택을
+사내 vLLM 으로 돌려놓은 뒤로 그 6 스위트가 비결정적으로 깨졌다. 스텁은 정확히 이걸 막으려고 있다.
+
+- 오버레이는 `infra/compose/docker-compose.e2e.yml`.
+- **`LLM_*` 는 일부러 하드코딩**한다 — `${LLM_BASE_URL:-...}` 로 두면 같은 디렉터리의 `.env` 가
+  주입돼 다시 실제 모델을 본다.
+- **`ports` 에는 `!override` 가 필수** — 리스트는 기본이 병합이라 기본 스택 포트까지 바인딩하려다 충돌한다.
+- 대상 스택은 `WAGGLE_E2E_API`·`WAGGLE_E2E_KC` 로 바꾼다(미지정 시 E2E 스택).
+- 테스트 프로젝트 키는 **난수 접미사**다. 초 단위 시각을 쓰면 같은 초에 두 번 돌릴 때
+  키가 겹쳐 500 이 난다 — 반복 실행으로 플레이키를 판별할 수 없게 된다.
+
+## 알려진 결함
+
+- **중복 프로젝트 키가 500 으로 샌다** — `POST /api/projects` 에서 Prisma `P2002`(unique violation)가
+  잡히지 않고 `unhandled exception` 으로 올라간다. 409 여야 한다. (`work-graph/project.service.ts`)
+
 ## 문서 체인
 
 ```
@@ -132,10 +165,32 @@ docs/
 
 ## 개발 상태
 
-- **Epic 1-9 (MVP)**: 구현 완료 (2026-08-16, E2E 247 단언 통과)
-- **Epic 14 (스킬 레일, 랭크 1)**: Story 14.1 완료 (SkillManifest contract), 14.2~14.5 착수 가능
-- **Epic 12 (코딩 에이전트, 랭크 2)**: Epic 14와 독립적 착수 가능
-- **Epic 10-18**: 미착수, 랭크 순서대로 진행
+`74cd7bd` (2026-08-18) 기준.
+
+| 에픽 | 랭크 | 상태 |
+|------|------|------|
+| Epic 1–9 (MVP) | — | 구현 완료 (2026-08-16) |
+| Epic 14 (스킬 레일) | 1 | 구현 완료 — `epic14.skills.e2e.mjs` |
+| Epic 12 (코딩 에이전트) | 2 | 구현 완료 — `epic12.coding.e2e.mjs` |
+| Epic 15 (Desktop 접점·세션 매핑) | 3 | **미착수** |
+| Epic 10 (DoD·전이) + Epic 16 (AI 관여 매트릭스) | 4 | **미착수** |
+| Epic 17 (패리티 1차 — FR-29·31·32) | 5 | 거의 완료 — 잔여는 `docs/jira-parity-status.md` |
+| Epic 11 (파티모드) | 6 | 미착수 |
+| Epic 18 (패리티 2차 — FR-30·33·34·35·36) | 7 | 부분 — 워크플로·리포트 완료, **자동화 발화·스킴 적용 미완** |
+| Epic 13 (컨텍스트 메시) | 7 | 미착수 |
+
+**랭크 순서가 지켜지지 않았다.** 사용자 요청에 따라 Jira 패리티(랭크 5·7)를 먼저 당겨 썼고,
+그 결과 랭크 3·4가 통째로 비어 있다. 다음 착수 시 랭크를 복원할지 현 순서를 정본으로
+`EPICS.md`에 반영할지 결정해야 한다.
+
+**`74cd7bd` 의 검증 기록 정정.** 그 커밋은 "E2E 287 통과 / 14 실패(전부 기존 회귀 —
+epic6·7 의 verify_exhausted, epic8·9 의 저하 경로)"로 적었다. 실패 자체는 있었지만 **원인 귀속이
+틀렸다** — 제품 회귀가 아니라 스택이 스텁 대신 사내 vLLM 을 보고 있었던 탓이다. 전용 스택에서
+다시 돌리면 **12/12 스위트, 326 단언 전부 통과**한다(2026-08-18 확인). 같은 이유로 그 이전
+기록의 "247 단언 통과"도 근거를 다시 세운 수치로 교체했다.
+
+**남은 작업의 정본은 `docs/jira-parity-status.md`** — 특히 P0 2건(권한 스킴·알림 스킴이
+저장만 되고 실제 검사·발송에 안 쓰임)은 관리 화면이 실제와 다른 상태를 보여주는 문제다.
 
 에픽 상세: `docs/05-delivery/EPICS.md`
 

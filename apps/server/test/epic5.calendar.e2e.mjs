@@ -1,6 +1,6 @@
 /** Epic 5 E2E — 캘린더·회의 연동(FR-11·12, AD-16 서버 투영). */
-const KC = 'http://localhost:8080'
-const API = 'http://localhost:3000'
+const KC = process.env.WAGGLE_E2E_KC ?? 'http://localhost:8080'
+const API = process.env.WAGGLE_E2E_API ?? 'http://localhost:3000'
 const REALM = 'waggle'
 
 const pass = (m) => console.log(`  ✅ ${m}`)
@@ -76,7 +76,7 @@ try {
   const sujin = await userToken('sujin')
   const claims = JSON.parse(Buffer.from(sujin.split('.')[1], 'base64url').toString())
 
-  const key = `CAL${Math.floor(Date.now() / 1000) % 100000}`
+  const key = `CAL${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`
   const proj = await call(jihoon, 'POST', '/api/projects', { key, name: '캘린더 검증' })
   const projectId = proj.body.id
   await call(jihoon, 'POST', `/api/projects/${projectId}/members`, {
