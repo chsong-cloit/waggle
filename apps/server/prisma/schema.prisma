@@ -27,6 +27,8 @@ model Project {
   key         String          @unique @db.VarChar(10)
   name        String          @db.VarChar(120)
   description String          @default("") @db.VarChar(2000)
+  /// 만든 사람. 현재 소유자가 아니라 생성 사실의 기록이다 — 소유권은 project_member.role 이 정한다.
+  createdBy   String          @map("created_by")
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
   members     ProjectMember[]
@@ -92,11 +94,16 @@ model ProjectMember {
   userId    String   @map("user_id")
   username  String
   name      String
+  /// owner | admin | member | viewer — 권한 스킴(FR-36)이 이 값을 권한 집합으로 푼다.
+  /// 전역 realm role(AD-12)과 다른 축이다.
+  role      String   @default("member") @db.VarChar(8)
   joinedAt  DateTime @default(now()) @map("joined_at")
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@id([projectId, userId])
   @@index([userId])
+  /// 알림 스킴의 역할 수신자 해석이 이 축으로 조회한다.
+  @@index([projectId, role])
   @@map("project_member")
 }
 
@@ -324,6 +331,10 @@ model WorkItem {
   points     Int?
   assigneeId String? @map("assignee_id")
   assignee   String? @db.VarChar(80)
+  /// 보고자 — 만든 사람. 알림 스킴의 `reporter` 수신자가 읽는다(FR-36).
+  /// 마이그레이션 이전 이슈는 알 방법이 없어 null 로 남는다.
+  reporterId String? @map("reporter_id")
+  reporter   String? @db.VarChar(80)
   labels     String[] @default([])
 
   parentId  String? @map("parent_id") @db.Char(26)

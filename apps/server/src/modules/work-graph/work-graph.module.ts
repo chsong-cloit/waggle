@@ -32,6 +32,7 @@ import {
   UpdateNotificationScheme,
   UpdatePermissionScheme,
   UpdateProjectCodingConfig,
+  UpdateProjectMemberRole,
   UpdateWorkflowConfig,
   UpdateWorkItem,
 } from '@waggle/contracts'
@@ -87,7 +88,7 @@ class ProjectController {
     return (await this.projects.get(id)).members
   }
 
-  /** 구성원 추가는 기존 구성원만 할 수 있다(서비스에서 검증). */
+  /** 구성원 추가는 project_admin 권한자만 할 수 있다(서비스에서 검증). */
   @Post(':id/members')
   addMember(
     @Req() req: AuthedRequest,
@@ -95,6 +96,26 @@ class ProjectController {
     @Body(new ZodPipe(AddProjectMember)) body: AddProjectMember,
   ) {
     return this.projects.addMember(id, body, req.principal!)
+  }
+
+  /** 구성원 역할 변경 — project_admin 필요(서비스에서 검증). */
+  @Post(':id/members/:userId/role')
+  updateMemberRole(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+    @Body(new ZodPipe(UpdateProjectMemberRole)) body: UpdateProjectMemberRole,
+  ) {
+    return this.projects.updateMemberRole(id, userId, body, req.principal!)
+  }
+
+  /**
+   * 내 권한 — 화면이 "무엇을 렌더할지"를 서버 판정과 같은 근거로 정하게 한다(FR-36).
+   * 역할·스킴 해석을 UI 가 각자 하면 화면 허용과 서버 허용이 갈린다.
+   */
+  @Get(':id/my-permissions')
+  myPermissions(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.projects.resolveProjectPermissions(id, req.principal!.id)
   }
 
   /** 프로젝트 코딩 설정 조회 (AD-21). */

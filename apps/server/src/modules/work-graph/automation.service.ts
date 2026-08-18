@@ -45,7 +45,7 @@ export class AutomationService {
     input: CreateAutomationRule,
     actor: Principal,
   ): Promise<AutomationRule> {
-    await this.projects.assertMember(projectId, actor.id)
+    await this.projects.assertPermission(projectId, actor.id, 'automation_manage')
     const row = await this.prisma.automationRule.create({
       data: {
         id: ulid(),
@@ -72,7 +72,7 @@ export class AutomationService {
     const row = await this.prisma.automationRule.findUniqueOrThrow({
       where: { id: ruleId },
     })
-    await this.projects.assertMember(row.projectId, actor.id)
+    await this.projects.assertPermission(row.projectId, actor.id, 'automation_manage')
 
     const updated = await this.prisma.automationRule.update({
       where: { id: ruleId },

@@ -1,44 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
-import type {
-  NotificationEvent,
-  NotificationRule,
-  NotificationScheme,
-  Permission,
-  PermissionScheme,
-  UpdateNotificationScheme,
-  UpdatePermissionScheme,
+import {
+  DEFAULT_NOTIFICATION_RULES,
+  DEFAULT_ROLE_PERMISSIONS,
+  type NotificationEvent,
+  type NotificationRule,
+  type NotificationScheme,
+  type Permission,
+  type PermissionScheme,
+  type UpdateNotificationScheme,
+  type UpdatePermissionScheme,
 } from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
 import { useActiveProjectId } from '@/lib/project'
 
-/** 권한 스킴 기본값 — 서버가 설정을 돌려주지 않을 때. */
+/**
+ * 권한 스킴 기본값 — 서버가 설정을 돌려주지 않을 때.
+ *
+ * 역할→권한 표는 **컨트랙트의 `DEFAULT_ROLE_PERMISSIONS` 단일 출처**를 쓴다. 이전에는 이
+ * 폴백이 서버 기본값과 어긋나 있었고(admin 의 `item_delete` 누락) 설정 화면이 실제 판정과
+ * 다른 값을 보여줬다 — 화면이 거짓 신호를 주지 않으려면 표가 하나여야 한다(FR-36).
+ */
 const DEFAULT_PERMISSION_SCHEME: PermissionScheme = {
   projectId: '',
-  rolePermissions: {
-    owner: [
-      'project_admin', 'project_write', 'board_edit', 'item_create', 'item_edit',
-      'item_delete', 'item_transition', 'sprint_manage', 'release_manage',
-      'automation_manage', 'workflow_edit', 'report_view',
-    ],
-    admin: [
-      'project_write', 'board_edit', 'item_create', 'item_edit',
-      'item_transition', 'sprint_manage', 'release_manage',
-      'automation_manage', 'workflow_edit', 'report_view',
-    ],
-    member: ['item_create', 'item_edit', 'item_transition', 'report_view'],
-    viewer: ['report_view'],
-  },
+  rolePermissions: DEFAULT_ROLE_PERMISSIONS,
   updatedAt: '',
 }
-
-/** 알림 스킴 기본값 — 서버가 설정을 돌려주지 않을 때. */
-const DEFAULT_NOTIFICATION_RULES: NotificationRule[] = [
-  { event: 'item_assigned', recipientType: 'assignee', recipientId: null },
-  { event: 'item_mentioned', recipientType: 'custom', recipientId: null },
-  { event: 'item_commented', recipientType: 'watchers', recipientId: null },
-  { event: 'approval_requested', recipientType: 'role:admin', recipientId: null },
-  { event: 'sprint_started', recipientType: 'role:member', recipientId: null },
-]
 
 const DEFAULT_NOTIFICATION_SCHEME: NotificationScheme = {
   projectId: '',

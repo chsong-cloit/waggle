@@ -19,6 +19,12 @@ export const NotificationKind = z.enum([
   'job_failed', // 정보
   'meeting_soon', // 정보 — 연결된 회의 시작 전 (FR-11·12)
   'meeting_changed', // 정보 — 참석 회의의 일시·연결 변경
+  // FR-36 알림 스킴이 발화시키는 워크 그래프 노티. 전부 정보성이다 —
+  // 이슈가 바뀌었다는 사실은 사람이 수신함에서 "처리"할 대상이 아니다.
+  'item_assigned', // 정보 — 담당자 배정
+  'item_changed', // 정보 — 생성·수정·상태 전이
+  'sprint_changed', // 정보 — 스프린트 시작·종료
+  'release_created', // 정보 — 릴리스 생성
 ])
 export type NotificationKind = z.infer<typeof NotificationKind>
 

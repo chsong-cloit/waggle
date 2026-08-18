@@ -1,7 +1,8 @@
 # Jira 패리티 구현 상태 (FR-29~36)
 
-> `74cd7bd` 기준 (2026-08-18 20:01). 코드 전수 조사 결과.
-> 직전 개정(16:22)은 커밋 `499f51e`·`74cd7bd` 이전이라 P0 3건·P1 3건을 실제보다 낮게 적고 있었다.
+> **2026-08-19 개정** — P0 2건(권한 스킴·알림 스킴 적용, FR-36) 배선 완료. `fr36.schemes.e2e.mjs` 추가.
+> 검증: typecheck 4패키지 통과, E2E 13/13 스위트 통과.
+> 이전 기준: `74cd7bd` (2026-08-18 20:01) 코드 전수 조사.
 
 ## 요약
 
@@ -9,15 +10,19 @@
 |------|--------|--------|
 | contracts (스키마) | FR-29~36 전부 | — |
 | Prisma (모델/마이그레이션) | FR-29~36 전부 (16 모델) | — |
-| server (서비스/API) | FR-29~36 전부 (49 엔드포인트) | **저장 필터 삭제, 릴리스 아이템 배정** |
+| server (서비스/API) | FR-29~36 전부 (52 엔드포인트) | **저장 필터 삭제, 릴리스 아이템 배정** |
 | UI (화면/hook/컴포넌트) | FR-29~36 주요 표면 전부 | 커스텀 필드 **정의** 관리 UI |
-| 실제 적용(배선) | — | **권한 스킴, 알림 스킴, 자동화 트리거 발화** |
+| 실제 적용(배선) | **권한 스킴·알림 스킴 (FR-36, `fr36.schemes.e2e.mjs`)** | **자동화 트리거 발화** |
 
-**핵심 문제가 바뀌었다.** 이전 개정의 문제는 "API는 있는데 UI가 없다"였고 그건 해소됐다.
+**P0 두 건이 해소됐다.** 이전 개정의 문제는 "API는 있는데 UI가 없다"였고 그건 진작 해소됐으며,
+그다음 문제였던 "저장은 되는데 아무도 안 읽는 설정"(권한 스킴·알림 스킴)도 이번에 배선됐다.
+역할×권한 매트릭스가 실제 권한 검사를 좌우하고(`ProjectService.assertPermission`), 저장된 스킴이
+기본값을 덮으며, 배정·상태 전이·스프린트·릴리스 이벤트가 알림 스킴을 타고 노티를 만든다.
+
 지금 남은 문제는 두 종류다.
 
-1. **저장은 되는데 아무도 안 읽는 설정** — 권한 스킴·알림 스킴. 관리자가 값을 바꿔도 런타임 동작이 변하지 않는다.
-2. **반쪽 배선** — hook 함수는 있는데 서버 라우트도 UI 호출부도 없는 기능 2건.
+1. **반쪽 배선** — hook 함수는 있는데 서버 라우트도 UI 호출부도 없는 기능 2건(저장 필터 삭제, 릴리스 아이템 배정).
+2. **자동화 트리거 발화** — 이벤트 → 잡 큐 → 런 레일 (P2, 구조적으로 가장 무겁다).
 
 ---
 
@@ -88,7 +93,7 @@
 
 ### 미구현
 - [ ] 커스텀 필드 정의 목록/생성 UI — 프로젝트 설정(`admin.tsx` 또는 `settings.tsx`) 탭. 서버는 이미 있음
-- [ ] 워치한 이슈 변경 시 노티 발송 — FR-36 알림 스킴 적용과 같이 처리해야 함 (`notification_scheme`에 `recipientType: 'watchers'` 규칙이 이미 있으나 발송이 안 읽음)
+- [x] 워치한 이슈 변경 시 노티 발송 — **FR-36 알림 스킴 적용으로 해소.** 기본 스킴이 `item_status_changed`·`item_updated → watchers` 규칙을 가지며 `NotifyService` 가 워처를 조회해 발송
 - [ ] `use-issue-extension.ts:68` 주석 정리 — "워치·투표는 404(미구현)" 라 적혀 있으나 서버에 `GET /watchers`·`GET /votes` 둘 다 있음
 
 ---
@@ -153,25 +158,33 @@
 
 ---
 
-## FR-36: 권한·알림 스킴
+## FR-36: 권한·알림 스킴 ✅ (2026-08-19 배선 완료)
 
-### 백엔드 ⚠️
+### 백엔드 ✅
 | 항목 | 파일 | 상태 |
 |------|------|------|
 | contracts·Prisma·CRUD API | `permission_scheme`, `notification_scheme`, `scheme.service.ts` | ✅ |
-| **권한 스킴 적용** | — | ❌ `permissionScheme` 참조가 `scheme.service.ts` **밖에 0건** |
-| **알림 스킴 적용** | — | ❌ `notificationScheme` 참조가 `scheme.service.ts` **밖에 0건** |
+| 역할 축 | `ProjectMember.role`(owner/admin/member/viewer), `Project.createdBy`, 마이그레이션 `20260818100000_project_member_role` | ✅ |
+| **권한 스킴 적용** | `ProjectService.effectivePermissions`·`assertPermission` — 역할→권한을 저장 스킴(없으면 `DEFAULT_ROLE_PERMISSIONS`)으로 푼다 | ✅ |
+| 변이 라우트 게이트 | item(create/edit/transition)·sprint_manage·board_edit·workflow_edit·release_manage·automation_manage·project_admin 이 `assertPermission` 경유 | ✅ |
+| 내 권한 조회 | `GET /api/projects/:id/my-permissions` → `ProjectPermissions` (UI 렌더 근거를 서버와 일치) | ✅ |
+| 멤버 역할 변경 | `POST /api/projects/:id/members/:userId/role` (`project_admin` 필요, 마지막 owner 강등 금지) | ✅ |
+| **알림 스킴 적용** | `NotifyService.dispatchSchemeNotification` — work-graph 이벤트 구독 → 스킴 규칙으로 수신자 해석 | ✅ |
+| 이벤트 발행 | work_item.created/updated/status_changed/assigned, sprint.started/closed, release.created (**커밋 이후**) | ✅ |
+| 보고자 축 | `WorkItem.reporter*` — 알림 스킴 `recipientType: 'reporter'` 가 읽는다 | ✅ |
+| 단일 출처 | `DEFAULT_ROLE_PERMISSIONS`·`DEFAULT_NOTIFICATION_RULES` 를 서버 기본 스킴·UI 폴백·실제 판정이 공유 (admin `workflow_edit`·`item_delete` 드리프트 제거) | ✅ |
+| E2E | `test/fr36.schemes.e2e.mjs` — 권한 거부·역할 승격·저장 스킴이 기본값 덮음·배정 알림 발화·행위자 제외 | ✅ |
 
-현재 실제 권한 검사는 `ProjectService.assertMember()` 하나뿐이다 — **프로젝트 멤버냐 아니냐의 이진 판정**.
-역할×권한 매트릭스를 admin UI에서 저장해도 API 동작은 달라지지 않는다.
-인증 자체가 없는 건 아니지만, 관리 화면이 **실제와 다른 상태를 보여준다**.
+실제 권한 검사는 더 이상 `assertMember` 이진 판정이 아니다. 관리 화면의 역할×권한 매트릭스와
+이벤트→수신자 매핑이 런타임 동작을 실제로 좌우한다 — 화면이 실제와 다른 상태를 보여주던 문제 해소.
 
 ### 프론트엔드 ✅
-`use-schemes.ts` + `scheme-panel.tsx`(역할×권한 매트릭스, 이벤트→수신자 매핑) + `admin.tsx` 탭.
+`use-schemes.ts`(기본표를 컨트랙트 단일 출처로 정렬) + `scheme-panel.tsx` + `admin.tsx` 탭.
+`inbox.tsx` 에 워크 그래프 노티 4종 칩(`item_assigned`/`item_changed`/`sprint_changed`/`release_created`)·`/releases` 딥링크 추가.
 
-### 미구현
-- [ ] 권한 스킴 적용 — `assertMember` 위에 역할×권한 판정을 얹고, 변이 라우트가 이를 경유하게 함
-- [ ] 알림 스킴 적용 — `notify.service.ts` 하드코딩 수신자 로직을 스킴 규칙 평가로 교체 (`recipientType: watchers/assignee/reporter/role`)
+### 남은 폴리시 (P2 이하)
+- [ ] UI 가 `my-permissions` 를 읽어 버튼 가시성을 서버 판정과 맞추기 (현재 서버는 이미 거부하나 UI 는 시도 후 403 을 받는다)
+- [ ] 코멘트·멘션 발생원(`INERT_NOTIFICATION_EVENTS`) — 워크 그래프에 기능 추가 시 함께 발화
 
 ---
 
@@ -191,9 +204,9 @@
 
 ## 전체 미구현 항목 (우선순위 순)
 
-### P0 — 저장되지만 적용되지 않는 설정 (관리 화면이 거짓 신호를 준다)
-1. **권한 스킴 적용** — 역할×권한 매트릭스를 실제 권한 검사에 연결
-2. **알림 스킴 적용** — 노티 발송 수신자를 스킴 규칙으로 결정 (워치 노티가 여기 딸려 온다)
+### P0 — 저장되지만 적용되지 않는 설정 (관리 화면이 거짓 신호를 준다) ✅ 완료 (2026-08-19)
+1. ~~**권한 스킴 적용**~~ — 역할×권한 매트릭스가 실제 권한 검사를 좌우한다 (`ProjectService.assertPermission`, 변이 라우트 게이트, `my-permissions`)
+2. ~~**알림 스킴 적용**~~ — 노티 수신자를 스킴 규칙으로 결정 (`NotifyService.dispatchSchemeNotification`, 워치 노티 포함). 검증: `fr36.schemes.e2e.mjs`
 
 ### P1 — 반쪽 배선 (hook만 있고 서버·UI 양단이 빈 기능)
 3. **저장 필터 삭제** — 서버 라우트 + 서비스 메서드 + 삭제 버튼

@@ -18,6 +18,11 @@ const KIND_CHIP: Record<Notification['kind'], { label: string; className: string
   job_failed: { label: '실패', className: 'bg-danger-surface text-danger' },
   meeting_soon: { label: '회의', className: 'bg-accent-surface text-accent-strong' },
   meeting_changed: { label: '회의', className: 'bg-inset text-ink-secondary' },
+  // FR-36 알림 스킴이 발화시키는 워크 그래프 노티. 전부 정보성이다.
+  item_assigned: { label: '배정', className: 'bg-inset text-ink-secondary' },
+  item_changed: { label: '변경', className: 'bg-inset text-ink-secondary' },
+  sprint_changed: { label: '스프린트', className: 'bg-inset text-ink-secondary' },
+  release_created: { label: '릴리스', className: 'bg-inset text-ink-secondary' },
 }
 
 const ACTION_LABEL: Record<string, string> = {
@@ -33,6 +38,7 @@ function screenFor(deepLink: string): ScreenId {
   if (deepLink.startsWith('/docs')) return 'docs'
   if (deepLink.startsWith('/runs') || deepLink.startsWith('/jobs')) return 'jobs'
   if (deepLink.startsWith('/work-items')) return 'detail'
+  if (deepLink.startsWith('/releases')) return 'releases'
   return 'board'
 }
 

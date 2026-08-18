@@ -45,7 +45,7 @@ export class BoardConfigService {
   }
 
   async update(projectId: string, input: UpdateBoardConfig, actor: Principal): Promise<BoardConfig> {
-    await this.projects.assertMember(projectId, actor.id)
+    await this.projects.assertPermission(projectId, actor.id, 'board_edit')
 
     // upsert — 설정 행이 없으면 만들고, 있으면 갱신한다.
     const row = await this.prisma.boardConfig.upsert({

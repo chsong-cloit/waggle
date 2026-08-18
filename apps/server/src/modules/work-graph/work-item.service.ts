@@ -14,6 +14,7 @@ import {
   type WorkItemStatus,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
+import { EventBus } from '../../events/event-bus.js'
 import { AuditService } from '../safety/audit.service.js'
 import { ProjectService } from './project.service.js'
 import { WorkflowService } from './workflow.service.js'
@@ -33,6 +34,7 @@ export class WorkItemService {
     private readonly audit: AuditService,
     private readonly workflow: WorkflowService,
     private readonly issueExt: IssueExtensionService,
+    private readonly bus: EventBus,
   ) {}
 
   /**
@@ -189,12 +191,12 @@ export class WorkItemService {
     actor: Principal,
     opts?: { draft?: boolean; provenance?: Provenance[]; originRunId?: string },
   ) {
-    await this.projects.assertMember(input.projectId, actor.id)
+    await this.projects.assertPermission(input.projectId, actor.id, 'item_create')
 
     // 초기 상태는 프로젝트 워크플로의 첫 `todo` 열이다 — 'backlog' 라는 이름에 기대지 않는다.
     const initialStatus = await this.workflow.initialStatus(input.projectId)
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const epicId = await this.resolveHierarchy(
         tx as unknown as PrismaService,
         input.projectId,
@@ -214,6 +216,9 @@ export class WorkItemService {
           status: initialStatus,
           epicId,
           priority: input.priority,
+          // 보고자 — 만든 사람. 생성 시 한 번 박히고 바뀌지 않는다. 알림 스킴의 `reporter` 수신자가 읽는다(FR-36).
+          reporterId: actor.id,
+          reporter: actor.name,
           draft: opts?.draft ?? false,
           provenance: opts?.provenance ?? [],
           originRunId: opts?.originRunId ?? null,
@@ -237,15 +242,34 @@ export class WorkItemService {
       })
       return created
     })
+
+    // 커밋 이후에 발행한다 — 트랜잭션 안에서 발행하면 구독자가 아직 안 보이는 데이터를 읽는다.
+    // 초안은 백로그에 진입하지 않으므로 노티도 울리지 않는다(FR-7).
+    if (!created.draft) {
+      await this.bus.emit({
+        name: 'work_item.created',
+        at: new Date(),
+        projectId: created.projectId,
+        payload: {
+          workItemId: created.id,
+          actorId: actor.id,
+          title: created.title,
+          assigneeId: created.assigneeId,
+          reporterId: created.reporterId,
+        },
+      })
+    }
+    return created
   }
 
   async update(id: string, input: UpdateWorkItem, actor: Principal) {
     const item = await this.prisma.workItem.findUnique({ where: { id } })
     if (!item) throw new NotFoundException('워크 아이템을 찾을 수 없습니다')
-    await this.projects.assertMember(item.projectId, actor.id)
+    await this.projects.assertPermission(item.projectId, actor.id, 'item_edit')
 
-    // 상태 전이가 있으면 워크플로 규칙 검증 (FR-30)
+    // 상태 전이가 있으면 전이 권한을 별도로 요구하고 워크플로 규칙을 검증한다 (FR-30·36).
     if (input.status !== undefined && input.status !== item.status) {
+      await this.projects.assertPermission(item.projectId, actor.id, 'item_transition')
       await this.workflow.validateTransition(
         item.projectId,
         item.status as WorkItemStatus,
@@ -254,7 +278,7 @@ export class WorkItemService {
       )
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const row = await this.prisma.$transaction(async (tx) => {
       // 타입이나 부모가 바뀌면 계층을 다시 푼다 — 레벨 위반과 에픽 역참조가 함께 걸린다.
       const nextKind = (input.kind ?? item.kind) as WorkItemKind
       const nextParentId =
@@ -313,6 +337,39 @@ export class WorkItemService {
       })
       return row
     })
+
+    // 커밋 이후 알림 이벤트 발행 (FR-36) — 변경 종류별로 나눈다. 스킴이 이벤트별로 수신자를
+    // 다르게 정할 수 있어야 하기 때문이다(담당 배정은 담당자에게, 상태 전이는 워처에게 등).
+    const statusChanged = input.status !== undefined && input.status !== item.status
+    const assigneeChanged = input.assigneeId !== undefined && input.assigneeId !== item.assigneeId
+    const otherChanged = Object.keys(input).some(
+      (k) =>
+        k !== 'status' &&
+        k !== 'assigneeId' &&
+        (input as Record<string, unknown>)[k] !== (item as Record<string, unknown>)[k],
+    )
+    const base = {
+      workItemId: row.id,
+      actorId: actor.id,
+      title: row.title,
+      assigneeId: row.assigneeId,
+      reporterId: row.reporterId,
+    }
+    if (assigneeChanged && row.assigneeId) {
+      await this.bus.emit({ name: 'work_item.assigned', at: new Date(), projectId: item.projectId, payload: base })
+    }
+    if (statusChanged) {
+      await this.bus.emit({
+        name: 'work_item.status_changed',
+        at: new Date(),
+        projectId: item.projectId,
+        payload: { ...base, status: row.status },
+      })
+    }
+    if (otherChanged) {
+      await this.bus.emit({ name: 'work_item.updated', at: new Date(), projectId: item.projectId, payload: base })
+    }
+    return row
   }
 
   /**
@@ -466,7 +523,7 @@ export class WorkItemService {
    * 길이가 들쭉날쭉해져 벨로시티를 비교할 수 없다. `custom` 은 계산하지 않는다.
    */
   async createSprint(input: CreateSprint, actor: Principal) {
-    await this.projects.assertMember(input.projectId, actor.id)
+    await this.projects.assertPermission(input.projectId, actor.id, 'sprint_manage')
     const startsOn = input.startsOn ? new Date(input.startsOn) : null
     let endsOn = input.endsOn ? new Date(input.endsOn) : null
     if (!endsOn && startsOn && input.cadence !== 'custom') {
@@ -496,23 +553,37 @@ export class WorkItemService {
   async startSprint(sprintId: string, actor: Principal) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException('스프린트를 찾을 수 없습니다')
-    await this.projects.assertMember(sprint.projectId, actor.id)
+    await this.projects.assertPermission(sprint.projectId, actor.id, 'sprint_manage')
     if (sprint.state === 'closed') throw new BadRequestException('종료된 스프린트입니다')
 
-    return this.prisma.$transaction(async (tx) => {
+    const started = await this.prisma.$transaction(async (tx) => {
       await tx.sprint.updateMany({
         where: { projectId: sprint.projectId, state: 'active' },
         data: { state: 'closed' },
       })
       return tx.sprint.update({ where: { id: sprintId }, data: { state: 'active' } })
     })
+    await this.bus.emit({
+      name: 'sprint.started',
+      at: new Date(),
+      projectId: sprint.projectId,
+      payload: { sprintId: started.id, actorId: actor.id, name: started.name },
+    })
+    return started
   }
 
   async closeSprint(sprintId: string, actor: Principal) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException('스프린트를 찾을 수 없습니다')
-    await this.projects.assertMember(sprint.projectId, actor.id)
+    await this.projects.assertPermission(sprint.projectId, actor.id, 'sprint_manage')
     if (sprint.state !== 'active') throw new ForbiddenException('활성 스프린트만 종료할 수 있습니다')
-    return this.prisma.sprint.update({ where: { id: sprintId }, data: { state: 'closed' } })
+    const closed = await this.prisma.sprint.update({ where: { id: sprintId }, data: { state: 'closed' } })
+    await this.bus.emit({
+      name: 'sprint.closed',
+      at: new Date(),
+      projectId: sprint.projectId,
+      payload: { sprintId: closed.id, actorId: actor.id, name: closed.name },
+    })
+    return closed
   }
 }

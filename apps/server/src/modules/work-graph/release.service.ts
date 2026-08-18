@@ -9,6 +9,7 @@ import type {
   ReleaseState,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
+import { EventBus } from '../../events/event-bus.js'
 import { ProjectService } from './project.service.js'
 
 /**
@@ -22,6 +23,7 @@ export class ReleaseService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
+    private readonly bus: EventBus,
   ) {}
 
   /* ── 릴리스 ───────────────────────────────────────────── */
@@ -52,7 +54,7 @@ export class ReleaseService {
     input: CreateRelease,
     actor: Principal,
   ): Promise<Release> {
-    await this.projects.assertMember(projectId, actor.id)
+    await this.projects.assertPermission(projectId, actor.id, 'release_manage')
     const row = await this.prisma.release.create({
       data: {
         id: ulid(),
@@ -61,6 +63,12 @@ export class ReleaseService {
         description: input.description,
         releaseDate: input.releaseDate ? new Date(input.releaseDate) : null,
       },
+    })
+    await this.bus.emit({
+      name: 'release.created',
+      at: new Date(),
+      projectId,
+      payload: { releaseId: row.id, actorId: actor.id, name: row.name },
     })
     return {
       id: row.id,
@@ -102,7 +110,7 @@ export class ReleaseService {
     input: CreateComponent,
     actor: Principal,
   ): Promise<Component> {
-    await this.projects.assertMember(projectId, actor.id)
+    await this.projects.assertPermission(projectId, actor.id, 'release_manage')
     const row = await this.prisma.component.create({
       data: {
         id: ulid(),

@@ -85,6 +85,15 @@ export const DomainEventName = z.enum([
   'doc.promoted',
   'approval_request.created',
   'approval_request.resolved',
+  // 워크 그래프 — FR-36 알림 스킴의 발생원. work-graph 가 커밋 이후에 발행하고
+  // notify 가 스킴 규칙으로 수신자를 풀어 노티를 만든다(AD-1).
+  'work_item.created',
+  'work_item.updated',
+  'work_item.status_changed',
+  'work_item.assigned',
+  'sprint.started',
+  'sprint.closed',
+  'release.created',
 ])
 export type DomainEventName = z.infer<typeof DomainEventName>
 

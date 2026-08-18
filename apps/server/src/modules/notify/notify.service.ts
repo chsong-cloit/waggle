@@ -1,9 +1,36 @@
 import { ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
-import { isActionRequired, type NotificationKind } from '@waggle/contracts'
+import {
+  DEFAULT_NOTIFICATION_RULES,
+  isActionRequired,
+  isInertNotificationEvent,
+  type DomainEventName,
+  type NotificationEvent,
+  type NotificationKind,
+  type NotificationRule,
+} from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
-import { EventBus } from '../../events/event-bus.js'
+import { EventBus, type DomainEventEnvelope } from '../../events/event-bus.js'
 import { SseService } from './sse.service.js'
+
+/**
+ * 워크 그래프 도메인 이벤트 → 알림 스킴 이벤트·노티 종류 매핑 (FR-36).
+ *
+ * work-graph 가 커밋 이후 발행하는 이벤트를 알림 스킴이 아는 어휘(`NotificationEvent`)로
+ * 옮기고, 만들 노티의 종류(`NotificationKind`)를 정한다. 전부 정보성이다 — 이슈가 바뀌었다는
+ * 사실은 수신함에서 "처리"할 대상이 아니다.
+ */
+const SCHEME_EVENT_MAP: Partial<
+  Record<DomainEventName, { event: NotificationEvent; kind: NotificationKind }>
+> = {
+  'work_item.created': { event: 'item_created', kind: 'item_changed' },
+  'work_item.updated': { event: 'item_updated', kind: 'item_changed' },
+  'work_item.status_changed': { event: 'item_status_changed', kind: 'item_changed' },
+  'work_item.assigned': { event: 'item_assigned', kind: 'item_assigned' },
+  'sprint.started': { event: 'sprint_started', kind: 'sprint_changed' },
+  'sprint.closed': { event: 'sprint_closed', kind: 'sprint_changed' },
+  'release.created': { event: 'release_created', kind: 'release_created' },
+}
 
 /**
  * 노티 (FR-17, AD-11).
@@ -64,6 +91,123 @@ export class NotifyService implements OnModuleInit {
         })
       }
     })
+
+    // 워크 그래프 이벤트 → 알림 스킴 발송 (FR-36). 하드코딩 수신자가 아니라 프로젝트 알림
+    // 스킴 규칙으로 수신자를 푼다 — 관리 화면에서 바꾼 이벤트→수신자 매핑이 실제로 동작한다.
+    for (const name of Object.keys(SCHEME_EVENT_MAP) as DomainEventName[]) {
+      this.bus.on(name, (event) => this.dispatchSchemeNotification(event))
+    }
+  }
+
+  /* ── 알림 스킴 발송 (FR-36) ────────────────────────────── */
+
+  /**
+   * 워크 그래프 이벤트를 프로젝트 알림 스킴으로 풀어 노티를 만든다.
+   *
+   * 규칙마다 수신자를 해석하고, 행위자 본인은 제외하고, 중복을 합친 뒤 각 수신자에게 정보성
+   * 노티를 만든다. 발생원 없는 이벤트(코멘트·멘션)는 어차피 여기 오지 않지만 방어적으로 막는다.
+   */
+  private async dispatchSchemeNotification(event: DomainEventEnvelope): Promise<void> {
+    const meta = SCHEME_EVENT_MAP[event.name]
+    if (!meta || !event.projectId) return
+    if (isInertNotificationEvent(meta.event)) return
+
+    const rules = await this.notificationRules(event.projectId)
+    const matching = rules.filter((r) => r.event === meta.event && !isInertNotificationEvent(r.event))
+    if (matching.length === 0) return
+
+    const actorId = typeof event.payload.actorId === 'string' ? event.payload.actorId : null
+    const recipients = new Set<string>()
+    for (const rule of matching) {
+      for (const uid of await this.resolveSchemeRecipients(rule, event)) {
+        // 행위자 본인은 어떤 규칙으로도 수신자가 되지 않는다 — 자기가 한 일을 다시 받을 이유가 없다.
+        if (uid && uid !== actorId) recipients.add(uid)
+      }
+    }
+    if (recipients.size === 0) return
+
+    const { title, body, deepLink } = this.describeSchemeEvent(event)
+    for (const userId of recipients) {
+      await this.create({ userId, projectId: event.projectId, kind: meta.kind, title, body, deepLink })
+    }
+  }
+
+  /** 프로젝트 알림 규칙 — 저장된 스킴 행이 없으면 컨트랙트 기본 규칙(`DEFAULT_NOTIFICATION_RULES`). */
+  private async notificationRules(projectId: string): Promise<NotificationRule[]> {
+    const row = await this.prisma.notificationScheme.findUnique({ where: { projectId } })
+    return (row?.rules as NotificationRule[] | null) ?? DEFAULT_NOTIFICATION_RULES
+  }
+
+  /** 규칙 하나의 수신자를 푼다 — assignee/reporter/watchers/role/custom. */
+  private async resolveSchemeRecipients(
+    rule: NotificationRule,
+    event: DomainEventEnvelope,
+  ): Promise<string[]> {
+    const p = event.payload
+    const projectId = event.projectId
+    if (!projectId) return []
+    switch (rule.recipientType) {
+      case 'assignee':
+        return typeof p.assigneeId === 'string' ? [p.assigneeId] : []
+      case 'reporter':
+        return typeof p.reporterId === 'string' ? [p.reporterId] : []
+      case 'watchers': {
+        if (typeof p.workItemId !== 'string') return []
+        const rows = await this.prisma.watch.findMany({ where: { workItemId: p.workItemId } })
+        return rows.map((w) => w.userId)
+      }
+      // 역할 수신자는 아래로 포함한다 — role:admin 은 owner+admin, role:member 는 그 아래까지.
+      // 문자 그대로 한 역할만 짚으면 소유자뿐인 프로젝트에서 role:admin 이 아무에게도 안 닿는다.
+      case 'role:admin':
+        return this.membersWithRole(projectId, ['owner', 'admin'])
+      case 'role:member':
+        return this.membersWithRole(projectId, ['owner', 'admin', 'member'])
+      case 'custom':
+        return rule.recipientId ? [rule.recipientId] : []
+      default:
+        return []
+    }
+  }
+
+  private async membersWithRole(projectId: string, roles: string[]): Promise<string[]> {
+    const rows = await this.prisma.projectMember.findMany({
+      where: { projectId, role: { in: roles } },
+    })
+    return rows.map((m) => m.userId)
+  }
+
+  /** 이벤트별 노티 제목·본문·딥링크. 딥링크는 처리 화면이 아니라 열람 지점이다. */
+  private describeSchemeEvent(event: DomainEventEnvelope): {
+    title: string
+    body: string
+    deepLink: string
+  } {
+    const p = event.payload
+    const title = typeof p.title === 'string' ? p.title : ''
+    const name = typeof p.name === 'string' ? p.name : ''
+    const workItemLink = typeof p.workItemId === 'string' ? `/work-items/${p.workItemId}` : '/board'
+    switch (event.name) {
+      case 'work_item.assigned':
+        return { title: `담당자 배정 — ${title}`, body: '', deepLink: workItemLink }
+      case 'work_item.status_changed':
+        return {
+          title: `상태 변경 — ${title}`,
+          body: typeof p.status === 'string' ? `→ ${p.status}` : '',
+          deepLink: workItemLink,
+        }
+      case 'work_item.created':
+        return { title: `새 이슈 — ${title}`, body: '', deepLink: workItemLink }
+      case 'work_item.updated':
+        return { title: `이슈 변경 — ${title}`, body: '', deepLink: workItemLink }
+      case 'sprint.started':
+        return { title: `스프린트 시작 — ${name}`, body: '', deepLink: '/board' }
+      case 'sprint.closed':
+        return { title: `스프린트 종료 — ${name}`, body: '', deepLink: '/board' }
+      case 'release.created':
+        return { title: `릴리스 생성 — ${name}`, body: '', deepLink: '/releases' }
+      default:
+        return { title: '알림', body: '', deepLink: '/board' }
+    }
   }
 
   private async projectRecipients(projectId: string | null, exceptUserId?: string | null) {

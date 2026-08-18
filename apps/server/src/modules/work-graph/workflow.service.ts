@@ -101,7 +101,7 @@ export class WorkflowService {
     input: UpdateWorkflowConfig,
     actor: Principal,
   ): Promise<WorkflowConfig> {
-    await this.projects.assertMember(projectId, actor.id)
+    await this.projects.assertPermission(projectId, actor.id, 'workflow_edit')
     const current = await this.read(projectId)
     const states = input.states ?? current.states
     const transitions = input.transitions ?? current.transitions

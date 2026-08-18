@@ -8,12 +8,30 @@ import { IsoDateTime, Ulid } from './common.js'
  * ULID soft reference 로 들고 존재 검증은 work-graph 의 query port 로 한다 —
  * 모듈 경계를 넘는 FK 제약은 금지다(컨벤션).
  */
+/**
+ * 프로젝트 역할 (FR-25·36) — `ProjectMember.role` 의 값 집합이자 권한 스킴의 행 축이다.
+ *
+ * **전역 realm role(`admin`|`member`, AD-12)과는 다른 축이다.** 그쪽은 "플랫폼에서 정책을
+ * 편집할 수 있는가"이고 이쪽은 "이 프로젝트 안에서 무엇을 할 수 있는가"다. 둘을 겹쳐 쓰면
+ * 프로젝트마다 다른 권한을 줄 수 없고, 권한 스킴 화면이 실제와 다른 상태를 보여주게 된다.
+ *
+ * 순서는 넓은 쪽부터다 — 기본 스킴이 이 순서대로 권한을 좁힌다.
+ */
+export const ProjectRole = z.enum(['owner', 'admin', 'member', 'viewer'])
+export type ProjectRole = z.infer<typeof ProjectRole>
+
 export const Project = z.object({
   id: Ulid,
   /** 표시용 짧은 키. 워크 아이템 표시 ID `WGL-<n>` 의 접두다. */
   key: z.string().regex(/^[A-Z][A-Z0-9]{1,9}$/, '대문자 2~10자 키여야 합니다'),
   name: z.string().min(1).max(120),
   description: z.string().max(2000).default(''),
+  /**
+   * 만든 사람. **현재 소유자가 아니라 생성 사실의 기록이다** — 지금 누가 소유자인지는
+   * `ProjectMember.role === 'owner'` 하나가 정한다(소유권 이전이 가능해야 하므로
+   * 두 곳에 같은 사실을 적지 않는다).
+   */
+  createdBy: z.string().min(1),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 })
@@ -24,6 +42,8 @@ export const ProjectMember = z.object({
   userId: z.string().min(1),
   username: z.string().min(1),
   name: z.string().min(1),
+  /** 이 프로젝트에서의 역할. 권한 스킴(FR-36)이 이 값을 권한 집합으로 푼다. */
+  role: ProjectRole,
   joinedAt: IsoDateTime,
 })
 export type ProjectMember = z.infer<typeof ProjectMember>
@@ -43,8 +63,19 @@ export const AddProjectMember = z.object({
   userId: z.string().min(1),
   username: z.string().min(1),
   name: z.string().min(1),
+  /**
+   * 생략하면 `member` 다. **초대의 기본값은 가장 넓은 역할이 아니어야 한다** —
+   * 기본이 admin 이면 역할 모델이 있으나 마나가 된다.
+   */
+  role: ProjectRole.optional(),
 })
 export type AddProjectMember = z.infer<typeof AddProjectMember>
+
+/** 구성원 역할 변경. `project_admin` 권한이 필요하다. */
+export const UpdateProjectMemberRole = z.object({
+  role: ProjectRole,
+}).strict()
+export type UpdateProjectMemberRole = z.infer<typeof UpdateProjectMemberRole>
 
 /**
  * 프로젝트 단위 코딩 설정 (AD-21).

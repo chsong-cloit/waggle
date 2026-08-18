@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { IsoDateTime, Provenance, Ulid } from './common.js'
+import { ProjectRole } from './project.js'
 
 /**
  * 워크 그래프 레벨 3단 (FR-31).
@@ -132,6 +133,15 @@ export const WorkItem = z.object({
   points: z.number().int().min(0).max(100).nullable(),
   assigneeId: z.string().nullable(),
   assignee: z.string().nullable(),
+  /**
+   * 보고자 — 이 이슈를 만든 사람. 생성 시 한 번 박히고 이후 바뀌지 않는다.
+   *
+   * 알림 스킴의 `recipientType: 'reporter'` 가 이 값을 읽는다. 이 컬럼이 없으면 그 규칙은
+   * 저장은 되는데 영원히 발화하지 않는 설정이 된다 — FR-36 이 고치려던 문제 그 자체다.
+   * 마이그레이션 이전에 만들어진 이슈는 알 방법이 없어 null 로 남는다.
+   */
+  reporterId: z.string().nullable(),
+  reporter: z.string().nullable(),
   labels: z.array(z.string()),
   parentId: Ulid.nullable(),
   /**
@@ -692,19 +702,76 @@ export const Permission = z.enum([
 ])
 export type Permission = z.infer<typeof Permission>
 
+/**
+ * 기본 역할→권한 매핑 — **서버 기본 스킴과 UI 폴백의 단일 출처다.**
+ *
+ * 이전에는 서버(`scheme.service.ts`)와 UI(`use-schemes.ts`)가 각자 이 표를 들고 있었고
+ * 두 표가 이미 어긋나 있었다(admin 의 `workflow_edit`). 설정 화면이 실제와 다른 값을
+ * 보여주는 문제를 고치는 중에 같은 문제를 새로 만들지 않으려면 표가 하나여야 한다.
+ *
+ * 역할이 넓은 쪽에서 좁은 쪽으로 갈수록 권한이 줄어들지만 **포함 관계를 코드로 강제하지
+ * 않는다** — 팀이 스킴을 편집해 임의 조합을 만들 수 있어야 하기 때문이다.
+ */
+export const DEFAULT_ROLE_PERMISSIONS: Record<ProjectRole, Permission[]> = {
+  owner: [
+    'project_admin',
+    'project_write',
+    'board_edit',
+    'item_create',
+    'item_edit',
+    'item_delete',
+    'item_transition',
+    'sprint_manage',
+    'release_manage',
+    'automation_manage',
+    'workflow_edit',
+    'report_view',
+  ],
+  // 소유자와의 차이는 `project_admin` 하나다 — 권한 스킴·구성원 역할을 못 바꾼다.
+  admin: [
+    'project_write',
+    'board_edit',
+    'item_create',
+    'item_edit',
+    'item_delete',
+    'item_transition',
+    'sprint_manage',
+    'release_manage',
+    'automation_manage',
+    'workflow_edit',
+    'report_view',
+  ],
+  member: ['item_create', 'item_edit', 'item_transition', 'report_view'],
+  viewer: ['report_view'],
+}
+
 /** 권한 스킴 — 프로젝트별 역할→권한 매핑. FR-25 구성원·역할 모델의 확장. */
 export const PermissionScheme = z.object({
   projectId: Ulid,
   /** 역할→권한 매핑. */
-  rolePermissions: z.record(z.enum(['owner', 'admin', 'member', 'viewer']), z.array(Permission)),
+  rolePermissions: z.record(ProjectRole, z.array(Permission)),
   updatedAt: IsoDateTime,
 })
 export type PermissionScheme = z.infer<typeof PermissionScheme>
 
 export const UpdatePermissionScheme = z.object({
-  rolePermissions: z.record(z.enum(['owner', 'admin', 'member', 'viewer']), z.array(Permission)),
+  rolePermissions: z.record(ProjectRole, z.array(Permission)),
 })
 export type UpdatePermissionScheme = z.infer<typeof UpdatePermissionScheme>
+
+/**
+ * 내 권한 — 화면이 "무엇을 렌더할지"를 서버 판정과 같은 근거로 정하기 위한 조회 DTO.
+ *
+ * UI 가 역할·스킴을 각자 해석하면 화면이 허용하는 것과 서버가 허용하는 것이 갈린다.
+ * 결정은 서버가 하고 화면은 결과만 읽는다.
+ */
+export const ProjectPermissions = z.object({
+  projectId: Ulid,
+  userId: z.string().min(1),
+  role: ProjectRole,
+  permissions: z.array(Permission),
+}).strict()
+export type ProjectPermissions = z.infer<typeof ProjectPermissions>
 
 /** 알림 이벤트 — 어떤 이벤트가 노티를 발생시키는가. */
 export const NotificationEvent = z.enum([
@@ -722,7 +789,31 @@ export const NotificationEvent = z.enum([
 ])
 export type NotificationEvent = z.infer<typeof NotificationEvent>
 
-/** 알림 스킴 — 이벤트→수신자 매핑. FR-17 수신함 라우팅의 규칙 계층. */
+/**
+ * **발생원이 아직 없는 이벤트.**
+ *
+ * 코멘트와 멘션은 워크 그래프에 기능 자체가 없다 — 규칙을 저장할 수는 있지만 아무것도
+ * 발화하지 않는다. 이 목록을 두는 이유는 관리 화면이 "설정했으니 동작한다"는 거짓
+ * 신호를 주지 않게 하려는 것이다(FR-36 이 고치려던 문제가 정확히 그것이다).
+ */
+export const INERT_NOTIFICATION_EVENTS = [
+  'item_commented',
+  'item_mentioned',
+] as const satisfies readonly NotificationEvent[]
+
+export const isInertNotificationEvent = (event: NotificationEvent): boolean =>
+  (INERT_NOTIFICATION_EVENTS as readonly string[]).includes(event)
+
+/**
+ * 알림 스킴 — 이벤트→수신자 매핑. FR-17 수신함 라우팅의 규칙 계층.
+ *
+ * 역할 수신자는 **아래로 포함**한다: `role:admin` 은 owner+admin, `role:member` 는
+ * owner+admin+member 다. 문자 그대로 하나의 역할만 짚으면, 구성원이 소유자 한 명뿐인
+ * 프로젝트에서 `role:admin` 규칙이 아무에게도 닿지 않는 함정이 생긴다.
+ *
+ * 행위자 본인은 어떤 규칙으로도 수신자가 되지 않는다 — 자기가 한 일을 자기 수신함에서
+ * 다시 읽을 이유가 없다.
+ */
 export const NotificationRule = z.object({
   event: NotificationEvent,
   /** 수신자 — role(담당자/보고자/워처/역할) 또는 사용자 ID. */
@@ -739,6 +830,23 @@ export const NotificationScheme = z.object({
   updatedAt: IsoDateTime,
 })
 export type NotificationScheme = z.infer<typeof NotificationScheme>
+
+/**
+ * 기본 알림 규칙 — **서버 기본 스킴(`scheme.service.ts`)과 실제 발송(`notify.service.ts`)의
+ * 단일 출처다.** 저장된 알림 스킴 행이 없을 때 이 규칙으로 수신자를 푼다.
+ *
+ * 발생원이 없는 이벤트(코멘트·멘션)는 넣지 않는다 — 저장은 되는데 안 울리는 규칙을 기본으로
+ * 깔면 관리 화면이 거짓 신호를 준다(`INERT_NOTIFICATION_EVENTS` 참조). 승인 요청은 알림
+ * 스킴이 아니라 승인 이벤트 구독이 직접 발송하므로 여기에 두지 않는다.
+ */
+export const DEFAULT_NOTIFICATION_RULES: NotificationRule[] = [
+  { event: 'item_assigned', recipientType: 'assignee', recipientId: null },
+  { event: 'item_status_changed', recipientType: 'watchers', recipientId: null },
+  { event: 'item_updated', recipientType: 'watchers', recipientId: null },
+  { event: 'sprint_started', recipientType: 'role:member', recipientId: null },
+  { event: 'sprint_closed', recipientType: 'role:member', recipientId: null },
+  { event: 'release_created', recipientType: 'role:member', recipientId: null },
+]
 
 export const UpdateNotificationScheme = z.object({
   rules: z.array(NotificationRule),
