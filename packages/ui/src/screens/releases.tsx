@@ -5,7 +5,7 @@ import { OfflineBadge } from '@/components/offline-badge'
 import { SectionHeading } from '@/components/primitives'
 import { cn } from '@/lib/cn'
 import { color, type ColorRef } from '@/lib/tokens'
-import { RELEASE_STATE_LABEL, useReleases } from '@/lib/use-releases'
+import { RELEASE_STATE_LABEL, useReleases, type ReleaseItem } from '@/lib/use-releases'
 
 const TABS = ['릴리스', '컴포넌트'] as const
 
@@ -79,11 +79,14 @@ export function Releases() {
       {!releases.loading && !releases.error && tab === '릴리스' && (
         <ReleasesTab
           releases={releases.releases}
+          items={releases.items}
           selectedId={selectedId}
           onSelect={setSelectedId}
           creating={creating}
           onCancelCreate={() => setCreating(false)}
           onCreate={releases.createRelease}
+          onAddItem={releases.addItemToRelease}
+          onRemoveItem={releases.removeItemFromRelease}
         />
       )}
 
@@ -96,18 +99,24 @@ export function Releases() {
 
 function ReleasesTab({
   releases,
+  items,
   selectedId,
   onSelect,
   creating,
   onCancelCreate,
   onCreate,
+  onAddItem,
+  onRemoveItem,
 }: {
   releases: Release[]
+  items: ReleaseItem[]
   selectedId: string | null
   onSelect: (id: string) => void
   creating: boolean
   onCancelCreate: () => void
   onCreate: (input: Omit<{ name: string; description: string; releaseDate?: string }, 'projectId'>) => Promise<Release | null>
+  onAddItem: (releaseId: string, itemId: string) => Promise<void>
+  onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
 }) {
   const selected = releases.find((r) => r.id === selectedId) ?? null
 
@@ -150,7 +159,12 @@ function ReleasesTab({
         {creating ? (
           <CreateReleaseForm onCancel={onCancelCreate} onCreate={onCreate} />
         ) : selected ? (
-          <ReleaseDetail release={selected} />
+          <ReleaseDetail
+            release={selected}
+            items={items}
+            onAddItem={onAddItem}
+            onRemoveItem={onRemoveItem}
+          />
         ) : (
           <p className="m-0 text-body-sm text-ink-muted">왼쪽에서 릴리스를 고르면 자세히 보입니다.</p>
         )}
@@ -171,7 +185,33 @@ function StateChip({ state }: { state: ReleaseState }) {
   )
 }
 
-function ReleaseDetail({ release }: { release: Release }) {
+function ReleaseDetail({
+  release,
+  items,
+  onAddItem,
+  onRemoveItem,
+}: {
+  release: Release
+  items: ReleaseItem[]
+  onAddItem: (releaseId: string, itemId: string) => Promise<void>
+  onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
+}) {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const assignable = items.filter((i) => !release.itemIds.includes(i.id))
+  const [picking, setPicking] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const add = async () => {
+    if (!picking) return
+    setBusy(true)
+    try {
+      await onAddItem(release.id, picking)
+      setPicking('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -196,18 +236,60 @@ function ReleaseDetail({ release }: { release: Release }) {
       )}
 
       <SectionHeading count={String(release.itemIds.length)}>포함된 항목</SectionHeading>
+
+      {/* 배정 피커 — 아직 이 릴리스에 없는 아이템만 고를 수 있다. */}
+      <div className="flex items-center gap-2">
+        <select
+          aria-label="배정할 아이템"
+          value={picking}
+          onChange={(e) => setPicking(e.target.value)}
+          className="min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-2 text-body-sm text-ink"
+        >
+          <option value="">
+            {assignable.length === 0 ? '배정할 아이템이 없습니다' : '아이템 선택…'}
+          </option>
+          {assignable.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.displayId} · {i.title}
+            </option>
+          ))}
+        </select>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!picking || busy}
+          onClick={() => void add()}
+        >
+          배정
+        </Button>
+      </div>
+
       {release.itemIds.length === 0 ? (
         <p className="m-0 rounded-lg border border-line bg-panel px-4 py-6 text-center text-body-sm text-ink-secondary">
           이 릴리스에 포함된 항목이 없습니다.
         </p>
       ) : (
         <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">
-          {release.itemIds.map((itemId) => (
-            <div key={itemId} className="flex items-center gap-2.5 bg-panel px-3.5 py-2.5">
-              <span className="font-mono text-mono-sm text-ink-muted">{itemId.slice(-8)}</span>
-              <span className="text-body-sm text-ink-secondary">워크 아이템</span>
-            </div>
-          ))}
+          {release.itemIds.map((itemId) => {
+            const it = byId.get(itemId)
+            return (
+              <div key={itemId} className="flex items-center gap-2.5 bg-panel px-3.5 py-2.5">
+                <span className="font-mono text-mono-sm text-ink-muted">
+                  {it?.displayId ?? itemId.slice(-8)}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">
+                  {it?.title ?? '워크 아이템'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onRemoveItem(release.id, itemId)}
+                  className="cursor-pointer text-label text-ink-muted transition-colors hover:text-danger"
+                >
+                  해제
+                </button>
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

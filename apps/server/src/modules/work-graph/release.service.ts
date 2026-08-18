@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import type {
   Component,
@@ -70,6 +70,68 @@ export class ReleaseService {
       projectId,
       payload: { releaseId: row.id, actorId: actor.id, name: row.name },
     })
+    return this.toReleaseDto(row)
+  }
+
+  /**
+   * 릴리스에 아이템 배정 (FR-35).
+   *
+   * 아이템은 반드시 같은 프로젝트여야 한다 — 다른 프로젝트의 이슈를 배포 단위에 섞으면
+   * 릴리스 노트·범위 집계가 어긋난다. 이미 들어 있으면 조용히 넘어간다(멱등).
+   */
+  async addItem(
+    projectId: string,
+    releaseId: string,
+    itemId: string,
+    actor: Principal,
+  ): Promise<Release> {
+    await this.projects.assertPermission(projectId, actor.id, 'release_manage')
+    const release = await this.prisma.release.findUnique({ where: { id: releaseId } })
+    if (!release || release.projectId !== projectId) {
+      throw new NotFoundException('릴리스를 찾을 수 없습니다')
+    }
+    const item = await this.prisma.workItem.findUnique({
+      where: { id: itemId },
+      select: { id: true, projectId: true },
+    })
+    if (!item || item.projectId !== projectId) {
+      throw new BadRequestException('다른 프로젝트의 아이템은 릴리스에 넣을 수 없습니다')
+    }
+    const itemIds = release.itemIds.includes(itemId)
+      ? release.itemIds
+      : [...release.itemIds, itemId]
+    const row = await this.prisma.release.update({ where: { id: releaseId }, data: { itemIds } })
+    return this.toReleaseDto(row)
+  }
+
+  /** 릴리스에서 아이템 해제 (FR-35). 없던 아이템이면 조용히 넘어간다. */
+  async removeItem(
+    projectId: string,
+    releaseId: string,
+    itemId: string,
+    actor: Principal,
+  ): Promise<Release> {
+    await this.projects.assertPermission(projectId, actor.id, 'release_manage')
+    const release = await this.prisma.release.findUnique({ where: { id: releaseId } })
+    if (!release || release.projectId !== projectId) {
+      throw new NotFoundException('릴리스를 찾을 수 없습니다')
+    }
+    const itemIds = release.itemIds.filter((id) => id !== itemId)
+    const row = await this.prisma.release.update({ where: { id: releaseId }, data: { itemIds } })
+    return this.toReleaseDto(row)
+  }
+
+  private toReleaseDto(row: {
+    id: string
+    projectId: string
+    name: string
+    description: string
+    state: string
+    releaseDate: Date | null
+    itemIds: string[]
+    createdAt: Date
+    updatedAt: Date
+  }): Release {
     return {
       id: row.id,
       projectId: row.projectId,

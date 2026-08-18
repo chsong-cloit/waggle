@@ -435,6 +435,12 @@ export const CreateSavedFilter = z.object({
 })
 export type CreateSavedFilter = z.infer<typeof CreateSavedFilter>
 
+/** 저장 필터 공유 여부 변경 (FR-29). 작성자만 바꿀 수 있다. */
+export const UpdateSavedFilter = z.object({
+  shared: z.boolean(),
+}).strict()
+export type UpdateSavedFilter = z.infer<typeof UpdateSavedFilter>
+
 /* ══════════════════════════════════════════════════════════════════════
  * FR-30: 워크플로 커스터마이징 — 상태·전이 규칙
  * ══════════════════════════════════════════════════════════════════════ */
@@ -568,6 +574,12 @@ export const CreateRelease = z.object({
   releaseDate: z.string().optional(),
 })
 export type CreateRelease = z.infer<typeof CreateRelease>
+
+/** 릴리스에 아이템 배정 (FR-35). 해제는 경로 파라미터로 아이템을 짚으므로 바디가 없다. */
+export const AssignReleaseItem = z.object({
+  itemId: Ulid,
+}).strict()
+export type AssignReleaseItem = z.infer<typeof AssignReleaseItem>
 
 export const Component = z.object({
   id: Ulid,

@@ -63,10 +63,28 @@ export function useSavedFilters() {
     [activeProjectId],
   )
 
+  /** 저장 필터 공유 토글 — 작성자만 서버가 허용한다. */
+  const setShared = useCallback(
+    async (filterId: string, shared: boolean) => {
+      const active = activeProjectId
+      if (!active) return
+      const updated = await api.post<SavedFilter>(
+        `/api/projects/${active}/saved-filters/${filterId}/share`,
+        { shared },
+      )
+      setState((s) => ({
+        ...s,
+        filters: s.filters.map((f) => (f.id === filterId ? updated : f)),
+      }))
+    },
+    [activeProjectId],
+  )
+
   return {
     ...state,
     reload: load,
     create,
     remove,
+    setShared,
   }
 }

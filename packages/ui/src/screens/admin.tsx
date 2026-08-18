@@ -4,6 +4,7 @@ import {
   POLICY_CATALOG,
   type ActorKind,
   type AuditEvent,
+  type CustomFieldType,
 } from '@waggle/contracts'
 import { Button } from '@/components/button'
 import { Icon, icons } from '@/components/icon'
@@ -13,6 +14,7 @@ import { WorkflowPanel } from '@/components/workflow-panel'
 import { cn } from '@/lib/cn'
 import type { Session } from '@/lib/auth'
 import { useAdmin, type ProjectWithMembers } from '@/lib/use-admin'
+import { CUSTOM_FIELD_TYPE_LABEL, useCustomFields } from '@/lib/use-custom-fields'
 
 const ACTOR_LABEL: Record<ActorKind, string> = {
   agent: '에이전트',
@@ -26,7 +28,7 @@ const ACTOR_TONE: Record<ActorKind, string> = {
   system: 'bg-card text-ink-muted',
 }
 
-const TABS = ['활동 기록', 'AI 권한', '워크플로', '권한 · 알림', '팀원'] as const
+const TABS = ['활동 기록', 'AI 권한', '워크플로', '권한 · 알림', '커스텀 필드', '팀원'] as const
 
 const GRID = 'grid grid-cols-[78px_minmax(160px,1fr)_minmax(220px,2fr)_minmax(150px,1fr)] gap-3.5'
 
@@ -92,7 +94,8 @@ export function Admin({ session }: { session: Session }) {
       {active === 1 && isAdmin && <PolicyTab />}
       {active === 2 && isAdmin && <WorkflowTab />}
       {active === 3 && isAdmin && <SchemeTab />}
-      {active === 4 && isAdmin && <TeamTab project={admin.project} />}
+      {active === 4 && isAdmin && <CustomFieldsTab />}
+      {active === 5 && isAdmin && <TeamTab project={admin.project} />}
     </main>
   )
 }
@@ -271,6 +274,136 @@ function SchemeTab() {
  */
 function WorkflowTab() {
   return <WorkflowPanel />
+}
+
+/**
+ * FR-31: 커스텀 필드 정의 탭.
+ *
+ * 서버는 진작 있었으나 정의를 관리하는 화면이 없어 «저장된 스킴이 실제와 다른»의 반대 —
+ * «기능은 있는데 표면이 없는» 간극이었다. 여기서 정의를 만들고, 값 입력은 각 이슈 상세에서 한다.
+ */
+function CustomFieldsTab() {
+  const cf = useCustomFields()
+  const [name, setName] = useState('')
+  const [type, setType] = useState<CustomFieldType>('text')
+  const [optionsText, setOptionsText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async () => {
+    if (!name.trim()) {
+      setError('필드 이름을 입력하세요.')
+      return
+    }
+    const options =
+      type === 'select'
+        ? optionsText.split(',').map((s) => s.trim()).filter(Boolean)
+        : []
+    if (type === 'select' && options.length === 0) {
+      setError('선택 타입은 선택지를 1개 이상 입력하세요.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const created = await cf.create({ name: name.trim(), type, options })
+      if (created) {
+        setName('')
+        setOptionsText('')
+        setType('text')
+      } else {
+        setError('활성 프로젝트가 없습니다.')
+      }
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const inputCls =
+    'rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-ink outline-none focus:border-line-strong'
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="m-0 max-w-[74ch] text-body-sm text-ink-secondary">
+        이슈에 붙일 커스텀 필드를 정의합니다. 값 입력은 각 이슈 상세에서 합니다.
+      </p>
+      {cf.offline && <OfflineBadge onRetry={() => void cf.reload()} />}
+
+      {/* 생성 폼 */}
+      <div className="flex flex-wrap items-end gap-2.5 rounded-lg border border-line bg-panel p-3.5">
+        <label className="flex flex-col gap-1 text-label text-ink-muted">
+          이름
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="예: 심각도"
+            className={cn(inputCls, 'w-40')}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-label text-ink-muted">
+          타입
+          <select
+            value={type}
+            onChange={(e) => setType(e.target.value as CustomFieldType)}
+            className={inputCls}
+          >
+            {(Object.keys(CUSTOM_FIELD_TYPE_LABEL) as CustomFieldType[]).map((t) => (
+              <option key={t} value={t}>
+                {CUSTOM_FIELD_TYPE_LABEL[t]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {type === 'select' && (
+          <label className="flex flex-1 flex-col gap-1 text-label text-ink-muted">
+            선택지 (쉼표로 구분)
+            <input
+              value={optionsText}
+              onChange={(e) => setOptionsText(e.target.value)}
+              placeholder="낮음, 보통, 높음"
+              className={cn(inputCls, 'min-w-[12rem]')}
+            />
+          </label>
+        )}
+        <Button variant="primary" size="sm" disabled={busy} onClick={() => void submit()}>
+          추가
+        </Button>
+      </div>
+      {error && (
+        <p className="m-0 rounded-md border border-line bg-panel px-4 py-3 text-body-sm text-danger">
+          {error}
+        </p>
+      )}
+
+      {/* 목록 */}
+      {cf.loading ? (
+        <p className="m-0 text-body-sm text-ink-muted">불러오는 중…</p>
+      ) : cf.fields.length === 0 ? (
+        <p className="m-0 rounded-lg border border-line bg-panel px-4 py-6 text-center text-body-sm text-ink-secondary">
+          정의된 커스텀 필드가 없습니다.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">
+          {cf.fields.map((f) => (
+            <div key={f.id} className="flex flex-wrap items-center gap-3 bg-panel px-3.5 py-3">
+              <span className="text-body-sm font-medium text-ink">{f.name}</span>
+              <span className="rounded-full bg-inset px-2 py-0.5 text-label text-ink-secondary">
+                {CUSTOM_FIELD_TYPE_LABEL[f.type]}
+              </span>
+              {f.type === 'select' && f.options.length > 0 && (
+                <span className="font-mono text-mono-sm text-ink-muted">{f.options.join(' / ')}</span>
+              )}
+              <span className="ml-auto font-mono text-mono-sm text-ink-muted">
+                {f.applicableKinds.length}개 타입
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 /**

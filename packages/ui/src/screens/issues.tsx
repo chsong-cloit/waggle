@@ -197,6 +197,16 @@ export function Issues({ onNavigate }: { onNavigate: (id: ScreenId) => void }) {
     resetPage()
   }
 
+  // 저장 필터 삭제 — 지금 적용 중이던 필터면 먼저 해제한다(사라진 필터가 계속 적용된 척하지 않게).
+  const removeFilter = async (filterId: string) => {
+    if (activeSavedFilter === filterId) clearSavedFilter()
+    await savedFilters.remove(filterId)
+  }
+
+  // 내 필터만 공유·삭제 컨트롤을 보인다 — 남의 공유 필터에 실패할 버튼을 노출하지 않는다.
+  // (보드의 "내 작업만" 필터와 같은 출처를 읽는다.)
+  const myUserId = localStorage.getItem('waggle.me')
+
   /** JQL 조건 추가 — 기본값은 status eq backlog. */
   const addCondition = () => {
     setBuilderConditions((cs) => [
@@ -400,22 +410,52 @@ export function Issues({ onNavigate }: { onNavigate: (id: ScreenId) => void }) {
         {savedFilters.filters.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-label text-ink-muted">저장 필터:</span>
-            {savedFilters.filters.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => void applySavedFilter(activeSavedFilter === f.id ? null : f)}
-                className={cn(
-                  'cursor-pointer rounded-md border px-2 py-0.5 text-label transition-colors',
-                  activeSavedFilter === f.id
-                    ? 'border-accent bg-accent-surface text-accent-strong'
-                    : 'border-line bg-panel text-ink-secondary hover:text-ink',
-                )}
-              >
-                {f.name}
-                {f.shared && <span className="ml-1 text-mono-sm text-ink-muted">공유</span>}
-              </button>
-            ))}
+            {savedFilters.filters.map((f) => {
+              const mine = f.createdBy === myUserId
+              return (
+                <span key={f.id} className="inline-flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => void applySavedFilter(activeSavedFilter === f.id ? null : f)}
+                    className={cn(
+                      'cursor-pointer rounded-md border px-2 py-0.5 text-label transition-colors',
+                      activeSavedFilter === f.id
+                        ? 'border-accent bg-accent-surface text-accent-strong'
+                        : 'border-line bg-panel text-ink-secondary hover:text-ink',
+                    )}
+                  >
+                    {f.name}
+                    {f.shared && !mine && (
+                      <span className="ml-1 text-mono-sm text-ink-muted">공유</span>
+                    )}
+                  </button>
+                  {mine && (
+                    <button
+                      type="button"
+                      title={f.shared ? '팀 공유 해제' : '팀과 공유'}
+                      onClick={() => void savedFilters.setShared(f.id, !f.shared)}
+                      className={cn(
+                        'cursor-pointer rounded px-1 text-mono-sm transition-colors',
+                        f.shared ? 'text-accent hover:text-ink-muted' : 'text-ink-muted hover:text-accent',
+                      )}
+                    >
+                      {f.shared ? '공유중' : '비공유'}
+                    </button>
+                  )}
+                  {mine && (
+                    <button
+                      type="button"
+                      aria-label={`저장 필터 «${f.name}» 삭제`}
+                      title="저장 필터 삭제"
+                      onClick={() => void removeFilter(f.id)}
+                      className="cursor-pointer rounded px-1 text-label text-ink-muted transition-colors hover:text-danger"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </span>
+              )
+            })}
             {activeSavedFilter && (
               <button
                 type="button"

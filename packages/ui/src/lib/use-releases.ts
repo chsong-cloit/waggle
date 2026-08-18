@@ -3,6 +3,15 @@ import type { Component, CreateRelease, Release } from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
 import { useActiveProjectId } from '@/lib/project'
 
+/** 배정 대상으로 고를 수 있는 워크 아이템 — 릴리스 화면이 itemId 를 제목으로 옮기는 데 쓴다. */
+export type ReleaseItem = {
+  id: string
+  displayId: string
+  title: string
+  status: string
+  kind: string
+}
+
 /**
  * FR-35: 릴리스와 컴포넌트.
  *
@@ -18,20 +27,23 @@ export function useReleases() {
     error: null as string | null,
     releases: [] as Release[],
     components: [] as Component[],
+    /** 프로젝트의 워크 아이템 — 배정 후보이자 itemId→제목 조회원. */
+    items: [] as ReleaseItem[],
   })
 
   const load = useCallback(async (projectId?: string) => {
     const active = projectId ?? activeProjectId
     if (!active) {
-      setState((s) => ({ ...s, loading: false, releases: [], components: [] }))
+      setState((s) => ({ ...s, loading: false, releases: [], components: [], items: [] }))
       return
     }
     try {
-      const [releases, components] = await Promise.all([
+      const [releases, components, items] = await Promise.all([
         api.get<Release[]>(`/api/projects/${active}/releases`).catch(() => [] as Release[]),
         api.get<Component[]>(`/api/projects/${active}/components`).catch(() => [] as Component[]),
+        api.get<ReleaseItem[]>(`/api/board?projectId=${active}`).catch(() => [] as ReleaseItem[]),
       ])
-      setState({ loading: false, offline: false, error: null, releases, components })
+      setState({ loading: false, offline: false, error: null, releases, components, items })
     } catch (e) {
       const offline = e instanceof ApiError && e.isOffline
       setState((s) => ({ ...s, loading: false, offline, error: offline ? null : String(e) }))
@@ -57,19 +69,35 @@ export function useReleases() {
     [activeProjectId],
   )
 
-  /** 릴리스에 워크 아이템 추가 — 아이템을 릴리스에 묶는다. */
+  /** 릴리스에 워크 아이템 배정 — 서버가 돌려준 릴리스로 상태를 맞춘다(중복·정렬 그대로). */
   const addItemToRelease = useCallback(
     async (releaseId: string, itemId: string) => {
       const active = activeProjectId
       if (!active) return
-      await api.post<{ ok: boolean }>(`/api/projects/${active}/releases/${releaseId}/items`, {
-        itemId,
-      })
+      const updated = await api.post<Release>(
+        `/api/projects/${active}/releases/${releaseId}/items`,
+        { itemId },
+      )
       setState((s) => ({
         ...s,
-        releases: s.releases.map((r) =>
-          r.id === releaseId ? { ...r, itemIds: [...r.itemIds, itemId] } : r,
-        ),
+        releases: s.releases.map((r) => (r.id === releaseId ? updated : r)),
+      }))
+    },
+    [activeProjectId],
+  )
+
+  /** 릴리스에서 워크 아이템 해제. */
+  const removeItemFromRelease = useCallback(
+    async (releaseId: string, itemId: string) => {
+      const active = activeProjectId
+      if (!active) return
+      const updated = await api.post<Release>(
+        `/api/projects/${active}/releases/${releaseId}/items/${itemId}/delete`,
+        {},
+      )
+      setState((s) => ({
+        ...s,
+        releases: s.releases.map((r) => (r.id === releaseId ? updated : r)),
       }))
     },
     [activeProjectId],
@@ -80,6 +108,7 @@ export function useReleases() {
     reload: load,
     createRelease,
     addItemToRelease,
+    removeItemFromRelease,
   }
 }
 

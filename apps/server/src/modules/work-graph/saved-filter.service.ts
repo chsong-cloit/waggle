@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import type {
   CreateSavedFilter,
@@ -6,6 +6,7 @@ import type {
   QueryCondition,
   SavedFilter,
   StructuredQuery,
+  UpdateSavedFilter,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { ProjectService } from './project.service.js'
@@ -60,6 +61,61 @@ export class SavedFilterService {
         shared: input.shared,
         createdBy: actor.id,
       },
+    })
+    return {
+      id: row.id,
+      projectId: row.projectId,
+      name: row.name,
+      conditions: row.conditions as QueryCondition[],
+      shared: row.shared,
+      createdBy: row.createdBy,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }
+  }
+
+  /**
+   * 저장 필터 삭제 (FR-29).
+   *
+   * 작성자는 자기 필터를 지운다. 남의(공유) 필터를 지우려면 `project_admin` 이어야 한다 —
+   * 공유 필터는 팀 자산이라 아무나 지우면 안 되지만, 작성자가 떠난 뒤 정리할 길은 있어야 한다.
+   */
+  async remove(projectId: string, filterId: string, actor: Principal): Promise<{ ok: boolean }> {
+    await this.projects.assertMember(projectId, actor.id)
+    const filter = await this.prisma.savedFilter.findUnique({ where: { id: filterId } })
+    if (!filter || filter.projectId !== projectId) {
+      throw new NotFoundException('저장 필터를 찾을 수 없습니다')
+    }
+    if (filter.createdBy !== actor.id) {
+      await this.projects.assertPermission(projectId, actor.id, 'project_admin')
+    }
+    await this.prisma.savedFilter.delete({ where: { id: filterId } })
+    return { ok: true }
+  }
+
+  /**
+   * 저장 필터 공유 여부 변경 (FR-29).
+   *
+   * 작성자만 바꿀 수 있다 — 남이 만든 필터의 공유 범위를 임의로 넓히거나 좁히면
+   * 그 필터를 쓰던 사람들의 화면이 말없이 달라진다.
+   */
+  async setShared(
+    projectId: string,
+    filterId: string,
+    input: UpdateSavedFilter,
+    actor: Principal,
+  ): Promise<SavedFilter> {
+    await this.projects.assertMember(projectId, actor.id)
+    const filter = await this.prisma.savedFilter.findUnique({ where: { id: filterId } })
+    if (!filter || filter.projectId !== projectId) {
+      throw new NotFoundException('저장 필터를 찾을 수 없습니다')
+    }
+    if (filter.createdBy !== actor.id) {
+      throw new ForbiddenException('저장 필터의 공유 설정은 작성자만 바꿀 수 있습니다')
+    }
+    const row = await this.prisma.savedFilter.update({
+      where: { id: filterId },
+      data: { shared: input.shared },
     })
     return {
       id: row.id,

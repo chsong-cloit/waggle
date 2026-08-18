@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common'
 import {
   AddProjectMember,
+  AssignReleaseItem,
   BoardQuery,
   CreateAutomationRule,
   CreateComponent,
@@ -33,6 +34,7 @@ import {
   UpdatePermissionScheme,
   UpdateProjectCodingConfig,
   UpdateProjectMemberRole,
+  UpdateSavedFilter,
   UpdateWorkflowConfig,
   UpdateWorkItem,
 } from '@waggle/contracts'
@@ -186,6 +188,27 @@ class ProjectController {
     return this.savedFilters.create(id, body, req.principal!)
   }
 
+  /** 저장 필터 삭제 — 작성자 또는 project_admin(공유 필터). */
+  @Post(':id/saved-filters/:filterId/delete')
+  deleteSavedFilter(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('filterId') filterId: string,
+  ) {
+    return this.savedFilters.remove(id, filterId, req.principal!)
+  }
+
+  /** 저장 필터 공유 토글 — 작성자만. */
+  @Post(':id/saved-filters/:filterId/share')
+  shareSavedFilter(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('filterId') filterId: string,
+    @Body(new ZodPipe(UpdateSavedFilter)) body: UpdateSavedFilter,
+  ) {
+    return this.savedFilters.setShared(id, filterId, body, req.principal!)
+  }
+
   /* ── 구조화 질의 실행 (FR-29) ────────────────────────── */
 
   /** 구조화 질의 실행 — JQL 상당의 AND 조건으로 워크 아이템을 조회. */
@@ -235,6 +258,28 @@ class ProjectController {
     @Body(new ZodPipe(CreateRelease)) body: CreateRelease,
   ) {
     return this.releases.createRelease(id, body, req.principal!)
+  }
+
+  /** 릴리스에 아이템 배정 (FR-35). */
+  @Post(':id/releases/:releaseId/items')
+  addReleaseItem(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('releaseId') releaseId: string,
+    @Body(new ZodPipe(AssignReleaseItem)) body: AssignReleaseItem,
+  ) {
+    return this.releases.addItem(id, releaseId, body.itemId, req.principal!)
+  }
+
+  /** 릴리스에서 아이템 해제 (FR-35). */
+  @Post(':id/releases/:releaseId/items/:itemId/delete')
+  removeReleaseItem(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('releaseId') releaseId: string,
+    @Param('itemId') itemId: string,
+  ) {
+    return this.releases.removeItem(id, releaseId, itemId, req.principal!)
   }
 
   /* ── 컴포넌트 (FR-35) ────────────────────────────────── */
