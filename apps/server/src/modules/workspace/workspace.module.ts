@@ -24,9 +24,20 @@ class ChatController {
     private readonly code: CodeInterpreterService,
   ) {}
 
+  /**
+   * 세션 목록.
+   *
+   * `projectId` 가 있으면 그 프로젝트의 팀 대화, 없으면 **내 개인 대화**다 —
+   * 개인 대화는 프로젝트에 속하지 않으므로 파라미터가 비는 것이 정상 경로다.
+   */
   @Get()
-  list(@Req() req: AuthedRequest, @Query('projectId') projectId: string, @Query('q') q?: string) {
-    return this.chat.list(projectId, req.principal!, q)
+  list(
+    @Req() req: AuthedRequest,
+    @Query('projectId') projectId?: string,
+    @Query('q') q?: string,
+    @Query('epicId') epicId?: string,
+  ) {
+    return this.chat.list(projectId || undefined, req.principal!, q, epicId || undefined)
   }
 
   @Post()

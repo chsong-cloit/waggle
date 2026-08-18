@@ -24,6 +24,13 @@ export type DocStatus = z.infer<typeof DocStatus>
 export const Doc = z.object({
   id: Ulid,
   projectId: Ulid,
+  /**
+   * 소속 에픽 — 에픽 단위 컨텍스트의 묶음 축이다(null 이면 프로젝트 전체 문서).
+   *
+   * 팀 문서라도 관련 에픽이 있으면 그 에픽의 코딩·작업실에서 먼저 근거로 잡힌다.
+   * 가시성(`visibility`)과 직교한다 — 에픽 스코프는 **묶음**이지 권한이 아니다.
+   */
+  epicId: Ulid.nullable(),
   kind: DocKind,
   visibility: DocVisibility,
   status: DocStatus,
@@ -70,6 +77,8 @@ export type DocWithHead = z.infer<typeof DocWithHead>
 
 export const CreateDoc = z.object({
   projectId: Ulid,
+  /** 에픽에 묶어 만들 때 지정한다. 에픽이 아닌 워크 아이템 ID 는 거부된다. */
+  epicId: Ulid.optional(),
   title: z.string().min(1).max(200),
   content: z.string().default(''),
   kind: DocKind.default('doc'),
@@ -85,6 +94,8 @@ export type CreateDoc = z.infer<typeof CreateDoc>
 export const UpdateDoc = z.object({
   title: z.string().min(1).max(200).optional(),
   content: z.string().optional(),
+  /** null 을 보내면 에픽 묶음에서 뺀다. */
+  epicId: Ulid.nullable().optional(),
   /** 낙관적 잠금 — 충돌 시 409 problem+json(NFR-3). */
   baseRevision: z.number().int().positive(),
 })
@@ -108,6 +119,8 @@ export type RestoreRevision = z.infer<typeof RestoreRevision>
 
 export const DocQuery = z.object({
   projectId: Ulid,
+  /** 질의 범위를 한 에픽으로 좁힌다. 생략하면 프로젝트 전체 승인본이 대상이다. */
+  epicId: Ulid.optional(),
   question: z.string().min(2).max(500),
 })
 export type DocQuery = z.infer<typeof DocQuery>

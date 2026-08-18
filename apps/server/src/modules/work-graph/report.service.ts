@@ -7,6 +7,7 @@ import type {
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { ProjectService } from './project.service.js'
+import { WorkflowService } from './workflow.service.js'
 
 /**
  * 리포트 (FR-33) — 번다운·벨로시티·누적 흐름도.
@@ -22,6 +23,7 @@ export class ReportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
+    private readonly workflow: WorkflowService,
   ) {}
 
   /* ── 번다운 ───────────────────────────────────────────── */
@@ -47,6 +49,10 @@ export class ReportService {
       select: { id: true, points: true, status: true, updatedAt: true },
     })
     const totalPoints = items.reduce((sum, i) => sum + (i.points ?? 0), 0)
+    // 완료 판정은 상태 **이름**이 아니라 범주로 한다 — 팀이 열 이름을 바꿔도 번다운이
+    // 조용히 0 이 되지 않아야 한다(FR-30).
+    const category = await this.workflow.categoryOf(projectId)
+    const isDone = (status: string) => category.get(status) === 'done'
 
     const start = sprint.startsOn ?? new Date()
     const end = sprint.endsOn ?? new Date()
@@ -58,7 +64,7 @@ export class ReportService {
       dayEnd.setHours(23, 59, 59, 999)
       let completed = 0
       for (const item of items) {
-        if (item.status === 'done' && item.updatedAt <= dayEnd) {
+        if (isDone(item.status) && item.updatedAt <= dayEnd) {
           completed += item.points ?? 0
         }
       }
@@ -82,6 +88,7 @@ export class ReportService {
       take: 20,
     })
 
+    const category = await this.workflow.categoryOf(projectId)
     const entries: VelocityEntry[] = []
     for (const sprint of sprints) {
       const items = await this.prisma.workItem.findMany({
@@ -90,7 +97,7 @@ export class ReportService {
       })
       const committedPoints = items.reduce((sum, i) => sum + (i.points ?? 0), 0)
       const completedPoints = items
-        .filter((i) => i.status === 'done')
+        .filter((i) => category.get(i.status) === 'done')
         .reduce((sum, i) => sum + (i.points ?? 0), 0)
       entries.push({
         sprintId: sprint.id,
@@ -123,40 +130,22 @@ export class ReportService {
     startDate.setDate(startDate.getDate() - 90)
     const days = this.dateRange(startDate, today)
 
+    // 열은 프로젝트마다 다르므로 고정 필드 대신 상태 집합대로 집계한다.
+    const states = await this.workflow.states(projectId)
+
     const points: CumulativeFlowPoint[] = []
     for (const day of days) {
       const dayEnd = new Date(day)
       dayEnd.setHours(23, 59, 59, 999)
-      let backlog = 0
-      let inProgress = 0
-      let review = 0
-      let done = 0
+      // 그날 항목이 없는 열도 0 으로 남긴다 — 키가 빠지면 차트에서 열이 통째로 사라진다.
+      const counts: Record<string, number> = Object.fromEntries(states.map((s) => [s.id, 0]))
       for (const item of items) {
         if (item.createdAt > dayEnd) continue // 아직 생성되지 않은 항목
-        if (item.updatedAt <= dayEnd) {
-          switch (item.status) {
-            case 'backlog':
-              backlog++
-              break
-            case 'in_progress':
-              inProgress++
-              break
-            case 'review':
-              review++
-              break
-            case 'done':
-              done++
-              break
-          }
+        if (item.updatedAt <= dayEnd && item.status in counts) {
+          counts[item.status] += 1
         }
       }
-      points.push({
-        date: day.toISOString().slice(0, 10),
-        backlog,
-        inProgress,
-        review,
-        done,
-      })
+      points.push({ date: day.toISOString().slice(0, 10), counts })
     }
     return points
   }

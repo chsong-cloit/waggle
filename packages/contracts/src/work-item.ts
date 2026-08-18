@@ -1,13 +1,90 @@
 import { z } from 'zod'
 import { IsoDateTime, Provenance, Ulid } from './common.js'
 
-/** 에픽 ⊃ 스토리 ⊃ 태스크의 3계층(PRD §3 용어집). */
-export const WorkItemKind = z.enum(['epic', 'story', 'task'])
+/**
+ * 워크 그래프 레벨 3단 (FR-31).
+ *
+ * `epic` ⊃ `standard` ⊃ `subtask`. **레벨은 3단으로 고정이고 이슈 타입만 늘어난다** —
+ * 번들(AD-14)·분해(FR-7)·리포트가 3계층을 전제하므로 타입 추가가 계층을 바꾸면 안 된다.
+ */
+export const IssueLevel = z.enum(['epic', 'standard', 'subtask'])
+export type IssueLevel = z.infer<typeof IssueLevel>
+
+/**
+ * 이슈 타입.
+ *
+ * 표준 레벨(`story`·`task`·`bug`)만 백로그·스프린트에 직접 등록된다. 하위 태스크는
+ * 표준 이슈의 자식으로만 존재하고, 에픽은 표준 이슈를 묶는 최상위다.
+ * **타입 추가는 이 enum 과 아래 `KIND_LEVEL` 두 곳만 고치면 된다** — 레벨 규칙·검증·
+ * 화면은 전부 `KIND_LEVEL` 을 경유하므로 분기를 새로 만들 필요가 없다.
+ */
+export const WorkItemKind = z.enum(['epic', 'story', 'task', 'bug', 'subtask'])
 export type WorkItemKind = z.infer<typeof WorkItemKind>
 
-/** 칸반 컬럼과 1:1. 시안의 백로그·진행 중·리뷰·완료가 그대로 온다. */
-export const WorkItemStatus = z.enum(['backlog', 'in_progress', 'review', 'done'])
+/** 타입 → 레벨. 계층 규칙의 단일 출처다. */
+export const KIND_LEVEL: Record<WorkItemKind, IssueLevel> = {
+  epic: 'epic',
+  story: 'standard',
+  task: 'standard',
+  bug: 'standard',
+  subtask: 'subtask',
+}
+
+export const levelOf = (kind: WorkItemKind): IssueLevel => KIND_LEVEL[kind]
+
+/** 백로그·스프린트에 직접 담기는 타입 — 표준 레벨 전체. */
+export const STANDARD_KINDS = WorkItemKind.options.filter((k) => KIND_LEVEL[k] === 'standard')
+
+/**
+ * 부모-자식 허용 규칙. 레벨이 정확히 한 단 내려가야 한다.
+ *
+ * 에픽 → 표준, 표준 → 하위 태스크만 성립한다. 에픽 → 하위 태스크(한 단 건너뜀),
+ * 표준 → 표준(같은 레벨), 하위 태스크의 자식은 전부 거부된다.
+ */
+export const canBeChildOf = (child: WorkItemKind, parent: WorkItemKind): boolean => {
+  const order: IssueLevel[] = ['epic', 'standard', 'subtask']
+  return order.indexOf(levelOf(child)) - order.indexOf(levelOf(parent)) === 1
+}
+
+/**
+ * 워크플로 상태 ID (FR-30).
+ *
+ * **폐쇄 enum 이 아니다** — 프로젝트가 상태 집합을 직접 정의한다(`WorkflowState`).
+ * 값은 소문자 스네이크로 제한해 URL·질의 파라미터·JSON 키로 안전하게 쓰인다.
+ */
+export const WorkItemStatus = z
+  .string()
+  .min(1)
+  .max(32)
+  .regex(/^[a-z][a-z0-9_]*$/, '소문자·숫자·밑줄만 쓸 수 있습니다')
 export type WorkItemStatus = z.infer<typeof WorkItemStatus>
+
+/**
+ * 상태의 의미 축.
+ *
+ * 보드 정렬·번다운·완료 판정은 상태 **이름**이 아니라 이 값을 본다 — 팀이 상태를
+ * `qa_대기` 로 바꿔도 "완료로 친다"는 판단이 깨지지 않아야 하기 때문이다.
+ */
+export const StatusCategory = z.enum(['todo', 'in_progress', 'done'])
+export type StatusCategory = z.infer<typeof StatusCategory>
+
+/** 프로젝트가 정의하는 워크플로 상태 하나 = 보드의 열 하나. */
+export const WorkflowState = z.object({
+  id: WorkItemStatus,
+  name: z.string().min(1).max(40),
+  category: StatusCategory,
+  /** 보드 열 순서. 오름차순. */
+  order: z.number().int().min(0).max(99),
+})
+export type WorkflowState = z.infer<typeof WorkflowState>
+
+/** 프로젝트 생성 시 시드되는 기본 워크플로 — 기존 4상태를 그대로 옮긴 것이다. */
+export const DEFAULT_WORKFLOW_STATES: readonly WorkflowState[] = [
+  { id: 'backlog', name: '할 일', category: 'todo', order: 0 },
+  { id: 'in_progress', name: '진행 중', category: 'in_progress', order: 1 },
+  { id: 'review', name: '리뷰', category: 'in_progress', order: 2 },
+  { id: 'done', name: '완료', category: 'done', order: 3 },
+] as const
 
 /**
  * 우선순위 4단.
@@ -20,6 +97,19 @@ export type WorkItemPriority = z.infer<typeof WorkItemPriority>
 
 export const SprintState = z.enum(['planned', 'active', 'closed'])
 export type SprintState = z.infer<typeof SprintState>
+
+/**
+ * 스프린트 주기. 종료일 자동 계산과 다음 스프린트 생성의 근거다.
+ * `custom` 은 시작·종료일을 손으로 잡는 경우다.
+ */
+export const SprintCadence = z.enum(['weekly', 'biweekly', 'custom'])
+export type SprintCadence = z.infer<typeof SprintCadence>
+
+/** 주기별 길이(일). `custom` 은 계산하지 않는다. */
+export const CADENCE_DAYS: Record<Exclude<SprintCadence, 'custom'>, number> = {
+  weekly: 7,
+  biweekly: 14,
+}
 
 export const WorkItem = z.object({
   id: Ulid,
@@ -44,6 +134,14 @@ export const WorkItem = z.object({
   assignee: z.string().nullable(),
   labels: z.array(z.string()),
   parentId: Ulid.nullable(),
+  /**
+   * 소속 에픽 — `parentId` 체인에서 유도해 서버가 유지하는 역정규화 필드다.
+   * 하위 태스크는 부모(표준 이슈)의 에픽을 물려받는다. 에픽 자신은 null 이다.
+   *
+   * 체인을 매번 2단 거슬러 올라가면 에픽 스코프 조회(문서·코딩·작업실)가 전부
+   * N+1 이 되므로 여기 둔다. 쓰기 경로는 `WorkItemService` 단독이다.
+   */
+  epicId: Ulid.nullable(),
   sprintId: Ulid.nullable(),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -90,6 +188,7 @@ export const Sprint = z.object({
   name: z.string().min(1).max(120),
   goal: z.string().default(''),
   state: SprintState,
+  cadence: SprintCadence.default('biweekly'),
   startsOn: z.string().nullable(),
   endsOn: z.string().nullable(),
   createdAt: IsoDateTime,
@@ -101,7 +200,9 @@ export const CreateSprint = z.object({
   projectId: Ulid,
   name: z.string().min(1).max(120),
   goal: z.string().default(''),
+  cadence: SprintCadence.default('biweekly'),
   startsOn: z.string().optional(),
+  /** 생략하면 `cadence` 로 계산한다(`custom` 은 계산하지 않으므로 null 로 남는다). */
   endsOn: z.string().optional(),
 })
 export type CreateSprint = z.infer<typeof CreateSprint>
@@ -113,6 +214,12 @@ export const BoardQuery = z.object({
   assigneeId: z.string().optional(),
   label: z.string().optional(),
   priority: WorkItemPriority.optional(),
+  /** 이슈 타입 필터 — 백로그에서 버그만 보기 등. */
+  kind: WorkItemKind.optional(),
+  /** 레벨 필터. 백로그·보드는 `standard` 만 담는다. */
+  level: IssueLevel.optional(),
+  /** 에픽 스코프 — 이 에픽에 속한 항목만. 에픽 단위 컨텍스트의 입력이다. */
+  epicId: Ulid.optional(),
   /** 스프린트에 들어가지 않은 항목만 — 백로그 화면용. */
   unassignedSprint: z.coerce.boolean().optional(),
   q: z.string().optional(),
@@ -248,7 +355,7 @@ export const CustomFieldDef = z.object({
   /** select 타입의 선택지. */
   options: z.array(z.string()).default([]),
   /** 화면 스킴 — 이슈 타입별 표시 여부. */
-  applicableKinds: z.array(WorkItemKind).default(['epic', 'story', 'task']),
+  applicableKinds: z.array(WorkItemKind).default([...WorkItemKind.options]),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 })
@@ -259,7 +366,7 @@ export const CreateCustomField = z.object({
   name: z.string().min(1).max(80),
   type: CustomFieldType,
   options: z.array(z.string()).default([]),
-  applicableKinds: z.array(WorkItemKind).default(['epic', 'story', 'task']),
+  applicableKinds: z.array(WorkItemKind).default([...WorkItemKind.options]),
 })
 export type CreateCustomField = z.infer<typeof CreateCustomField>
 
@@ -273,7 +380,7 @@ export type QueryOperator = z.infer<typeof QueryOperator>
 
 export const QueryField = z.enum([
   'status', 'priority', 'assignee', 'kind', 'label', 'sprint',
-  'points', 'createdAt', 'updatedAt', 'parentId',
+  'points', 'createdAt', 'updatedAt', 'parentId', 'epicId',
 ])
 export type QueryField = z.infer<typeof QueryField>
 
@@ -337,6 +444,11 @@ export type TransitionRule = z.infer<typeof TransitionRule>
 
 export const WorkflowConfig = z.object({
   projectId: Ulid,
+  /**
+   * 프로젝트의 상태 집합 = 보드 열. 최소 1개이며 `done` 범주가 최소 1개 있어야 한다 —
+   * 완료 범주가 없으면 번다운·벨로시티가 영원히 0 이 되고 스프린트를 닫을 수 없다.
+   */
+  states: z.array(WorkflowState).min(1).max(20),
   /** 허용된 전이 규칙 목록. 빈 배열이면 모든 전이 허용(기본). */
   transitions: z.array(TransitionRule),
   updatedAt: IsoDateTime,
@@ -344,9 +456,50 @@ export const WorkflowConfig = z.object({
 export type WorkflowConfig = z.infer<typeof WorkflowConfig>
 
 export const UpdateWorkflowConfig = z.object({
-  transitions: z.array(TransitionRule),
+  states: z.array(WorkflowState).min(1).max(20).optional(),
+  transitions: z.array(TransitionRule).optional(),
 })
 export type UpdateWorkflowConfig = z.infer<typeof UpdateWorkflowConfig>
+
+/**
+ * 상태 집합의 정합성 검증 — 서버·UI 가 같은 규칙을 쓴다.
+ *
+ * 반려 사유를 **모두 모아** 돌려준다. 첫 실패에서 끊으면 사용자가 한 번에 하나씩만
+ * 고치게 되어 상태를 여러 개 손볼 때 왕복이 길어진다.
+ */
+export const validateWorkflowStates = (states: WorkflowState[]): string[] => {
+  const reasons: string[] = []
+  if (states.length === 0) reasons.push('상태는 최소 1개여야 합니다')
+  const ids = states.map((s) => s.id)
+  const dupes = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))]
+  for (const d of dupes) reasons.push(`상태 ID 가 중복됩니다: ${d}`)
+  if (states.length > 0 && !states.some((s) => s.category === 'done')) {
+    reasons.push("완료(done) 범주 상태가 최소 1개 필요합니다 — 없으면 스프린트를 닫을 수 없습니다")
+  }
+  if (states.length > 0 && !states.some((s) => s.category === 'todo')) {
+    reasons.push('할 일(todo) 범주 상태가 최소 1개 필요합니다 — 새 이슈가 들어갈 열이 없습니다')
+  }
+  return reasons
+}
+
+/**
+ * 전이 규칙이 정의된 상태만 가리키는지 검증한다.
+ *
+ * 상태를 지웠는데 그 상태를 가리키는 전이가 남으면 보드에서 영영 움직일 수 없는
+ * 이슈가 생긴다 — 저장 시점에 막는다.
+ */
+export const validateTransitions = (
+  states: WorkflowState[],
+  transitions: TransitionRule[],
+): string[] => {
+  const ids = new Set(states.map((s) => s.id))
+  const reasons: string[] = []
+  for (const t of transitions) {
+    if (!ids.has(t.from)) reasons.push(`전이의 출발 상태가 정의되어 있지 않습니다: ${t.from}`)
+    if (!ids.has(t.to)) reasons.push(`전이의 도착 상태가 정의되어 있지 않습니다: ${t.to}`)
+  }
+  return reasons
+}
 
 /* ══════════════════════════════════════════════════════════════════════
  * FR-33: 리포트 — 번다운·벨로시티·누적 흐름도
@@ -372,10 +525,8 @@ export type VelocityEntry = z.infer<typeof VelocityEntry>
 
 export const CumulativeFlowPoint = z.object({
   date: z.string(),
-  backlog: z.number(),
-  inProgress: z.number(),
-  review: z.number(),
-  done: z.number(),
+  /** 상태 ID → 그 날의 항목 수. 열이 프로젝트마다 다르므로 고정 필드를 두지 않는다. */
+  counts: z.record(WorkItemStatus, z.number()),
 })
 export type CumulativeFlowPoint = z.infer<typeof CumulativeFlowPoint>
 

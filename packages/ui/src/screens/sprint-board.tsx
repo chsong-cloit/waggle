@@ -10,18 +10,18 @@ import { Dot } from '@/components/primitives'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { selectWorkItem } from '@/lib/selection'
-import { COLUMNS, SWIMLANE_LABEL, swimlaneValue, useBoard, type BoardItem } from '@/lib/use-board'
+import { SWIMLANE_LABEL, swimlaneValue, useBoard, type BoardItem } from '@/lib/use-board'
+import { statusTone } from '@/lib/use-workflow'
 import { useDrafts } from '@/lib/use-drafts'
 import { useMembers } from '@/lib/use-members'
 import {
-  KINDS,
+  BACKLOG_KINDS,
   KIND_LABEL,
   PRIORITIES,
   PRIORITY_CLASS,
   PRIORITY_GLYPH,
   PRIORITY_LABEL,
   PRIORITY_RANK,
-  STATUS_TONE,
 } from '@/lib/work-item-meta'
 import type { ScreenId } from '@/lib/screens'
 
@@ -40,6 +40,12 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
   const board = useBoard()
   const review = useDrafts(board.projectId)
   const members = useMembers()
+  // 보드 열 = 프로젝트 워크플로 상태(FR-30). 화면이 4종을 가정하지 않는다.
+  const columns = board.columns
+  /** 열 개수가 프로젝트마다 다르므로 트랙을 계산한다 — Tailwind 의 grid-cols-4 로는 못 잡는다. */
+  const gridTracks = { gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }
+  /** 스윔레인 보드는 맨 앞에 레인 이름 열이 하나 더 붙는다. */
+  const laneTracks = { gridTemplateColumns: `140px repeat(${columns.length}, minmax(0, 1fr))` }
 
   const [tab, setTab] = useState<Tab>('board')
   const [busy, setBusy] = useState(false)
@@ -117,7 +123,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
 
   const byStatus = useMemo(() => {
     const map = new Map<WorkItemStatus, BoardItem[]>()
-    for (const col of COLUMNS) map.set(col.status, [])
+    for (const col of columns) map.set(col.id, [])
     for (const item of visible) map.get(item.status)?.push(item)
     // 급한 것이 위로. 같은 등급이면 최신이 위.
     for (const list of map.values()) {
@@ -126,7 +132,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
       )
     }
     return map
-  }, [visible])
+  }, [visible, columns])
 
   // 스윔레인별 + 상태별 그룹화
   const byLaneAndStatus = useMemo(() => {
@@ -134,7 +140,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
     const result = new Map<string, Map<WorkItemStatus, BoardItem[]>>()
     for (const [laneName, laneItems] of swimlanes) {
       const statusMap = new Map<WorkItemStatus, BoardItem[]>()
-      for (const col of COLUMNS) statusMap.set(col.status, [])
+      for (const col of columns) statusMap.set(col.id, [])
       for (const item of laneItems) {
         statusMap.get(item.status)?.push(item)
       }
@@ -146,7 +152,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
       result.set(laneName, statusMap)
     }
     return result
-  }, [swimlanes])
+  }, [swimlanes, columns])
 
   const points = useMemo(() => {
     const total = inSprint.reduce((sum, i) => sum + (i.points ?? 0), 0)
@@ -371,6 +377,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
         {showConfig && (
           <BoardConfigPanel
             config={board.boardConfig}
+            columns={columns}
             members={members}
             onUpdate={(input) => void board.updateBoardConfig(input)}
             onClose={() => setShowConfig(false)}
@@ -382,9 +389,9 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
         )}
 
         {board.loading ? (
-          <div className="grid grid-cols-4 gap-3">
-            {COLUMNS.map((c) => (
-              <div key={c.status} className="h-64 animate-pulse rounded-lg border border-line bg-panel" />
+          <div className="grid gap-3" style={gridTracks}>
+            {columns.map((c) => (
+              <div key={c.id} className="h-64 animate-pulse rounded-lg border border-line bg-panel" />
             ))}
           </div>
         ) : !board.projectId ? (
@@ -451,17 +458,17 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
               // ── 스윔레인 보드 ──
               <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line">
                 {/* 열 헤더 */}
-                <div className="grid grid-cols-[140px_1fr_1fr_1fr_1fr] bg-panel">
+                <div className="grid bg-panel" style={laneTracks}>
                   <div className="px-2 py-1.5 text-label font-semibold text-ink-muted">
                     {SWIMLANE_LABEL[board.boardConfig.swimlaneField!]}
                   </div>
-                  {COLUMNS.map((col) => {
-                    const allInCol = visible.filter((i) => i.status === col.status)
-                    const limit = board.boardConfig.wipLimits[col.status]
-                    const exceeded = wipExceeded(col.status, allInCol.length)
+                  {columns.map((col) => {
+                    const allInCol = visible.filter((i) => i.status === col.id)
+                    const limit = board.boardConfig.wipLimits[col.id]
+                    const exceeded = wipExceeded(col.id, allInCol.length)
                     return (
-                      <div key={col.status} className="flex items-center gap-2 px-2 py-1.5">
-                        <Dot colorVar={STATUS_TONE[col.status]} />
+                      <div key={col.id} className="flex items-center gap-2 px-2 py-1.5">
+                        <Dot colorVar={statusTone(columns, col.id)} />
                         <span className="text-label font-semibold uppercase tracking-[0.04em] text-ink-secondary">
                           {col.name}
                         </span>
@@ -484,7 +491,8 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                   return (
                     <div
                       key={laneName}
-                      className="grid grid-cols-[140px_1fr_1fr_1fr_1fr] border-t border-line bg-canvas"
+                      className="grid border-t border-line bg-canvas"
+                      style={laneTracks}
                     >
                       <div className="flex items-center border-r border-line bg-panel px-2 py-1.5">
                         <span className="text-label font-medium text-ink-secondary">{laneName}</span>
@@ -492,24 +500,24 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                           {laneItems.length}
                         </span>
                       </div>
-                      {COLUMNS.map((col) => {
-                        const items = statusMap.get(col.status) ?? []
+                      {columns.map((col) => {
+                        const items = statusMap.get(col.id) ?? []
                         return (
                           <div
-                            key={col.status}
+                            key={col.id}
                             onDragOver={(e) => {
                               e.preventDefault()
                               e.dataTransfer.dropEffect = 'move'
-                              setDropTarget(col.status)
+                              setDropTarget(col.id)
                             }}
-                            onDragLeave={() => setDropTarget((t) => (t === col.status ? null : t))}
+                            onDragLeave={() => setDropTarget((t) => (t === col.id ? null : t))}
                             onDrop={(e) => {
                               e.preventDefault()
-                              void drop(col.status)
+                              void drop(col.id)
                             }}
                             className={cn(
                               'flex min-h-[120px] flex-col gap-1.5 p-1.5 transition-colors',
-                              dropTarget === col.status && dragId
+                              dropTarget === col.id && dragId
                                 ? 'bg-accent-surface'
                                 : 'bg-canvas',
                             )}
@@ -517,6 +525,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                             {items.map((item) => (
                               <BoardCard
                                 key={item.id}
+                                statusTone={statusTone(columns, item.status)}
                                 item={item}
                                 members={members}
                                 dragging={dragId === item.id}
@@ -543,28 +552,28 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
               </div>
             ) : (
               // ── 평면 보드 (스윔레인 없음) ──
-              <div className="grid flex-none grid-cols-4 items-start gap-3 [&>*]:min-w-[250px]">
-                {COLUMNS.map((col) => {
-                  const items = byStatus.get(col.status) ?? []
-                  const limit = board.boardConfig.wipLimits[col.status]
-                  const exceeded = wipExceeded(col.status, items.length)
+              <div className="grid flex-none items-start gap-3 [&>*]:min-w-[250px]" style={gridTracks}>
+                {columns.map((col) => {
+                  const items = byStatus.get(col.id) ?? []
+                  const limit = board.boardConfig.wipLimits[col.id]
+                  const exceeded = wipExceeded(col.id, items.length)
                   return (
                     <section
-                      key={col.status}
+                      key={col.id}
                       onDragOver={(e) => {
                         e.preventDefault()
                         e.dataTransfer.dropEffect = 'move'
-                        setDropTarget(col.status)
+                        setDropTarget(col.id)
                       }}
-                      onDragLeave={() => setDropTarget((t) => (t === col.status ? null : t))}
+                      onDragLeave={() => setDropTarget((t) => (t === col.id ? null : t))}
                       onDrop={(e) => {
                         e.preventDefault()
-                        void drop(col.status)
+                        void drop(col.id)
                       }}
                       className="flex min-w-0 flex-col gap-2"
                     >
                       <div className="flex items-center gap-2 px-0.5">
-                        <Dot colorVar={STATUS_TONE[col.status]} />
+                        <Dot colorVar={statusTone(columns, col.id)} />
                         <span className="text-label font-semibold uppercase tracking-[0.04em] text-ink-secondary">
                           {col.name}
                         </span>
@@ -585,7 +594,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                       <div
                         className={cn(
                           'flex min-h-[280px] flex-col gap-2 rounded-lg border p-2 transition-colors',
-                          dropTarget === col.status && dragId
+                          dropTarget === col.id && dragId
                             ? 'border-accent bg-accent-surface'
                             : 'border-line bg-panel',
                         )}
@@ -593,6 +602,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                         {items.map((item) => (
                           <BoardCard
                             key={item.id}
+                            statusTone={statusTone(columns, item.status)}
                             item={item}
                             members={members}
                             dragging={dragId === item.id}
@@ -619,7 +629,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                             void run(() =>
                               board.create(title, {
                                 kind,
-                                status: col.status,
+                                status: col.id,
                                 sprintId: board.activeSprint?.id,
                               }),
                             )
@@ -837,7 +847,7 @@ function BacklogView({
           {/* 인라인 추가 */}
           <BacklogQuickAdd
             placeholder="백로그에 이슈 추가…"
-            onCreate={(title) => onCreate(title, 'story', null)}
+            onCreate={(title, kind) => onCreate(title, kind, null)}
           />
         </div>
       </section>
@@ -894,36 +904,53 @@ function BacklogView({
   )
 }
 
-/** 백로그 인라인 추가 입력 — Enter 시 onCreate 호출. */
+/**
+ * 백로그 인라인 추가 — 타입을 함께 고른다.
+ *
+ * 백로그에 담기는 것은 **표준 레벨**뿐이다(스토리·태스크·버그). 에픽은 이슈를 묶는
+ * 상위이고 하위 태스크는 부모 안에서만 만들어지므로 여기 후보에 넣지 않는다.
+ */
 function BacklogQuickAdd({
   placeholder,
   onCreate,
 }: {
   placeholder: string
-  onCreate: (title: string) => void
+  onCreate: (title: string, kind: WorkItemKind) => void
 }) {
   const [title, setTitle] = useState('')
+  const [kind, setKind] = useState<WorkItemKind>('story')
+  const submit = () => {
+    if (!title.trim()) return
+    onCreate(title.trim(), kind)
+    setTitle('')
+  }
   return (
     <div className="flex items-center gap-2 pt-1">
+      <select
+        aria-label="이슈 타입"
+        value={kind}
+        onChange={(e) => setKind(e.target.value as WorkItemKind)}
+        className="cursor-pointer rounded-md border border-line bg-card px-2 py-1 text-label text-ink-secondary focus:border-accent focus:outline-none"
+      >
+        {BACKLOG_KINDS.map((k) => (
+          <option key={k} value={k}>
+            {KIND_LABEL[k]}
+          </option>
+        ))}
+      </select>
       <input
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         placeholder={placeholder}
         className="flex-1 rounded-md border border-line bg-card px-2.5 py-1 text-label text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && title.trim()) {
-            onCreate(title.trim())
-            setTitle('')
-          }
+          if (e.key === 'Enter') submit()
         }}
       />
       {title.trim() && (
         <button
           type="button"
-          onClick={() => {
-            onCreate(title.trim())
-            setTitle('')
-          }}
+          onClick={submit}
           className="cursor-pointer rounded-md border border-accent bg-accent-surface px-3 py-1 text-label font-semibold text-accent-strong"
         >
           추가
@@ -940,11 +967,14 @@ function BacklogQuickAdd({
  */
 function BoardConfigPanel({
   config,
+  columns: boardColumns,
   members,
   onUpdate,
   onClose,
 }: {
   config: import('@waggle/contracts').BoardConfig
+  /** WIP 제한을 걸 열 목록 — 프로젝트 워크플로에서 온다. */
+  columns: readonly import('@waggle/contracts').WorkflowState[]
   members: Array<{ userId: string; name: string }>
   onUpdate: (input: Partial<Pick<import('@waggle/contracts').BoardConfig, 'swimlaneField' | 'wipLimits' | 'quickFilters'>>) => void
   onClose: () => void
@@ -1024,20 +1054,20 @@ function BoardConfigPanel({
           열에 너무 많은 항목이 쌓이면 경고합니다. 비워두면 제한 없음.
         </p>
         <div className="flex flex-wrap gap-3">
-          {COLUMNS.map((col) => (
-            <div key={col.status} className="flex items-center gap-1.5">
+          {boardColumns.map((col) => (
+            <div key={col.id} className="flex items-center gap-1.5">
               <label className="text-label text-ink-secondary">{col.name}</label>
               <input
                 type="number"
                 min={0}
                 max={999}
-                value={wipLimits[col.status] ?? ''}
+                value={wipLimits[col.id] ?? ''}
                 placeholder="—"
                 onChange={(e) => {
                   const v = e.target.value
                   setWipLimits({
                     ...wipLimits,
-                    [col.status]: v === '' ? null : Number(v),
+                    [col.id]: v === '' ? null : Number(v),
                   })
                 }}
                 className="w-16 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-ink focus:border-accent focus:outline-none"
@@ -1180,7 +1210,8 @@ function QuickAdd({
           onChange={(e) => setKind(e.target.value as WorkItemKind)}
           className="cursor-pointer rounded-sm border border-line bg-panel px-1.5 py-0.5 text-label text-ink-secondary"
         >
-          {KINDS.map((k) => (
+          {/* 보드 열에 바로 담기는 것은 표준 레벨뿐 — 에픽은 묶음이고 하위 태스크는 부모가 필요하다. */}
+          {BACKLOG_KINDS.map((k) => (
             <option key={k} value={k}>
               {KIND_LABEL[k]}
             </option>

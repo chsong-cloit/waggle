@@ -10,6 +10,7 @@ import { WorkItemDetail } from '@/screens/work-item-detail'
 import { DocHub } from '@/screens/doc-hub'
 import { Coding } from '@/screens/coding'
 import { Workspace } from '@/screens/workspace'
+import { MyChat } from '@/screens/my-chat'
 import { Calendar } from '@/screens/calendar'
 import { Inbox } from '@/screens/inbox'
 import { JobCenter } from '@/screens/job-center'
@@ -78,6 +79,7 @@ const SCREEN_VIEWS: Record<ScreenId, (ctx: ViewContext) => ReactNode> = {
   docs: ({ session }) => <DocHub session={session} />,
   coding: () => <Coding />,
   workspace: () => <Workspace />,
+  'my-chat': () => <MyChat />,
   calendar: () => <Calendar />,
   inbox: ({ navigate }) => <Inbox onNavigate={navigate} />,
   jobs: () => <JobCenter />,

@@ -9,6 +9,8 @@ import { AuditService } from '../safety/audit.service.js'
 import { ConfirmRegistry } from '../safety/confirm-registry.js'
 import { ProjectService } from '../work-graph/project.service.js'
 import { BundleService } from '../context-hub/bundle.service.js'
+import { DocService } from '../context-hub/doc.service.js'
+import { WorkItemService } from '../work-graph/work-item.service.js'
 import { LocalBrokerClient } from './local-broker-client.js'
 import { McpClient, type McpServerConfig } from './mcp-client.js'
 import { SseService } from '../notify/sse.service.js'
@@ -78,6 +80,8 @@ export class CodingAgentService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
     private readonly bundles: BundleService,
+    private readonly docs: DocService,
+    private readonly workItems: WorkItemService,
     private readonly sandbox: SandboxClient,
     private readonly llm: LlmGateway,
     private readonly approvals: ApprovalService,
@@ -139,6 +143,7 @@ export class CodingAgentService implements OnModuleInit {
   async start(
     input: {
       projectId: string
+      epicId?: string
       workItemId?: string
       title?: string
     },
@@ -167,8 +172,28 @@ export class CodingAgentService implements OnModuleInit {
       await this.mcp.connectServers(id, config.mcpServers as McpServerConfig[])
     }
 
+    // 에픽 범위를 정한다. 작업에서 시작하면 그 작업이 속한 에픽이 곧 범위다 —
+    // 아이템이 범위를 정하므로 입력으로 들어온 epicId 보다 우선한다.
+    let epicId = input.epicId ?? null
+    if (input.workItemId) {
+      const item = await this.prisma.workItem.findUnique({
+        where: { id: input.workItemId },
+        select: { epicId: true, kind: true, id: true },
+      })
+      // 에픽 자체에서 시작했으면 그 에픽이 범위다.
+      epicId = item?.kind === 'epic' ? item.id : (item?.epicId ?? epicId)
+    }
+
     // 작업에서 시작하면 참고 자료를 파일로 깔아 준다 — "번들이 로드된 채 시작"(FR-26).
     const files: Array<{ path: string; content: string }> = []
+
+    // 에픽 범위가 있으면 그 에픽의 팀 문서와 하위 이슈를 함께 깐다 — 한 작업이 아니라
+    // **에픽 전체**를 근거로 코딩할 수 있어야 한다는 요구를 이 파일이 실현한다.
+    if (epicId) {
+      const epicFile = await this.buildEpicContext(input.projectId, epicId)
+      if (epicFile) files.push(epicFile)
+    }
+
     if (input.workItemId) {
       const bundle = await this.bundles.get(input.workItemId, actor).catch(() => null)
       if (bundle && bundle.items.length > 0) {
@@ -196,6 +221,7 @@ export class CodingAgentService implements OnModuleInit {
       data: {
         id,
         projectId: input.projectId,
+        epicId,
         workItemId: input.workItemId ?? null,
         ownerId: actor.id,
         ownerName: actor.name,
@@ -216,6 +242,57 @@ export class CodingAgentService implements OnModuleInit {
     }
 
     return { ...session, tree: opened.tree }
+  }
+
+  /**
+   * 에픽 컨텍스트 파일 — 승인된 팀 문서 + 하위 이슈 목록.
+   *
+   * 두 축을 한 파일에 담는 이유는 AI 가 "무엇을 만들기로 했는가"(문서)와 "무엇이
+   * 남았는가"(이슈)를 같이 봐야 하기 때문이다. 문서는 **승인본만** 실린다 —
+   * 미승인 초안이 여기로 들어오면 승인 게이트를 우회하는 경로가 된다(AD-8).
+   */
+  private async buildEpicContext(
+    projectId: string,
+    epicId: string,
+  ): Promise<{ path: string; content: string } | null> {
+    const [epic, docs, issues] = await Promise.all([
+      this.prisma.workItem.findUnique({
+        where: { id: epicId },
+        select: { title: true, body: true },
+      }),
+      this.docs.listApprovedForEpic(projectId, epicId),
+      this.workItems.listByEpic(projectId, epicId),
+    ])
+    if (!epic) return null
+    if (docs.length === 0 && issues.length === 0) return null
+
+    const lines = [`# 에픽 — ${epic.title}`, '']
+    if (epic.body) lines.push(epic.body, '')
+
+    if (docs.length > 0) {
+      lines.push('## 이 에픽의 팀 문서 (승인본)', '')
+      for (const d of docs) {
+        lines.push(`### ${d.title}  \`(리비전 ${d.revision})\``, '', d.content, '')
+      }
+    }
+
+    if (issues.length > 0) {
+      const byParent = new Map<string, typeof issues>()
+      for (const i of issues) {
+        const key = i.parentId ?? ''
+        byParent.set(key, [...(byParent.get(key) ?? []), i])
+      }
+      lines.push('## 이 에픽의 이슈', '')
+      for (const i of issues.filter((x) => x.parentId === epicId || !x.parentId)) {
+        lines.push(`- **#${i.number} ${i.title}** — ${i.kind} · ${i.status}${i.assignee ? ` · ${i.assignee}` : ''}`)
+        for (const child of byParent.get(i.id) ?? []) {
+          lines.push(`  - #${child.number} ${child.title} — ${child.kind} · ${child.status}`)
+        }
+      }
+      lines.push('')
+    }
+
+    return { path: 'EPIC.md', content: lines.join('\n') }
   }
 
   /**

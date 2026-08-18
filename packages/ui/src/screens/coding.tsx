@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react'
 import type { CodingTurn, ProjectCodingConfig } from '@waggle/contracts'
 import { desktop } from '@waggle/contracts/desktop'
 import { Button } from '@/components/button'
 import { OfflineBadge } from '@/components/offline-badge'
 import { cn } from '@/lib/cn'
+import { useBoard } from '@/lib/use-board'
 import { useCoding } from '@/lib/use-coding'
 import { useSelectedWorkItem } from '@/lib/selection'
 
@@ -274,6 +275,13 @@ export function Coding() {
   const selectedWorkItem = useSelectedWorkItem()
   const [draft, setDraft] = useState('')
   const [showStart, setShowStart] = useState(false)
+  const [epicId, setEpicId] = useState('')
+  // 에픽 목록 — 세션 범위를 고르는 데만 쓰므로 보드에서 에픽만 걸러 온다.
+  const board = useBoard()
+  const epics = useMemo(
+    () => board.items.filter((i) => i.kind === 'epic'),
+    [board.items],
+  )
   const [showSettings, setShowSettings] = useState(false)
   const chatRef = useRef<HTMLDivElement>(null)
   const [optimisticTurns, setOptimisticTurns] = useState<CodingTurn[]>([])
@@ -286,12 +294,14 @@ export function Coding() {
   }, [coding.active?.turns, optimisticTurns, coding.thinking])
 
   const startSession = useCallback(async () => {
+    const epic = epicId ? epics.find((e) => e.id === epicId) : null
     await coding.start({
-      title: selectedWorkItem ? '작업 코딩 세션' : '코딩 세션',
+      title: epic ? `${epic.title} 코딩` : selectedWorkItem ? '작업 코딩 세션' : '코딩 세션',
       workItemId: selectedWorkItem ?? undefined,
+      epicId: epicId || undefined,
     })
     setShowStart(false)
-  }, [coding, selectedWorkItem])
+  }, [coding, selectedWorkItem, epicId, epics])
 
   const sendMessage = useCallback(async () => {
     if (!draft.trim() || sending) return
@@ -384,6 +394,26 @@ export function Coding() {
                 {coding.config?.autoApproved ? '자율 코딩: ON · ' : '승인 필요 · '}
                 {coding.config?.approvalMode ?? 'smart'} 모드
               </p>
+              {/*
+                에픽을 고르면 그 에픽의 승인된 팀 문서와 하위 이슈가 EPIC.md 로 깔린 채
+                세션이 열린다 — 한 작업이 아니라 에픽 전체를 근거로 코딩하는 경로다(FR-26).
+              */}
+              <label className="flex flex-col gap-1 text-[12px] text-ink-muted">
+                에픽 범위
+                <select
+                  aria-label="에픽 범위"
+                  value={epicId}
+                  onChange={(e) => setEpicId(e.target.value)}
+                  className="cursor-pointer rounded-md border border-line bg-panel px-2 py-1 text-[12px] text-ink focus:border-accent focus:outline-none"
+                >
+                  <option value="">프로젝트 전체</option>
+                  {epics.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <Button variant="primary" size="sm" onClick={() => void startSession()}>세션 시작</Button>
             </div>
           )}

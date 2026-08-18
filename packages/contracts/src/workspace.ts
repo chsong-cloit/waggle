@@ -3,6 +3,20 @@ import { IsoDateTime, Provenance, Ulid } from './common.js'
 
 /* ── 채팅 (FR-18) ─────────────────────────────────────── */
 
+/**
+ * 대화의 소속 축.
+ *
+ * - `team` — 프로젝트에 묶인다. 승인된 팀 문서를 컨텍스트로 붙일 수 있고, 에픽으로
+ *   범위를 좁히면 그 에픽의 문서·이슈가 근거가 된다.
+ * - `personal` — **프로젝트 밖의 개인 대화**다. 팀 문서는 자동으로 붙지 않고 본인
+ *   개인 문서만 골라 붙일 수 있다. 대화 본문은 본인만 열람한다.
+ *
+ * 두 경우 모두 호출은 사내 vLLM 단일 포트를 지난다(NFR-1) — 개인 대화라고 외부
+ * 모델로 나가는 경로는 없다. 실행 사실은 감사에 남고 대화 본문은 남기지 않는다(AD-7).
+ */
+export const ChatScope = z.enum(['team', 'personal'])
+export type ChatScope = z.infer<typeof ChatScope>
+
 export const ChatRole = z.enum(['user', 'assistant', 'system'])
 export type ChatRole = z.infer<typeof ChatRole>
 
@@ -20,7 +34,11 @@ export type ChatMessage = z.infer<typeof ChatMessage>
 
 export const ChatSession = z.object({
   id: Ulid,
-  projectId: Ulid,
+  scope: ChatScope,
+  /** `personal` 대화는 프로젝트에 속하지 않는다. */
+  projectId: Ulid.nullable(),
+  /** 팀 대화의 에픽 범위. null 이면 프로젝트 전체. 개인 대화는 항상 null 이다. */
+  epicId: Ulid.nullable(),
   ownerId: z.string(),
   ownerName: z.string(),
   title: z.string(),
@@ -30,10 +48,22 @@ export const ChatSession = z.object({
 })
 export type ChatSession = z.infer<typeof ChatSession>
 
-export const CreateChatSession = z.object({
-  projectId: Ulid,
-  title: z.string().min(1).max(200).default('새 대화'),
-})
+export const CreateChatSession = z
+  .object({
+    scope: ChatScope.default('team'),
+    /** `team` 이면 필수, `personal` 이면 생략한다. */
+    projectId: Ulid.optional(),
+    epicId: Ulid.optional(),
+    title: z.string().min(1).max(200).default('새 대화'),
+  })
+  .refine((v) => (v.scope === 'team' ? !!v.projectId : !v.projectId), {
+    message: '팀 대화는 projectId 가 필요하고, 개인 대화는 projectId 를 가질 수 없습니다',
+    path: ['projectId'],
+  })
+  .refine((v) => v.scope === 'team' || !v.epicId, {
+    message: '개인 대화는 에픽에 묶이지 않습니다',
+    path: ['epicId'],
+  })
 export type CreateChatSession = z.infer<typeof CreateChatSession>
 
 export const PostChatMessage = z.object({
@@ -41,7 +71,13 @@ export const PostChatMessage = z.object({
 })
 export type PostChatMessage = z.infer<typeof PostChatMessage>
 
-/** 세션에 팀 문서를 첨부한다. 승인된 팀 문서만 — 권한 범위 밖 문서는 거부된다(FR-18). */
+/**
+ * 세션에 문서를 첨부한다.
+ *
+ * `team` 대화는 **승인된 팀 문서만** 붙는다(FR-18) — 미승인 초안이 대화 로그를 통해
+ * 새면 승인 게이트가 무의미해진다. `personal` 대화는 **본인 소유 개인 문서**를 붙일 수
+ * 있다. 어느 쪽이든 권한 범위 밖 문서는 거부된다.
+ */
 export const AttachChatDoc = z.object({
   docId: Ulid,
 })

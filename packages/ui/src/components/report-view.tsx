@@ -4,9 +4,11 @@ import type {
   CumulativeFlowPoint,
   ReportType,
   VelocityEntry,
+  WorkflowState,
 } from '@waggle/contracts'
 import { cn } from '@/lib/cn'
 import { color } from '@/lib/tokens'
+import { CATEGORY_TONE } from '@/lib/work-item-meta'
 
 /**
  * FR-33: 리포트 차트 컴포넌트.
@@ -112,32 +114,39 @@ export function VelocityChart({ data }: { data: VelocityEntry[] }) {
 }
 
 /** 누적 흐름도 — 상태별 누적 항목 수의 시계열. */
-export function CumulativeFlowChart({ data }: { data: CumulativeFlowPoint[] }) {
+export function CumulativeFlowChart({
+  data,
+  states,
+}: {
+  data: CumulativeFlowPoint[]
+  /** 프로젝트 워크플로 상태 — 레이어와 순서가 여기서 온다(FR-30). */
+  states: readonly WorkflowState[]
+}) {
   const layerDefs = useMemo(() => {
     if (data.length === 0) return null
-    const maxVal = Math.max(
-      ...data.map((d) => d.backlog + d.inProgress + d.review + d.done),
-      1,
-    )
+    const total = (d: CumulativeFlowPoint) =>
+      states.reduce((sum, st) => sum + (d.counts[st.id] ?? 0), 0)
+    const maxVal = Math.max(...data.map(total), 1)
     const yScale = (v: number) => H - PAD - (v / maxVal) * (H - PAD * 2)
     const xStep = data.length > 1 ? (W - PAD * 2) / (data.length - 1) : 0
-    const layers = [
-      { key: 'done', color: '--w-solid-success' as const, label: '완료' },
-      { key: 'review', color: '--w-solid-warning' as const, label: '리뷰' },
-      { key: 'inProgress', color: '--w-solid-running' as const, label: '진행 중' },
-      { key: 'backlog', color: '--w-solid-neutral' as const, label: '할 일' },
-    ]
+
+    // 완료가 아래에 깔리도록 뒤집는다 — 번다운과 시선 방향을 맞춘다.
+    const layers = [...states]
+      .sort((a, b) => b.order - a.order)
+      .map((st) => ({ key: st.id, color: CATEGORY_TONE[st.category], label: st.name }))
+
     // 각 레이어는 누적 — 위에서 아래로 쌓는다
     const stacked = data.map((d, i) => {
-      const acc = { done: 0, review: 0, inProgress: 0, backlog: 0 }
-      acc.done = d.done
-      acc.review = d.done + d.review
-      acc.inProgress = d.done + d.review + d.inProgress
-      acc.backlog = d.done + d.review + d.inProgress + d.backlog
+      const acc: Record<string, number> = {}
+      let running = 0
+      for (const layer of layers) {
+        running += d.counts[layer.key] ?? 0
+        acc[layer.key] = running
+      }
       return { x: PAD + i * xStep, acc }
     })
     return { stacked, layers, yScale, xStep, maxVal }
-  }, [data])
+  }, [data, states])
 
   if (data.length === 0) {
     return <EmptyReport label="누적 흐름 데이터가 없습니다." />
@@ -184,15 +193,18 @@ export function ReportView({
   burndown,
   velocity,
   cumulativeFlow,
+  states,
 }: {
   type: ReportType
   burndown: BurndownPoint[]
   velocity: VelocityEntry[]
   cumulativeFlow: CumulativeFlowPoint[]
+  /** 누적 흐름도의 레이어 = 프로젝트 워크플로 상태(FR-30). */
+  states: readonly WorkflowState[]
 }) {
   if (type === 'burndown') return <BurndownChart data={burndown} />
   if (type === 'velocity') return <VelocityChart data={velocity} />
-  return <CumulativeFlowChart data={cumulativeFlow} />
+  return <CumulativeFlowChart data={cumulativeFlow} states={states} />
 }
 
 function ChartFrame({ children }: { children: React.ReactNode }) {

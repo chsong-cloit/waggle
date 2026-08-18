@@ -16,6 +16,8 @@ const KIND_CHIP: Record<Notification['kind'], { label: string; className: string
   doc_promoted: { label: '정보', className: 'bg-inset text-ink-secondary' },
   job_completed: { label: '완료', className: 'bg-success-surface text-success' },
   job_failed: { label: '실패', className: 'bg-danger-surface text-danger' },
+  meeting_soon: { label: '회의', className: 'bg-accent-surface text-accent-strong' },
+  meeting_changed: { label: '회의', className: 'bg-inset text-ink-secondary' },
 }
 
 const ACTION_LABEL: Record<string, string> = {

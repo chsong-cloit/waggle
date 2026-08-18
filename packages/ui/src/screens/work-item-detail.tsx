@@ -1,5 +1,13 @@
 import { useState } from 'react'
-import type { CustomFieldDef, Doc, WorkItemKind, WorkItemPriority, WorkItemStatus } from '@waggle/contracts'
+import {
+  canBeChildOf,
+  KIND_LEVEL,
+  type CustomFieldDef,
+  type Doc,
+  type WorkItemKind,
+  type WorkItemPriority,
+  type WorkItemStatus,
+} from '@waggle/contracts'
 import { ActivityLog } from '@/components/activity-log'
 import { Button } from '@/components/button'
 import { ContextBundlePanel } from '@/components/context-bundle-panel'
@@ -10,18 +18,20 @@ import { IssueLinksPanel } from '@/components/issue-links-panel'
 import { OfflineBadge } from '@/components/offline-badge'
 import { SectionHeading } from '@/components/primitives'
 import { cn } from '@/lib/cn'
-import { useSelectedWorkItem } from '@/lib/selection'
+import { selectWorkItem, useSelectedWorkItem } from '@/lib/selection'
 import { useIssueExtension } from '@/lib/use-issue-extension'
 import { useMembers } from '@/lib/use-members'
-import { useWorkItem } from '@/lib/use-work-item'
+import { useWorkItem, type ChildItem } from '@/lib/use-work-item'
+import { statusLabel, useWorkflow } from '@/lib/use-workflow'
 import {
   KINDS,
+  KIND_CLASS,
+  KIND_GLYPH,
   KIND_LABEL,
   PRIORITIES,
   PRIORITY_GLYPH,
   PRIORITY_LABEL,
-  STATUS_LABEL,
-  STATUS_ORDER,
+
 } from '@/lib/work-item-meta'
 
 /** 상세 화면 하단 탭 — FR-31 활동 이력 탭 추가. */
@@ -56,6 +66,8 @@ function toggleAcceptance(body: string, line: number): string {
 export function WorkItemDetail() {
   const selectedId = useSelectedWorkItem()
   const detail = useWorkItem(selectedId)
+  // 상태 목록은 프로젝트가 정의한 워크플로에서 온다(FR-30).
+  const workflow = useWorkflow()
   const members = useMembers()
   const item = detail.item
   // FR-31: 활동 이력·워치·투표·이슈 링크
@@ -139,9 +151,9 @@ export function WorkItemDetail() {
             <InlineSelect<WorkItemStatus>
               ariaLabel="상태"
               value={item.status}
-              options={STATUS_ORDER}
+              options={workflow.states.map((s) => s.id)}
               onSave={(status) => detail.patch({ status })}
-              renderOption={(s) => STATUS_LABEL[s]}
+              renderOption={(s) => statusLabel(workflow.states, s)}
             />
           </FieldRow>
 
@@ -178,10 +190,15 @@ export function WorkItemDetail() {
           </FieldRow>
 
           <FieldRow label="종류">
+            {/*
+              같은 레벨 안에서만 바꾼다. 스토리를 하위 태스크로 바꾸는 것은 타입 변경이
+              아니라 계층 이동이고, 부모가 없으면 서버가 거부한다 — 고를 수 없게 하는 편이
+              눌러 보고 실패하는 것보다 낫다.
+            */}
             <InlineSelect<WorkItemKind>
               ariaLabel="종류"
               value={item.kind}
-              options={KINDS}
+              options={KINDS.filter((k) => KIND_LEVEL[k] === KIND_LEVEL[item.kind])}
               onSave={(kind) => detail.patch({ kind })}
               renderOption={(k) => KIND_LABEL[k]}
             />
@@ -227,6 +244,17 @@ export function WorkItemDetail() {
             </FieldRow>
           ))}
         </section>
+
+        {/* 하위 항목 — 표준 이슈면 하위 태스크, 에픽이면 소속 이슈. */}
+        {KIND_LEVEL[item.kind] !== 'subtask' && (
+          <ChildItems
+            parentKind={item.kind}
+            children={item.children}
+            onOpen={(id) => selectWorkItem(id)}
+            onAdd={(title, kind) => void detail.addChild(title, kind)}
+            statusLabelOf={(id) => statusLabel(workflow.states, id)}
+          />
+        )}
 
         <section className="flex max-w-[46rem] flex-col gap-2">
           <SectionHeading rule={false}>내 메모</SectionHeading>
@@ -480,5 +508,99 @@ function CustomFieldValueEditor({
         <Icon paths={['M6 6l12 12', 'M18 6L6 18']} size={14} />
       </button>
     </div>
+  )
+}
+
+
+/**
+ * 하위 항목 목록과 인라인 추가.
+ *
+ * 에픽 아래에는 표준 이슈(스토리·태스크·버그)가, 표준 이슈 아래에는 하위 태스크가 붙는다.
+ * 고를 수 있는 타입을 부모 레벨에서 계산하므로 화면에 계층 규칙이 중복되지 않는다 —
+ * 규칙의 출처는 contracts 의 `KIND_LEVEL` 하나다.
+ */
+function ChildItems({
+  parentKind,
+  children,
+  onOpen,
+  onAdd,
+  statusLabelOf,
+}: {
+  parentKind: WorkItemKind
+  children: ChildItem[]
+  onOpen: (id: string) => void
+  onAdd: (title: string, kind: WorkItemKind) => void
+  statusLabelOf: (status: string) => string
+}) {
+  const childKinds = KINDS.filter((k) => canBeChildOf(k, parentKind))
+  const [title, setTitle] = useState('')
+  const [kind, setKind] = useState<WorkItemKind>(childKinds[0] ?? 'subtask')
+  if (childKinds.length === 0) return null
+
+  const submit = () => {
+    if (!title.trim()) return
+    onAdd(title.trim(), kind)
+    setTitle('')
+  }
+
+  return (
+    <section className="flex max-w-[46rem] flex-col gap-2">
+      <SectionHeading rule={false}>
+        {parentKind === 'epic' ? '이 에픽의 이슈' : '하위 태스크'}
+        {children.length > 0 && ` (${children.length})`}
+      </SectionHeading>
+
+      <div className="flex flex-col gap-1 rounded-md border border-line bg-panel px-2 py-2">
+        {children.length === 0 && (
+          <p className="m-0 px-1.5 py-2 text-body-sm text-ink-secondary">아직 없습니다.</p>
+        )}
+        {children.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => onOpen(c.id)}
+            className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-card"
+          >
+            <span className={cn('rounded-sm px-1.5 py-px text-label font-medium', KIND_CLASS[c.kind])}>
+              {KIND_GLYPH[c.kind]} {KIND_LABEL[c.kind]}
+            </span>
+            <span className="font-mono text-mono-sm text-ink-muted">{c.displayId}</span>
+            <span className="min-w-0 flex-1 truncate text-body-sm text-ink">{c.title}</span>
+            <span className="text-label text-ink-secondary">{statusLabelOf(c.status)}</span>
+            {c.assignee && <span className="text-label text-ink-muted">{c.assignee}</span>}
+          </button>
+        ))}
+
+        <div className="flex items-center gap-2 pt-1">
+          <select
+            aria-label="하위 항목 타입"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as WorkItemKind)}
+            className="cursor-pointer rounded-md border border-line bg-card px-2 py-1 text-label text-ink-secondary focus:border-accent focus:outline-none"
+          >
+            {childKinds.map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABEL[k]}
+              </option>
+            ))}
+          </select>
+          <input
+            aria-label="하위 항목 제목"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') submit()
+            }}
+            placeholder={parentKind === 'epic' ? '이슈 추가…' : '하위 태스크 추가…'}
+            className="flex-1 rounded-md border border-line bg-card px-2.5 py-1 text-label text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+          />
+          {title.trim() && (
+            <Button size="sm" onClick={submit}>
+              추가
+            </Button>
+          )}
+        </div>
+      </div>
+    </section>
   )
 }

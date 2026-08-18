@@ -17,6 +17,8 @@ export const NotificationKind = z.enum([
   'doc_promoted', // 정보
   'job_completed', // 정보
   'job_failed', // 정보
+  'meeting_soon', // 정보 — 연결된 회의 시작 전 (FR-11·12)
+  'meeting_changed', // 정보 — 참석 회의의 일시·연결 변경
 ])
 export type NotificationKind = z.infer<typeof NotificationKind>
 

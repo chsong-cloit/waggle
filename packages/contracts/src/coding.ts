@@ -90,6 +90,11 @@ export type CodingTurn = z.infer<typeof CodingTurn>
 export const CodingSession = z.object({
   id: Ulid,
   projectId: Ulid,
+  /**
+   * 에픽 스코프 — 이 에픽의 팀 문서와 하위 이슈가 세션 컨텍스트로 로드된다(FR-26).
+   * `workItemId` 로 시작하면 그 아이템의 에픽이 자동으로 채워진다.
+   */
+  epicId: Ulid.nullable(),
   workItemId: Ulid.nullable(),
   ownerId: z.string(),
   ownerName: z.string(),
@@ -119,6 +124,11 @@ export type CodingSession = z.infer<typeof CodingSession>
  */
 export const StartCodingSession = z.object({
   projectId: Ulid,
+  /**
+   * 에픽에서 시작하면 그 에픽의 팀 문서와 하위 이슈 전체가 CONTEXT.md 로 로드된다.
+   * `workItemId` 를 함께 주면 그 아이템의 에픽으로 덮어쓴다 — 아이템이 곧 범위를 정한다.
+   */
+  epicId: Ulid.optional(),
   /** 작업에서 시작하면 그 작업의 참고 자료가 CONTEXT.md로 로드된다 (FR-4 → FR-26). */
   workItemId: Ulid.optional(),
   title: z.string().min(1).max(200).default('코딩 세션'),

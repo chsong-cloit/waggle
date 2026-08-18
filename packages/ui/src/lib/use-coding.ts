@@ -92,13 +92,21 @@ export function useCoding() {
   )
 
   /** 세션 시작 — projectId만. 나머지는 프로젝트 설정에서 자동 적용. */
+  /**
+   * 세션 시작.
+   *
+   * `epicId` 를 주면 그 에픽의 승인된 팀 문서와 하위 이슈가 EPIC.md 로 깔린 채 열린다 —
+   * 한 작업이 아니라 에픽 전체를 근거로 코딩하는 경로다(FR-26). `workItemId` 를 함께
+   * 주면 서버가 그 아이템이 속한 에픽으로 덮어쓴다.
+   */
   const start = useCallback(
-    async (opts: { title?: string; workItemId?: string }) => {
+    async (opts: { title?: string; workItemId?: string; epicId?: string }) => {
       if (!projectId) return
       const created = await api.post<CodingSession>('/api/coding-sessions', {
         projectId,
         ...(opts.title ? { title: opts.title } : {}),
         ...(opts.workItemId ? { workItemId: opts.workItemId } : {}),
+        ...(opts.epicId ? { epicId: opts.epicId } : {}),
       })
       await load(created.id)
       return created

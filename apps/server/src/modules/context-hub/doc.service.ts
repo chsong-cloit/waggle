@@ -58,16 +58,35 @@ export class DocService implements OnModuleInit {
 
   /* ── 조회 ────────────────────────────────────────────── */
 
-  async list(projectId: string, viewer: Principal) {
+  /**
+   * 문서 목록.
+   *
+   * `epicId` 를 주면 그 에픽에 묶인 문서만 — 에픽 단위 컨텍스트의 문서 축이다.
+   * 에픽 스코프는 **묶음**이지 권한이 아니므로 가시성 규칙은 그대로 적용된다.
+   */
+  async list(projectId: string, viewer: Principal, epicId?: string) {
     await this.projects.assertMember(projectId, viewer.id)
     return this.prisma.doc.findMany({
       where: {
         projectId,
+        ...(epicId ? { epicId } : {}),
         // 개인 문서는 소유자에게만 보인다(FR-5). 관리자에게도 열지 않는다 — 감사는 감시가 아니다.
         OR: [{ visibility: 'team' }, { ownerId: viewer.id }],
       },
       orderBy: { updatedAt: 'desc' },
     })
+  }
+
+  /** 에픽 스코프 검증 — 에픽이 아닌 워크 아이템에 문서를 묶지 않는다. */
+  private async assertEpic(projectId: string, epicId: string): Promise<void> {
+    const epic = await this.prisma.workItem.findUnique({
+      where: { id: epicId },
+      select: { kind: true, projectId: true },
+    })
+    if (!epic || epic.projectId !== projectId) {
+      throw new NotFoundException('에픽을 찾을 수 없습니다')
+    }
+    if (epic.kind !== 'epic') throw new BadRequestException('에픽이 아닌 이슈입니다')
   }
 
   async get(docId: string, viewer: Principal) {
@@ -120,10 +139,44 @@ export class DocService implements OnModuleInit {
     )
   }
 
+  /**
+   * 에픽에 묶인 **승인된 팀 문서**만 — 에픽 단위 컨텍스트의 문서 축(FR-26·FR-27).
+   *
+   * 다른 모듈(코딩 세션·작업실)이 에픽 컨텍스트를 만들 때 쓰는 query port 다.
+   * 미승인 초안은 절대 섞이지 않는다 — 승인 게이트를 우회하는 유출 경로가 되기 때문이다(AD-8).
+   */
+  async listApprovedForEpic(projectId: string, epicId: string) {
+    const docs = await this.prisma.doc.findMany({
+      where: {
+        projectId,
+        epicId,
+        status: 'team',
+        visibility: 'team',
+        approvedRevision: { not: null },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 20,
+    })
+    return Promise.all(
+      docs.map(async (doc) => ({
+        id: doc.id,
+        title: doc.title,
+        revision: doc.approvedRevision as number,
+        content:
+          (
+            await this.prisma.docVersion.findUnique({
+              where: { docId_revision: { docId: doc.id, revision: doc.approvedRevision as number } },
+            })
+          )?.content ?? '',
+      })),
+    )
+  }
+
   /* ── 변이 ────────────────────────────────────────────── */
 
   async create(input: CreateDoc, actor: Principal) {
     await this.projects.assertMember(input.projectId, actor.id)
+    if (input.epicId) await this.assertEpic(input.projectId, input.epicId)
 
     const doc = await this.prisma.$transaction(async (tx) => {
       const id = ulid()
@@ -131,6 +184,7 @@ export class DocService implements OnModuleInit {
         data: {
           id,
           projectId: input.projectId,
+          epicId: input.epicId ?? null,
           kind: input.kind,
           // 팀 등급으로 시작할 수 없다 — 어떤 입력이 와도 초안에서 출발한다.
           visibility: input.visibility,
@@ -192,6 +246,8 @@ export class DocService implements OnModuleInit {
       )
     }
 
+    if (input.epicId) await this.assertEpic(doc.projectId, input.epicId)
+
     const content = input.content ?? ''
     const nextRevision = doc.headRevision + 1
 
@@ -212,6 +268,7 @@ export class DocService implements OnModuleInit {
         data: {
           headRevision: nextRevision,
           ...(input.title ? { title: input.title } : {}),
+          ...(input.epicId !== undefined ? { epicId: input.epicId } : {}),
           // 승인본이 있는 문서를 고치면 다시 초안 상태로 내려간다 —
           // 승인 스냅샷은 그대로 남고 배포 계층은 계속 그것만 본다.
           status: 'draft',

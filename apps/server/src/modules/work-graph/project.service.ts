@@ -201,12 +201,19 @@ export class ProjectService {
       where: { projectId },
     })
     if (!config) {
+      // 설정 행이 없는 프로젝트의 기본값은 **스키마 기본값과 같아야 한다**
+      // (`auto_approved=false`, `approval_mode='smart'`).
+      //
+      // 여기서 true/off 를 돌려주면, 코딩 설정을 한 번도 연 적 없는 프로젝트에서
+      // `code.edit_file`·`code.run_command` 가 승인 없이 나간다. 이 둘은 우회 불가
+      // 액션이라(FR-22·AD-13) 자동 허용은 정책으로도 불가능한데, 기본값이 그 금지를
+      // 조용히 뚫는다. 게이트는 opt-out 이지 opt-in 이 아니다.
       return {
         localWorkdir: null,
         brokerUrl: null,
         brokerApiKey: null,
-        autoApproved: true,
-        approvalMode: 'off',
+        autoApproved: false,
+        approvalMode: 'smart',
         commandAllowlist: [],
         temperature: null,
         maxTokens: null,

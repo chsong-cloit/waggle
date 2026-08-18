@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn'
 import { api } from '@/lib/api'
 import { useActiveProjectId } from '@/lib/project'
 import { useReports } from '@/lib/use-reports'
+import { useWorkflow } from '@/lib/use-workflow'
 
 /** 리포트 타입 메뉴 — 좌측 탐색. */
 const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }> = [
@@ -25,6 +26,8 @@ export function Reports() {
   const [sprintId, setSprintId] = useState<string | null>(null)
   const reports = useReports(reportType, sprintId)
   const sprints = useSprintsForReports()
+  // 누적 흐름도의 레이어는 프로젝트가 정의한 상태 집합이다.
+  const workflow = useWorkflow()
 
   // 벨로시티·누적 흐름도는 스프린트 선택이 무의미 — 번다운으로 돌아갈 때 이전 선택을 유지한다.
   const needsSprint = reportType === 'burndown'
@@ -107,6 +110,7 @@ export function Reports() {
             burndown={reports.burndown}
             velocity={reports.velocity}
             cumulativeFlow={reports.cumulativeFlow}
+            states={workflow.states}
           />
         )}
 

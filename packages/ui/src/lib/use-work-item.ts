@@ -1,11 +1,24 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Bundle, CalendarEvent, Doc, UpdateWorkItem, WorkItem } from '@waggle/contracts'
+import type { Bundle, CalendarEvent, Doc, UpdateWorkItem, WorkItem, WorkItemKind } from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
+
+/** 상세 화면에 함께 내려오는 하위 항목 요약. */
+export interface ChildItem {
+  id: string
+  displayId: string
+  number: number
+  kind: WorkItemKind
+  title: string
+  status: string
+  assignee: string | null
+}
 
 export interface DetailItem extends WorkItem {
   displayId: string
   blockedByIds: string[]
   blocksIds: string[]
+  /** 표준 이슈면 하위 태스크, 에픽이면 소속 이슈. */
+  children: ChildItem[]
 }
 
 /**
@@ -104,5 +117,25 @@ export function useWorkItem(workItemId: string | null) {
     [load],
   )
 
-  return { ...state, reload: load, patch, rebuild, markUnfit, requestPromotion }
+  /**
+   * 하위 항목 추가.
+   *
+   * 부모를 이 항목으로 못박아 만든다 — 계층 검증(레벨 한 단 차이)과 에픽 역참조는
+   * 서버가 `parentId` 로부터 유도하므로 화면이 에픽을 따로 챙기지 않는다.
+   */
+  const addChild = useCallback(
+    async (title: string, kind: WorkItemKind) => {
+      if (!state.item) return
+      await api.post('/api/work-items', {
+        projectId: state.item.projectId,
+        kind,
+        title,
+        parentId: state.item.id,
+      })
+      await load()
+    },
+    [load, state.item],
+  )
+
+  return { ...state, reload: load, patch, rebuild, markUnfit, requestPromotion, addChild }
 }

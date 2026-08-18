@@ -33,9 +33,14 @@ import { DocService } from './doc.service.js'
 class DocController {
   constructor(private readonly docs: DocService) {}
 
+  /** `epicId` 를 주면 그 에픽에 묶인 문서만 — 에픽 단위 컨텍스트의 문서 축. */
   @Get()
-  list(@Req() req: AuthedRequest, @Query('projectId') projectId: string) {
-    return this.docs.list(projectId, req.principal!)
+  list(
+    @Req() req: AuthedRequest,
+    @Query('projectId') projectId: string,
+    @Query('epicId') epicId?: string,
+  ) {
+    return this.docs.list(projectId, req.principal!, epicId || undefined)
   }
 
   @Post()

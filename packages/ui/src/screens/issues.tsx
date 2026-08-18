@@ -4,6 +4,7 @@ import type {
   QueryField,
   QueryOperator,
   SavedFilter,
+  WorkflowState,
   WorkItem,
   WorkItemPriority,
   WorkItemStatus,
@@ -16,6 +17,7 @@ import { selectWorkItem } from '@/lib/selection'
 import { useBoard, type BoardItem } from '@/lib/use-board'
 import { useMembers } from '@/lib/use-members'
 import { useSavedFilters } from '@/lib/use-saved-filters'
+import { statusLabel, statusTone, useWorkflow } from '@/lib/use-workflow'
 import {
   KIND_LABEL,
   PRIORITIES,
@@ -23,9 +25,7 @@ import {
   PRIORITY_GLYPH,
   PRIORITY_LABEL,
   PRIORITY_RANK,
-  STATUS_LABEL,
-  STATUS_ORDER,
-  STATUS_TONE,
+
   initialOf,
 } from '@/lib/work-item-meta'
 import { color } from '@/lib/tokens'
@@ -46,10 +46,11 @@ const QUERY_FIELD_LABEL: Record<QueryField, string> = {
   createdAt: '생성일',
   updatedAt: '갱신일',
   parentId: '부모',
+  epicId: '에픽',
 }
 
 const QUERY_FIELDS: QueryField[] = [
-  'status', 'priority', 'assignee', 'kind', 'label', 'sprint', 'points',
+  'status', 'priority', 'assignee', 'kind', 'label', 'sprint', 'points', 'epicId',
 ]
 
 /** JQL 연산자 라벨. */
@@ -87,6 +88,9 @@ export function Issues({ onNavigate }: { onNavigate: (id: ScreenId) => void }) {
   const board = useBoard()
   const members = useMembers()
   const savedFilters = useSavedFilters()
+  // 상태 목록·색은 프로젝트 워크플로에서 온다(FR-30).
+  const workflow = useWorkflow()
+  const states = workflow.states
 
   // 필터 상태
   const [statusFilter, setStatusFilter] = useState<WorkItemStatus | ''>('')
@@ -312,9 +316,9 @@ export function Issues({ onNavigate }: { onNavigate: (id: ScreenId) => void }) {
             className="cursor-pointer rounded-md border border-line bg-panel px-2 py-1 text-label text-ink-secondary focus:border-accent focus:outline-none"
           >
             <option value="">모든 상태</option>
-            {STATUS_ORDER.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABEL[s]}
+            {workflow.states.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
             ))}
           </select>
@@ -569,6 +573,7 @@ export function Issues({ onNavigate }: { onNavigate: (id: ScreenId) => void }) {
                   <IssueRow
                     key={item.id}
                     item={item}
+                    states={states}
                     sprintName={
                       item.sprintId
                         ? board.sprints.find((s) => s.id === item.sprintId)?.name ?? null
@@ -629,10 +634,13 @@ function Th({ children, className }: { children: React.ReactNode; className?: st
 function IssueRow({
   item,
   sprintName,
+  states,
   onOpen,
 }: {
   item: BoardItem
   sprintName: string | null
+  /** 상태 이름·색은 프로젝트 워크플로에서 온다 — 행이 스스로 알 수 없다. */
+  states: readonly WorkflowState[]
   onOpen: () => void
 }) {
   return (
@@ -660,10 +668,10 @@ function IssueRow({
         <span className="flex items-center gap-1.5">
           <span
             className="inline-block size-2 rounded-full"
-            style={{ background: color(STATUS_TONE[item.status]) }}
+            style={{ background: color(statusTone(states, item.status)) }}
             aria-hidden="true"
           />
-          <span className="text-label text-ink-secondary">{STATUS_LABEL[item.status]}</span>
+          <span className="text-label text-ink-secondary">{statusLabel(states, item.status)}</span>
         </span>
       </td>
       {/* 우선순위 */}

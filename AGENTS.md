@@ -102,6 +102,19 @@ apps/
 | AD-21 | 로컬 실행 평면 — 데스크톱 브로커 | `coding-agent/`, `apps/desktop/` |
 | AD-23 | input 프리미티브 — 팬아웃 안에 input 금지 | `orchestration/run.service.ts` materialize() |
 
+## 워크 그래프 (2026-08-18 재편)
+
+- **레벨은 3단 고정, 타입만 는다** — `epic` / `standard`(story·task·bug) / `subtask`.
+  타입 추가는 `contracts/src/work-item.ts` 의 `WorkItemKind` 와 `KIND_LEVEL` **두 곳만** 고친다.
+  계층 검증은 `canBeChildOf` 하나를 경유하므로 타입별 분기를 새로 만들지 않는다.
+- **상태는 폐쇄 enum 이 아니다** — 프로젝트가 `WorkflowConfig.states` 로 소유한다(FR-30).
+  보드 열·상태 드롭다운·리포트 축은 전부 이 집합에서 온다. **상태 리터럴을 새로 하드코딩하지 말 것.**
+  완료 판정은 상태 이름이 아니라 `StatusCategory`(todo/in_progress/done)로 한다.
+- **에픽 스코프** — `WorkItem.epicId` 는 parent 체인에서 유도한 역정규화 값이고 쓰기 주체는
+  `WorkItemService` 단독이다. 문서·코딩 세션·팀 대화가 이 축으로 묶인다.
+- **팀 / 개인** — `ChatSession.scope`. 개인 대화는 `projectId=null` 이며 팀 문서가 붙지 않고
+  코드 실행이 열리지 않는다(승인·감사를 귀속시킬 프로젝트가 없다).
+
 ## 문서 체인
 
 ```

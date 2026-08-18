@@ -1,13 +1,17 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
-import type {
-  BoardQuery,
-  CreateSprint,
-  CreateWorkItem,
-  Principal,
-  Provenance,
-  UpdateWorkItem,
-  WorkItemStatus,
+import {
+  CADENCE_DAYS,
+  canBeChildOf,
+  levelOf,
+  WorkItemKind,
+  type BoardQuery,
+  type CreateSprint,
+  type CreateWorkItem,
+  type Principal,
+  type Provenance,
+  type UpdateWorkItem,
+  type WorkItemStatus,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { AuditService } from '../safety/audit.service.js'
@@ -44,6 +48,47 @@ export class WorkItemService {
     return counter.next - 1
   }
 
+  /**
+   * 부모-자식 계층을 검증하고 소속 에픽을 유도한다.
+   *
+   * 레벨은 3단 고정이다(에픽 → 표준 → 하위 태스크). 타입이 늘어도 `canBeChildOf` 하나만
+   * 보므로 여기에 타입별 분기가 생기지 않는다.
+   *
+   * @returns 이 항목에 기록할 `epicId`. 에픽 자신은 null 이다.
+   */
+  private async resolveHierarchy(
+    tx: PrismaService,
+    projectId: string,
+    kind: WorkItemKind,
+    parentId: string | null,
+  ): Promise<string | null> {
+    if (!parentId) {
+      if (levelOf(kind) === 'subtask') {
+        throw new BadRequestException('하위 태스크는 부모 이슈 없이 만들 수 없습니다')
+      }
+      return null
+    }
+
+    const parent = await tx.workItem.findUnique({
+      where: { id: parentId },
+      select: { id: true, kind: true, projectId: true, epicId: true, title: true },
+    })
+    if (!parent) throw new NotFoundException('부모 이슈를 찾을 수 없습니다')
+    if (parent.projectId !== projectId) {
+      throw new BadRequestException('다른 프로젝트의 이슈를 부모로 지정할 수 없습니다')
+    }
+
+    const parentKind = parent.kind as WorkItemKind
+    if (!canBeChildOf(kind, parentKind)) {
+      throw new BadRequestException(
+        `${kind} 는 ${parentKind} 의 하위로 들어갈 수 없습니다 — 계층은 에픽 → 스토리·태스크·버그 → 하위 태스크 순입니다`,
+      )
+    }
+
+    // 표준 이슈의 부모는 에픽 자신이고, 하위 태스크는 부모가 속한 에픽을 물려받는다.
+    return levelOf(kind) === 'standard' ? parent.id : parent.epicId
+  }
+
   async board(query: BoardQuery, viewer: Principal) {
     await this.projects.assertMember(query.projectId, viewer.id)
     const items = await this.prisma.workItem.findMany({
@@ -55,6 +100,13 @@ export class WorkItemService {
         ...(query.assigneeId ? { assigneeId: query.assigneeId } : {}),
         ...(query.label ? { labels: { has: query.label } } : {}),
         ...(query.priority ? { priority: query.priority } : {}),
+        ...(query.kind ? { kind: query.kind } : {}),
+        // 레벨 필터 — 보드·백로그는 표준 레벨만 담는다(에픽은 묶음, 하위 태스크는 상세 안).
+        ...(query.level
+          ? { kind: { in: WorkItemKind.options.filter((k) => levelOf(k) === query.level) } }
+          : {}),
+        // 에픽 스코프 — 이 에픽에 속한 항목만. 에픽 단위 컨텍스트의 입력이다.
+        ...(query.epicId ? { epicId: query.epicId } : {}),
         // 백로그 화면 — 어느 스프린트에도 들어가지 않은 항목.
         ...(query.unassignedSprint ? { sprintId: null } : {}),
         ...(query.q
@@ -80,6 +132,31 @@ export class WorkItemService {
     }))
   }
 
+  /**
+   * 에픽 하위 이슈 전체 — 에픽 단위 컨텍스트의 이슈 축(FR-26).
+   *
+   * 다른 모듈(코딩 세션·작업실)이 "이 에픽에 무엇이 남았나"를 물을 때 쓰는 query port 다.
+   * 초안은 제외한다 — 승인 전 AI 초안이 코딩 근거가 되면 백로그를 우회해 들어온다(FR-7).
+   */
+  async listByEpic(projectId: string, epicId: string) {
+    return this.prisma.workItem.findMany({
+      where: { projectId, epicId, draft: false },
+      select: {
+        id: true,
+        number: true,
+        kind: true,
+        title: true,
+        body: true,
+        status: true,
+        points: true,
+        assignee: true,
+        parentId: true,
+      },
+      orderBy: [{ kind: 'asc' }, { number: 'asc' }],
+      take: 200,
+    })
+  }
+
   /** 항목 하나. 초안도 여기서는 보인다 — 검토 화면이 초안 상세를 열 수 있어야 한다. */
   async get(id: string, viewer: Principal) {
     const item = await this.prisma.workItem.findUnique({
@@ -89,11 +166,21 @@ export class WorkItemService {
     if (!item) throw new NotFoundException('워크 아이템을 찾을 수 없습니다')
     await this.projects.assertMember(item.projectId, viewer.id)
     const project = await this.projects.get(item.projectId)
+
+    // 하위 항목 — 표준 이슈면 하위 태스크, 에픽이면 소속 이슈다. 상세 화면이 계층을
+    // 보여주려면 여기서 함께 내려야 한다(별도 호출이면 화면이 항상 한 박자 늦는다).
+    const children = await this.prisma.workItem.findMany({
+      where: { parentId: id, draft: false },
+      orderBy: { number: 'asc' },
+      select: { id: true, number: true, kind: true, title: true, status: true, assignee: true },
+    })
+
     return {
       ...item,
       displayId: `${project.key}-${item.number}`,
       blockedByIds: item.blockedBy.map((l) => l.blockerId),
       blocksIds: item.blocks.map((l) => l.blockedId),
+      children: children.map((c) => ({ ...c, displayId: `${project.key}-${c.number}` })),
     }
   }
 
@@ -104,7 +191,16 @@ export class WorkItemService {
   ) {
     await this.projects.assertMember(input.projectId, actor.id)
 
+    // 초기 상태는 프로젝트 워크플로의 첫 `todo` 열이다 — 'backlog' 라는 이름에 기대지 않는다.
+    const initialStatus = await this.workflow.initialStatus(input.projectId)
+
     return this.prisma.$transaction(async (tx) => {
+      const epicId = await this.resolveHierarchy(
+        tx as unknown as PrismaService,
+        input.projectId,
+        input.kind,
+        input.parentId ?? null,
+      )
       const number = await this.nextNumber(tx as unknown as PrismaService, input.projectId)
       const id = ulid()
       const created = await tx.workItem.create({
@@ -115,7 +211,8 @@ export class WorkItemService {
           kind: input.kind,
           title: input.title,
           body: input.body,
-          status: 'backlog',
+          status: initialStatus,
+          epicId,
           priority: input.priority,
           draft: opts?.draft ?? false,
           provenance: opts?.provenance ?? [],
@@ -136,7 +233,7 @@ export class WorkItemService {
         decision: 'allow',
         subjectType: 'work_item',
         subjectId: id,
-        evidence: { number, kind: input.kind },
+        evidence: { number, kind: input.kind, epicId },
       })
       return created
     })
@@ -158,7 +255,33 @@ export class WorkItemService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const row = await tx.workItem.update({ where: { id }, data: input })
+      // 타입이나 부모가 바뀌면 계층을 다시 푼다 — 레벨 위반과 에픽 역참조가 함께 걸린다.
+      const nextKind = (input.kind ?? item.kind) as WorkItemKind
+      const nextParentId =
+        input.parentId !== undefined ? input.parentId : item.parentId
+      const hierarchyTouched =
+        (input.kind !== undefined && input.kind !== item.kind) ||
+        (input.parentId !== undefined && input.parentId !== item.parentId)
+
+      const epicId = hierarchyTouched
+        ? await this.resolveHierarchy(
+            tx as unknown as PrismaService,
+            item.projectId,
+            nextKind,
+            nextParentId,
+          )
+        : item.epicId
+
+      const row = await tx.workItem.update({
+        where: { id },
+        data: { ...input, ...(hierarchyTouched ? { epicId } : {}) },
+      })
+
+      // 표준 이슈의 에픽이 바뀌면 그 하위 태스크도 따라가야 한다 — 역참조가 어긋나면
+      // 에픽 스코프 조회가 자식을 빠뜨린다.
+      if (hierarchyTouched && levelOf(nextKind) === 'standard' && epicId !== item.epicId) {
+        await tx.workItem.updateMany({ where: { parentId: id }, data: { epicId } })
+      }
 
       // 활동 이력 기록 (FR-31) — 변경된 필드의 before→after
       const changes: Array<{ field: string; from: string | null; to: string | null }> = []
@@ -336,8 +459,20 @@ export class WorkItemService {
 
   /* ── 스프린트 ─────────────────────────────────────────── */
 
+  /**
+   * 스프린트 생성.
+   *
+   * 주기(주 1회/2주)를 주면 종료일을 계산한다 — 매번 손으로 날짜를 잡으면 스프린트
+   * 길이가 들쭉날쭉해져 벨로시티를 비교할 수 없다. `custom` 은 계산하지 않는다.
+   */
   async createSprint(input: CreateSprint, actor: Principal) {
     await this.projects.assertMember(input.projectId, actor.id)
+    const startsOn = input.startsOn ? new Date(input.startsOn) : null
+    let endsOn = input.endsOn ? new Date(input.endsOn) : null
+    if (!endsOn && startsOn && input.cadence !== 'custom') {
+      endsOn = new Date(startsOn)
+      endsOn.setUTCDate(endsOn.getUTCDate() + CADENCE_DAYS[input.cadence])
+    }
     return this.prisma.sprint.create({
       data: {
         id: ulid(),
@@ -345,8 +480,9 @@ export class WorkItemService {
         name: input.name,
         goal: input.goal,
         state: 'planned',
-        startsOn: input.startsOn ? new Date(input.startsOn) : null,
-        endsOn: input.endsOn ? new Date(input.endsOn) : null,
+        cadence: input.cadence,
+        startsOn,
+        endsOn,
       },
     })
   }

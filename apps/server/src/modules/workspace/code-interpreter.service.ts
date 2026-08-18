@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
 import type { CodeArtifact, Principal, SandboxPolicy } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
@@ -61,10 +61,20 @@ export class CodeInterpreterService implements OnModuleInit {
     if (!session) throw new NotFoundException('세션을 찾을 수 없습니다')
     if (session.ownerId !== actor.id) throw new ForbiddenException('내 세션이 아닙니다')
 
+    // 개인 대화에는 코드 실행이 없다. `code.execute` 는 우회 불가 액션이라 승인 요청과
+    // 감사가 **프로젝트에 귀속**되어야 하는데(AD-13·AD-7), 개인 대화에는 귀속시킬
+    // 프로젝트가 없다. 권한 검사를 건너뛰는 실행 경로를 만드는 대신 기능을 닫는다.
+    if (session.scope !== 'team' || !session.projectId) {
+      throw new BadRequestException(
+        '개인 대화에서는 코드 실행을 쓸 수 없습니다 — 프로젝트 작업실에서 실행하세요',
+      )
+    }
+    const projectId = session.projectId
+
     let plan = FALLBACK_PLAN
     let code = FALLBACK_CODE
     try {
-      const drafted = await this.draft(request, session.projectId)
+      const drafted = await this.draft(request, projectId)
       plan = drafted.plan
       code = drafted.code
     } catch (error) {
@@ -75,7 +85,7 @@ export class CodeInterpreterService implements OnModuleInit {
       data: {
         id: ulid(),
         sessionId,
-        projectId: session.projectId,
+        projectId,
         requestedBy: actor.id,
         plan,
         code,
@@ -86,7 +96,7 @@ export class CodeInterpreterService implements OnModuleInit {
     // 승인 요청은 계획과 **함께** 열린다. 계획만 만들고 승인 요청을 나중에 열면
     // "계획은 있는데 아무도 모르는" 상태가 생기고, 그 틈에서 실행 경로가 갈라진다.
     const approval = await this.approvals.open({
-      projectId: session.projectId,
+      projectId,
       kind: 'gate_action',
       actionType: 'code.execute',
       subjectType: 'code_execution',

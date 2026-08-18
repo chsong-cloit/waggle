@@ -37,12 +37,24 @@ export class ChatService {
     private readonly llm: LlmGateway,
   ) {}
 
+  /**
+   * 세션 생성.
+   *
+   * `team` 은 프로젝트 구성원 확인을 거치고, `personal` 은 프로젝트 밖이라 확인할 대상이
+   * 없다 — 대신 에픽에도 묶이지 않는다(계약이 강제한다). 개인 대화도 LLM 호출은 사내
+   * vLLM 단일 포트를 지난다(NFR-1).
+   */
   async create(input: CreateChatSession, actor: Principal) {
-    await this.projects.assertMember(input.projectId, actor.id)
+    if (input.scope === 'team') {
+      await this.projects.assertMember(input.projectId!, actor.id)
+      if (input.epicId) await this.assertEpic(input.projectId!, input.epicId)
+    }
     return this.prisma.chatSession.create({
       data: {
         id: ulid(),
-        projectId: input.projectId,
+        scope: input.scope,
+        projectId: input.scope === 'team' ? input.projectId! : null,
+        epicId: input.epicId ?? null,
         ownerId: actor.id,
         ownerName: actor.name,
         title: input.title,
@@ -50,12 +62,31 @@ export class ChatService {
     })
   }
 
-  async list(projectId: string, viewer: Principal, q?: string) {
-    await this.projects.assertMember(projectId, viewer.id)
+  /** 에픽 스코프 검증 — 에픽이 아닌 워크 아이템에 대화를 묶지 않는다. */
+  private async assertEpic(projectId: string, epicId: string) {
+    const epic = await this.prisma.workItem.findUnique({
+      where: { id: epicId },
+      select: { kind: true, projectId: true },
+    })
+    if (!epic || epic.projectId !== projectId) {
+      throw new NotFoundException('에픽을 찾을 수 없습니다')
+    }
+    if (epic.kind !== 'epic') throw new BadRequestException('에픽이 아닌 이슈입니다')
+  }
+
+  /**
+   * 세션 목록.
+   *
+   * `projectId` 를 주면 그 프로젝트의 팀 대화, 주지 않으면 **내 개인 대화**다.
+   * 어느 쪽이든 소유자 조건이 빠지면 즉시 타인의 대화가 노출되므로 한 곳에서만 만든다.
+   */
+  async list(projectId: string | undefined, viewer: Principal, q?: string, epicId?: string) {
+    if (projectId) await this.projects.assertMember(projectId, viewer.id)
     return this.prisma.chatSession.findMany({
-      // 소유자 스코프 — 조건에서 빼면 즉시 타인의 대화가 노출된다.
       where: {
-        projectId,
+        ...(projectId
+          ? { scope: 'team', projectId, ...(epicId ? { epicId } : {}) }
+          : { scope: 'personal' }),
         ownerId: viewer.id,
         ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}),
       },
@@ -105,6 +136,20 @@ export class ChatService {
     const session = await this.own(sessionId, actor)
     const doc = await this.prisma.doc.findUnique({ where: { id: input.docId } })
     if (!doc) throw new NotFoundException('문서를 찾을 수 없습니다')
+
+    if (session.scope === 'personal') {
+      // 개인 대화에는 **본인 소유 개인 문서**만 붙는다. 팀 문서를 프로젝트 밖 대화로
+      // 끌어오면 프로젝트 권한 밖에서 팀 지식이 읽히게 된다.
+      if (doc.ownerId !== actor.id || doc.visibility !== 'personal') {
+        throw new ForbiddenException('개인 대화에는 내 개인 문서만 첨부할 수 있습니다')
+      }
+      return this.prisma.chatSessionDoc.upsert({
+        where: { sessionId_docId: { sessionId, docId: doc.id } },
+        create: { sessionId, docId: doc.id, revision: doc.headRevision },
+        update: { revision: doc.headRevision },
+      })
+    }
+
     if (doc.projectId !== session.projectId) {
       throw new BadRequestException('다른 프로젝트의 문서는 첨부할 수 없습니다')
     }

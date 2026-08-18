@@ -105,6 +105,8 @@ model Doc {
   id         String @id @db.Char(26)
   /// soft reference — work-graph 소유 엔티티라 FK 를 걸지 않는다.
   projectId  String @map("project_id") @db.Char(26)
+  /// 소속 에픽 — 에픽 단위 컨텍스트의 묶음 축. soft reference.
+  epicId     String? @map("epic_id") @db.Char(26)
   kind       String @db.VarChar(16)
   visibility String @db.VarChar(16)
   status     String @db.VarChar(16)
@@ -129,6 +131,7 @@ model Doc {
   sections  DocSection[]
 
   @@index([projectId, status])
+  @@index([epicId])
   @@index([ownerId])
   @@map("doc")
 }
@@ -299,7 +302,8 @@ model WorkItem {
   projectId String  @map("project_id") @db.Char(26)
   /// 프로젝트 키와 합쳐 `WGL-142` 를 만든다.
   number    Int
-  kind      String  @db.VarChar(8)
+  /// epic | story | task | bug | subtask — 레벨은 contracts 의 KIND_LEVEL 이 정한다.
+  kind      String  @db.VarChar(16)
   title     String  @db.VarChar(300)
   body      String  @default("")
   status    String  @db.VarChar(24)
@@ -326,6 +330,10 @@ model WorkItem {
   parent    WorkItem?  @relation("hierarchy", fields: [parentId], references: [id], onDelete: SetNull)
   children  WorkItem[] @relation("hierarchy")
 
+  /// 소속 에픽 — parent 체인에서 유도한 역정규화 값. 에픽 스코프 조회가 2단 체인을
+  /// 거슬러 올라가지 않도록 둔다. 쓰기는 WorkItemService 단독.
+  epicId    String? @map("epic_id") @db.Char(26)
+
   sprintId String? @map("sprint_id") @db.Char(26)
   sprint   Sprint? @relation(fields: [sprintId], references: [id], onDelete: SetNull)
 
@@ -348,6 +356,8 @@ model WorkItem {
   @@index([projectId, draft])
   @@index([projectId, priority])
   @@index([projectId, status])
+  @@index([projectId, kind])
+  @@index([epicId])
   @@index([sprintId])
   @@index([assigneeId])
   @@map("work_item")
@@ -370,6 +380,8 @@ model Sprint {
   name      String     @db.VarChar(120)
   goal      String     @default("")
   state     String     @db.VarChar(16)
+  /// weekly | biweekly | custom — 종료일 자동 계산의 근거.
+  cadence   String     @default("biweekly") @db.VarChar(16)
   startsOn  DateTime?  @map("starts_on") @db.Date
   endsOn    DateTime?  @map("ends_on") @db.Date
   items     WorkItem[]
@@ -533,6 +545,9 @@ model SavedFilter {
 /// 워크플로 설정 — 프로젝트당 1개 (FR-30). 전이 규칙을 정의.
 model WorkflowConfig {
   projectId   String   @id @map("project_id") @db.Char(26)
+  /// 프로젝트가 정의한 상태 집합 = 보드 열. [{ id, name, category, order }].
+  /// 빈 배열이면 contracts 의 DEFAULT_WORKFLOW_STATES 를 쓴다.
+  states      Json     @default("[]")
   transitions Json     @default("[]")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
@@ -704,6 +719,8 @@ model CalendarEvent {
   visibility String   @db.VarChar(16)
   startsAt   DateTime @map("starts_at")
   endsAt     DateTime @map("ends_at")
+  /// 시작 임박 알림 발송 시각 — 스윕이 같은 회의로 중복 발송하지 않게 한다.
+  reminderSentAt DateTime? @map("reminder_sent_at")
   links      CalendarLink[]
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
@@ -851,7 +868,11 @@ model LlmUsage {
 /// 세션은 **개인 스코프**다 — 소유자 외에는 조회되지 않는다.
 model ChatSession {
   id        String @id @db.Char(26)
-  projectId String @map("project_id") @db.Char(26)
+  /// team | personal. personal 대화는 프로젝트 밖이라 project_id 가 null 이다.
+  scope     String @default("team") @db.VarChar(16)
+  projectId String? @map("project_id") @db.Char(26)
+  /// 팀 대화의 에픽 범위. 개인 대화는 항상 null.
+  epicId    String? @map("epic_id") @db.Char(26)
   ownerId   String @map("owner_id")
   ownerName String @map("owner_name")
   title     String @db.VarChar(200)
@@ -865,6 +886,7 @@ model ChatSession {
   executions CodeExecution[]
 
   @@index([projectId, ownerId])
+  @@index([ownerId, scope])
   @@map("chat_session")
 }
 
@@ -940,6 +962,8 @@ model CodeExecution {
 model CodingSession {
   id         String  @id @db.Char(26)
   projectId  String  @map("project_id") @db.Char(26)
+  /// 에픽 스코프 — 이 에픽의 팀 문서와 하위 이슈가 세션 컨텍스트로 로드된다.
+  epicId     String? @map("epic_id") @db.Char(26)
   /// 어느 작업에서 시작했는가. 참고 자료를 이 항목에서 가져온다.
   workItemId String? @map("work_item_id") @db.Char(26)
   ownerId    String  @map("owner_id")

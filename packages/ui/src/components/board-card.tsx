@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { WorkItemPriority, WorkItemStatus } from '@waggle/contracts'
+import type { WorkItemPriority } from '@waggle/contracts'
 import { Icon, icons } from '@/components/icon'
 import { cn } from '@/lib/cn'
-import { color } from '@/lib/tokens'
+import { color, type ColorRef } from '@/lib/tokens'
 import type { BoardItem } from '@/lib/use-board'
 import type { Member } from '@/lib/use-members'
 import {
@@ -13,7 +13,6 @@ import {
   PRIORITY_CLASS,
   PRIORITY_GLYPH,
   PRIORITY_LABEL,
-  STATUS_TONE,
   initialOf,
 } from '@/lib/work-item-meta'
 
@@ -28,6 +27,7 @@ import {
  */
 export function BoardCard({
   item,
+  statusTone,
   members,
   onOpen,
   onPatch,
@@ -36,6 +36,11 @@ export function BoardCard({
   dragging,
 }: {
   item: BoardItem
+  /**
+   * 좌변 색띠 색 — 상태 색은 프로젝트 워크플로에서 오므로(FR-30) 카드가 스스로 알 수 없다.
+   * 보드가 자기 열 정의에서 뽑아 내려준다.
+   */
+  statusTone: ColorRef
   members: Member[]
   onOpen: () => void
   onPatch: (input: { assigneeId?: string | null; assignee?: string | null; priority?: WorkItemPriority }) => void
@@ -63,7 +68,7 @@ export function BoardCard({
       {/* 좌변 색띠 = 상태. 카드가 열 밖으로 옮겨져도 어디 있던 것인지 남는다. */}
       <span
         className="absolute inset-y-0 left-0 w-0.5"
-        style={{ background: color(STATUS_TONE[item.status as WorkItemStatus]) }}
+        style={{ background: color(statusTone) }}
         aria-hidden="true"
       />
 

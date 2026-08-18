@@ -6,7 +6,11 @@ import { SCREENS, type ScreenId } from '@/lib/screens'
 import { useShellStatus } from '@/lib/use-shell-status'
 
 /**
- * Jira Cloud 좌측 레일 — 그룹 분리(프로젝트 / AI · 개인 / 설정).
+ * 좌측 레일 — **팀 / 개인 / 설정** 세 그룹.
+ *
+ * 이전 판은 '프로젝트'와 'AI · 개인'으로 갈랐는데, 그 축으로는 팀이 함께 쓰는 코딩
+ * 세션·작업실이 개인 물건으로 읽히고 개인만의 자리는 없었다. 소속이 축이고 AI 는
+ * 그 안의 도구다.
  *
  * macOS hiddenInset: 트래픽 라이트가 이 레일의 좌측 상단에 오버레이된다.
  */
@@ -24,10 +28,14 @@ export function NavRail({
   const shellStatus = useShellStatus()
   const isMac = desktop()?.platform === 'darwin'
 
-  // Jira Cloud IA 그룹 — 프로젝트 / AI · 개인 / 설정
   const GROUPS: Array<{ label: string; ids: ScreenId[] }> = [
-    { label: '프로젝트', ids: ['board', 'detail', 'issues', 'releases', 'reports'] },
-    { label: 'AI · 개인', ids: ['docs', 'coding', 'workspace', 'calendar', 'inbox', 'jobs'] },
+    // 팀 — 프로젝트에 속하고 구성원이 함께 보는 것.
+    {
+      label: '팀',
+      ids: ['board', 'detail', 'issues', 'releases', 'reports', 'docs', 'coding', 'workspace'],
+    },
+    // 개인 — 나만 보는 것. 내 AI 챗은 프로젝트 밖에 산다.
+    { label: '개인', ids: ['my-chat', 'calendar', 'inbox', 'jobs'] },
     { label: '설정', ids: ['settings'] },
   ]
 
