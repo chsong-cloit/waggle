@@ -5,6 +5,7 @@ import type {
   CustomFieldDef,
   IssueLink,
   LinkType,
+  SessionMapping,
 } from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
 
@@ -42,6 +43,8 @@ export function useIssueExtension(workItemId: string | null) {
     watcherCount: 0,
     /** 커스텀 필드 값. */
     customFieldValues: [] as CustomFieldValueWithDef[],
+    /** FR-38: 이 스토리에 연결된 세션 매핑(최근 순). */
+    sessions: [] as SessionMapping[],
   })
 
   const load = useCallback(async () => {
@@ -56,14 +59,16 @@ export function useIssueExtension(workItemId: string | null) {
         voteCount: 0,
         watcherCount: 0,
         customFieldValues: [],
+        sessions: [],
       }))
       return
     }
     try {
-      const [activity, links, customFieldValues] = await Promise.all([
+      const [activity, links, customFieldValues, sessions] = await Promise.all([
         api.get<ActivityEntry[]>(`/api/work-items/${workItemId}/activity`).catch(() => [] as ActivityEntry[]),
         api.get<IssueLink[]>(`/api/work-items/${workItemId}/links`).catch(() => [] as IssueLink[]),
         api.get<CustomFieldValueWithDef[]>(`/api/work-items/${workItemId}/custom-field-values`).catch(() => [] as CustomFieldValueWithDef[]),
+        api.get<SessionMapping[]>(`/api/work-items/${workItemId}/sessions`).catch(() => [] as SessionMapping[]),
       ])
       // 워치·투표 상태는 별도 엔드포인트에서 가져온다 — 404(미구현)면 기본값.
       const watchState = await api
@@ -79,6 +84,7 @@ export function useIssueExtension(workItemId: string | null) {
         activity,
         links,
         customFieldValues,
+        sessions,
         watching: watchState.watching,
         watcherCount: watchState.watcherCount,
         voted: voteState.voted,

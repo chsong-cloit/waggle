@@ -358,6 +358,7 @@ model WorkItem {
   watchers     Watch[]
   votes        Vote[]
   customFields CustomFieldValue[]
+  sessions     SessionMapping[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -478,6 +479,30 @@ model Watch {
 
   @@id([workItemId, userId])
   @@map("watch")
+}
+
+/// 세션↔워크 아이템 매핑 (FR-38).
+///
+/// Claude Desktop 등 MCP 클라이언트가 스토리 컨텍스트로 세션을 시작하면 그 사실만 기록한다.
+/// **세션 대화 내용은 저장하지 않는다**(§8 프라이버시) — 어느 세션이 어느 스토리를 작업했는지의
+/// 매핑 메타데이터뿐이다. 스토리 상세의 연결 세션 이력이 이 축을 읽는다.
+model SessionMapping {
+  id         String   @id @db.Char(26)
+  projectId  String   @map("project_id") @db.Char(26)
+  workItemId String   @map("work_item_id") @db.Char(26)
+  userId     String   @map("user_id")
+  /// 클라이언트 라벨 — 사람이 읽는 세션 출처(예: "Claude Desktop"). 대화 내용 아님.
+  client     String   @db.VarChar(80)
+  /// 세션 식별자 — 클라이언트가 준 세션 키(없으면 생성). 매핑 귀속용 메타뿐.
+  sessionKey String   @map("session_key") @db.VarChar(120)
+  note       String   @default("") @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  workItem WorkItem @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+
+  @@index([workItemId])
+  @@index([userId])
+  @@map("session_mapping")
 }
 
 /// 투표 — 이슈에 투표 (FR-31). 백로그 정렬·질의 조건으로 사용.

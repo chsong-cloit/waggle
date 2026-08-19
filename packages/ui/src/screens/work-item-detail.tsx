@@ -256,6 +256,36 @@ export function WorkItemDetail() {
           />
         )}
 
+        {/* FR-38: 연결 세션 — MCP session.map · 내장 코딩 세션이 남긴 매핑. 대화 내용은 저장 안 함. */}
+        <section className="flex max-w-[46rem] flex-col gap-2">
+          <SectionHeading rule={false}>
+            연결 세션{extension.sessions.length > 0 ? ` (${extension.sessions.length})` : ''}
+          </SectionHeading>
+          {extension.sessions.length === 0 ? (
+            <p className="m-0 rounded-md border border-line bg-panel px-3.5 py-4 text-body-sm text-ink-secondary">
+              아직 없습니다. Claude Desktop 등에서 «웨글에서 이 스토리 열어줘» 로 세션을 시작하면 여기 이력이 쌓입니다. 대화 내용은 저장되지 않습니다.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">
+              {extension.sessions.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center gap-2.5 bg-panel px-3.5 py-2.5">
+                  <span className="rounded-full bg-inset px-2 py-0.5 text-label text-ink-secondary">
+                    {s.client}
+                  </span>
+                  {s.note && (
+                    <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">
+                      {s.note}
+                    </span>
+                  )}
+                  <span className="ml-auto font-mono text-mono-sm text-ink-muted">
+                    {new Date(s.createdAt).toLocaleString('ko-KR')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         <section className="flex max-w-[46rem] flex-col gap-2">
           <SectionHeading rule={false}>내 메모</SectionHeading>
           {personalDocs.length === 0 ? (

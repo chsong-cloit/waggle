@@ -159,6 +159,28 @@ export class WorkItemService {
     })
   }
 
+  /**
+   * 내게 배정된 표준 이슈 (FR-38) — MCP `list_my_stories` 도구가 읽는다.
+   *
+   * 표준 레벨(스토리·태스크·버그)만 — 에픽은 묶음이고 하위 태스크는 상세 안이다. 초안 제외.
+   */
+  async listAssignedTo(projectId: string, actor: Principal) {
+    await this.projects.assertMember(projectId, actor.id)
+    const items = await this.prisma.workItem.findMany({
+      where: {
+        projectId,
+        assigneeId: actor.id,
+        draft: false,
+        kind: { in: WorkItemKind.options.filter((k) => levelOf(k) === 'standard') },
+      },
+      orderBy: { number: 'asc' },
+      select: { id: true, number: true, kind: true, title: true, status: true, points: true },
+      take: 100,
+    })
+    const project = await this.projects.get(projectId)
+    return items.map((i) => ({ ...i, displayId: `${project.key}-${i.number}` }))
+  }
+
   /** 항목 하나. 초안도 여기서는 보인다 — 검토 화면이 초안 상세를 열 수 있어야 한다. */
   async get(id: string, viewer: Principal) {
     const item = await this.prisma.workItem.findUnique({

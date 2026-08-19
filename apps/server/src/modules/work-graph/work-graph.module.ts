@@ -25,6 +25,7 @@ import {
   CreateSprint,
   CreateWorkItem,
   DraftAutomationRule,
+  MapSession,
   LinkWorkItems,
   ResolveDrafts,
   ResolveEstimate,
@@ -50,6 +51,7 @@ import { ReleaseService } from './release.service.js'
 import { ReportService } from './report.service.js'
 import { SavedFilterService } from './saved-filter.service.js'
 import { SchemeService } from './scheme.service.js'
+import { SessionMappingService } from './session-mapping.service.js'
 import { WorkItemService } from './work-item.service.js'
 import { WorkflowService } from './workflow.service.js'
 
@@ -407,6 +409,7 @@ class WorkItemController {
     private readonly items: WorkItemService,
     private readonly issueExt: IssueExtensionService,
     private readonly automation: AutomationService,
+    private readonly sessions: SessionMappingService,
   ) {}
 
   /** 칸반 보드 — 텍스트·구조 필터(담당자/라벨/스프린트)를 함께 받는다(FR-6). */
@@ -602,6 +605,23 @@ class WorkItemController {
   ) {
     return this.issueExt.deleteCustomFieldValue(id, fieldId, req.principal!)
   }
+
+  /* ── 세션 매핑 (FR-38) ────────────────────────────────── */
+
+  /** 스토리 상세의 연결 세션 이력 — MCP `session.map` 이 기록한 매핑. */
+  @Get('work-items/:id/sessions')
+  listSessions(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.sessions.listForItem(id, req.principal!)
+  }
+
+  /**
+   * 세션 매핑 시작 — MCP `map_session` 도구와 같은 계약. 내장 코딩 세션(FR-26)도
+   * 이 경로를 내부 소비한다. `workItemId` 는 바디에 싣는다(MCP 계약과 일치).
+   */
+  @Post('sessions')
+  mapSession(@Req() req: AuthedRequest, @Body(new ZodPipe(MapSession)) body: MapSession) {
+    return this.sessions.map(body, req.principal!)
+  }
 }
 
 /** work-graph — PROJECT(Epic 1) + WORK_ITEM·SPRINT(Epic 3) + FR-29~35. */
@@ -619,6 +639,7 @@ class WorkItemController {
     ReleaseService,
     AutomationService,
     SchemeService,
+    SessionMappingService,
     // safety 는 이 토큰만 알고 work-graph 를 import 하지 않는다(AD-1).
     {
       provide: PROJECT_QUERY_PORT,
@@ -639,6 +660,7 @@ class WorkItemController {
     ReleaseService,
     AutomationService,
     SchemeService,
+    SessionMappingService,
     PROJECT_QUERY_PORT,
   ],
 })

@@ -168,10 +168,15 @@ try {
   check(text.includes('이 내용은 MCP 로 나가야 한다'), '승인 스냅샷 본문 조회')
   check(!text.includes('절대 나가면 안 된다'), '초안 내용이 섞이지 않음')
 
-  console.log('\n▶ 쓰기 표면 부재 (AD-9)')
+  console.log('\n▶ 행동 도구 폐쇄 열거 (FR-38, AD-9)')
   const tools = await mcp(jihoon, 'tools/list', {}, 4)
-  const toolCount = tools.payload?.result?.tools?.length ?? 0
-  check(toolCount === 0, `v1 에 쓰기 도구 없음 (도구 ${toolCount}개)`)
+  const toolNames = (tools.payload?.result?.tools ?? []).map((t) => t.name).sort()
+  // FR-38 는 폐쇄 열거된 행동 도구만 얹는다 — MCP 표면이 범용 쓰기 API 로 자라지 않는다(AD-9).
+  check(
+    JSON.stringify(toolNames) ===
+      JSON.stringify(['list_my_stories', 'list_projects', 'load_bundle', 'map_session']),
+    `행동 도구는 폐쇄 열거 4종뿐 (${toolNames.join(', ') || '없음'})`,
+  )
 
   console.log('\n▶ 격리 — 다른 프로젝트 사용자')
   const outsiderKey = `OUT${Math.random().toString(36).slice(2, 7).toUpperCase().padEnd(5, '0')}`

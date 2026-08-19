@@ -885,3 +885,37 @@ export const UpdateNotificationScheme = z.object({
   rules: z.array(NotificationRule),
 })
 export type UpdateNotificationScheme = z.infer<typeof UpdateNotificationScheme>
+
+/* ══════════════════════════════════════════════════════════════════════
+ * FR-38: 세션↔워크 아이템 매핑 (Epic 15)
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/**
+ * 세션 매핑 — 어느 세션이 어느 스토리를 작업했는지의 귀속 메타데이터.
+ *
+ * **세션 대화 내용은 담지 않는다**(§8 프라이버시). Claude Desktop 등 MCP 클라이언트가
+ * 스토리 컨텍스트로 세션을 시작한 사실과 그 출처(client)·식별자(sessionKey)만 남는다.
+ */
+export const SessionMapping = z.object({
+  id: Ulid,
+  projectId: Ulid,
+  workItemId: Ulid,
+  userId: z.string().min(1),
+  /** 클라이언트 라벨 — 사람이 읽는 세션 출처(예: "Claude Desktop"). */
+  client: z.string().min(1).max(80),
+  /** 세션 식별자 — 귀속용 메타. 대화 내용이 아니다. */
+  sessionKey: z.string().min(1).max(120),
+  note: z.string().max(500).default(''),
+  createdAt: IsoDateTime,
+})
+export type SessionMapping = z.infer<typeof SessionMapping>
+
+/** 세션 매핑 시작 (FR-38) — MCP `map_session` 도구와 REST 가 공유하는 입력. */
+export const MapSession = z.object({
+  workItemId: Ulid,
+  client: z.string().min(1).max(80),
+  /** 생략하면 서버가 생성한다 — 클라이언트가 세션 키를 주지 않을 수 있다. */
+  sessionKey: z.string().min(1).max(120).optional(),
+  note: z.string().max(500).optional(),
+}).strict()
+export type MapSession = z.infer<typeof MapSession>
