@@ -360,6 +360,8 @@ model WorkItem {
   votes        Vote[]
   customFields CustomFieldValue[]
   sessions     SessionMapping[]
+  dodChecks    DodCheck[]
+  transitionSuggestions TransitionSuggestion[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -504,6 +506,40 @@ model SessionMapping {
   @@index([workItemId])
   @@index([userId])
   @@map("session_mapping")
+}
+
+/// DoD 검증 결과 (FR-9). 완료 선언 시 수용 기준을 대조한 기준별 판정.
+/// 참고 정보이며 상태 전이를 강제로 막지 않는다.
+model DodCheck {
+  id         String   @id @db.Char(26)
+  workItemId String   @map("work_item_id") @db.Char(26)
+  projectId  String   @map("project_id") @db.Char(26)
+  results    Json     @default("[]")
+  summary    String   @db.VarChar(200)
+  createdBy  String   @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  workItem WorkItem @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+
+  @@index([workItemId])
+  @@map("dod_check")
+}
+
+/// 신호 기반 전이 제안 (FR-10). git/CI 신호를 근거로 한 전이 제안 — 자동 확정하지 않는다.
+model TransitionSuggestion {
+  id         String   @id @db.Char(26)
+  workItemId String   @map("work_item_id") @db.Char(26)
+  projectId  String   @map("project_id") @db.Char(26)
+  toStatus   String   @map("to_status") @db.VarChar(40)
+  signalType String   @map("signal_type") @db.VarChar(20)
+  evidence   String   @db.VarChar(500)
+  applied    Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  workItem WorkItem @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+
+  @@index([workItemId])
+  @@map("transition_suggestion")
 }
 
 /// 투표 — 이슈에 투표 (FR-31). 백로그 정렬·질의 조건으로 사용.

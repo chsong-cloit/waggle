@@ -25,6 +25,7 @@ export const NotificationKind = z.enum([
   'item_changed', // 정보 — 생성·수정·상태 전이
   'sprint_changed', // 정보 — 스프린트 시작·종료
   'release_created', // 정보 — 릴리스 생성
+  'dod_completed', // 정보 — DoD 검증 결과 (FR-9)
 ])
 export type NotificationKind = z.infer<typeof NotificationKind>
 

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { levelOf, type WorkflowConfig, type WorkflowState, type WorkItemKind } from '@waggle/contracts'
+import {
+  levelOf,
+  type WorkItem,
+  type WorkflowConfig,
+  type WorkflowState,
+  type WorkItemKind,
+} from '@waggle/contracts'
 import { ApiError, api } from '@/lib/api'
 import { useActiveProjectId } from '@/lib/project'
 import { statusCategory } from '@/lib/use-workflow'
@@ -102,9 +108,34 @@ export function useRoadmap() {
     [activeProjectId],
   )
 
+  /**
+   * 에픽 생성 (FR-6).
+   *
+   * 에픽을 만드는 자리가 여기인 이유: 보드·백로그의 인라인 추가에 담기는 것은 **표준 레벨**뿐이고
+   * (에픽은 이슈를 묶는 상위라 열에 놓이지 않는다), 하위 태스크는 부모 상세에서만 생긴다.
+   * 그래서 세 레벨 중 에픽만 만들 자리가 없었다 — 에픽만 다루는 이 화면이 그 자리다.
+   *
+   * 서버는 부모 없는 `kind: 'epic'` 을 그대로 받는다(`WorkItemService.resolveHierarchy` 가
+   * 에픽 자신의 `epicId` 를 null 로 둔다). 여기서 계층을 따로 지정하지 않는 이유다.
+   */
+  const create = useCallback(
+    async (title: string): Promise<WorkItem | null> => {
+      const active = activeProjectId
+      if (!active) return null
+      const created = await api.post<WorkItem>('/api/work-items', {
+        projectId: active,
+        kind: 'epic',
+        title,
+      })
+      await load(active)
+      return created
+    },
+    [activeProjectId, load],
+  )
+
   useEffect(() => {
     void load()
   }, [load])
 
-  return { ...state, reload: load }
+  return { ...state, reload: load, create }
 }

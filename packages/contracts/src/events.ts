@@ -97,6 +97,8 @@ export const DomainEventName = z.enum([
   // 자동화(FR-34) — send_notification 액션. 자동화는 노티를 직접 만들지 않고(AD-1)
   // 이 이벤트를 발행하며 notify 가 수신자를 풀어 노티를 만든다.
   'automation.notify',
+  // DoD 검증 완료(FR-9) — 결과를 노티한다. notify 가 요청자에게 노티를 만든다.
+  'dod.completed',
 ])
 export type DomainEventName = z.infer<typeof DomainEventName>
 

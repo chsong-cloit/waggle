@@ -23,6 +23,7 @@ const KIND_CHIP: Record<Notification['kind'], { label: string; className: string
   item_changed: { label: '변경', className: 'bg-inset text-ink-secondary' },
   sprint_changed: { label: '스프린트', className: 'bg-inset text-ink-secondary' },
   release_created: { label: '릴리스', className: 'bg-inset text-ink-secondary' },
+  dod_completed: { label: 'DoD', className: 'bg-inset text-ink-secondary' },
 }
 
 const ACTION_LABEL: Record<string, string> = {

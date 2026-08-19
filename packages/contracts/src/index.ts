@@ -18,6 +18,7 @@ export * from './events.js'
 // 클라이언트는 `@waggle/contracts/desktop` 서브패스로 가져간다.
 export * from './work-item.js'
 export * from './involvement.js'
+export * from './lifecycle.js'
 export * from './bundle.js'
 export * from './calendar.js'
 export * from './run.js'

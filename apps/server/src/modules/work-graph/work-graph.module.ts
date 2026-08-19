@@ -26,6 +26,7 @@ import {
   CreateWorkItem,
   DraftAutomationRule,
   MapSession,
+  RecordSignal,
   UpdateInvolvementPolicy,
   LinkWorkItems,
   ResolveDrafts,
@@ -48,6 +49,7 @@ import { AutomationService } from './automation.service.js'
 import { BoardConfigService } from './board-config.service.js'
 import { InvolvementService } from './involvement.service.js'
 import { IssueExtensionService } from './issue-extension.service.js'
+import { LifecycleService } from './lifecycle.service.js'
 import { ProjectService } from './project.service.js'
 import { ReleaseService } from './release.service.js'
 import { ReportService } from './report.service.js'
@@ -432,6 +434,7 @@ class WorkItemController {
     private readonly automation: AutomationService,
     private readonly sessions: SessionMappingService,
     private readonly involvement: InvolvementService,
+    private readonly lifecycle: LifecycleService,
   ) {}
 
   /** 칸반 보드 — 텍스트·구조 필터(담당자/라벨/스프린트)를 함께 받는다(FR-6). */
@@ -650,6 +653,44 @@ class WorkItemController {
   mapSession(@Req() req: AuthedRequest, @Body(new ZodPipe(MapSession)) body: MapSession) {
     return this.sessions.map(body, req.principal!)
   }
+
+  /* ── DoD 검증 (FR-9) ──────────────────────────────────── */
+
+  /** DoD 검증 실행 — 수용 기준을 근거에 대조. 결과는 참고 정보(전이를 막지 않음). */
+  @Post('work-items/:id/dod')
+  runDod(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.lifecycle.runDod(id, req.principal!)
+  }
+
+  /** 최신 DoD 결과. */
+  @Get('work-items/:id/dod')
+  latestDod(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.lifecycle.latestDod(id, req.principal!)
+  }
+
+  /* ── 신호 기반 전이 제안 (FR-10) ──────────────────────── */
+
+  /** git/CI 신호 기록 → 전이 제안 생성. 연동(NFR-6)이 호출한다. */
+  @Post('work-items/:id/signals')
+  recordSignal(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(RecordSignal)) body: RecordSignal,
+  ) {
+    return this.lifecycle.recordSignal(id, body, req.principal!)
+  }
+
+  /** 이 이슈의 전이 제안 목록. */
+  @Get('work-items/:id/transition-suggestions')
+  listSuggestions(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.lifecycle.listSuggestions(id, req.principal!)
+  }
+
+  /** 전이 제안 확인 — 담당자 원클릭. 정상 전이 경로를 탄다(item_transition 필요). */
+  @Post('transition-suggestions/:id/confirm')
+  confirmSuggestion(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.lifecycle.confirmSuggestion(id, req.principal!)
+  }
 }
 
 /** work-graph — PROJECT(Epic 1) + WORK_ITEM·SPRINT(Epic 3) + FR-29~35. */
@@ -669,6 +710,7 @@ class WorkItemController {
     SchemeService,
     SessionMappingService,
     InvolvementService,
+    LifecycleService,
     // safety 는 이 토큰만 알고 work-graph 를 import 하지 않는다(AD-1).
     {
       provide: PROJECT_QUERY_PORT,
@@ -691,6 +733,7 @@ class WorkItemController {
     SchemeService,
     SessionMappingService,
     InvolvementService,
+    LifecycleService,
     PROJECT_QUERY_PORT,
   ],
 })

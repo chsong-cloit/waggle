@@ -116,6 +116,24 @@ export class NotifyService implements OnModuleInit {
         deepLink: workItemId ? `/work-items/${workItemId}` : '/board',
       })
     })
+
+    // DoD 검증 완료 (FR-9) — 결과를 요청자에게 알린다.
+    this.bus.on('dod.completed', async (event) => {
+      const p = event.payload
+      const userId = typeof p.actorId === 'string' ? p.actorId : null
+      if (!userId || !event.projectId) return
+      const title = typeof p.title === 'string' ? p.title : ''
+      const summary = typeof p.summary === 'string' ? p.summary : ''
+      const workItemId = typeof p.workItemId === 'string' ? p.workItemId : null
+      await this.create({
+        userId,
+        projectId: event.projectId,
+        kind: 'dod_completed',
+        title: `DoD 검증 — ${title}`,
+        body: summary,
+        deepLink: workItemId ? `/work-items/${workItemId}` : '/board',
+      })
+    })
   }
 
   /* ── 알림 스킴 발송 (FR-36) ────────────────────────────── */

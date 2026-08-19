@@ -32,7 +32,7 @@ export function NavRail({
     // 팀 — 프로젝트에 속하고 구성원이 함께 보는 것.
     {
       label: '팀',
-      ids: ['board', 'detail', 'issues', 'releases', 'reports', 'docs', 'coding', 'workspace'],
+      ids: ['board', 'detail', 'issues', 'roadmap', 'releases', 'reports', 'docs', 'coding', 'workspace'],
     },
     // 개인 — 나만 보는 것. 내 AI 챗은 프로젝트 밖에 산다.
     { label: '개인', ids: ['my-chat', 'calendar', 'inbox', 'jobs'] },

@@ -86,7 +86,7 @@ const SCREEN_VIEWS: Record<ScreenId, (ctx: ViewContext) => ReactNode> = {
   jobs: () => <JobCenter />,
   reports: () => <Reports />,
   releases: () => <Releases />,
-  roadmap: () => <Roadmap />,
+  roadmap: ({ navigate }) => <Roadmap onNavigate={navigate} />,
   settings: ({ session }) => <Settings session={session} />,
 }
 
