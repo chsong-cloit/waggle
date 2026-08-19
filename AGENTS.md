@@ -10,7 +10,7 @@ pnpm typecheck                # 전체 typecheck (contracts 빌드 후 4패키�
 pnpm build                    # UI 빌드
 pnpm build:desktop            # 데스크톱 빌드
 pnpm e2e:up                   # E2E 전용 스택 기동 (스텁 LLM, 포트 53000/58080)
-pnpm test:e2e                 # 서버 E2E (13스위트) — 위 스택을 향해 실행
+pnpm test:e2e                 # 서버 E2E (16스위트) — 위 스택을 향해 실행
 pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
 ```
@@ -66,7 +66,7 @@ apps/
 | `workspace` | 비개발자 워크스페이스·채팅·코드인터프리터 (Epic 8) |
 
 - Prisma 스키마: `prisma/schema.prisma` (마이그레이션 26개, forward-only)
-- E2E 테스트: `test/*.e2e.mjs` (13스위트, `fr36.schemes` 포함) — 러너는 `test/run-all.mjs`
+- E2E 테스트: `test/*.e2e.mjs` (16스위트, `fr36.schemes`·`fr34.automation`·`parity-p1`·`parity-p2-ai` 포함) — 러너는 `test/run-all.mjs`
 - 시드 스킬: `src/seed-skills/*.md` (story-estimate, epic-decompose)
 
 ### @waggle/ui (`packages/ui/`)
@@ -176,7 +176,7 @@ docs/
 | Epic 10 (DoD·전이) + Epic 16 (AI 관여 매트릭스) | 4 | **미착수** |
 | Epic 17 (패리티 1차 — FR-29·31·32) | 5 | 거의 완료 — 잔여는 `docs/jira-parity-status.md` |
 | Epic 11 (파티모드) | 6 | 미착수 |
-| Epic 18 (패리티 2차 — FR-30·33·34·35·36) | 7 | 부분 — 워크플로·리포트·**권한/알림 스킴 적용(FR-36) 완료**, 자동화 발화 미완 |
+| Epic 18 (패리티 2차 — FR-30·33·34·35·36) | 7 | **완료** — 워크플로·리포트·권한/알림 스킴·자동화 발화·릴리스·로드맵·AI 초안. FR-29~36 패리티 마감 |
 | Epic 13 (컨텍스트 메시) | 7 | 미착수 |
 
 **랭크 순서가 지켜지지 않았다.** 사용자 요청에 따라 Jira 패리티(랭크 5·7)를 먼저 당겨 썼고,
@@ -189,11 +189,12 @@ epic6·7 의 verify_exhausted, epic8·9 의 저하 경로)"로 적었다. 실패
 다시 돌리면 **12/12 스위트, 326 단언 전부 통과**한다(2026-08-18 확인). 같은 이유로 그 이전
 기록의 "247 단언 통과"도 근거를 다시 세운 수치로 교체했다.
 
-**남은 작업의 정본은 `docs/jira-parity-status.md`.** P0 2건(권한 스킴·알림 스킴 적용, FR-36)은
-2026-08-19 배선 완료 — 역할×권한이 실제 검사를 좌우하고(`ProjectService.assertPermission`),
-저장된 스킴이 기본값을 덮으며, 워크 그래프 이벤트가 알림 스킴을 타고 노티를 만든다
-(`NotifyService.dispatchSchemeNotification`, `fr36.schemes.e2e.mjs`). 남은 것은 P1(반쪽 배선
-2건)과 P2(자동화 트리거 발화)다.
+**FR-29~36 Jira 패리티는 2026-08-19 마감됐다** (정본: `docs/jira-parity-status.md`).
+P0(권한·알림 스킴 적용) — 역할×권한이 실제 검사를 좌우하고 저장된 스킴이 기본값을 덮으며
+워크 그래프 이벤트가 알림 스킴을 타고 노티를 만든다. P1(저장 필터 삭제·공유, 릴리스 아이템
+배정, 커스텀 필드 정의 UI) 완결. P2(자동화 트리거 실제 발화 — 이벤트 구독→조건→액션 실행,
+루프 방지; 에픽 로드맵 뷰; 릴리스 노트·자연어→규칙 AI 초안). 검증: E2E 16/16
+(`fr36.schemes`·`fr34.automation`·`parity-p1`·`parity-p2-ai`). 남은 것은 후속 폴리시뿐이다.
 
 에픽 상세: `docs/05-delivery/EPICS.md`
 
