@@ -65,6 +65,20 @@ try {
   const sessionId = started.body.id
   check(Array.isArray(started.body.tree), '격리 작업공간이 열림')
 
+  // UJ-1: 스토리에서 시작한 세션은 세션↔스토리 매핑을 남긴다 (FR-38 내부 소비).
+  const mapStory = await call(jihoon, 'POST', '/api/work-items', {
+    projectId, kind: 'story', title: '매핑 대상 스토리',
+  })
+  const mapped = await call(jihoon, 'POST', '/api/coding-sessions', {
+    projectId, workItemId: mapStory.body.id, title: '스토리 세션',
+  })
+  check(mapped.status === 201, `스토리 세션 시작 (${mapped.status})`)
+  const storySessions = await call(jihoon, 'GET', `/api/work-items/${mapStory.body.id}/sessions`)
+  check(
+    (storySessions.body ?? []).some((s) => s.client === '내장 코딩 세션'),
+    '내장 코딩 세션이 스토리 "연결 세션" 이력에 남는다 (UJ-1)',
+  )
+
   const theirs = await call(sujin, 'GET', `/api/coding-sessions?projectId=${projectId}`)
   check(theirs.body.length === 0, '**같은 프로젝트 구성원에게도 내 세션은 안 보임**')
   const peek = await call(sujin, 'GET', `/api/coding-sessions/${sessionId}`)

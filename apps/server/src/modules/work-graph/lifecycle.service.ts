@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
 import {
   DodCriterion,
@@ -9,7 +9,7 @@ import {
   type WorkItemStatus,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
-import { EventBus } from '../../events/event-bus.js'
+import { EventBus, type DomainEventEnvelope } from '../../events/event-bus.js'
 import { LlmGateway } from '../llm-gateway/llm-gateway.module.js'
 import { ProjectService } from './project.service.js'
 import { WorkflowService } from './workflow.service.js'
@@ -34,7 +34,7 @@ const DOD_SYSTEM_PROMPT = [
  * 제안하되 자동 확정하지 않고 담당자 확인 후 적용한다.
  */
 @Injectable()
-export class LifecycleService {
+export class LifecycleService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
@@ -44,17 +44,55 @@ export class LifecycleService {
     private readonly bus: EventBus,
   ) {}
 
+  /**
+   * UJ-1: **완료 선언 시 DoD 검증이 자동으로 돈다.** 상태가 done 범주로 전이되면
+   * 백그라운드로 DoD 를 실행하고 결과를 노티한다 — 사람은 계속 다음 일을 하다가 노티를 받는다.
+   */
+  onModuleInit(): void {
+    this.bus.on('work_item.status_changed', (event) => this.onStatusChanged(event))
+  }
+
+  private async onStatusChanged(event: DomainEventEnvelope): Promise<void> {
+    if (!event.projectId) return
+    const workItemId = typeof event.payload.workItemId === 'string' ? event.payload.workItemId : null
+    const status = typeof event.payload.status === 'string' ? event.payload.status : null
+    const actorId = typeof event.payload.actorId === 'string' ? event.payload.actorId : null
+    if (!workItemId || !status || !actorId) return
+    const categories = await this.workflow.categoryOf(event.projectId)
+    if (categories.get(status) !== 'done') return
+    // 완료 범주로 넘어갔다 — DoD 자동 실행(수용 기준이 있을 때만, 없으면 조용히 넘어간다).
+    await this.doRun(workItemId, actorId, false)
+  }
+
   /* ── FR-9: DoD 검증 ────────────────────────────────────── */
 
+  /** 수동 실행 — 수용 기준이 없어도 "없습니다" 결과를 남긴다. */
   async runDod(workItemId: string, actor: Principal): Promise<DodCheck> {
+    const item = await this.prisma.workItem.findUnique({
+      where: { id: workItemId },
+      select: { projectId: true },
+    })
+    if (!item) throw new NotFoundException('워크 아이템을 찾을 수 없습니다')
+    await this.projects.assertMember(item.projectId, actor.id)
+    // evenIfEmpty=true 이므로 항상 결과가 나온다.
+    return (await this.doRun(workItemId, actor.id, true)) as DodCheck
+  }
+
+  /** DoD 실행 코어 — 수동/자동이 공유한다. 자동(evenIfEmpty=false)은 기준이 없으면 건너뛴다. */
+  private async doRun(
+    workItemId: string,
+    userId: string,
+    evenIfEmpty: boolean,
+  ): Promise<DodCheck | null> {
     const item = await this.prisma.workItem.findUnique({
       where: { id: workItemId },
       select: { id: true, projectId: true, title: true, body: true },
     })
-    if (!item) throw new NotFoundException('워크 아이템을 찾을 수 없습니다')
-    await this.projects.assertMember(item.projectId, actor.id)
+    if (!item) return null
 
     const criteria = [...item.body.matchAll(ACCEPTANCE)].map((m) => m[1].trim()).filter(Boolean)
+    if (criteria.length === 0 && !evenIfEmpty) return null
+
     const results = criteria.length > 0 ? await this.evaluate(criteria, item) : []
     const passed = results.filter((r) => r.verdict === 'pass').length
     const summary =
@@ -69,7 +107,7 @@ export class LifecycleService {
         projectId: item.projectId,
         results: results as never,
         summary,
-        createdBy: actor.id,
+        createdBy: userId,
       },
     })
 
@@ -78,7 +116,7 @@ export class LifecycleService {
       name: 'dod.completed',
       at: new Date(),
       projectId: item.projectId,
-      payload: { workItemId: item.id, title: item.title, summary, actorId: actor.id },
+      payload: { workItemId: item.id, title: item.title, summary, actorId: userId },
     })
 
     return this.toDodDto(row)

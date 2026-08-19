@@ -8,6 +8,7 @@ import { ApprovalService } from '../safety/approval.service.js'
 import { AuditService } from '../safety/audit.service.js'
 import { ConfirmRegistry } from '../safety/confirm-registry.js'
 import { ProjectService } from '../work-graph/project.service.js'
+import { SessionMappingService } from '../work-graph/session-mapping.service.js'
 import { BundleService } from '../context-hub/bundle.service.js'
 import { DocService } from '../context-hub/doc.service.js'
 import { WorkItemService } from '../work-graph/work-item.service.js'
@@ -79,6 +80,7 @@ export class CodingAgentService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
+    private readonly sessions: SessionMappingService,
     private readonly bundles: BundleService,
     private readonly docs: DocService,
     private readonly workItems: WorkItemService,
@@ -234,6 +236,17 @@ export class CodingAgentService implements OnModuleInit {
         worktreeBranch: null,
       },
     })
+
+    // UJ-1: 스토리에서 시작한 세션은 세션↔스토리 매핑을 남긴다 — 내장 세션도 스토리 상세의
+    // "연결 세션" 이력에 나타나 귀속이 성립한다(FR-38, 내장 세션은 하네스가 같은 계약을 내부 소비).
+    if (input.workItemId) {
+      await this.sessions
+        .map(
+          { workItemId: input.workItemId, client: '내장 코딩 세션', sessionKey: id, note: input.title ?? '' },
+          actor,
+        )
+        .catch(() => undefined) // 매핑 실패가 세션 생성을 막지 않는다.
+    }
 
     // 자동 컨텍스트 수집 — 세션 시작 시 git status, 트리, README, AGENTS.md 를 읽어
     // 첫 번째 시스템 턴으로 기록한다. AI가 세션 시작 즉시 프로젝트를 이해한다.

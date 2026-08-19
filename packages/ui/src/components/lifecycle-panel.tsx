@@ -87,7 +87,8 @@ export function LifecyclePanel({ workItemId }: { workItemId: string }) {
         <p className="m-0 max-w-[74ch] text-label leading-[1.6] text-ink-secondary">
           본문의 «수용 기준» 체크리스트(<span className="font-mono">- [ ]</span> 항목)를 이 스토리의
           컨텍스트 번들 근거에 대조해, 기준마다 <b>통과 / 근거 부족 / 실패</b>를 AI가 판정합니다.
-          완료로 넘기기 전 "빠뜨린 게 없나"를 훑는 참고용이며, 상태 전이를 막지는 않습니다.
+          <b>완료로 옮기면 자동으로 돌고</b>(결과는 노티로 옵니다), 아래 버튼으로 미리 돌려볼 수도
+          있습니다. 참고용이며 상태 전이를 막지는 않습니다.
         </p>
         {dod && (
           <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">

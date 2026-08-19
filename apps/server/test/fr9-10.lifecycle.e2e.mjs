@@ -112,6 +112,19 @@ try {
   const dodEmpty = await call(jihoon, 'POST', `/api/work-items/${noCriteria.body.id}/dod`, {})
   check(dodEmpty.body.results.length === 0 && dodEmpty.body.summary.includes('수용 기준'), '수용 기준이 없으면 안내')
 
+  console.log('\n▶ 완료 전이 시 DoD 자동 실행 (UJ-1 — 버튼 없이)')
+  const autoStory = await call(jihoon, 'POST', '/api/work-items', {
+    projectId,
+    kind: 'story',
+    title: '자동 검증 대상',
+    body: '## 수용 기준\n- [ ] 토큰 만료를 처리한다\n- [ ] 재발급 경로가 있다',
+  })
+  // 완료(done 범주)로 전이만 하고 수동 DoD 는 부르지 않는다.
+  await call(jihoon, 'POST', `/api/work-items/${autoStory.body.id}`, { status: 'done' })
+  const autoDod = await call(jihoon, 'GET', `/api/work-items/${autoStory.body.id}/dod`)
+  check(autoDod.body !== null, '완료로 넘기면 DoD 가 자동으로 돈다')
+  check(autoDod.body?.results.length === 2, '자동 검증도 기준 수만큼 판정한다')
+
   console.log('\n▶ 신호 기반 전이 제안 (FR-10)')
   const board = await call(jihoon, 'GET', `/api/projects/${projectId}/workflow`)
   const states = board.body.states.map((s) => s.id)
