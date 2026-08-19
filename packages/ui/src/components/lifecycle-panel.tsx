@@ -73,7 +73,7 @@ export function LifecyclePanel({ workItemId }: { workItemId: string }) {
       {/* DoD 검증 (FR-9) */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
-          <SectionHeading rule={false}>DoD 검증</SectionHeading>
+          <SectionHeading rule={false}>완료 정의(DoD) 검증</SectionHeading>
           <Button
             variant="secondary"
             size="sm"
@@ -84,6 +84,11 @@ export function LifecyclePanel({ workItemId }: { workItemId: string }) {
             {busy ? '검증 중…' : dod ? '다시 검증' : '완료 검증'}
           </Button>
         </div>
+        <p className="m-0 max-w-[74ch] text-label leading-[1.6] text-ink-secondary">
+          본문의 «수용 기준» 체크리스트(<span className="font-mono">- [ ]</span> 항목)를 이 스토리의
+          컨텍스트 번들 근거에 대조해, 기준마다 <b>통과 / 근거 부족 / 실패</b>를 AI가 판정합니다.
+          완료로 넘기기 전 "빠뜨린 게 없나"를 훑는 참고용이며, 상태 전이를 막지는 않습니다.
+        </p>
         {dod && (
           <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">
             <div className="bg-panel px-3.5 py-2 text-label text-ink-secondary">{dod.summary}</div>
