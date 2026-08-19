@@ -14,6 +14,7 @@ import { SWIMLANE_LABEL, swimlaneValue, useBoard, type BoardItem } from '@/lib/u
 import { statusTone } from '@/lib/use-workflow'
 import { useDrafts } from '@/lib/use-drafts'
 import { useMembers } from '@/lib/use-members'
+import { useMyPermissions } from '@/lib/use-permissions'
 import {
   BACKLOG_KINDS,
   KIND_LABEL,
@@ -38,6 +39,9 @@ type Tab = 'board' | 'backlog'
  */
 export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void }) {
   const board = useBoard()
+  const perms = useMyPermissions()
+  const canManageSprint = perms.can('sprint_manage')
+  const canEditBoard = perms.can('board_edit')
   const review = useDrafts(board.projectId)
   const members = useMembers()
   // 보드 열 = 프로젝트 워크플로 상태(FR-30). 화면이 4종을 가정하지 않는다.
@@ -255,14 +259,16 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
               <Icon paths={icons.decompose} size={13} className="mr-1.5 inline-block align-[-1px]" />
               AI로 잘게 나누기
             </Button>
-            <Button
-              variant="outline"
-              onClick={() => setShowConfig(!showConfig)}
-              title="보드 설정"
-            >
-              <Icon paths={icons.board} size={13} className="mr-1.5 inline-block align-[-1px]" />
-              보드 설정
-            </Button>
+            {canEditBoard && (
+              <Button
+                variant="outline"
+                onClick={() => setShowConfig(!showConfig)}
+                title="보드 설정"
+              >
+                <Icon paths={icons.board} size={13} className="mr-1.5 inline-block align-[-1px]" />
+                보드 설정
+              </Button>
+            )}
             <Button
               variant="outline"
               onClick={() => setShowAutomation(!showAutomation)}
@@ -442,6 +448,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                   await api.post(`/api/sprints/${id}/close`, {})
                   await board.reload(board.projectId ?? undefined)
                 }}
+                canManageSprint={canManageSprint}
                 dragId={dragId}
                 setDragId={setDragId}
                 dropTarget={dropTarget as string | null}
@@ -453,6 +460,7 @@ export function SprintBoard({ onNavigate }: { onNavigate: (id: ScreenId) => void
                 sprints={board.sprints}
                 onCreate={(name, goal) => void run(() => board.createSprint(name, goal))}
                 onStart={(id) => void run(() => board.startSprint(id))}
+                canManageSprint={canManageSprint}
               />
             ) : swimlanes && byLaneAndStatus ? (
               // ── 스윔레인 보드 ──
@@ -664,6 +672,7 @@ function BacklogView({
   onCreateSprint,
   onStartSprint,
   onCloseSprint,
+  canManageSprint,
   dragId,
   setDragId,
   dropTarget,
@@ -678,6 +687,7 @@ function BacklogView({
   onCreateSprint: (name: string, goal: string) => void
   onStartSprint: (id: string) => void
   onCloseSprint: (id: string) => void
+  canManageSprint: boolean
   dragId: string | null
   setDragId: (id: string | null) => void
   dropTarget: string | null
@@ -774,7 +784,7 @@ function BacklogView({
             <span className="truncate text-mono-sm text-ink-secondary">· {sprint.goal}</span>
           )}
           <div className="ml-auto flex items-center gap-2">
-            {sprint.state === 'planned' && (
+            {canManageSprint && sprint.state === 'planned' && (
               <button
                 type="button"
                 onClick={() => onStartSprint(sprint.id)}
@@ -783,7 +793,7 @@ function BacklogView({
                 스프린트 시작
               </button>
             )}
-            {sprint.state === 'active' && (
+            {canManageSprint && sprint.state === 'active' && (
               <button
                 type="button"
                 onClick={() => onCloseSprint(sprint.id)}
@@ -852,8 +862,8 @@ function BacklogView({
         </div>
       </section>
 
-      {/* 스프린트 생성 */}
-      {showCreate ? (
+      {/* 스프린트 생성 — sprint_manage 권한자만. */}
+      {canManageSprint && (showCreate ? (
         <div className="rounded-lg border border-line bg-panel p-3">
           <input
             value={newSprintName}
@@ -899,7 +909,7 @@ function BacklogView({
         >
           + 스프린트 생성
         </button>
-      )}
+      ))}
     </div>
   )
 }
@@ -1231,15 +1241,29 @@ function NoSprint({
   busy,
   onCreate,
   onStart,
+  canManageSprint,
 }: {
   sprints: Array<{ id: string; name: string; state: string }>
   busy: boolean
   onCreate: (name: string, goal: string) => void
   onStart: (id: string) => void
+  canManageSprint: boolean
 }) {
   const [name, setName] = useState('')
   const [goal, setGoal] = useState('')
   const planned = sprints.filter((s) => s.state === 'planned')
+
+  // 스프린트 관리 권한이 없으면 시작·생성 컨트롤 대신 안내만 보인다 — 눌러야 403 을 만나는 UX 를 피한다.
+  if (!canManageSprint) {
+    return (
+      <div className="flex max-w-[36rem] flex-col gap-3 rounded-lg border border-line bg-panel p-5">
+        <h2 className="m-0 text-heading-sm">진행 중인 스프린트가 없습니다</h2>
+        <p className="m-0 text-body-sm text-ink-secondary">
+          스프린트 시작·생성은 스프린트 관리 권한이 있는 구성원이 합니다.
+        </p>
+      </div>
+    )
+  }
 
   return (
     <div className="flex max-w-[36rem] flex-col gap-3 rounded-lg border border-line bg-panel p-5">

@@ -185,7 +185,7 @@ hook 만 있던 반쪽 기능(저장 필터 삭제·릴리스 아이템 배정)�
 `inbox.tsx` 에 워크 그래프 노티 4종 칩(`item_assigned`/`item_changed`/`sprint_changed`/`release_created`)·`/releases` 딥링크 추가.
 
 ### 남은 폴리시 (P2 이하)
-- [ ] UI 가 `my-permissions` 를 읽어 버튼 가시성을 서버 판정과 맞추기 (현재 서버는 이미 거부하나 UI 는 시도 후 403 을 받는다)
+- [x] UI 가 `my-permissions` 를 읽어 버튼 가시성을 서버 판정과 맞추기 — `useMyPermissions` 훅으로 스프린트·릴리스·자동화·보드 설정 컨트롤을 권한 없는 사용자에게 감춘다(서버는 여전히 강제)
 - [ ] 코멘트·멘션 발생원(`INERT_NOTIFICATION_EVENTS`) — 워크 그래프에 기능 추가 시 함께 발화
 
 ---
@@ -224,7 +224,7 @@ hook 만 있던 반쪽 기능(저장 필터 삭제·릴리스 아이템 배정)�
 10. ~~**저장 필터 공유 토글**~~ — `POST /saved-filters/:id/share` (작성자만) + issues 화면 토글
 
 ### 후속 폴리시 (패리티 필수 아님)
-- UI 가 `my-permissions` 를 읽어 버튼 가시성을 서버 판정과 맞추기 (현재 서버는 이미 거부, UI 는 시도 후 403)
+- ~~UI 가 `my-permissions` 를 읽어 버튼 가시성을 서버 판정과 맞추기~~ — 완료 (`useMyPermissions`, sprint/release/automation/board 컨트롤 게이트)
 - 코멘트·멘션 발생원(`INERT_NOTIFICATION_EVENTS`) — 워크 그래프에 코멘트 기능 추가 시 함께 발화
 - 자동화를 잡 레일로 옮기기 — AI 관여 액션(예: AI 초안 생성 액션)이 생기면 런 경유가 필요해진다
 - 릴리스 노트·자연어 규칙 초안의 provenance 영속화 (현재는 전이 초안이라 저장 시점에만 근거가 남음)

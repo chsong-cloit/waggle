@@ -5,6 +5,7 @@ import { OfflineBadge } from '@/components/offline-badge'
 import { SectionHeading } from '@/components/primitives'
 import { cn } from '@/lib/cn'
 import { color, type ColorRef } from '@/lib/tokens'
+import { useMyPermissions } from '@/lib/use-permissions'
 import { RELEASE_STATE_LABEL, useReleases, type ReleaseItem } from '@/lib/use-releases'
 
 const TABS = ['릴리스', '컴포넌트'] as const
@@ -28,6 +29,8 @@ export function Releases() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const releases = useReleases()
+  const perms = useMyPermissions()
+  const canManage = perms.can('release_manage')
 
   return (
     <main
@@ -42,7 +45,7 @@ export function Releases() {
           </p>
         </div>
         {releases.offline && <OfflineBadge onRetry={() => void releases.reload()} />}
-        {tab === '릴리스' && (
+        {tab === '릴리스' && canManage && (
           <Button variant="primary" size="sm" className="ml-auto" onClick={() => setCreating(true)}>
             새 릴리스
           </Button>
@@ -88,6 +91,7 @@ export function Releases() {
           onAddItem={releases.addItemToRelease}
           onRemoveItem={releases.removeItemFromRelease}
           onDraftNotes={releases.draftNotes}
+          canManage={canManage}
         />
       )}
 
@@ -109,6 +113,7 @@ function ReleasesTab({
   onAddItem,
   onRemoveItem,
   onDraftNotes,
+  canManage,
 }: {
   releases: Release[]
   items: ReleaseItem[]
@@ -120,6 +125,7 @@ function ReleasesTab({
   onAddItem: (releaseId: string, itemId: string) => Promise<void>
   onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
   onDraftNotes: (releaseId: string) => Promise<{ notes: string; itemCount: number } | null>
+  canManage: boolean
 }) {
   const selected = releases.find((r) => r.id === selectedId) ?? null
 
@@ -168,6 +174,7 @@ function ReleasesTab({
             onAddItem={onAddItem}
             onRemoveItem={onRemoveItem}
             onDraftNotes={onDraftNotes}
+            canManage={canManage}
           />
         ) : (
           <p className="m-0 text-body-sm text-ink-muted">왼쪽에서 릴리스를 고르면 자세히 보입니다.</p>
@@ -195,12 +202,14 @@ function ReleaseDetail({
   onAddItem,
   onRemoveItem,
   onDraftNotes,
+  canManage,
 }: {
   release: Release
   items: ReleaseItem[]
   onAddItem: (releaseId: string, itemId: string) => Promise<void>
   onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
   onDraftNotes: (releaseId: string) => Promise<{ notes: string; itemCount: number } | null>
+  canManage: boolean
 }) {
   const byId = new Map(items.map((i) => [i.id, i]))
   const assignable = items.filter((i) => !release.itemIds.includes(i.id))
@@ -255,32 +264,29 @@ function ReleaseDetail({
 
       <SectionHeading count={String(release.itemIds.length)}>포함된 항목</SectionHeading>
 
-      {/* 배정 피커 — 아직 이 릴리스에 없는 아이템만 고를 수 있다. */}
-      <div className="flex items-center gap-2">
-        <select
-          aria-label="배정할 아이템"
-          value={picking}
-          onChange={(e) => setPicking(e.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-2 text-body-sm text-ink"
-        >
-          <option value="">
-            {assignable.length === 0 ? '배정할 아이템이 없습니다' : '아이템 선택…'}
-          </option>
-          {assignable.map((i) => (
-            <option key={i.id} value={i.id}>
-              {i.displayId} · {i.title}
+      {/* 배정 피커 — 아직 이 릴리스에 없는 아이템만 고를 수 있다. 관리 권한자만 보인다. */}
+      {canManage && (
+        <div className="flex items-center gap-2">
+          <select
+            aria-label="배정할 아이템"
+            value={picking}
+            onChange={(e) => setPicking(e.target.value)}
+            className="min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-2 text-body-sm text-ink"
+          >
+            <option value="">
+              {assignable.length === 0 ? '배정할 아이템이 없습니다' : '아이템 선택…'}
             </option>
-          ))}
-        </select>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={!picking || busy}
-          onClick={() => void add()}
-        >
-          배정
-        </Button>
-      </div>
+            {assignable.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.displayId} · {i.title}
+              </option>
+            ))}
+          </select>
+          <Button variant="secondary" size="sm" disabled={!picking || busy} onClick={() => void add()}>
+            배정
+          </Button>
+        </div>
+      )}
 
       {release.itemIds.length === 0 ? (
         <p className="m-0 rounded-lg border border-line bg-panel px-4 py-6 text-center text-body-sm text-ink-secondary">
@@ -298,13 +304,15 @@ function ReleaseDetail({
                 <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">
                   {it?.title ?? '워크 아이템'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void onRemoveItem(release.id, itemId)}
-                  className="cursor-pointer text-label text-ink-muted transition-colors hover:text-danger"
-                >
-                  해제
-                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => void onRemoveItem(release.id, itemId)}
+                    className="cursor-pointer text-label text-ink-muted transition-colors hover:text-danger"
+                  >
+                    해제
+                  </button>
+                )}
               </div>
             )
           })}

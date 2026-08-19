@@ -7,6 +7,7 @@ import {
   TRIGGER_LABEL,
   useAutomation,
 } from '@/lib/use-automation'
+import { useMyPermissions } from '@/lib/use-permissions'
 
 const TRIGGERS = Object.keys(TRIGGER_LABEL) as TriggerType[]
 const ACTIONS = Object.keys(AUTOMATION_ACTION_LABEL) as AutomationActionType[]
@@ -19,6 +20,8 @@ const ACTIONS = Object.keys(AUTOMATION_ACTION_LABEL) as AutomationActionType[]
  */
 export function AutomationPanel({ onClose }: { onClose: () => void }) {
   const automation = useAutomation()
+  const perms = useMyPermissions()
+  const canManage = perms.can('automation_manage')
   const [showForm, setShowForm] = useState(false)
   const [expandedRule, setExpandedRule] = useState<string | null>(null)
 
@@ -29,15 +32,17 @@ export function AutomationPanel({ onClose }: { onClose: () => void }) {
         <span className="font-mono text-mono-sm text-ink-muted">
           {automation.rules.length}개
         </span>
-        <Button
-          variant="outline"
-          size="sm"
-          className="ml-auto"
-          onClick={() => setShowForm(!showForm)}
-        >
-          {showForm ? '취소' : '+ 규칙 추가'}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onClose}>
+        {canManage && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto"
+            onClick={() => setShowForm(!showForm)}
+          >
+            {showForm ? '취소' : '+ 규칙 추가'}
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" className={canManage ? '' : 'ml-auto'} onClick={onClose}>
           닫기
         </Button>
       </div>
@@ -77,6 +82,7 @@ export function AutomationPanel({ onClose }: { onClose: () => void }) {
               }
               onToggle={(enabled) => automation.toggleRule(rule.id, enabled)}
               loadExecutions={automation.loadExecutions}
+              canManage={canManage}
             />
           ))}
         </div>
@@ -96,12 +102,14 @@ function RuleRow({
   onToggleExpand,
   onToggle,
   loadExecutions,
+  canManage,
 }: {
   rule: AutomationRule
   expanded: boolean
   onToggleExpand: () => void
   onToggle: (enabled: boolean) => void
   loadExecutions: (ruleId: string) => Promise<AutomationExecution[]>
+  canManage: boolean
 }) {
   const [executions, setExecutions] = useState<AutomationExecution[]>([])
   const [loadingHistory, setLoadingHistory] = useState(false)
@@ -124,15 +132,17 @@ function RuleRow({
   return (
     <div className="flex flex-col bg-panel">
       <div className="flex flex-wrap items-center gap-3 px-3.5 py-3">
-        {/* 토글 스위치 */}
+        {/* 토글 스위치 — 관리 권한자만 조작할 수 있다(권한 없으면 상태 표시만). */}
         <button
           type="button"
           role="switch"
           aria-checked={rule.enabled}
           aria-label={`${rule.name} ${rule.enabled ? '비활성화' : '활성화'}`}
-          onClick={() => onToggle(!rule.enabled)}
+          disabled={!canManage}
+          onClick={() => canManage && onToggle(!rule.enabled)}
           className={cn(
-            'relative h-5 w-9 flex-none cursor-pointer rounded-full transition-colors',
+            'relative h-5 w-9 flex-none rounded-full transition-colors',
+            canManage ? 'cursor-pointer' : 'cursor-not-allowed opacity-60',
             rule.enabled ? 'bg-accent' : 'bg-inset',
           )}
         >
