@@ -44,6 +44,7 @@ model Project {
   automationRules   AutomationRule[]
   permissionScheme  PermissionScheme?
   notificationScheme NotificationScheme?
+  involvementPolicy InvolvementPolicy?
 
   @@map("project")
 }
@@ -700,6 +701,18 @@ model NotificationScheme {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@map("notification_scheme")
+}
+
+/// AI 관여 정책 — 프로젝트당 1개 (FR-37). capabilityId→level 오버라이드.
+/// 빠진 역량은 카탈로그 기본값을 쓴다. 우회 불가 액션은 서버가 auto 를 거부한다.
+model InvolvementPolicy {
+  projectId String   @id @map("project_id") @db.Char(26)
+  levels    Json     @default("{}")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("involvement_policy")
 }
 
 /// context-hub 소유. 스토리당 1개(FR-4).

@@ -17,6 +17,7 @@ export * from './events.js'
 // 필요하고, 서버(Node, DOM 없음)가 index 를 임포트할 때 깨진다.
 // 클라이언트는 `@waggle/contracts/desktop` 서브패스로 가져간다.
 export * from './work-item.js'
+export * from './involvement.js'
 export * from './bundle.js'
 export * from './calendar.js'
 export * from './run.js'

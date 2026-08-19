@@ -26,6 +26,7 @@ import {
   CreateWorkItem,
   DraftAutomationRule,
   MapSession,
+  UpdateInvolvementPolicy,
   LinkWorkItems,
   ResolveDrafts,
   ResolveEstimate,
@@ -45,6 +46,7 @@ import { ZodPipe } from '../../zod.pipe.js'
 import { PROJECT_QUERY_PORT, type ProjectQueryPort } from '../safety/ports.js'
 import { AutomationService } from './automation.service.js'
 import { BoardConfigService } from './board-config.service.js'
+import { InvolvementService } from './involvement.service.js'
 import { IssueExtensionService } from './issue-extension.service.js'
 import { ProjectService } from './project.service.js'
 import { ReleaseService } from './release.service.js'
@@ -68,6 +70,7 @@ class ProjectController {
     private readonly reports: ReportService,
     private readonly automation: AutomationService,
     private readonly schemes: SchemeService,
+    private readonly involvement: InvolvementService,
   ) {}
 
   @Get()
@@ -400,6 +403,24 @@ class ProjectController {
   ) {
     return this.schemes.updateNotificationScheme(id, body, req.principal!)
   }
+
+  /* ── AI 관여 매트릭스 (FR-37) ──────────────────────────── */
+
+  /** 관여 매트릭스 조회 — 카탈로그에 프로젝트 수준을 적용한 표. */
+  @Get(':id/involvement')
+  getInvolvement(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.involvement.getMatrix(id, req.principal!)
+  }
+
+  /** 관여 수준 갱신 — project_admin. 우회 불가 액션에는 auto 불가. */
+  @Put(':id/involvement')
+  updateInvolvement(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdateInvolvementPolicy)) body: UpdateInvolvementPolicy,
+  ) {
+    return this.involvement.updatePolicy(id, body, req.principal!)
+  }
 }
 
 @Controller('api')
@@ -410,6 +431,7 @@ class WorkItemController {
     private readonly issueExt: IssueExtensionService,
     private readonly automation: AutomationService,
     private readonly sessions: SessionMappingService,
+    private readonly involvement: InvolvementService,
   ) {}
 
   /** 칸반 보드 — 텍스트·구조 필터(담당자/라벨/스프린트)를 함께 받는다(FR-6). */
@@ -614,6 +636,12 @@ class WorkItemController {
     return this.sessions.listForItem(id, req.principal!)
   }
 
+  /** 이 이슈의 AI 관여 — 현재 단계 + 역량별 수준·상태 (FR-37). */
+  @Get('work-items/:id/involvement')
+  itemInvolvement(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.involvement.itemInvolvement(id, req.principal!)
+  }
+
   /**
    * 세션 매핑 시작 — MCP `map_session` 도구와 같은 계약. 내장 코딩 세션(FR-26)도
    * 이 경로를 내부 소비한다. `workItemId` 는 바디에 싣는다(MCP 계약과 일치).
@@ -640,6 +668,7 @@ class WorkItemController {
     AutomationService,
     SchemeService,
     SessionMappingService,
+    InvolvementService,
     // safety 는 이 토큰만 알고 work-graph 를 import 하지 않는다(AD-1).
     {
       provide: PROJECT_QUERY_PORT,
@@ -661,6 +690,7 @@ class WorkItemController {
     AutomationService,
     SchemeService,
     SessionMappingService,
+    InvolvementService,
     PROJECT_QUERY_PORT,
   ],
 })

@@ -9,6 +9,7 @@ import {
   type WorkItemStatus,
 } from '@waggle/contracts'
 import { ActivityLog } from '@/components/activity-log'
+import { AiInvolvementPanel } from '@/components/ai-involvement-panel'
 import { Button } from '@/components/button'
 import { ContextBundlePanel } from '@/components/context-bundle-panel'
 import { DocStatusBadge } from '@/components/doc-status-badge'
@@ -255,6 +256,9 @@ export function WorkItemDetail() {
             statusLabelOf={(id) => statusLabel(workflow.states, id)}
           />
         )}
+
+        {/* FR-37: 이 이슈에 AI가 무엇을 해주는가 — 단계별 관여. */}
+        <AiInvolvementPanel workItemId={item.id} />
 
         {/* FR-38: 연결 세션 — MCP session.map · 내장 코딩 세션이 남긴 매핑. 대화 내용은 저장 안 함. */}
         <section className="flex max-w-[46rem] flex-col gap-2">
