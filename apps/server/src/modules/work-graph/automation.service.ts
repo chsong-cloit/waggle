@@ -1,22 +1,36 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
+import { AutomationActionType, QueryCondition, TriggerType } from '@waggle/contracts'
 import type {
-  AutomationActionType,
   AutomationExecution,
   AutomationRule,
-  CreateAutomationRule,
+  AutomationRuleDraft,
   DomainEventName,
+  DraftAutomationRule,
+  CreateAutomationRule,
   Principal,
-  QueryCondition,
   QueryOperator,
-  TriggerType,
   UpdateAutomationRule,
   WorkItemStatus,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { EventBus, type DomainEventEnvelope } from '../../events/event-bus.js'
+import { LlmGateway } from '../llm-gateway/llm-gateway.module.js'
 import { ProjectService } from './project.service.js'
 import { WorkflowService } from './workflow.service.js'
+
+/** 자연어 → 규칙 초안 시스템 프롬프트 — 닫힌 어휘를 모델에 명시해 파싱 가능한 JSON 을 받는다. */
+const NL_RULE_SYSTEM_PROMPT = [
+  '너는 프로젝트 자동화 규칙 설계기다. 사용자의 자연어 설명을 자동화 규칙 JSON 하나로 옮긴다.',
+  '아래 형태의 JSON 객체 하나만 출력한다 — 설명·코드펜스 없이.',
+  '{ "name": string, "trigger": TRIGGER, "conditions": [{ "field": FIELD, "operator": OP, "value": string|number }], "action": ACTION, "actionParams": { ... } }',
+  'TRIGGER 는 다음 중 하나: item_created | item_status_changed | item_assigned | sprint_started | sprint_closed',
+  'ACTION 은 다음 중 하나: transition | assign | add_label | set_points | send_notification',
+  'actionParams 는 액션별로: transition→{"status":"..."}, assign→{"assigneeId":"..."}, add_label→{"label":"..."}, set_points→{"points":"..."}, send_notification→{"message":"..."}',
+  'FIELD 는: status | priority | assignee | kind | label | sprint | points',
+  'OP 는: eq | neq | in | not_in | contains | gt | lt | gte | lte | is_null | is_not_null',
+  '조건이 없으면 conditions 는 빈 배열로 둔다. name 은 규칙을 짧게 요약한 한국어 제목이다.',
+].join('\n')
 
 /** 트리거를 발화시키는 워크 그래프 이벤트 → 트리거 종류 매핑 (FR-34). */
 const TRIGGER_FOR_EVENT: Partial<Record<DomainEventName, TriggerType>> = {
@@ -68,6 +82,7 @@ export class AutomationService implements OnModuleInit {
     private readonly projects: ProjectService,
     private readonly bus: EventBus,
     private readonly workflow: WorkflowService,
+    private readonly llm: LlmGateway,
   ) {}
 
   onModuleInit(): void {
@@ -120,6 +135,64 @@ export class AutomationService implements OnModuleInit {
       },
     })
     return this.toRuleDto(row)
+  }
+
+  /**
+   * 자연어 → 규칙 초안 (FR-34, AI 제안).
+   *
+   * 초안은 **저장하지 않는다** — 사용자가 폼에서 검토·확정해야 규칙이 된다(근거 없는 AI
+   * 산출물이 정본에 바로 들어가지 않는다, AD-14 정신). 모델 출력을 규칙으로 파싱하지 못하면
+   * `rule` 을 null 로 두고 원문(`raw`)을 함께 돌려준다.
+   */
+  async draftFromNL(
+    projectId: string,
+    input: DraftAutomationRule,
+    actor: Principal,
+  ): Promise<{ rule: AutomationRuleDraft | null; raw: string }> {
+    await this.projects.assertPermission(projectId, actor.id, 'automation_manage')
+    const result = await this.llm.chat({
+      priorityClass: 'interactive',
+      projectId,
+      messages: [
+        { role: 'system', content: NL_RULE_SYSTEM_PROMPT },
+        { role: 'user', content: input.description },
+      ],
+    })
+    const raw = result.content?.trim() ?? ''
+    return { rule: this.parseRuleDraft(raw), raw }
+  }
+
+  /** 모델 출력에서 첫 JSON 객체를 뽑아 닫힌 어휘로 검증한다. 어긋나면 null. */
+  private parseRuleDraft(raw: string): AutomationRuleDraft | null {
+    const match = raw.match(/\{[\s\S]*\}/)
+    if (!match) return null
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(match[0])
+    } catch {
+      return null
+    }
+    if (!parsed || typeof parsed !== 'object') return null
+    const o = parsed as Record<string, unknown>
+    const trigger = TriggerType.safeParse(o.trigger)
+    const action = AutomationActionType.safeParse(o.action)
+    if (!trigger.success || !action.success) return null
+    const conditions = Array.isArray(o.conditions)
+      ? o.conditions
+          .map((c) => QueryCondition.safeParse(c))
+          .filter((r): r is { success: true; data: QueryCondition } => r.success)
+          .map((r) => r.data)
+      : []
+    const actionParams =
+      o.actionParams && typeof o.actionParams === 'object' && !Array.isArray(o.actionParams)
+        ? Object.fromEntries(
+            Object.entries(o.actionParams as Record<string, unknown>)
+              .filter(([, v]) => typeof v === 'string')
+              .map(([k, v]) => [k, v as string]),
+          )
+        : {}
+    const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim() : '자동화 규칙'
+    return { name, trigger: trigger.data, conditions, action: action.data, actionParams }
   }
 
   /** 자동화 규칙 갱신 — 부분 갱신. 활성화 토글 포함. */

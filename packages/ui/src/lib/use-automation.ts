@@ -3,6 +3,7 @@ import type {
   AutomationActionType,
   AutomationExecution,
   AutomationRule,
+  AutomationRuleDraft,
   CreateAutomationRule,
   TriggerType,
 } from '@waggle/contracts'
@@ -98,12 +99,28 @@ export function useAutomation() {
     }
   }, [])
 
+  /** 자연어 → 규칙 초안 (AI). 저장하지 않고 초안만 받아 폼을 채운다. */
+  const draftRule = useCallback(
+    async (
+      description: string,
+    ): Promise<{ rule: AutomationRuleDraft | null; raw: string } | null> => {
+      const active = activeProjectId
+      if (!active) return null
+      return api.post<{ rule: AutomationRuleDraft | null; raw: string }>(
+        `/api/projects/${active}/automation-rules/draft`,
+        { description },
+      )
+    },
+    [activeProjectId],
+  )
+
   return {
     ...state,
     reload: load,
     createRule,
     toggleRule,
     loadExecutions,
+    draftRule,
   }
 }
 

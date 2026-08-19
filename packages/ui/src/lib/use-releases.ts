@@ -103,12 +103,26 @@ export function useReleases() {
     [activeProjectId],
   )
 
+  /** 릴리스 노트 AI 초안 — 저장하지 않고 텍스트만 받아 화면이 보여준다. */
+  const draftNotes = useCallback(
+    async (releaseId: string): Promise<{ notes: string; itemCount: number } | null> => {
+      const active = activeProjectId
+      if (!active) return null
+      return api.post<{ notes: string; itemCount: number }>(
+        `/api/projects/${active}/releases/${releaseId}/notes/draft`,
+        {},
+      )
+    },
+    [activeProjectId],
+  )
+
   return {
     ...state,
     reload: load,
     createRelease,
     addItemToRelease,
     removeItemFromRelease,
+    draftNotes,
   }
 }
 

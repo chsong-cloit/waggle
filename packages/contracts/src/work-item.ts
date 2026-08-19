@@ -663,6 +663,27 @@ export const CreateAutomationRule = z.object({
 })
 export type CreateAutomationRule = z.infer<typeof CreateAutomationRule>
 
+/** 자연어 → 자동화 규칙 초안 요청 (FR-34). 초안은 사람이 검토·확정해야 규칙이 된다. */
+export const DraftAutomationRule = z.object({
+  description: z.string().min(1).max(500),
+}).strict()
+export type DraftAutomationRule = z.infer<typeof DraftAutomationRule>
+
+/**
+ * 자연어 초안 응답 — 파싱된 규칙 초안(성공 시)과 원문(항상).
+ *
+ * `rule` 이 null 이면 모델 출력을 규칙으로 파싱하지 못한 것이다 — 그 경우에도 원문(`raw`)을
+ * 돌려줘 화면이 "이해하지 못했다"가 아니라 모델이 뭐라고 했는지 보여줄 수 있게 한다.
+ */
+export const AutomationRuleDraft = z.object({
+  name: z.string(),
+  trigger: TriggerType,
+  conditions: z.array(QueryCondition),
+  action: AutomationActionType,
+  actionParams: z.record(z.string(), z.string()),
+})
+export type AutomationRuleDraft = z.infer<typeof AutomationRuleDraft>
+
 /** 자동화 규칙 갱신 — 부분 갱신. 활성화 토글 포함. */
 export const UpdateAutomationRule = z.object({
   name: z.string().min(1).max(120).optional(),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AutomationActionType, AutomationExecution, AutomationRule, CreateAutomationRule, TriggerType } from '@waggle/contracts'
+import type { AutomationActionType, AutomationExecution, AutomationRule, AutomationRuleDraft, CreateAutomationRule, TriggerType } from '@waggle/contracts'
 import { Button } from '@/components/button'
 import { cn } from '@/lib/cn'
 import {
@@ -54,6 +54,7 @@ export function AutomationPanel({ onClose }: { onClose: () => void }) {
             setShowForm(false)
           }}
           onCancel={() => setShowForm(false)}
+          onDraft={automation.draftRule}
         />
 
       )}
@@ -221,9 +222,13 @@ function RuleRow({
 function RuleForm({
   onCreate,
   onCancel,
+  onDraft,
 }: {
   onCreate: (input: Omit<CreateAutomationRule, 'projectId'>) => Promise<void>
   onCancel: () => void
+  onDraft: (
+    description: string,
+  ) => Promise<{ rule: AutomationRuleDraft | null; raw: string } | null>
 }) {
   const [name, setName] = useState('')
   const [trigger, setTrigger] = useState<TriggerType>('item_created')
@@ -232,6 +237,32 @@ function RuleForm({
   const [actionParamValue, setActionParamValue] = useState('')
   const [actionParams, setActionParams] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  const [nlText, setNlText] = useState('')
+  const [nlBusy, setNlBusy] = useState(false)
+  const [nlError, setNlError] = useState<string | null>(null)
+
+  // 자연어 → 초안. 파싱된 규칙이 오면 폼을 채운다(사람이 검토·확정한다).
+  const applyDraft = async () => {
+    const desc = nlText.trim()
+    if (!desc) return
+    setNlBusy(true)
+    setNlError(null)
+    try {
+      const result = await onDraft(desc)
+      if (result?.rule) {
+        setName(result.rule.name)
+        setTrigger(result.rule.trigger)
+        setAction(result.rule.action)
+        setActionParams(result.rule.actionParams)
+      } else {
+        setNlError('설명을 규칙으로 옮기지 못했습니다. 아래에서 직접 채워 주세요.')
+      }
+    } catch {
+      setNlError('초안 생성에 실패했습니다.')
+    } finally {
+      setNlBusy(false)
+    }
+  }
 
   const addParam = () => {
     const k = actionParamKey.trim()
@@ -271,6 +302,31 @@ function RuleForm({
   return (
     <div className="flex flex-col gap-3 rounded-md border border-line bg-card p-3">
       <h3 className="m-0 text-label font-semibold text-ink-secondary">새 규칙</h3>
+
+      {/* 자연어 → 규칙 초안 (AI) */}
+      <div className="flex flex-col gap-1.5 rounded-md border border-line bg-panel p-2.5">
+        <span className="text-label text-ink-muted">
+          자연어로 설명하면 AI가 아래 폼을 채웁니다 (검토 후 저장).
+        </span>
+        <div className="flex items-center gap-2">
+          <input
+            aria-label="자연어 규칙 설명"
+            value={nlText}
+            onChange={(e) => setNlText(e.target.value)}
+            placeholder="예: 버그가 생성되면 라벨 triage 를 붙여줘"
+            className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={nlBusy || !nlText.trim()}
+            onClick={() => void applyDraft()}
+          >
+            {nlBusy ? '작성 중…' : 'AI 초안'}
+          </Button>
+        </div>
+        {nlError && <span className="text-label text-danger">{nlError}</span>}
+      </div>
 
       <input
         aria-label="규칙 이름"

@@ -10,7 +10,16 @@ import type {
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { EventBus } from '../../events/event-bus.js'
+import { LlmGateway } from '../llm-gateway/llm-gateway.module.js'
 import { ProjectService } from './project.service.js'
+
+/** 릴리스 노트 작성 시스템 프롬프트 — 포함된 항목만 근거로 쓰게 못박는다(지어내기 금지). */
+const RELEASE_NOTES_SYSTEM_PROMPT = [
+  '너는 릴리스 노트 작성기다. 아래 릴리스에 **포함된 작업 항목만** 근거로 사용자용 릴리스 노트를',
+  '마크다운으로 작성한다. 목록에 없는 기능을 지어내지 말 것.',
+  '「## 새로운 기능」 「## 개선」 「## 버그 수정」 정도의 소제목으로 묶고, 각 항목을 한 줄로 요약한다.',
+  '한국어 존댓말. 항목이 없으면 "이번 릴리스에 포함된 변경이 없습니다"라고만 쓴다.',
+].join('\n')
 
 /**
  * 릴리스와 컴포넌트 (FR-35) — Jira 버전·컴포넌트 패리티.
@@ -24,7 +33,44 @@ export class ReleaseService {
     private readonly prisma: PrismaService,
     private readonly projects: ProjectService,
     private readonly bus: EventBus,
+    private readonly llm: LlmGateway,
   ) {}
+
+  /**
+   * 릴리스 노트 AI 초안 (FR-35).
+   *
+   * 초안은 저장하지 않는다 — 화면이 보여주고 사람이 편집한다. 포함된 항목 제목만 프롬프트에
+   * 실으므로 근거가 있는 산출이다(없는 기능을 지어내지 않게 시스템 프롬프트로 못박는다).
+   */
+  async draftNotes(
+    projectId: string,
+    releaseId: string,
+    actor: Principal,
+  ): Promise<{ notes: string; itemCount: number }> {
+    await this.projects.assertMember(projectId, actor.id)
+    const release = await this.prisma.release.findUnique({ where: { id: releaseId } })
+    if (!release || release.projectId !== projectId) {
+      throw new NotFoundException('릴리스를 찾을 수 없습니다')
+    }
+    const items = release.itemIds.length
+      ? await this.prisma.workItem.findMany({
+          where: { id: { in: release.itemIds } },
+          select: { kind: true, title: true, status: true },
+        })
+      : []
+    const lines = items.length
+      ? items.map((i) => `- [${i.kind}] ${i.title} (${i.status})`).join('\n')
+      : '(포함된 항목 없음)'
+    const result = await this.llm.chat({
+      priorityClass: 'interactive',
+      projectId,
+      messages: [
+        { role: 'system', content: RELEASE_NOTES_SYSTEM_PROMPT },
+        { role: 'user', content: `릴리스: ${release.name}\n\n포함 항목:\n${lines}` },
+      ],
+    })
+    return { notes: result.content?.trim() ?? '', itemCount: items.length }
+  }
 
   /* ── 릴리스 ───────────────────────────────────────────── */
 

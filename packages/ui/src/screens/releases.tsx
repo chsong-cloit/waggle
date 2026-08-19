@@ -87,6 +87,7 @@ export function Releases() {
           onCreate={releases.createRelease}
           onAddItem={releases.addItemToRelease}
           onRemoveItem={releases.removeItemFromRelease}
+          onDraftNotes={releases.draftNotes}
         />
       )}
 
@@ -107,6 +108,7 @@ function ReleasesTab({
   onCreate,
   onAddItem,
   onRemoveItem,
+  onDraftNotes,
 }: {
   releases: Release[]
   items: ReleaseItem[]
@@ -117,6 +119,7 @@ function ReleasesTab({
   onCreate: (input: Omit<{ name: string; description: string; releaseDate?: string }, 'projectId'>) => Promise<Release | null>
   onAddItem: (releaseId: string, itemId: string) => Promise<void>
   onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
+  onDraftNotes: (releaseId: string) => Promise<{ notes: string; itemCount: number } | null>
 }) {
   const selected = releases.find((r) => r.id === selectedId) ?? null
 
@@ -164,6 +167,7 @@ function ReleasesTab({
             items={items}
             onAddItem={onAddItem}
             onRemoveItem={onRemoveItem}
+            onDraftNotes={onDraftNotes}
           />
         ) : (
           <p className="m-0 text-body-sm text-ink-muted">왼쪽에서 릴리스를 고르면 자세히 보입니다.</p>
@@ -190,16 +194,20 @@ function ReleaseDetail({
   items,
   onAddItem,
   onRemoveItem,
+  onDraftNotes,
 }: {
   release: Release
   items: ReleaseItem[]
   onAddItem: (releaseId: string, itemId: string) => Promise<void>
   onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
+  onDraftNotes: (releaseId: string) => Promise<{ notes: string; itemCount: number } | null>
 }) {
   const byId = new Map(items.map((i) => [i.id, i]))
   const assignable = items.filter((i) => !release.itemIds.includes(i.id))
   const [picking, setPicking] = useState('')
   const [busy, setBusy] = useState(false)
+  const [notes, setNotes] = useState<string | null>(null)
+  const [notesBusy, setNotesBusy] = useState(false)
 
   const add = async () => {
     if (!picking) return
@@ -209,6 +217,16 @@ function ReleaseDetail({
       setPicking('')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const draftNotes = async () => {
+    setNotesBusy(true)
+    try {
+      const result = await onDraftNotes(release.id)
+      setNotes(result?.notes ?? '')
+    } finally {
+      setNotesBusy(false)
     }
   }
 
@@ -292,6 +310,28 @@ function ReleaseDetail({
           })}
         </div>
       )}
+
+      {/* 릴리스 노트 AI 초안 (FR-35) */}
+      <div className="flex items-center gap-2">
+        <SectionHeading count="AI">릴리스 노트</SectionHeading>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="ml-auto"
+          disabled={notesBusy}
+          onClick={() => void draftNotes()}
+        >
+          {notesBusy ? '작성 중…' : notes === null ? '초안 생성' : '다시 생성'}
+        </Button>
+      </div>
+      {notes !== null &&
+        (notes ? (
+          <pre className="m-0 max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-inset px-4 py-3 text-body-sm leading-[1.6] text-ink-secondary">
+            {notes}
+          </pre>
+        ) : (
+          <p className="m-0 text-body-sm text-ink-muted">노트를 만들지 못했습니다.</p>
+        ))}
     </div>
   )
 }

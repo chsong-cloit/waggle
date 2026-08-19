@@ -24,6 +24,7 @@ import {
   CreateSavedFilter,
   CreateSprint,
   CreateWorkItem,
+  DraftAutomationRule,
   LinkWorkItems,
   ResolveDrafts,
   ResolveEstimate,
@@ -282,6 +283,16 @@ class ProjectController {
     return this.releases.removeItem(id, releaseId, itemId, req.principal!)
   }
 
+  /** 릴리스 노트 AI 초안 (FR-35). 저장하지 않고 초안만 돌려준다. */
+  @Post(':id/releases/:releaseId/notes/draft')
+  draftReleaseNotes(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('releaseId') releaseId: string,
+  ) {
+    return this.releases.draftNotes(id, releaseId, req.principal!)
+  }
+
   /* ── 컴포넌트 (FR-35) ────────────────────────────────── */
 
   /** 컴포넌트 목록. */
@@ -340,6 +351,16 @@ class ProjectController {
     @Body(new ZodPipe(CreateAutomationRule)) body: CreateAutomationRule,
   ) {
     return this.automation.create(id, body, req.principal!)
+  }
+
+  /** 자연어 → 자동화 규칙 초안 (AI). 저장하지 않고 초안만 돌려준다 — 확정은 위 생성 경로. */
+  @Post(':id/automation-rules/draft')
+  draftAutomationRule(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(DraftAutomationRule)) body: DraftAutomationRule,
+  ) {
+    return this.automation.draftFromNL(id, body, req.principal!)
   }
 
   /* ── 권한 스킴 (FR-36) ─────────────────────────────────── */
