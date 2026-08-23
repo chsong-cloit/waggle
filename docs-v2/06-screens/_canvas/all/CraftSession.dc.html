@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .win { width: 1440px; height: 900px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; }
+    .rail { width: 176px; flex: none; background: #fff; border-right: 1px solid #e4e4e7; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+    .rg { font-size: 9px; color: #a1a1aa; padding: 10px 8px 4px; letter-spacing: .05em; }
+    .ri { font-size: 12px; color: #52525b; padding: 6px 8px; border-radius: 5px; }
+    .ri.on { background: #f4f4f5; color: #27272a; border: 1px solid #d4d4d8; }
+    .main { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 46px; flex: none; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+    .search { flex-grow: 1; max-width: 320px; height: 28px; border: 1px solid #e4e4e7; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; color: #a1a1aa; }
+    .chip { border: 1px solid #d4d4d8; border-radius: 11px; padding: 2px 9px; font-size: 10px; color: #3f3f46; }
+    .body { flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .h1 { font-size: 18px; color: #27272a; }
+    .h2 { font-size: 13px; color: #27272a; }
+    .sub { font-size: 11px; color: #71717a; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .card { border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; }
+    .btn { border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; padding: 6px 12px; font-size: 11px; color: #27272a; display: inline-flex; align-items: center; }
+    .btn2 { border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; padding: 6px 12px; font-size: 11px; color: #52525b; display: inline-flex; align-items: center; }
+    .in { border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: #3f3f46; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 9px 11px; font-size: 9px; color: #a1a1aa; line-height: 1.7; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { display: flex; flex-direction: column; }
+    .tag { border: 1px solid #d4d4d8; border-radius: 3px; padding: 1px 5px; font-size: 9px; color: #52525b; }
+    .k { font-size: 10px; color: #71717a; font-variant-numeric: tabular-nums; }
+</style>
+</helmet>
+<div class="win"><div class="rail"><div class="row" style="padding:2px 8px 12px;gap:8px;"><div style="width:22px;height:22px;border:1.5px dashed #a1a1aa;border-radius:6px;"></div><div style="font-size:13px;color:#3f3f46;">Waggle</div></div><div class="ri">오늘</div><div class="rg">일</div><div class="ri">에픽</div><div class="ri">이슈</div><div class="ri">판</div><div class="ri">흐름</div><div class="ri">내보내기</div><div class="rg">지식</div><div class="ri">팀이 아는 것</div><div class="ri">만드는 법</div><div class="rg">만들기</div><div class="ri">짓는 자리</div><div class="ri on">만드는 자리</div><div class="rg">되돌아보기</div><div class="ri">되짚기</div><div class="rg">일정</div><div class="ri">캘린더</div><div class="rg">설정</div><div class="ri">프로젝트 설정</div><div class="ri">공통 만드는 법 <span class="hint">관리자</span></div><div style="margin-top:auto;padding:8px;font-size:10px;color:#a1a1aa;">홍길동 · 팀원</div></div><div class="main"><div class="top"><div class="search">검색 &nbsp;<span style="margin-left:auto">/</span></div><div style="flex-grow:1"></div><div class="chip">에픽 온보딩 개선</div><div class="chip">실행 1</div><div class="chip">대기 3</div><div style="width:24px;height:24px;border-radius:50%;border:1px solid #d4d4d8;"></div></div><div class="body">
+<div class="row" style="gap:12px;align-items:stretch;flex-grow:1;min-height:0;">
+  <div class="col" style="width:210px;flex:none;gap:8px;">
+    <div class="h2">만드는 법</div>
+    <div class="card" style="padding:0;">
+      <div style="padding:7px 10px;font-size:10px;color:#a1a1aa;border-bottom:1px solid #f4f4f5;">공통</div>
+      <div style="padding:8px 10px;font-size:11px;background:#f4f4f5;border-bottom:1px solid #f4f4f5;">기획서 초안</div>
+      <div style="padding:8px 10px;font-size:11px;border-bottom:1px solid #f4f4f5;">회고 정리</div>
+      <div style="padding:8px 10px;font-size:11px;border-bottom:1px solid #f4f4f5;">리서치 요약</div>
+      <div style="padding:7px 10px;font-size:10px;color:#a1a1aa;border-bottom:1px solid #f4f4f5;">내 것</div>
+      <div style="padding:8px 10px;font-size:11px;">주간 보고</div>
+    </div>
+    <div class="note">앞에 보이는 것이 파일 탭이 아니라 만드는 법 목록이다 — 짓는 자리와 다른 셋 중 하나</div>
+  </div>
+  <div class="col" style="flex-grow:1;gap:8px;min-width:0;">
+    <div class="card" style="padding:9px 12px;">
+      <div class="row" style="flex-wrap:wrap;gap:6px;">
+        <div class="hint">실린 것</div><div class="tag">문서 3</div><div class="tag">이슈 12건 중 3건 사용 중</div>
+        <div class="btn2" style="padding:3px 8px;">범위 좁히기</div>
+        <div style="flex-grow:1"></div><div class="hint">로컬 폴더를 한 번도 묻지 않는다</div>
+      </div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:9px;"><div class="h2">기획서 초안</div><div class="hint">입력 2개</div></div>
+      <div class="col" style="gap:9px;">
+        <div class="col" style="gap:4px;"><div class="hint">대상 기능</div><div class="in">로그인 착지</div></div>
+        <div class="col" style="gap:4px;"><div class="hint">읽는 사람</div><div class="in">팀 전체</div></div>
+        <div class="row"><div class="btn">실행</div><div class="hint" style="align-self:center;">그 절차가 선언한 입력만 묻는다</div></div>
+      </div>
+    </div>
+    <div class="card" style="padding:12px;flex-grow:1;">
+      <div class="col" style="gap:10px;">
+        <div class="row" style="gap:8px;"><div class="tag">1/4</div><div style="font-size:11px;flex-grow:1;">팀 지식에서 근거 수집</div><div class="hint">완료</div></div>
+        <div class="row" style="gap:8px;"><div class="tag">2/4</div><div style="font-size:11px;flex-grow:1;">목차 구성</div><div class="hint">완료</div></div>
+        <div class="card" style="padding:10px;background:#fafafa;">
+          <div class="row" style="gap:8px;margin-bottom:7px;"><div class="tag">3/4</div><div style="font-size:11px;flex-grow:1;">사람에게 되묻기</div></div>
+          <div style="font-size:11px;margin-bottom:7px;">이 문서를 어느 에픽에 붙일까요?</div>
+          <div class="row"><div class="in" style="flex-grow:1;">온보딩 개선 ▾</div><div class="btn">답하기</div></div>
+          <div class="hint" style="margin-top:6px;">답하지 않으면 실행이 대기 상태로 남습니다 — 「오늘」에도 나타난다</div>
+        </div>
+        <div class="row" style="gap:8px;"><div class="tag">4/4</div><div style="font-size:11px;flex-grow:1;color:#a1a1aa;">초안 작성</div><div class="hint">대기</div></div>
+      </div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;"><div class="hint">데이터 파일 실행 결과</div><div class="row"><div class="btn2" style="padding:3px 8px;">쓴 코드 보기</div><div class="btn2" style="padding:3px 8px;">내려받기</div></div></div>
+      <div class="row" style="gap:10px;">
+        <div style="flex:1;border:1px solid #e4e4e7;border-radius:5px;padding:9px;">
+          <div class="hint" style="margin-bottom:5px;">표</div>
+          <div style="font-size:10px;color:#3f3f46;line-height:1.8;">주차 · 완료 수<br>1주 · 8<br>2주 · 12</div></div>
+        <div style="flex:1;border:1px solid #e4e4e7;border-radius:5px;padding:9px;">
+          <div class="hint" style="margin-bottom:5px;">그래프</div>
+          <div class="row" style="align-items:flex-end;gap:6px;height:44px;">
+            <div style="width:18px;height:40%;background:#d4d4d8;"></div><div style="width:18px;height:70%;background:#a1a1aa;"></div></div></div>
+      </div>
+      <div class="row" style="gap:6px;margin-top:9px;"><div class="btn2">내 메모로 저장</div><div class="btn2">팀에 올리기</div>
+        <div class="hint" style="align-self:center;">격리된 곳에서 실행 · 바깥과 통신 차단 · 쓴 코드가 함께 보인다</div></div>
+    </div>
+  </div>
+</div></div></div></div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

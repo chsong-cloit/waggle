@@ -1,0 +1,108 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "title": "1. 기본 (라이트)",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "Dark.dc.html",
+      "title": "2. 기본 (다크)",
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "ErrorServer.dc.html",
+      "title": "3. 오류 — 서버 무응답",
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "ErrorCredentials.dc.html",
+      "title": "4. 오류 — 자격 증명 불일치",
+      "x": 4080,
+      "y": 0,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "SessionExpired.dc.html",
+      "title": "5. 세션 만료 (정보 톤)",
+      "x": 0,
+      "y": 900,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "Submitting.dc.html",
+      "title": "6. 로그인하는 중",
+      "x": 1360,
+      "y": 900,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "SessionCheck.dc.html",
+      "title": "7. 세션 확인 중",
+      "x": 2720,
+      "y": 900,
+      "w": 1280,
+      "h": 800
+    },
+    {
+      "file": "DarkError.dc.html",
+      "title": "8. 오류 (다크)",
+      "x": 4080,
+      "y": 900,
+      "w": 1280,
+      "h": 800
+    }
+  ],
+  "annotations": [
+    {
+      "id": "g3-contrast-light",
+      "x": 5440,
+      "y": 0,
+      "w": 460,
+      "text": "WCAG 2.2 AA 대비 — 라이트\n\nink-primary / surface-raised\n  17.85:1\nink-secondary / surface-raised\n  7.58:1\nink-muted / surface-base\n  4.55:1\naccent-foreground / accent\n  6.97:1\ndanger / danger-surface\n  5.91:1\nrunning / running-surface\n  6.16:1\n\n전부 4.5:1 이상. ink-muted 는 base/raised 표면에서만 쓴다."
+    },
+    {
+      "id": "g3-contrast-dark",
+      "x": 5440,
+      "y": 470,
+      "w": 460,
+      "text": "WCAG 2.2 AA 대비 — 다크\n\nink-primary / surface-raised\n  13.35:1\nink-secondary / surface-raised\n  9.85:1\nink-muted / surface-base\n  6.96:1\naccent-foreground / accent\n  8.97:1\ndanger / danger-surface\n  8.51:1\nrunning / running-surface\n  8.15:1"
+    },
+    {
+      "id": "states",
+      "x": 5440,
+      "y": 940,
+      "w": 460,
+      "text": "상태 5종\n\n기본 — 1·2\n로딩 — 6(로그인 중) · 7(세션 확인 중)\n오류 — 3·4·5·8\n빈 상태 — 해당 없음. 로그인 폼이 이 화면의 기본이다\n권한 없음 — 해당 없음. 미인증이 이 화면의 기본이다\n\n세션 확인 중에는 카드를 아예 렌더하지 않는다. 로그인 화면이 깜빡이지 않게 (R-1)."
+    },
+    {
+      "id": "why-split",
+      "x": 5440,
+      "y": 1400,
+      "w": 460,
+      "text": "오류를 원인별로 나눈 이유\n\n서버 무응답(3)은 기다리는 것,\n자격 증명(4)은 다시 치는 것이다.\n사용자가 할 수 있는 일이 다르므로 한 문장으로 뭉치지 않는다.\n\n세션 만료(5)는 오류가 아니라 정보다 — danger 가 아니라 running 톤을 쓴다."
+    },
+    {
+      "id": "code-drift",
+      "x": 5440,
+      "y": 1900,
+      "w": 460,
+      "text": "기획서 ↔ 현재 코드 차이 (entry.tsx)\n\n1. 표시/숨김 토글이 코드에 없다 (컨트롤 4개 중 1개 누락)\n2. 아이디·비밀번호 «라벨»이 없다 — placeholder 로만 되어 있다\n3. 상태 영역이 고정이 아니다 — 오류가 뜰 때 카드가 밀린다\n4. 오류 문구가 원인별로 갈리지 않는다 (서버가 준 message 를 그대로 출력)\n\n이 시안은 기획서를 따랐다. 구현이 따라와야 하는 항목이다."
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

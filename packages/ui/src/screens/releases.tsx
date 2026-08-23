@@ -1,460 +1,253 @@
-import { useState } from 'react'
-import type { Release, ReleaseState } from '@waggle/contracts'
-import { Button } from '@/components/button'
-import { OfflineBadge } from '@/components/offline-badge'
-import { SectionHeading } from '@/components/primitives'
+import { useEffect, useState, useCallback } from 'react'
+import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { color, type ColorRef } from '@/lib/tokens'
-import { useMyPermissions } from '@/lib/use-permissions'
-import { RELEASE_STATE_LABEL, useReleases, type ReleaseItem } from '@/lib/use-releases'
-
-const TABS = ['릴리스', '컴포넌트'] as const
-
-/** 릴리스 상태별 색 토큰 — 상태 칩이 항상 텍스트와 짝한다. */
-const STATE_TONE: Record<ReleaseState, { surface: ColorRef; fg: ColorRef }> = {
-  planned: { surface: '--w-inset', fg: '--w-ink-secondary' },
-  in_progress: { surface: '--w-running-surface', fg: '--w-running' },
-  released: { surface: '--w-success-surface', fg: '--w-success' },
-}
+import { SectionHeading } from '@/components/primitives'
+import { getMe } from '@/lib/auth'
 
 /**
- * FR-35: 릴리스 화면 (Jira Releases 패리티).
+ * `releases` — 내보내기(R-71 · R-72 · R-130 · R-133).
  *
- * 상단 탭(릴리스/컴포넌트), 목록 + 상세. 릴리스는 버전 관리 단위(이슈를 묶어 배포 그룹으로
- * 관리), 컴포넌트는 기술 영역 분류(프론트엔드·백엔드·인프라 등)다. 데이터 조회와 생성은
- * useReleases 훅이 담당한다.
+ * 이번에 끝난 이슈로 목록 구성 · 설명 초안(완료 이슈 근거) · 사람이 고쳐 확정 · 지난 내보내기 이력.
  */
-export function Releases() {
-  const [tab, setTab] = useState<(typeof TABS)[number]>('릴리스')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
-  const releases = useReleases()
-  const perms = useMyPermissions()
-  const canManage = perms.can('release_manage')
 
-  return (
-    <main
-      aria-label="릴리스"
-      className="flex flex-1 flex-col gap-[18px] overflow-auto bg-canvas px-6 pb-7 pt-[22px]"
-    >
-      <div className="flex flex-wrap items-end gap-3.5">
-        <div>
-          <h1 className="m-0 text-display">릴리스</h1>
-          <p className="mb-0 mt-1 text-body-sm text-ink-secondary">
-            버전별로 작업을 묶어 배포를 관리합니다. 컴포넌트로 기술 영역을 분류합니다.
-          </p>
-        </div>
-        {releases.offline && <OfflineBadge onRetry={() => void releases.reload()} />}
-        {tab === '릴리스' && canManage && (
-          <Button variant="primary" size="sm" className="ml-auto" onClick={() => setCreating(true)}>
-            새 릴리스
-          </Button>
-        )}
-      </div>
-
-      <div role="tablist" aria-label="릴리스 탭" className="flex items-center gap-0.5 border-b border-line">
-        {TABS.map((label) => (
-          <button
-            key={label}
-            role="tab"
-            type="button"
-            aria-selected={tab === label}
-            onClick={() => setTab(label)}
-            className={cn(
-              '-mb-px cursor-pointer border-b-2 px-3.5 py-2.5 text-body-sm transition-colors',
-              tab === label
-                ? 'border-accent font-semibold text-ink'
-                : 'border-transparent text-ink-secondary hover:text-ink',
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {releases.loading && <p className="m-0 text-body-sm text-ink-muted">불러오는 중…</p>}
-      {releases.error && (
-        <p className="m-0 rounded-md border border-line bg-panel px-4 py-3 text-body-sm text-danger">
-          {releases.error}
-        </p>
-      )}
-
-      {!releases.loading && !releases.error && tab === '릴리스' && (
-        <ReleasesTab
-          releases={releases.releases}
-          items={releases.items}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          creating={creating}
-          onCancelCreate={() => setCreating(false)}
-          onCreate={releases.createRelease}
-          onAddItem={releases.addItemToRelease}
-          onRemoveItem={releases.removeItemFromRelease}
-          onDraftNotes={releases.draftNotes}
-          canManage={canManage}
-        />
-      )}
-
-      {!releases.loading && !releases.error && tab === '컴포넌트' && (
-        <ComponentsTab components={releases.components} />
-      )}
-    </main>
-  )
+interface ReleaseRow {
+  id: string
+  name: string
+  state: 'planned' | 'in_progress' | 'released'
+  releasedAt: string | null
+  description: string
+  issueCount: number
 }
 
-function ReleasesTab({
-  releases,
-  items,
-  selectedId,
-  onSelect,
-  creating,
-  onCancelCreate,
-  onCreate,
-  onAddItem,
-  onRemoveItem,
-  onDraftNotes,
-  canManage,
-}: {
-  releases: Release[]
-  items: ReleaseItem[]
-  selectedId: string | null
-  onSelect: (id: string) => void
-  creating: boolean
-  onCancelCreate: () => void
-  onCreate: (input: Omit<{ name: string; description: string; releaseDate?: string }, 'projectId'>) => Promise<Release | null>
-  onAddItem: (releaseId: string, itemId: string) => Promise<void>
-  onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
-  onDraftNotes: (releaseId: string) => Promise<{ notes: string; itemCount: number } | null>
-  canManage: boolean
-}) {
+interface IssueRow {
+  id: string
+  key: string
+  title: string
+  statusCategory: string
+  alreadyInRelease: string | null
+}
+
+export function Releases(): React.JSX.Element {
+  const me = getMe()
+  const pid = me?.projectId ?? ''
+  const [releases, setReleases] = useState<ReleaseRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [showCreate, setShowCreate] = useState(false)
+  const [newName, setNewName] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await api.get<ReleaseRow[]>(`/api/projects/${pid}/releases`)
+      setReleases(data)
+      if (data.length > 0 && !selectedId) setSelectedId(data[0].id)
+    } catch (e) {
+      setError((e as ApiError).message)
+    } finally {
+      setLoading(false)
+    }
+  }, [pid, selectedId])
+
+  useEffect(() => { void load() }, [load])
+
+  const onCreate = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newName.trim()) return
+    try {
+      const r = await api.post<{ id: string }>(`/api/projects/${pid}/releases`, { name: newName })
+      setNewName('')
+      setShowCreate(false)
+      setSelectedId(r.id)
+      void load()
+    } catch (e) {
+      setError((e as ApiError).message)
+    }
+  }
+
   const selected = releases.find((r) => r.id === selectedId) ?? null
 
   return (
-    <div className="flex min-h-0 flex-1 gap-[18px]">
-      {/* 좌측 릴리스 목록 */}
-      <div className="flex w-[340px] flex-none flex-col gap-2">
-        <SectionHeading count={String(releases.length)}>릴리스 목록</SectionHeading>
-        {releases.length === 0 && (
-          <p className="m-0 rounded-lg border border-line bg-panel px-4 py-6 text-center text-body-sm text-ink-secondary">
-            릴리스가 없습니다. «새 릴리스»를 눌러 만드세요.
-          </p>
+    <div className="flex min-h-0 flex-1">
+      {/* 목록 */}
+      <aside className="flex w-56 flex-none flex-col border-r border-border bg-panel">
+        <div className="flex items-center justify-between px-3 py-2">
+          <span className="text-sm font-medium text-foreground">릴리스</span>
+          <button onClick={() => setShowCreate(true)} className="text-xs text-accent hover:text-accent-hover">새 릴리스</button>
+        </div>
+        {showCreate && (
+          <form onSubmit={onCreate} className="px-2 py-2">
+            <input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="버전명"
+              className="mb-2 w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm focus:border-accent focus:outline-none"
+            />
+            <div className="flex gap-1">
+              <button type="submit" className="rounded bg-accent px-2 py-1 text-xs text-accent-foreground">추가</button>
+              <button type="button" onClick={() => setShowCreate(false)} className="rounded border border-border px-2 py-1 text-xs text-muted-foreground">취소</button>
+            </div>
+          </form>
         )}
-        <div className="flex flex-col gap-2">
+        <div className="flex-1 overflow-auto px-2">
+          {loading && <p className="py-4 text-center text-xs text-muted-foreground">불러오는 중…</p>}
+          {error && <p className="py-4 px-2 text-xs text-danger">{error}</p>}
           {releases.map((r) => (
             <button
               key={r.id}
-              type="button"
-              onClick={() => onSelect(r.id)}
+              onClick={() => setSelectedId(r.id)}
               className={cn(
-                'flex cursor-pointer flex-col gap-1.5 rounded-md border bg-panel px-3.5 py-3 text-left transition-colors hover:border-line-strong',
-                selectedId === r.id ? 'border-line-strong' : 'border-line',
+                'w-full rounded-md px-2 py-2 text-left transition-colors',
+                selectedId === r.id ? 'bg-inset' : 'hover:bg-inset/50',
               )}
             >
+              <span className="block truncate text-sm text-foreground">{r.name}</span>
               <div className="flex items-center gap-2">
-                <span className="text-body font-semibold text-ink">{r.name}</span>
-                <StateChip state={r.state} />
+                <ReleaseStateBadge state={r.state} />
+                <span className="text-xs text-muted-foreground">{r.issueCount}건</span>
               </div>
-              <span className="font-mono text-mono-sm text-ink-muted">
-                {r.itemIds.length}개 항목
-                {r.releaseDate && ` · ${new Date(r.releaseDate).toLocaleDateString('ko-KR')}`}
-              </span>
             </button>
           ))}
+          {!loading && releases.length === 0 && (
+            <p className="py-4 text-center text-xs text-muted-foreground">릴리스가 없습니다.</p>
+          )}
         </div>
-      </div>
+      </aside>
 
-      {/* 우측 상세 / 생성 폼 */}
-      <div className="flex flex-1 flex-col gap-[18px]">
-        {creating ? (
-          <CreateReleaseForm onCancel={onCancelCreate} onCreate={onCreate} />
-        ) : selected ? (
-          <ReleaseDetail
-            release={selected}
-            items={items}
-            onAddItem={onAddItem}
-            onRemoveItem={onRemoveItem}
-            onDraftNotes={onDraftNotes}
-            canManage={canManage}
-          />
+      {/* 상세 */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-auto">
+        {selected ? (
+          <ReleaseDetail release={selected} pid={pid} onChanged={load} />
         ) : (
-          <p className="m-0 text-body-sm text-ink-muted">왼쪽에서 릴리스를 고르면 자세히 보입니다.</p>
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            릴리스를 선택하거나 새 릴리스를 만드세요.
+          </div>
         )}
       </div>
     </div>
   )
 }
 
-function StateChip({ state }: { state: ReleaseState }) {
-  const tone = STATE_TONE[state]
-  return (
-    <span
-      className="inline-flex items-center rounded-full px-2.5 py-[3px] text-label font-medium"
-      style={{ background: color(tone.surface), color: color(tone.fg) }}
-    >
-      {RELEASE_STATE_LABEL[state]}
-    </span>
-  )
+function ReleaseStateBadge({ state }: { state: string }) {
+  const cls: Record<string, string> = {
+    planned: 'border-border bg-inset text-muted-foreground',
+    in_progress: 'border-running/30 bg-running-surface text-running',
+    released: 'border-success/30 bg-success-surface text-success',
+  }
+  const label: Record<string, string> = { planned: '계획', in_progress: '진행', released: '릴리스됨' }
+  return <span className={cn('rounded border px-1.5 py-0.5 text-xs', cls[state] ?? cls.planned)}>{label[state] ?? state}</span>
 }
 
-function ReleaseDetail({
-  release,
-  items,
-  onAddItem,
-  onRemoveItem,
-  onDraftNotes,
-  canManage,
-}: {
-  release: Release
-  items: ReleaseItem[]
-  onAddItem: (releaseId: string, itemId: string) => Promise<void>
-  onRemoveItem: (releaseId: string, itemId: string) => Promise<void>
-  onDraftNotes: (releaseId: string) => Promise<{ notes: string; itemCount: number } | null>
-  canManage: boolean
+function ReleaseDetail({ release, pid, onChanged }: {
+  release: ReleaseRow
+  pid: string
+  onChanged: () => void
 }) {
-  const byId = new Map(items.map((i) => [i.id, i]))
-  const assignable = items.filter((i) => !release.itemIds.includes(i.id))
-  const [picking, setPicking] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [notes, setNotes] = useState<string | null>(null)
-  const [notesBusy, setNotesBusy] = useState(false)
+  const [issues, setIssues] = useState<IssueRow[]>([])
+  const [description, setDescription] = useState(release.description)
+  const [drafting, setDrafting] = useState(false)
+  const [saving, setSaving] = useState(false)
 
-  const add = async () => {
-    if (!picking) return
-    setBusy(true)
+  const loadIssues = useCallback(async () => {
     try {
-      await onAddItem(release.id, picking)
-      setPicking('')
-    } finally {
-      setBusy(false)
-    }
+      const data = await api.get<IssueRow[]>(`/api/projects/${pid}/releases/${release.id}/candidates`)
+      setIssues(data)
+    } catch { /* 저하 */ }
+  }, [pid, release.id])
+
+  useEffect(() => { void loadIssues() }, [loadIssues])
+  useEffect(() => { setDescription(release.description) }, [release.description])
+
+  const onDraft = async () => {
+    setDrafting(true)
+    try {
+      const r = await api.post<{ text: string }>(`/api/projects/${pid}/releases/${release.id}/notes-draft`)
+      setDescription(r.text)
+    } catch { /* 저하 */ } finally { setDrafting(false) }
   }
 
-  const draftNotes = async () => {
-    setNotesBusy(true)
+  const onSaveNotes = async () => {
+    setSaving(true)
     try {
-      const result = await onDraftNotes(release.id)
-      setNotes(result?.notes ?? '')
-    } finally {
-      setNotesBusy(false)
-    }
+      await api.patch(`/api/projects/${pid}/releases/${release.id}`, { description })
+    } catch { /* 저하 */ } finally { setSaving(false) }
+  }
+
+  const onRelease = async () => {
+    try {
+      await api.post(`/api/projects/${pid}/releases/${release.id}/release`)
+      void onChanged()
+    } catch { /* 저하 */ }
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="m-0 text-heading">{release.name}</h2>
-        <StateChip state={release.state} />
-        <span className="ml-auto font-mono text-mono-sm text-ink-muted">
-          {new Date(release.createdAt).toLocaleDateString('ko-KR')} 생성
-        </span>
-      </div>
-
-      {release.description && (
-        <p className="m-0 max-w-[74ch] text-body-sm leading-[1.65] text-ink-secondary">
-          {release.description}
-        </p>
-      )}
-
-      {release.releaseDate && (
-        <div className="flex items-center gap-2 text-label text-ink-secondary">
-          <span className="text-ink-muted">출시일</span>
-          <span>{new Date(release.releaseDate).toLocaleDateString('ko-KR')}</span>
-        </div>
-      )}
-
-      <SectionHeading count={String(release.itemIds.length)}>포함된 항목</SectionHeading>
-
-      {/* 배정 피커 — 아직 이 릴리스에 없는 아이템만 고를 수 있다. 관리 권한자만 보인다. */}
-      {canManage && (
+    <div className="overflow-auto p-6">
+      <div className="mx-auto max-w-2xl space-y-4">
         <div className="flex items-center gap-2">
-          <select
-            aria-label="배정할 아이템"
-            value={picking}
-            onChange={(e) => setPicking(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-line bg-panel px-3 py-2 text-body-sm text-ink"
-          >
-            <option value="">
-              {assignable.length === 0 ? '배정할 아이템이 없습니다' : '아이템 선택…'}
-            </option>
-            {assignable.map((i) => (
-              <option key={i.id} value={i.id}>
-                {i.displayId} · {i.title}
-              </option>
-            ))}
-          </select>
-          <Button variant="secondary" size="sm" disabled={!picking || busy} onClick={() => void add()}>
-            배정
-          </Button>
+          <h1 className="flex-1 text-xl font-semibold text-foreground">{release.name}</h1>
+          <ReleaseStateBadge state={release.state} />
         </div>
-      )}
 
-      {release.itemIds.length === 0 ? (
-        <p className="m-0 rounded-lg border border-line bg-panel px-4 py-6 text-center text-body-sm text-ink-secondary">
-          이 릴리스에 포함된 항목이 없습니다.
-        </p>
-      ) : (
-        <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">
-          {release.itemIds.map((itemId) => {
-            const it = byId.get(itemId)
-            return (
-              <div key={itemId} className="flex items-center gap-2.5 bg-panel px-3.5 py-2.5">
-                <span className="font-mono text-mono-sm text-ink-muted">
-                  {it?.displayId ?? itemId.slice(-8)}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">
-                  {it?.title ?? '워크 아이템'}
-                </span>
-                {canManage && (
-                  <button
-                    type="button"
-                    onClick={() => void onRemoveItem(release.id, itemId)}
-                    className="cursor-pointer text-label text-ink-muted transition-colors hover:text-danger"
-                  >
-                    해제
-                  </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {/* 릴리스 노트 AI 초안 (FR-35) */}
-      <div className="flex items-center gap-2">
-        <SectionHeading count="AI">릴리스 노트</SectionHeading>
-        <Button
-          variant="secondary"
-          size="sm"
-          className="ml-auto"
-          disabled={notesBusy}
-          onClick={() => void draftNotes()}
-        >
-          {notesBusy ? '작성 중…' : notes === null ? '초안 생성' : '다시 생성'}
-        </Button>
-      </div>
-      {notes !== null &&
-        (notes ? (
-          <pre className="m-0 max-h-[320px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-inset px-4 py-3 text-body-sm leading-[1.6] text-ink-secondary">
-            {notes}
-          </pre>
-        ) : (
-          <p className="m-0 text-body-sm text-ink-muted">노트를 만들지 못했습니다.</p>
-        ))}
-    </div>
-  )
-}
-
-function CreateReleaseForm({
-  onCancel,
-  onCreate,
-}: {
-  onCancel: () => void
-  onCreate: (input: Omit<{ name: string; description: string; releaseDate?: string }, 'projectId'>) => Promise<Release | null>
-}) {
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [releaseDate, setReleaseDate] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async () => {
-    if (!name.trim()) {
-      setError('릴리스 이름을 입력하세요.')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await onCreate({
-        name: name.trim(),
-        description: description.trim(),
-        releaseDate: releaseDate || undefined,
-      })
-      if (result) {
-        onCancel()
-      } else {
-        setError('활성 프로젝트가 없습니다.')
-      }
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="flex w-full max-w-[480px] flex-col gap-3.5 rounded-lg border border-line bg-panel p-5">
-      <SectionHeading rule={false}>새 릴리스</SectionHeading>
-
-      <label className="flex flex-col gap-1.5">
-        <span className="text-label text-ink-secondary">이름</span>
-        <input
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="예: v2.4.0"
-          className="rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-ink"
-        />
-      </label>
-
-      <label className="flex flex-col gap-1.5">
-        <span className="text-label text-ink-secondary">설명</span>
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="이 릴리스에 포함된 변경 사항 요약"
-          rows={3}
-          className="resize-none rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-ink"
-        />
-      </label>
-
-      <label className="flex flex-col gap-1.5">
-        <span className="text-label text-ink-secondary">출시일 (선택)</span>
-        <input
-          type="date"
-          value={releaseDate}
-          onChange={(e) => setReleaseDate(e.target.value)}
-          className="rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-ink"
-        />
-      </label>
-
-      {error && <p className="m-0 text-body-sm text-danger">{error}</p>}
-
-      <div className="flex gap-2">
-        <Button variant="primary" onClick={() => void submit()} disabled={busy}>
-          {busy ? '생성 중…' : '생성'}
-        </Button>
-        <Button variant="ghost" onClick={onCancel} disabled={busy}>
-          취소
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function ComponentsTab({ components }: { components: Array<{ id: string; name: string; description: string; leadName: string | null }> }) {
-  return (
-    <div className="flex flex-col gap-3">
-      <SectionHeading count={String(components.length)}>컴포넌트</SectionHeading>
-      {components.length === 0 && (
-        <p className="m-0 rounded-lg border border-line bg-panel px-4 py-6 text-center text-body-sm text-ink-secondary">
-          컴포넌트가 없습니다.
-        </p>
-      )}
-      <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-line bg-line">
-        {components.map((c) => (
-          <div key={c.id} className="flex flex-wrap items-center gap-3 bg-panel px-3.5 py-3">
-            <span className="text-body-sm font-medium text-ink">{c.name}</span>
-            {c.description && (
-              <span className="text-body-sm text-ink-secondary">{c.description}</span>
-            )}
-            {c.leadName && (
-              <span className="ml-auto font-mono text-mono-sm text-ink-muted">
-                담당자: {c.leadName}
-              </span>
+        {/* 완료 이슈 후보 */}
+        <div>
+          <SectionHeading>완료 이슈 ({issues.length}건)</SectionHeading>
+          <p className="text-xs text-muted-foreground">완료 이슈가 후보로 제시됩니다. 다른 릴리스에 이미 담긴 것은 중복 표시됩니다.</p>
+          <div className="mt-2 space-y-1">
+            {issues.length === 0 ? (
+              <p className="text-sm text-muted-foreground">담을 수 있는 이슈가 없습니다.</p>
+            ) : (
+              issues.map((issue) => (
+                <div key={issue.id} className="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5">
+                  <span className="font-mono text-xs text-muted-foreground">{issue.key}</span>
+                  <span className="flex-1 text-sm text-foreground">{issue.title}</span>
+                  {issue.alreadyInRelease && (
+                    <span className="rounded border border-warning/30 bg-warning-surface px-1.5 py-0.5 text-xs text-warning">
+                      {issue.alreadyInRelease}에 있음
+                    </span>
+                  )}
+                </div>
+              ))
             )}
           </div>
-        ))}
+        </div>
+
+        {/* 설명 초안 */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <SectionHeading>설명</SectionHeading>
+            <button
+              onClick={onDraft}
+              disabled={drafting}
+              className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
+            >
+              {drafting ? '초안 생성 중…' : '설명 초안'}
+            </button>
+          </div>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="릴리스 노트를 작성하거나 초안을 생성하세요."
+            rows={5}
+            className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
+          />
+          <div className="flex gap-2">
+            <button onClick={onSaveNotes} disabled={saving} className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50">
+              {saving ? '저장 중…' : '저장'}
+            </button>
+            {release.state !== 'released' && (
+              <button onClick={onRelease} className="rounded-md border border-success px-3 py-1.5 text-sm text-success">
+                릴리스 확정
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 릴리스 정보 */}
+        {release.releasedAt && (
+          <p className="text-xs text-muted-foreground">릴리스 일시: {new Date(release.releasedAt).toLocaleString('ko-KR')}</p>
+        )}
       </div>
     </div>
   )

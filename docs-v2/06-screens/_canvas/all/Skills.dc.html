@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .win { width: 1440px; height: 900px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; }
+    .rail { width: 176px; flex: none; background: #fff; border-right: 1px solid #e4e4e7; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+    .rg { font-size: 9px; color: #a1a1aa; padding: 10px 8px 4px; letter-spacing: .05em; }
+    .ri { font-size: 12px; color: #52525b; padding: 6px 8px; border-radius: 5px; }
+    .ri.on { background: #f4f4f5; color: #27272a; border: 1px solid #d4d4d8; }
+    .main { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 46px; flex: none; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+    .search { flex-grow: 1; max-width: 320px; height: 28px; border: 1px solid #e4e4e7; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; color: #a1a1aa; }
+    .chip { border: 1px solid #d4d4d8; border-radius: 11px; padding: 2px 9px; font-size: 10px; color: #3f3f46; }
+    .body { flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .h1 { font-size: 18px; color: #27272a; }
+    .h2 { font-size: 13px; color: #27272a; }
+    .sub { font-size: 11px; color: #71717a; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .card { border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; }
+    .btn { border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; padding: 6px 12px; font-size: 11px; color: #27272a; display: inline-flex; align-items: center; }
+    .btn2 { border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; padding: 6px 12px; font-size: 11px; color: #52525b; display: inline-flex; align-items: center; }
+    .in { border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: #3f3f46; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 9px 11px; font-size: 9px; color: #a1a1aa; line-height: 1.7; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { display: flex; flex-direction: column; }
+    .tag { border: 1px solid #d4d4d8; border-radius: 3px; padding: 1px 5px; font-size: 9px; color: #52525b; }
+    .k { font-size: 10px; color: #71717a; font-variant-numeric: tabular-nums; }
+</style>
+</helmet>
+<div class="win"><div class="rail"><div class="row" style="padding:2px 8px 12px;gap:8px;"><div style="width:22px;height:22px;border:1.5px dashed #a1a1aa;border-radius:6px;"></div><div style="font-size:13px;color:#3f3f46;">Waggle</div></div><div class="ri">오늘</div><div class="rg">일</div><div class="ri">에픽</div><div class="ri">이슈</div><div class="ri">판</div><div class="ri">흐름</div><div class="ri">내보내기</div><div class="rg">지식</div><div class="ri">팀이 아는 것</div><div class="ri on">만드는 법</div><div class="rg">만들기</div><div class="ri">짓는 자리</div><div class="ri">만드는 자리</div><div class="rg">되돌아보기</div><div class="ri">되짚기</div><div class="rg">일정</div><div class="ri">캘린더</div><div class="rg">설정</div><div class="ri">프로젝트 설정</div><div class="ri">공통 만드는 법 <span class="hint">관리자</span></div><div style="margin-top:auto;padding:8px;font-size:10px;color:#a1a1aa;">홍길동 · 팀원</div></div><div class="main"><div class="top"><div class="search">검색 &nbsp;<span style="margin-left:auto">/</span></div><div style="flex-grow:1"></div><div class="chip">실행 1</div><div class="chip">대기 3</div><div style="width:24px;height:24px;border-radius:50%;border:1px solid #d4d4d8;"></div></div><div class="body">
+<div class="row" style="justify-content:space-between;">
+  <div class="col"><div class="h1">만드는 법</div><div class="sub">같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정합니다.</div></div>
+  <div class="btn">새 만드는 법</div>
+</div>
+<div class="row" style="gap:14px;align-items:flex-start;flex-grow:1;min-height:0;">
+  <div class="col" style="width:260px;flex:none;gap:8px;">
+    <div class="card" style="padding:0;">
+      <div style="padding:7px 10px;font-size:10px;color:#a1a1aa;border-bottom:1px solid #f4f4f5;">공통 (관리자 배포)</div>
+      <div style="padding:9px 10px;font-size:11px;border-bottom:1px solid #f4f4f5;">기획서 초안 <span class="hint">실행 24</span></div>
+      <div style="padding:9px 10px;font-size:11px;border-bottom:1px solid #f4f4f5;">회고 정리 <span class="hint">실행 11</span></div>
+      <div style="padding:7px 10px;font-size:10px;color:#a1a1aa;border-bottom:1px solid #f4f4f5;">내 것</div>
+      <div style="padding:9px 10px;font-size:11px;background:#f4f4f5;">주간 보고</div>
+    </div>
+    <div class="note">공통 항목은 팀원에게 <strong style="color:#71717a;">편집 컨트롤이 렌더되지 않는다</strong> — «복제해서 내 것으로»만 있다</div>
+  </div>
+  <div class="col" style="flex-grow:1;gap:10px;min-width:0;">
+    <div class="card" style="padding:12px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:9px;">
+        <div class="h2">주간 보고</div>
+        <div class="row"><div class="btn2">검사</div><div class="btn2">한 번 돌려보기</div><div class="btn">저장</div></div></div>
+      <div class="col" style="gap:8px;">
+        <div class="card" style="padding:10px;">
+          <div class="row" style="gap:8px;margin-bottom:7px;"><div class="tag">1</div><div style="font-size:11px;flex-grow:1;">지난 주 완료 이슈 수집</div><div class="hint">::</div></div>
+          <div class="row" style="gap:14px;font-size:10px;color:#71717a;">
+            <div>입력 — 없음</div><div>근거 — 이슈 목록</div><div>되묻기 — 없음</div><div>검사 — 0건이면 중단</div></div>
+        </div>
+        <div class="card" style="padding:10px;">
+          <div class="row" style="gap:8px;margin-bottom:7px;"><div class="tag">2</div><div style="font-size:11px;flex-grow:1;">보고 문단 작성</div><div class="hint">::</div></div>
+          <div class="row" style="gap:14px;font-size:10px;color:#71717a;">
+            <div>입력 — 대상 독자</div><div>근거 — 팀 문서 · 이슈</div><div>되묻기 — 초안 확인</div><div>검사 — 근거 칩 필수</div></div>
+        </div>
+        <div class="btn2" style="justify-content:center;">단계 추가</div>
+      </div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="hint" style="margin-bottom:7px;">검사 결과</div>
+      <div class="row" style="gap:8px;align-items:flex-start;">
+        <span style="width:14px;height:14px;border:1.5px solid #52525b;border-radius:50%;flex:none;"></span>
+        <div class="col"><div style="font-size:11px;">2단계 — 근거 선언이 비어 있습니다.</div><div class="hint">어느 줄이 왜 틀렸는지 지목한다 · 클릭하면 그 줄로 이동</div></div></div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:7px;"><div class="hint">한 번 돌려보기</div><div class="hint">소요 3.2초</div></div>
+      <div style="font-size:11px;color:#3f3f46;line-height:1.7;">이번 주 완료 12건. 온보딩 개선이 8건으로 가장 많았습니다.</div>
+      <div class="row" style="gap:6px;margin-top:8px;"><div class="tag">근거 · 이슈 12건</div><div class="hint">시험 결과는 저장되지 않고 버려진다</div></div>
+    </div>
+  </div>
+</div></div></div></div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

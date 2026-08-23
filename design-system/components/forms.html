@@ -1,0 +1,93 @@
+<!-- @dsCard group="Components" name="Forms" subtitle="네이티브 요소에 토큰만 입힌다 — 스크립트 없음" viewport="640x560" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 입력</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.stack { display: grid; gap: var(--w-space-3); }
+.row { display: flex; align-items: center; gap: var(--w-space-2); flex-wrap: wrap; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--w-space-3); }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+ul.dod { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--w-space-1); }
+ul.dod li { display: flex; align-items: center; gap: var(--w-space-2); font-size: var(--w-text-body); }
+ul.dod li.done span { color: var(--w-ink-muted); text-decoration: line-through; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">기본</div>
+  <div class="stack">
+    <div>
+      <label class="w-field-label" for="a">이름</label>
+      <input class="w-field" id="a" value="Waggle" />
+    </div>
+    <div>
+      <label class="w-field-label" for="b">설명</label>
+      <textarea class="w-field" id="b" rows="3">개발팀용 AI 통합 플랫폼</textarea>
+    </div>
+    <div class="two">
+      <div>
+        <label class="w-field-label" for="c">우선순위</label>
+        <select class="w-field" id="c"><option>최상</option><option selected>높음</option><option>보통</option></select>
+      </div>
+      <div>
+        <label class="w-field-label" for="d">종료 예정일</label>
+        <input class="w-field" id="d" type="date" value="2026-08-22" />
+      </div>
+    </div>
+    <div>
+      <label class="w-field-label" for="e">키</label>
+      <input class="w-field" id="e" value="WGL" disabled />
+    </div>
+  </div>
+
+  <div class="demo-head">날짜 — 자릿수를 맞춰 읽는 값</div>
+  <div class="w-stepper">
+    <button type="button" class="w-btn w-btn-sm w-btn-outline">− 1일</button>
+    <input class="w-field w-field-date" type="text" value="2026-08-21" aria-label="날짜" />
+    <button type="button" class="w-btn w-btn-sm w-btn-outline">+ 1일</button>
+  </div>
+  <p class="note">
+    날짜·시각은 모노 고정폭입니다 — 위아래로 나열될 때 자릿수가 맞아야 비교됩니다.
+    증감 버튼이 붙는 이유는 <b>끌어서 옮기는 것이 유일한 경로가 되지 않게</b> 하기 위해서입니다.
+    캘린더·이슈 마감·릴리스 예정일이 같은 형태를 씁니다.
+  </p>
+
+  <div class="demo-head">플레이스홀더는 예시를 보여준다</div>
+  <div class="stack">
+    <input class="w-field" placeholder="key:WGL-1 AND type:story" />
+    <input class="w-field" placeholder="무엇을 할까요?" />
+  </div>
+  <p class="note">«입력하세요» 대신 <b>실제로 통하는 값</b>을 넣습니다. 조건 검색처럼 문법이 있는 칸에서는 플레이스홀더가 유일한 문법 설명입니다.</p>
+
+  <div class="demo-head">완료 조건 — 체크는 사실이지 장식이 아니다</div>
+  <ul class="dod">
+    <li class="done"><input type="checkbox" checked /><span>컨텍스트 항목마다 출처 종류·원본 링크가 보인다</span></li>
+    <li class="done"><input type="checkbox" checked /><span>인용문은 원문에서 잘라온 그대로다</span></li>
+    <li><input type="checkbox" /><span>근거가 없으면 «근거 없음»을 명시한다</span></li>
+  </ul>
+
+  <div class="demo-head">오류</div>
+  <div class="stack">
+    <input class="w-field" style="border-color:var(--w-danger)" value="key:WGL-1 ANDD type:story" />
+    <p class="w-body-sm" style="margin:0;border-radius:var(--w-radius-md);background:var(--w-danger-surface);color:var(--w-danger);padding:8px 12px">오류: ANDD 는 알 수 없는 연산자입니다</p>
+  </div>
+  <p class="note">오류는 무엇이 잘못됐는지 <b>토큰 단위로</b> 말합니다. «잘못된 입력입니다»는 고칠 방법을 알려 주지 않습니다.</p>
+
+  <div class="demo-head">규칙</div>
+  <p class="note">
+    입력 면은 <code>--w-inset</code> 입니다 — 카드(<code>--w-card</code>) 위에서도 한 단 구분됩니다.
+    포커스는 테두리를 앰버로 바꾸고, 키보드 포커스에는 추가로 2px 링이 붙습니다.
+    라벨은 항상 붙입니다. 플레이스홀더는 라벨을 대신하지 못합니다 — 값을 치는 순간 사라지기 때문입니다.
+  </p>
+</main>
+</body>
+</html>

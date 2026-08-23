@@ -1,0 +1,144 @@
+{
+  "artboards": [
+    {
+      "file": "Entry.dc.html",
+      "title": "관문",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Main.dc.html",
+      "title": "오늘",
+      "x": 1560,
+      "y": 0,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Calendar.dc.html",
+      "title": "캘린더",
+      "x": 3120,
+      "y": 0,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Epics.dc.html",
+      "title": "에픽",
+      "x": 4680,
+      "y": 0,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Issues.dc.html",
+      "title": "이슈",
+      "x": 0,
+      "y": 1020,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Board.dc.html",
+      "title": "보드",
+      "x": 1560,
+      "y": 1020,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Issue.dc.html",
+      "title": "이슈 상세",
+      "x": 3120,
+      "y": 1020,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "CodeSession.dc.html",
+      "title": "코딩 세션",
+      "x": 4680,
+      "y": 1020,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "CraftSession.dc.html",
+      "title": "일반 세션",
+      "x": 0,
+      "y": 2040,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Knowledge.dc.html",
+      "title": "팀 문서",
+      "x": 1560,
+      "y": 2040,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Skills.dc.html",
+      "title": "스킬",
+      "x": 3120,
+      "y": 2040,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Flow.dc.html",
+      "title": "흐름",
+      "x": 4680,
+      "y": 2040,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Releases.dc.html",
+      "title": "내보내기",
+      "x": 0,
+      "y": 3060,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Trace.dc.html",
+      "title": "실행 이력",
+      "x": 1560,
+      "y": 3060,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "Admin.dc.html",
+      "title": "공통 스킬",
+      "x": 3120,
+      "y": 3060,
+      "w": 1440,
+      "h": 900
+    },
+    {
+      "file": "ProjectSettings.dc.html",
+      "title": "프로젝트 설정",
+      "x": 4680,
+      "y": 3060,
+      "w": 1440,
+      "h": 900
+    }
+  ],
+  "annotations": [
+    {
+      "id": "source-of-truth",
+      "x": 0,
+      "y": -180,
+      "w": 720,
+      "text": "Waggle 16표면 — packages/ui/src/screens/*.tsx 와 styles/tokens.css 에서 그대로 떠온 값입니다.\n색·타이포·간격·반경은 앱과 같은 수치이고, 내용은 preview/fixtures.ts 의 고정 데이터입니다.\n\n각 아트보드 위 «dark» 스위치로 라이트/다크를 바꿉니다."
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

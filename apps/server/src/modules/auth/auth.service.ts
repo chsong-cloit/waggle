@@ -1,0 +1,239 @@
+import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common'
+import { createHash, randomBytes } from 'node:crypto'
+import bcrypt from 'bcryptjs'
+import { ulid } from 'ulid'
+import { PrismaService } from '../../prisma.service.js'
+import { loadConfig } from '../../config.js'
+import type { User, Landing } from '@waggle/contracts'
+
+/**
+ * v2 인증 — 서버 발급 계정 + 세션 토큰.
+ *
+ * A-18: 팀·계정·역할은 서버 구축 시점에 고정된다. 앱에 만드는 화면이 없다.
+ * 토큰은 랜덤 32바이트 → base64url. 해시(SHA-256)만 DB에 저장한다.
+ */
+@Injectable()
+export class AuthService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** 로그인 — 아이디·비밀번호 검증 후 세션 토큰 발급 */
+  async login(loginId: string, password: string): Promise<{
+    token: string
+    expiresAt: string
+    user: User
+    landing: Landing
+  }> {
+    const user = await this.prisma.user.findUnique({
+      where: { loginId },
+    })
+
+    if (!user) {
+      throw new UnauthorizedException({
+        code: 'invalid_credentials',
+        message: '아이디 또는 비밀번호가 올바르지 않습니다.',
+      })
+    }
+
+    if (!user.active) {
+      throw new ForbiddenException({
+        code: 'account_disabled',
+        message: '이 계정은 사용할 수 없습니다. 관리자에게 문의하세요.',
+      })
+    }
+
+    const ok = await bcrypt.compare(password, user.passwordHash)
+    if (!ok) {
+      throw new UnauthorizedException({
+        code: 'invalid_credentials',
+        message: '아이디 또는 비밀번호가 올바르지 않습니다.',
+      })
+    }
+
+    const config = loadConfig()
+    const token = randomBytes(32).toString('base64url')
+    const tokenHash = this.hashToken(token)
+    const expiresAt = new Date(Date.now() + config.SESSION_TTL_HOURS * 3600_000)
+
+    await this.prisma.authSession.create({
+      data: {
+        id: ulid(),
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      },
+    })
+
+    // 착지 판정 — 복귀 대상이 있으면 그 화면, 없으면 홈.
+    // 1순위에서는 항상 home (복귀 대상 판정은 3순위 이슈 화면에서 추가)
+    const landing: Landing = { kind: 'home' }
+
+    return {
+      token,
+      expiresAt: expiresAt.toISOString(),
+      user: {
+        id: user.id,
+        loginId: user.loginId,
+        name: user.name,
+        email: user.email ?? undefined,
+        role: user.role as 'admin' | 'lead' | 'member',
+        active: user.active,
+      },
+      landing,
+    }
+  }
+
+  /** 세션 검증 — 토큰 해시로 조회. 만료 시 401 */
+  async verifySession(token: string): Promise<{ userId: string; user: User } | null> {
+    const tokenHash = this.hashToken(token)
+    const session = await this.prisma.authSession.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    })
+
+    if (!session) return null
+    if (session.expiresAt < new Date()) return null
+    if (!session.user.active) return null
+
+    return {
+      userId: session.userId,
+      user: {
+        id: session.user.id,
+        loginId: session.user.loginId,
+        name: session.user.name,
+        email: session.user.email ?? undefined,
+        role: session.user.role as 'admin' | 'lead' | 'member',
+        active: session.user.active,
+      },
+    }
+  }
+
+  /** 로그아웃 — 세션 삭제 */
+  async logout(token: string): Promise<void> {
+    const tokenHash = this.hashToken(token)
+    await this.prisma.authSession.deleteMany({ where: { tokenHash } })
+  }
+
+  /** `GET /me` — 사용자·팀·AI 연결·권한·프로젝트 */
+  async me(userId: string): Promise<{
+    user: User
+    team: { id: string; name: string }
+    aiConnected: boolean
+    permissions: string[]
+    projectId: string
+  }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } })
+    if (!user || !user.active) return null as never
+
+    const team = await this.prisma.team.findFirst()
+    const project = await this.prisma.project.findFirst()
+
+    // AI 연결 여부 — LLM 단일 포트에 헬스 체크(A-3)
+    const aiConnected = await this.checkAiConnected()
+
+    // 권한 투영 — 권한 스킴에서 역할에 따른 허용 행위 조회
+    const permissions = await this.resolvePermissions(userId, user.role)
+
+    return {
+      user: {
+        id: user.id,
+        loginId: user.loginId,
+        name: user.name,
+        email: user.email ?? undefined,
+        role: user.role as 'admin' | 'lead' | 'member',
+        active: user.active,
+      },
+      team: team ? { id: team.id, name: team.name } : { id: '', name: '' },
+      aiConnected,
+      permissions,
+      projectId: project?.id ?? '',
+    }
+  }
+
+  /** 권한 스킴에서 역할에 따른 허용 행위 목록 */
+  private async resolvePermissions(_userId: string, role: string): Promise<string[]> {
+    const scheme = await this.prisma.permissionScheme.findFirst()
+    if (!scheme) {
+      // 스킴이 없으면 역할 기본값
+      if (role === 'admin') return ['*']
+      if (role === 'lead') return ['issue_create', 'issue_edit', 'issue_transition', 'sprint_manage', 'workflow_edit']
+      return ['issue_create', 'issue_edit', 'issue_transition']
+    }
+
+    const grants = scheme.grants as Record<string, string[]>
+    const perms: string[] = []
+    for (const [action, roles] of Object.entries(grants)) {
+      if (roles.includes(role)) perms.push(action)
+    }
+    return perms
+  }
+
+  private hashToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex')
+  }
+
+  /** LLM 단일 포트 헬스 체크 — AI 연결 여부 판정(A-3) */
+  private async checkAiConnected(): Promise<boolean> {
+    try {
+      const config = loadConfig()
+      const res = await fetch(`${config.LLM_BASE_URL}/models`, {
+        signal: AbortSignal.timeout(3_000),
+        headers: config.LLM_API_KEY ? { authorization: `Bearer ${config.LLM_API_KEY}` } : {},
+      })
+      return res.ok
+    } catch {
+      return false
+    }
+  }
+
+  // ===== P7: 내 설정 =====
+
+  /** `PATCH /api/me/profile` — 프로필 수정 */
+  async updateProfile(userId: string, body: { name?: string; email?: string }) {
+    const data: any = {}
+    if (body.name !== undefined) data.name = body.name
+    if (body.email !== undefined) data.email = body.email
+    return this.prisma.user.update({ where: { id: userId }, data, select: { id: true, name: true, email: true } })
+  }
+
+  /** `PATCH /api/me/preferences` — 테마·프라이버시 (UserPreference에 저장) */
+  async updatePreferences(userId: string, body: { theme?: string; presenceOptOut?: boolean }) {
+    const existing = await this.prisma.userPreference.findUnique({ where: { userId } })
+    const current = (existing?.notifications as any) ?? {}
+    if (body.presenceOptOut !== undefined) current.presenceOptOut = body.presenceOptOut
+    
+    const data: any = {}
+    if (body.theme !== undefined) data.theme = body.theme
+    data.notifications = current
+    
+    const pref = await this.prisma.userPreference.upsert({
+      where: { userId },
+      create: { userId, ...data },
+      update: data,
+    })
+    
+    return { theme: pref.theme, presenceOptOut: (pref.notifications as any)?.presenceOptOut ?? false }
+  }
+
+  /** `GET /api/me/notifications` — 알림 구독 목록 */
+  async getNotifications(_userId: string) {
+    const scheme = await this.prisma.notificationScheme.findFirst()
+    const events = ['issue.assigned', 'issue.transitioned', 'issue.commented', 'doc.promoted', 'approval.created']
+    const routes = (scheme?.routes as any) ?? {}
+    return {
+      subscriptions: events.map((e) => ({ event: e, enabled: true, blockedByScheme: !routes[e] })),
+    }
+  }
+
+  /** `PUT /api/me/home-layout` — 홈 위젯 순서 (대기 제거 불가, UserPreference에 저장) */
+  async updateHomeLayout(userId: string, widgets: Array<{ id: string; order: number }>) {
+    if (!widgets.some((w) => w.id === 'waiting')) {
+      widgets.unshift({ id: 'waiting', order: -1 })
+    }
+    await this.prisma.userPreference.upsert({
+      where: { userId },
+      create: { userId, homeLayout: widgets as any },
+      update: { homeLayout: widgets as any },
+    })
+    return { widgets }
+  }
+}

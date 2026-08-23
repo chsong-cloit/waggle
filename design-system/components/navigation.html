@@ -1,0 +1,106 @@
+<!-- @dsCard group="Components" name="Navigation" subtitle="16표면 레일 5그룹 + 상단바 — 아이콘만으로는 위치를 말하지 않는다" viewport="640x620" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 내비게이션</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.shell { display: flex; height: 400px; border: 1px solid var(--w-border);
+  border-radius: var(--w-radius-lg); overflow: hidden; background: var(--w-canvas); }
+.body { display: flex; min-width: 0; flex: 1; flex-direction: column; }
+.stage { flex: 1; display: flex; align-items: center; justify-content: center;
+  color: var(--w-ink-muted); font-size: var(--w-text-body-sm); }
+.kb { display: flex; align-items: center; gap: 6px; font-size: var(--w-text-label); }
+.kb b { font-weight: 400; color: var(--w-ink-secondary); margin-left: 2px; }
+.kbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--w-space-2); }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">셸</div>
+  <div class="shell">
+    <nav class="w-rail">
+      <div class="w-rail-group">
+        <button class="w-rail-btn" title="오늘"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/></svg></button>
+        <button class="w-rail-btn" title="캘린더"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v16H4z"/><path d="M4 10h16"/><path d="M9 3v4"/><path d="M15 3v4"/></svg></button>
+      </div>
+      <div class="w-rail-group">
+        <button class="w-rail-btn" aria-current="page" title="에픽"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h9v4H4z"/><path d="M8 10h12v4H8z"/><path d="M4 15h11v4H4z"/></svg></button>
+        <button class="w-rail-btn" title="이슈"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12"/><path d="M8 12h12"/><path d="M8 18h12"/><path d="M4 6h.01"/><path d="M4 12h.01"/><path d="M4 18h.01"/></svg></button>
+        <button class="w-rail-btn" title="보드"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3z"/><path d="M9 4v16"/><path d="M15 4v16"/></svg></button>
+      </div>
+      <div class="w-rail-group">
+        <button class="w-rail-btn" title="코딩 세션"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3z"/><path d="m7 10 2.5 2L7 14"/><path d="M12.5 14H17"/></svg></button>
+        <button class="w-rail-btn" title="일반 세션"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18 16v4"/><path d="M16 18h4"/></svg></button>
+      </div>
+      <div class="w-rail-group">
+        <button class="w-rail-btn" title="팀 문서"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H7a2 2 0 0 1-2-2z"/><path d="M5 17h14"/><path d="M9 8h6"/></svg></button>
+        <button class="w-rail-btn" title="스킬"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4z"/><path d="M13 4h7v7h-7z"/><path d="M4 13h7v7H4z"/><path d="m17 13 3 3-3 3-3-3z"/></svg></button>
+      </div>
+      <div class="w-rail-group">
+        <button class="w-rail-btn" title="흐름"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 4-5 3 3 5-7"/></svg></button>
+        <button class="w-rail-btn" title="내보내기"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12 4 7.5"/><path d="m12 12 8-4.5"/><path d="M12 12v9"/></svg></button>
+        <button class="w-rail-btn" title="실행 이력"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v5l3 2"/><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"/></svg></button>
+      </div>
+      <div class="w-rail-group">
+        <button class="w-rail-btn" title="공통 스킬"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg></button>
+        <button class="w-rail-btn" title="프로젝트 설정"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M12 2.5 13 5l2.6-.7 1.4 2.4-1.7 2 1.7 2-1.4 2.4L13 15l-1 2.5h-2L9 15l-2.6.7L5 13.3l1.7-2L5 9.3l1.4-2.4L9 5l1-2.5z"/></svg></button>
+      </div>
+    </nav>
+    <div class="body">
+      <header class="w-top">
+        <span class="w-top-team">플랫폼팀</span>
+        <span class="w-ink-muted" aria-hidden="true">/</span>
+        <h1 class="w-heading-sm" style="margin:0">에픽</h1>
+        <div class="w-grow"></div>
+        <span class="w-top-who"><span class="w-avatar w-avatar-accent">송</span><span class="w-label w-ink-secondary">송찬흠</span></span>
+        <button class="w-btn w-btn-sm w-btn-ghost">로그아웃</button>
+      </header>
+      <div class="stage">표면</div>
+    </div>
+  </div>
+
+  <div class="demo-head">레일 — 5그룹으로 끊는다</div>
+  <p class="note">
+    상시(오늘·캘린더) / 일(에픽·이슈·보드) / 만들기(코딩 세션·일반 세션) / 지식(팀 문서·스킬) /
+    되돌아보기(흐름·내보내기·실행 이력) / 설정. 그룹 사이는 1px 선으로 끊습니다.
+    표면마다 <b>다른 아이콘 형태</b>를 주고, 활성 표면만 앰버 채움입니다.
+  </p>
+  <p class="note">
+    권한이 없는 표면은 <b>비활성이 아니라 부재</b>입니다 — 회색으로 남겨 «있는데 못 쓴다»고 말하지 않고 레일에서 아예 뺍니다.
+  </p>
+
+  <div class="demo-head">상단바 — 지금 어디인지 말한다</div>
+  <p class="note">
+    <code>팀이름 / 표면이름</code> 입니다. 레일 아이콘만으로는 지금 어디인지 읽히지 않습니다.
+    레일에 없는 상세 표면(이슈 상세 등)도 반드시 이름을 갖습니다 — 그러지 않으면 «플랫폼팀 /» 로 끝나 버립니다.
+    화면 본문에서 같은 제목을 한 번 더 말하지 않습니다.
+  </p>
+
+  <div class="demo-head">키보드 완주 — <code>g</code> 다음 한 글자</div>
+  <div class="kbs">
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">h</span><b>오늘</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">c</span><b>캘린더</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">e</span><b>에픽</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">i</span><b>이슈</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">b</span><b>보드</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">a</span><b>코딩 세션</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">w</span><b>일반 세션</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">d</span><b>팀 문서</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">s</span><b>스킬</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">f</span><b>흐름</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">v</span><b>내보내기</b></div>
+      <div class="kb"><span class="w-kbd">g</span><span class="w-kbd">j</span><b>실행 이력</b></div>
+  </div>
+  <p class="note">드래그 전용 조작은 두지 않습니다. 마우스로 되는 것은 키보드로도 됩니다.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,637 @@
+import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
+import { ulid } from 'ulid'
+import { PrismaService } from '../../prisma.service.js'
+import { canBeChildOf, TYPE_LEVEL, type IssueType } from '@waggle/contracts'
+import { RunService } from '../llm/run.service.js'
+
+/**
+ * 이슈 서비스 — `issues` · `issue` · `board` 화면(R-22~R-28).
+ *
+ * 핵심 불변:
+ * - **타입→레벨 표 단일 경유** — `TYPE_LEVEL` + `canBeChildOf` 하나로 계층 검증
+ * - **키 발급 재사용 금지** — IssueCounter는 단조증가, 삭제해도 되돌아가지 않는다
+ * - **하위 등록은 subtask 강제** — 타입을 받지 않는다(R-38)
+ * - **에픽은 상태를 갖지 않는다** — statusId=null
+ */
+@Injectable()
+export class IssueService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** `POST /api/issues` — 이슈 생성 */
+  async create(projectId: string, actorId: string, body: {
+    type: string
+    title: string
+    epicId?: string | null
+    sprintId?: string | null
+    statusId?: string
+  }) {
+    const project = await this.prisma.project.findUnique({ where: { id: projectId } })
+    if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    // 타입→레벨 경유
+    const typeKey = body.type as IssueType
+    const level = TYPE_LEVEL[typeKey]
+    if (!level) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '알 수 없는 이슈 타입입니다.' })
+    }
+
+    // 에픽 배정 검증 — canBeChildOf 단일 경유
+    let epicId = body.epicId ?? null
+    if (epicId) {
+      const epic = await this.prisma.issue.findUnique({ where: { id: epicId } })
+      if (!epic || epic.level !== 'epic') {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '에픽을 찾을 수 없습니다.' })
+      }
+      if (!canBeChildOf(typeKey, 'epic')) {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '이 타입은 에픽 하위에 둘 수 없습니다.' })
+      }
+    }
+
+    // 상태 — 에픽이 아니면 첫 상태(또는 지정된 상태)
+    let statusId = body.statusId ?? null
+    if (level !== 'epic') {
+      if (!statusId) {
+        const firstStatus = await this.prisma.status.findFirst({
+          where: { projectId },
+          orderBy: { order: 'asc' },
+        })
+        statusId = firstStatus?.id ?? null
+      }
+    }
+
+    const key = await this.nextKey(projectId, project.key)
+    const id = ulid()
+
+    const issue = await this.prisma.issue.create({
+      data: {
+        id,
+        projectId,
+        key,
+        typeKey,
+        level,
+        title: body.title,
+        reporterId: actorId,
+        epicId,
+        sprintId: body.sprintId ?? null,
+        statusId: level === 'epic' ? null : statusId,
+        dod: [],
+      },
+    })
+
+    // 활동 이력 — 생성
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(),
+        issueId: id,
+        actorKind: 'human',
+        actorId,
+        field: 'created',
+        after: { key: issue.key, title: issue.title },
+      },
+    })
+
+    return this.toDto(issue)
+  }
+
+  /** `POST /api/issues` 하위 등록 — subtask 강제 */
+  async createSubtask(projectId: string, actorId: string, body: { parentId: string; title: string }) {
+    const parent = await this.prisma.issue.findUnique({ where: { id: body.parentId } })
+    if (!parent) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    // subtask는 standard 하위만 — canBeChildOf 단일 경유
+    if (!canBeChildOf('subtask', parent.level as any)) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '하위 이슈를 둘 수 없는 이슈입니다.' })
+    }
+
+    const project = await this.prisma.project.findUnique({ where: { id: projectId } })
+    if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const key = await this.nextKey(projectId, project.key)
+    const id = ulid()
+
+    // 에픽 스코프 — parent의 epicId를 상속
+    const epicId = parent.level === 'epic' ? parent.id : parent.epicId
+
+    const issue = await this.prisma.issue.create({
+      data: {
+        id,
+        projectId,
+        key,
+        typeKey: 'subtask',
+        level: 'subtask',
+        title: body.title,
+        reporterId: actorId,
+        parentId: parent.id,
+        epicId,
+        statusId: parent.statusId,
+        dod: [],
+      },
+    })
+
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(),
+        issueId: id,
+        actorKind: 'human',
+        actorId,
+        field: 'created',
+        after: { key: issue.key, title: issue.title, parentId: parent.id },
+      },
+    })
+
+    return this.toDto(issue)
+  }
+
+  /** `GET /api/issues/:key` — key 또는 ULID로 조회 */
+  async getOne(projectId: string, keyOrId: string) {
+    const issue = await this.prisma.issue.findFirst({
+      where: {
+        OR: [{ key: keyOrId }, { id: keyOrId }],
+        projectId,
+        archived: false,
+      },
+    })
+    if (!issue) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    return this.toDto(issue)
+  }
+
+  /** `POST /api/issues/query` — 조건 목록 조회 */
+  async query(projectId: string, body: {
+    where?: Record<string, unknown>
+    orderBy?: string
+    cursor?: string
+    limit?: number
+  }) {
+    const limit = Math.min(body.limit ?? 50, 200)
+    const where: Record<string, unknown> = {
+      projectId,
+      archived: false,
+      ...(body.where ?? {}),
+    }
+
+    // level 필터 — 기본적으로 에픽은 제외
+    if (!where.level) {
+      where.level = { not: 'epic' }
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.issue.findMany({
+        where: where as any,
+        orderBy: body.orderBy ? { [body.orderBy]: 'asc' } : { createdAt: 'desc' },
+        take: limit,
+        ...(body.cursor ? { skip: 1, cursor: { id: body.cursor } } : {}),
+      }),
+      this.prisma.issue.count({ where: where as any }),
+    ])
+
+    return {
+      items: items.map((i) => this.toDto(i)),
+      total,
+      nextCursor: items.length === limit ? items[items.length - 1].id : null,
+    }
+  }
+
+  /** `PATCH /api/issues/:id` — 전 필드 편집 (낙관적 잠금) */
+  async patch(id: string, body: {
+    title?: string
+    description?: string
+    dod?: Array<{ id: string; text: string; checked: boolean }>
+    priority?: string
+    size?: number | null
+    labels?: string[]
+    startsOn?: string | null
+    dueOn?: string | null
+    assigneeId?: string | null
+    epicId?: string | null
+    sprintId?: string | null
+    version: number
+  }, actorId: string) {
+    const issue = await this.prisma.issue.findUnique({ where: { id } })
+    if (!issue || issue.archived) {
+      throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    }
+
+    if (issue.version !== body.version) {
+      throw new ConflictException({
+        code: 'conflict',
+        message: '다른 사람이 먼저 수정했습니다. 최신 내용을 불러옵니다.',
+      })
+    }
+
+    // 시작/종료 예정일 검증
+    const newStarts = body.startsOn !== undefined ? body.startsOn : (issue.startsOn ? issue.startsOn.toISOString().slice(0, 10) : null)
+    const newDue = body.dueOn !== undefined ? body.dueOn : (issue.dueOn ? issue.dueOn.toISOString().slice(0, 10) : null)
+    if (newStarts && newDue && new Date(newStarts) > new Date(newDue)) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '종료 예정일이 시작 예정일보다 앞설 수 없습니다.',
+      })
+    }
+
+    const data: Record<string, unknown> = { version: { increment: 1 } }
+    const changes: Array<{ field: string; before: unknown; after: unknown }> = []
+
+    if (body.title !== undefined && body.title !== issue.title) {
+      changes.push({ field: 'title', before: issue.title, after: body.title })
+      data.title = body.title
+    }
+    if (body.description !== undefined && body.description !== issue.descript) {
+      changes.push({ field: 'description', before: issue.descript, after: body.description })
+      data.descript = body.description
+    }
+    if (body.dod !== undefined) {
+      changes.push({ field: 'dod', before: issue.dod, after: body.dod })
+      data.dod = body.dod as any
+    }
+    if (body.priority !== undefined && body.priority !== issue.priority) {
+      changes.push({ field: 'priority', before: issue.priority, after: body.priority })
+      data.priority = body.priority
+    }
+    if (body.size !== undefined && body.size !== issue.size) {
+      changes.push({ field: 'size', before: issue.size, after: body.size })
+      data.size = body.size
+    }
+    if (body.labels !== undefined) {
+      changes.push({ field: 'labels', before: issue.labels, after: body.labels })
+      data.labels = body.labels
+    }
+    if (body.startsOn !== undefined) {
+      changes.push({ field: 'startsOn', before: issue.startsOn, after: body.startsOn })
+      data.startsOn = body.startsOn ? new Date(body.startsOn) : null
+    }
+    if (body.dueOn !== undefined) {
+      changes.push({ field: 'dueOn', before: issue.dueOn, after: body.dueOn })
+      data.dueOn = body.dueOn ? new Date(body.dueOn) : null
+    }
+    if (body.assigneeId !== undefined && body.assigneeId !== issue.assigneeId) {
+      changes.push({ field: 'assigneeId', before: issue.assigneeId, after: body.assigneeId })
+      data.assigneeId = body.assigneeId
+    }
+    if (body.epicId !== undefined && body.epicId !== issue.epicId) {
+      changes.push({ field: 'epicId', before: issue.epicId, after: body.epicId })
+      data.epicId = body.epicId
+    }
+    if (body.sprintId !== undefined && body.sprintId !== issue.sprintId) {
+      changes.push({ field: 'sprintId', before: issue.sprintId, after: body.sprintId })
+      data.sprintId = body.sprintId
+    }
+
+    if (changes.length === 0) {
+      return this.toDto(issue)
+    }
+
+    const updated = await this.prisma.issue.update({ where: { id }, data: data as any })
+
+    // 활동 이력
+    for (const c of changes) {
+      await this.prisma.activity.create({
+        data: {
+          id: ulid(),
+          issueId: id,
+          actorKind: 'human',
+          actorId,
+          field: c.field,
+          before: c.before as any,
+          after: c.after as any,
+        },
+      })
+    }
+
+    return this.toDto(updated)
+  }
+
+  /** `POST /api/issues/:id/clone` — 복제 */
+  async clone(id: string, actorId: string) {
+    const issue = await this.prisma.issue.findUnique({ where: { id } })
+    if (!issue || issue.archived) {
+      throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    }
+
+    const project = await this.prisma.project.findUnique({ where: { id: issue.projectId } })
+    if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const key = await this.nextKey(issue.projectId, project.key)
+    const newId = ulid()
+
+    const cloned = await this.prisma.issue.create({
+      data: {
+        id: newId,
+        projectId: issue.projectId,
+        key,
+        typeKey: issue.typeKey,
+        level: issue.level,
+        title: `${issue.title} (복제)`,
+        descript: issue.descript,
+        dod: issue.dod as any,
+        reporterId: actorId,
+        epicId: issue.epicId,
+        priority: issue.priority,
+        size: issue.size,
+        labels: issue.labels,
+        startsOn: issue.startsOn,
+        dueOn: issue.dueOn,
+        statusId: issue.statusId,
+      },
+    })
+
+    return this.toDto(cloned)
+  }
+
+  /** `POST /api/issues/:id/archive` — 보관 */
+  async archive(id: string, actorId: string) {
+    const issue = await this.prisma.issue.findUnique({ where: { id } })
+    if (!issue) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    await this.prisma.issue.update({
+      where: { id },
+      data: { archived: true, version: { increment: 1 } },
+    })
+
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(),
+        issueId: id,
+        actorKind: 'human',
+        actorId,
+        field: 'archived',
+      },
+    })
+  }
+
+  /** `DELETE /api/issues/:id` — 삭제 (승인 면역 · 하위 처리 먼저) */
+  async remove(id: string, subtaskAction: 'detach' | 'delete', confirmKey: string, _actorId: string) {
+    if (confirmKey !== 'DELETE') {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '확인을 위해 DELETE를 입력하세요.' })
+    }
+
+    const children = await this.prisma.issue.findMany({
+      where: { parentId: id, archived: false },
+    })
+
+    if (subtaskAction === 'delete') {
+      await this.prisma.issue.updateMany({
+        where: { id: { in: children.map((c) => c.id) } },
+        data: { archived: true },
+      })
+    } else {
+      await this.prisma.issue.updateMany({
+        where: { id: { in: children.map((c) => c.id) } },
+        data: { parentId: null },
+      })
+    }
+
+    await this.prisma.issue.update({
+      where: { id },
+      data: { archived: true, version: { increment: 1 } },
+    })
+  }
+
+  /** `POST /api/issues/:id/reorder-children` — 하위 순서 */
+  async reorderChildren(_id: string, order: string[]) {
+    // 순서는 order 필드가 아니라 배열 인덱스로 관리
+    // 실제로는 parentId만 같고 order 필드가 없으므로 임시 구현
+    // TODO: order 필드가 없으므로 별도 테이블이나 필드 필요
+    return { order }
+  }
+
+  /** `POST /api/issues/bulk-update` — 벌크 편집 (부분 성공) */
+  async bulkUpdate(ids: string[], patch: Record<string, unknown>, actorId: string) {
+    const succeeded: string[] = []
+    const skipped: Array<{ id: string; reason: string }> = []
+
+    for (const id of ids) {
+      try {
+        const issue = await this.prisma.issue.findUnique({ where: { id } })
+        if (!issue || issue.archived) {
+          skipped.push({ id, reason: 'target_gone' })
+          continue
+        }
+
+        const data: Record<string, unknown> = { version: { increment: 1 } }
+        for (const [k, v] of Object.entries(patch)) {
+          if (k === 'title') data.title = v
+          else if (k === 'priority') data.priority = v
+          else if (k === 'size') data.size = v
+          else if (k === 'assigneeId') data.assigneeId = v
+          else if (k === 'sprintId') data.sprintId = v
+          else if (k === 'labels') data.labels = v
+        }
+
+        await this.prisma.issue.update({ where: { id }, data: data as any })
+        succeeded.push(id)
+
+        await this.prisma.activity.create({
+          data: {
+            id: ulid(),
+            issueId: id,
+            actorKind: 'human',
+            actorId,
+            field: 'bulk_update',
+            after: patch as any,
+          },
+        })
+      } catch {
+        skipped.push({ id, reason: 'unexpected_error' })
+      }
+    }
+
+    return { succeeded, skipped }
+  }
+
+  /** `GET /api/issues/:id/activity` — 활동 3주체 병합 뷰 */
+  async activity(id: string, filter?: { actor?: string; field?: string; from?: string; to?: string }) {
+    const where: Record<string, unknown> = { issueId: id }
+    if (filter?.actor) where.actorKind = filter.actor
+    if (filter?.field) where.field = filter.field
+    if (filter?.from || filter?.to) {
+      const range: Record<string, unknown> = {}
+      if (filter?.from) range.gte = new Date(filter.from)
+      if (filter?.to) range.lte = new Date(filter.to)
+      where.createdAt = range
+    }
+
+    const activities = await this.prisma.activity.findMany({
+      where: where as any,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    })
+
+    return activities.map((a) => ({
+      id: a.id,
+      actorKind: a.actorKind,
+      actorId: a.actorId,
+      actorLabel: a.actorLabel,
+      field: a.field,
+      before: a.before,
+      after: a.after,
+      refRunId: a.refRunId,
+      refRuleId: a.refRuleId,
+      createdAt: a.createdAt.toISOString(),
+    }))
+  }
+
+  /** `GET /api/issues/:id/ai-summary` — AI 관여 요약 */
+  async aiSummary(id: string) {
+    const activities = await this.prisma.activity.findMany({
+      where: { issueId: id, actorKind: 'ai' },
+      select: { id: true, field: true, after: true, refRunId: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    const runIds = [...new Set(activities.map((a) => a.refRunId).filter(Boolean))] as string[]
+    const runs = runIds.length > 0
+      ? await this.prisma.run.findMany({ where: { id: { in: runIds } }, select: { id: true, kind: true, state: true, startedAt: true } })
+      : []
+
+    return {
+      runCount: runIds.length,
+      drafts: activities.filter((a) => a.field === 'ai_draft').map((a) => ({
+        field: a.field,
+        after: a.after,
+        runId: a.refRunId,
+        createdAt: a.createdAt.toISOString(),
+      })),
+      runs: runs.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        state: r.state,
+        startedAt: r.startedAt.toISOString(),
+      })),
+    }
+  }
+
+  /** 다음 키 발급 — 재사용 금지 */
+  private async nextKey(projectId: string, projectKey: string): Promise<string> {
+    const counter = await this.prisma.issueCounter.upsert({
+      where: { projectId },
+      create: { projectId, next: 2 },
+      update: { next: { increment: 1 } },
+    })
+    return `${projectKey}-${counter.next - 1}`
+  }
+
+  /** Prisma 모델 → DTO */
+  private toDto(issue: any) {
+    return {
+      id: issue.id,
+      key: issue.key,
+      type: issue.typeKey,
+      level: issue.level,
+      title: issue.title,
+      description: issue.descript,
+      dod: issue.dod,
+      statusId: issue.statusId,
+      assigneeId: issue.assigneeId,
+      reporterId: issue.reporterId,
+      epicId: issue.epicId,
+      parentId: issue.parentId,
+      sprintId: issue.sprintId,
+      priority: issue.priority,
+      size: issue.size,
+      labels: issue.labels,
+      startsOn: issue.startsOn ? issue.startsOn.toISOString().slice(0, 10) : null,
+      dueOn: issue.dueOn ? issue.dueOn.toISOString().slice(0, 10) : null,
+      archived: issue.archived,
+      version: issue.version,
+      createdAt: issue.createdAt.toISOString(),
+      updatedAt: issue.updatedAt.toISOString(),
+    }
+  }
+
+  // ===== P5: 이슈 AI =====
+
+  /** `POST /api/issues/:id/draft` — 이슈 AI로 채우기 (description·dod) */
+  async draft(id: string, userId: string, fields: string[]) {
+    const issue = await this.prisma.issue.findUnique({ where: { id } })
+    if (!issue || issue.archived) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
+
+    const runs = new RunService(this.prisma)
+    if (!(await runs.checkAiAvailable())) {
+      return { runId: null, drafts: fields.map((f) => ({ field: f, text: null, reason: 'ai_unavailable', grounds: [] })) }
+    }
+
+    // 컨텍스트 — 에픽 goal·scope, 형제 이슈
+    // 컨텍스트 — 에픽 goal·scope, 형제 이슈
+    let context = `이슈 제목: ${issue.title}
+타입: ${issue.typeKey}`
+    if (issue.epicId) {
+      const epic = await this.prisma.issue.findUnique({ where: { id: issue.epicId }, select: { title: true, goal: true, scope: true } })
+      if (epic) context += `
+에픽: ${epic.title}
+에픽 목표: ${epic.goal}
+에픽 범위: ${epic.scope}`
+    }
+    const siblings = await this.prisma.issue.findMany({
+      where: { epicId: issue.epicId ?? undefined, id: { not: id }, archived: false },
+      take: 5,
+      select: { id: true, title: true, descript: true },
+    })
+    if (siblings.length > 0) {
+      context += `
+형제 이슈:
+${siblings.map((s) => `- ${s.title}: ${s.descript.slice(0, 100)}`).join('')}`
+    }
+
+    const runId = await runs.createRun({ kind: 'issue_draft', originKind: 'issue', originId: id, actorId: userId, input: { fields, context } as any })
+
+    const drafts: any[] = []
+    for (const field of fields) {
+      if (field !== 'description' && field !== 'dod') continue
+      const llmPrompt = `다음 이슈의 ${field}을(를) 작성해주세요. 사실 기반으로, 근거 없는 내용은 빼주세요.
+
+${context}`
+      try {
+        const text = await runs.callLlm(llmPrompt, `당신은 숙련된 개발 매니저입니다. 이슈의 ${field}을(를) 간결하게 작성하세요.`)
+        // 근거 — 에픽 + 형제 이슈
+        const grounds: any[] = []
+        if (issue.epicId) grounds.push({ kind: 'issue', refId: issue.epicId, quote: '에픽' })
+        for (const sib of siblings) {
+          grounds.push({ kind: 'issue', refId: sib.id, quote: sib.title })
+        }
+
+        // 에픽에도 안 붙고 형제도 없는 이슈 — 컨텍스트가 제목뿐이다. 그걸로 만든 문장은
+        // 근거가 아니라 모델의 상상이므로 저장하지 않는다(R-87).
+        if (grounds.length === 0) {
+          drafts.push({ field, text: null, reason: 'no_grounds', grounds: [] })
+          continue
+        }
+
+        const saved = await runs.createArtifact(runId, field, { text } as any, grounds)
+        drafts.push({ field, text, grounds: saved.grounds })
+      } catch {
+        drafts.push({ field, text: null, reason: 'llm_error', grounds: [] })
+      }
+    }
+
+    await runs.completeRun(runId)
+    return { runId, drafts }
+  }
+
+  /** `POST /api/issues/:id/estimate` — 크기 추정 (에픽 형제 중간값 + AI 보완) */
+  async estimate(id: string, userId: string) {
+    const issue = await this.prisma.issue.findUnique({ where: { id } })
+    if (!issue || issue.archived) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
+
+    if (!issue.epicId) return { size: null, reason: 'no_grounds' }
+
+    const siblings = await this.prisma.issue.findMany({
+      where: { epicId: issue.epicId, archived: false, id: { not: id }, size: { not: null } },
+      select: { id: true, size: true, title: true },
+    })
+
+    if (siblings.length === 0) return { size: null, reason: 'no_grounds' }
+
+    const sizes = siblings.map((s) => s.size!).sort()
+    const median = sizes[Math.floor(sizes.length / 2)]
+
+    const runs = new RunService(this.prisma)
+    const runId = await runs.createRun({ kind: 'issue_estimate', originKind: 'issue', originId: id, actorId: userId, input: { median, siblings: siblings.length } as any })
+
+    const grounds = siblings.slice(0, 5).map((s) => ({ kind: 'issue', refId: s.id, quote: `${s.title} — size=${s.size}` }))
+    await runs.createArtifact(runId, 'estimate', { size: median, median, count: siblings.length } as any, grounds)
+    await runs.completeRun(runId)
+
+    return { size: median, grounds: siblings.length, runId }
+  }
+
+}

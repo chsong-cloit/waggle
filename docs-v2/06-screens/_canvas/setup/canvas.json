@@ -1,0 +1,23 @@
+{
+  "pages": [
+    { "id": "admin", "name": "판 설정" },
+    { "id": "settings", "name": "프로젝트 설정" },
+    { "id": "today", "name": "오늘" }
+  ],
+  "artboards": [
+    { "file": "Main.dc.html", "title": "설치 1 — 팀 이름", "page": "admin", "x": 0, "y": 0, "w": 1280, "h": 800 },
+    { "file": "AdminAi.dc.html", "title": "설치 2 — AI 연결 (진단 3종)", "page": "admin", "x": 1360, "y": 0, "w": 1280, "h": 800 },
+    { "file": "AdminModel.dc.html", "title": "설치 3 — 모델 선택 · 시험", "page": "admin", "x": 2720, "y": 0, "w": 1280, "h": 800 },
+    { "file": "AdminPeople.dc.html", "title": "설치 4 — 팀장 · 계정", "page": "admin", "x": 0, "y": 900, "w": 1280, "h": 800 },
+    { "file": "AdminAccounts.dc.html", "title": "상시 — 계정 탭", "page": "admin", "x": 1360, "y": 900, "w": 1280, "h": 800 },
+    { "file": "SettingsStatus.dc.html", "title": "상태 탭 — 영향 요약", "page": "settings", "x": 0, "y": 0, "w": 1280, "h": 800 },
+    { "file": "TodayFull.dc.html", "title": "오늘 — 항목 있음", "page": "today", "x": 0, "y": 0, "w": 1280, "h": 800 },
+    { "file": "TodayEmpty.dc.html", "title": "오늘 — 1순위 시점(빈 상태)", "page": "today", "x": 1360, "y": 0, "w": 1280, "h": 800 }
+  ],
+  "annotations": [
+    { "id": "admin-risk", "x": 2720, "y": 900, "w": 440, "text": "이 화면의 위험\n\n관리자가 모델을 잘못 고르면 팀 전체의 결과 품질이 같이 내려간다.\n\n3단계 «이 모델로 짧게 시험»은 장식이 아니라 안전장치다 — 실제 응답을 한 번 보여주고 넘어간다.\n\nR-4" },
+    { "id": "settings-rule", "x": 1360, "y": 0, "w": 440, "page": "settings", "text": "핵심 수용 규칙\n\n저장은 «저장됐다»로 끝나지 않는다.\n그 설정이 바꾸는 화면의 변화를 수용 기준이 지목한다.\n\n상태 추가 -> 판의 열이 즉시 늘어난다\n이름 변경 -> 판 · 이슈 한 장 · 흐름 축이 함께\n\n포스트모템 G-8" },
+    { "id": "today-order", "x": 2720, "y": 0, "w": 440, "page": "today", "text": "섹션 순서는 고정\n\n나를 기다리는 것 -> 내 이슈 -> 오늘 일정 -> 이번 주기\n\n기다리는 것이 항상 위다. 처리 전까지 상단에 남고 읽어도 내려가지 않는다.\n\n로그인 착지는 판이 아니라 여기다 — 판은 팀의 화면, 여기는 나의 화면.\n\nR-10 · R-77 · R-85" }
+  ],
+  "launch": { "view": "canvas", "page": "admin" }
+}

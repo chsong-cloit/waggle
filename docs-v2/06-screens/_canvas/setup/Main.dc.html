@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .lbl { font-size: 11px; color: #52525b; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .in { height: 34px; border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; display: flex; align-items: center; padding: 0 10px; box-sizing: border-box; font-size: 12px; color: #3f3f46; }
+    .btn { height: 34px; border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #27272a; padding: 0 14px; }
+    .btn2 { height: 34px; border: 1.5px solid #d4d4d8; border-radius: 6px; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #52525b; padding: 0 14px; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 10px 12px; font-size: 10px; color: #a1a1aa; line-height: 1.7; }
+    .h { font-size: 15px; color: #27272a; }
+    .sub { font-size: 12px; color: #71717a; }
+  </style>
+</helmet>
+<div style="width: 1280px; height: 800px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; flex-direction: column;">
+  <div style="height: 52px; border-bottom: 1px solid #e4e4e7; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; background: #fff;">
+    <div style="font-size: 13px; color: #3f3f46;">Waggle 설치</div>
+    <div style="display: flex; gap: 8px; align-items: center;"><div style="width:22px;height:22px;border-radius:50%;border:2px solid #27272a;background:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;color:#27272a;">1</div><div style="width:22px;height:22px;border-radius:50%;border:1.5px dashed #d4d4d8;background:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;color:#d4d4d8;">2</div><div style="width:22px;height:22px;border-radius:50%;border:1.5px dashed #d4d4d8;background:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;color:#d4d4d8;">3</div><div style="width:22px;height:22px;border-radius:50%;border:1.5px dashed #d4d4d8;background:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;color:#d4d4d8;">4</div><div style="width:22px;height:22px;border-radius:50%;border:1.5px dashed #d4d4d8;background:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;color:#d4d4d8;">5</div></div>
+  </div>
+  <div style="flex-grow: 1; display: flex; align-items: center; justify-content: center;">
+    <div style="width: 560px; display: flex; flex-direction: column; gap: 20px;">
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        <div class="h">팀 이름</div>
+        <div class="sub">이 서버는 팀 하나를 위한 것입니다.</div>
+      </div>
+      <div style="border: 1.5px solid #d4d4d8; border-radius: 10px; background: #fff; padding: 20px; display: flex; flex-direction: column; gap: 16px;">
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <div class="lbl">팀 이름</div>
+          <div class="in"><span style="color:#d4d4d8;">|</span></div>
+          <div class="hint">자동 포커스 · Enter = 다음</div>
+        </div>
+      </div>
+      <div class="note">설치가 끝나면 어떤 화면에도 «팀 선택»이 나타나지 않는다 · R-2</div>
+    </div>
+  </div>
+  <div style="height: 64px; border-top: 1px solid #e4e4e7; display: flex; align-items: center; justify-content: center; gap: 12px; background: #fff;">
+    <div class="btn2">이전</div>
+    <div class="btn">다음</div>
+    <div class="hint" style="margin-left: 12px;">Enter · 좌우 화살표</div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

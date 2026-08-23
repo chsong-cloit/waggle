@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>프로젝트 설정 — 상태</title>
+<!-- ② 와이어프레임 — 이 화면의 구조·컨트롤·상태 계약.
+     왼쪽 설명 패널은 화면이 아니라 주석입니다. 오른쪽 테두리 안쪽만 실제 화면입니다.
+     시안을 만들 때: ../../styles.css 토큰만 쓰고, 구조는 바꾸지 않습니다. -->
+<style>
+ body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}
+ a{color:#52525b}
+ .wrap{width:2020px;height:1060px;box-sizing:border-box;display:flex;background:#e7e5e4;padding:22px;gap:20px}
+ .spec{width:474px;flex:none;display:flex;flex-direction:column;gap:11px;overflow:hidden}
+ .sbadge{align-self:flex-start;background:#27272a;color:#fafafa;font-size:9px;padding:3px 9px;border-radius:3px;letter-spacing:.05em}
+ .stitle{font-size:19px;color:#1c1917;line-height:1.3}
+ .sstate{font-size:12px;color:#44403c;line-height:1.6}
+ .sec{background:#fafaf9;border:1px solid #d6d3d1;border-radius:6px;padding:11px 13px}
+ .sech{font-size:9px;color:#78716c;letter-spacing:.06em;margin-bottom:7px}
+ .sli{font-size:10px;color:#292524;line-height:1.65;padding-left:11px;position:relative;margin-bottom:5px}
+ .sli:before{content:"·";position:absolute;left:2px;color:#a8a29e}
+ .frame{flex-grow:1;display:flex;flex-direction:column;min-width:0}
+ .flabel{font-size:9px;color:#78716c;letter-spacing:.06em;margin-bottom:7px}
+ .win{width:1480px;height:990px;background:#fafafa;display:flex;border:2px solid #27272a;border-radius:3px;overflow:hidden}
+ .rail{width:170px;flex:none;background:#fff;border-right:1px solid #e4e4e7;padding:12px 9px;display:flex;flex-direction:column;gap:1px}
+ .rg{font-size:8px;color:#a1a1aa;padding:9px 8px 3px;letter-spacing:.05em}
+ .ri{font-size:11px;color:#52525b;padding:5px 8px;border-radius:4px}
+ .ri.on{background:#f4f4f5;color:#27272a;border:1px solid #d4d4d8}
+ .main{flex-grow:1;display:flex;flex-direction:column;min-width:0}
+ .top{height:42px;flex:none;border-bottom:1px solid #e4e4e7;background:#fff;display:flex;align-items:center;gap:10px;padding:0 16px}
+ .search{width:260px;height:26px;border:1px solid #e4e4e7;border-radius:5px;display:flex;align-items:center;padding:0 9px;font-size:10px;color:#a1a1aa}
+ .body{flex-grow:1;padding:16px 20px;display:flex;flex-direction:column;gap:13px;overflow:hidden}
+ .h1{font-size:16px;color:#27272a}
+ .h2{font-size:12px;color:#27272a}
+ .sub{font-size:10px;color:#71717a}
+ .hint{font-size:9px;color:#a1a1aa}
+ .card{border:1px solid #e4e4e7;border-radius:7px;background:#fff}
+ .btn{border:1.5px solid #52525b;border-radius:5px;background:#f4f4f5;padding:5px 11px;font-size:10px;color:#27272a;display:inline-flex;align-items:center}
+ .btn2{border:1px solid #d4d4d8;border-radius:5px;background:#fff;padding:5px 11px;font-size:10px;color:#52525b;display:inline-flex;align-items:center}
+ .in{border:1.5px solid #a1a1aa;border-radius:5px;background:#fff;height:29px;display:flex;align-items:center;padding:0 9px;font-size:11px;color:#3f3f46}
+ .note{border:1px dashed #d4d4d8;border-radius:5px;padding:8px 10px;font-size:9px;color:#a1a1aa;line-height:1.65}
+ .row{display:flex;gap:7px;align-items:center}
+ .col{display:flex;flex-direction:column}
+ .tag{border:1px solid #d4d4d8;border-radius:3px;padding:1px 5px;font-size:8px;color:#52525b}
+ .k{font-size:9px;color:#71717a;font-variant-numeric:tabular-nums}
+ .warn{border-left:3px solid #52525b;background:#f4f4f5;padding:7px 10px}
+ .mono{font-family:ui-monospace,monospace;font-size:9px}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="spec"><div class="sbadge">설명 — 화면에 넣지 않습니다</div><div class="stitle">프로젝트 설정 — 상태</div><div class="sstate">이슈가 놓일 자리를 정한다. 여기서 정한 것이 보드의 열이 된다.</div><div class="sec"><div class="sech">언제 나타나나</div><div class="sli">› 상태</div></div><div class="sec"><div class="sech">여기서 할 수 있는 것</div><div class="sli">상태를 추가한다</div><div class="sli">이름·범주를 바꾼다</div><div class="sli">드래그 또는 위/아래 메뉴로 순서를 바꾼다</div><div class="sli">상태를 삭제하고 이슈 이동 대상을 고른다</div><div class="sli">저장 영향을 확인하고 저장한다</div></div><div class="sec"><div class="sech">설계 규칙 — 왜 이렇게 만드나</div><div class="sli">완료 범주가 최소 하나 있어야 저장된다 — 없으면 완료 판정이 불가능하다.</div><div class="sli">이슈가 남은 상태를 삭제하려 하면 이동 대상을 먼저 고르게 한다.</div><div class="sli">이름을 바꾸면 보드 · 이슈 한 장 · 리포트 축이 함께 바뀐다.</div></div><div class="sec"><div class="sech">담당 요구사항</div><div class="sli">R-12</div></div></div><div class="frame"><div class="flabel">▼ 이 테두리 안이 실제 화면입니다</div><div class="win"><div class="rail"><div class="row" style="padding:2px 8px 10px;gap:7px"><div style="width:19px;height:19px;border:1.5px dashed #a1a1aa;border-radius:5px"></div><div style="font-size:12px;color:#3f3f46">Waggle</div></div><div class="ri">홈</div><div class="rg">일</div><div class="ri">에픽</div><div class="ri">이슈</div><div class="ri">보드</div><div class="ri">리포트</div><div class="ri">릴리스</div><div class="rg">지식</div><div class="ri">팀 문서</div><div class="ri">스킬</div><div class="rg">세션</div><div class="ri">코딩 세션</div><div class="ri">일반 세션</div><div class="rg">기록</div><div class="ri">실행 이력</div><div class="rg">일정</div><div class="ri">캘린더</div><div class="rg">설정</div><div class="ri on">프로젝트 설정</div><div class="ri">조직 설정</div><div style="margin-top:auto;padding:7px;font-size:9px;color:#a1a1aa">홍길동 · 팀원</div></div><div class="main"><div class="top"><div class="search">검색<span style="margin-left:auto">/</span></div><div style="flex-grow:1"></div><div class="tag">실행 1</div><div class="tag">대기 3</div><div class="tag" style="border-color:#52525b">보내지 못한 변경 2</div><div style="width:21px;height:21px;border-radius:50%;border:1px solid #d4d4d8"></div></div><div class="body"><div class="row" style="justify-content:space-between"><div class="col"><div class="h1">프로젝트 설정</div><div class="sub">이 프로젝트가 어떻게 굴러가는지의 정의 · 팀장 이상</div></div><div class="row"><div class="btn2">되돌리기</div><div class="btn">저장</div></div></div><div class="row" style="gap:12px;align-items:flex-start;flex-grow:1;min-height:0"><div class="col" style="width:150px;flex:none;gap:1px"><div class="ri">일반</div><div class="ri on">상태</div><div class="ri">워크플로</div><div class="ri">이슈 타입</div><div class="ri">필드</div><div class="ri">화면 배치</div><div class="ri">보드</div><div class="ri">권한</div><div class="ri">알림</div><div class="ri">자동화</div><div class="ri">컴포넌트</div></div><div class="col" style="flex-grow:1;gap:10px;min-width:0"><div class="col"><div class="h2">상태</div><div class="sub">이슈가 놓일 자리를 정합니다. 여기서 정한 것이 보드의 열이 됩니다.</div></div><div class="card"><div style="display:grid;grid-template-columns:36px 1.4fr 1fr 70px 1fr;gap:9px;padding:7px 11px;border-bottom:1px solid #e4e4e7;background:#f4f4f5"><div class="hint">순서</div><div class="hint">이름</div><div class="hint">범주</div><div class="hint">이슈</div><div class="hint">작업</div></div><div style="display:grid;grid-template-columns:36px 1.4fr 1fr 70px 1fr;gap:9px;padding:9px 11px;border-bottom:1px solid #f4f4f5;font-size:10px;color:#3f3f46;align-items:center"><div><span class="hint">::</span></div><div>할 일</div><div>할 일 ▾</div><div>8</div><div><span class="hint">위로 · 아래로 · 삭제</span></div></div><div style="display:grid;grid-template-columns:36px 1.4fr 1fr 70px 1fr;gap:9px;padding:9px 11px;border-bottom:1px solid #f4f4f5;font-size:10px;color:#3f3f46;align-items:center"><div><span class="hint">::</span></div><div>진행 중</div><div>진행 중 ▾</div><div>4</div><div><span class="hint">위로 · 아래로 · 삭제</span></div></div><div style="display:grid;grid-template-columns:36px 1.4fr 1fr 70px 1fr;gap:9px;padding:9px 11px;border-bottom:1px solid #f4f4f5;font-size:10px;color:#3f3f46;align-items:center"><div><span class="hint">::</span></div><div><span style="border-bottom:1px solid #52525b">검토 중</span></div><div>진행 중 ▾</div><div>0</div><div><span class="hint">위로 · 아래로 · 삭제</span></div></div><div style="display:grid;grid-template-columns:36px 1.4fr 1fr 70px 1fr;gap:9px;padding:9px 11px;border-bottom:1px solid #f4f4f5;font-size:10px;color:#3f3f46;align-items:center"><div><span class="hint">::</span></div><div>완료</div><div>완료 ▾</div><div>12</div><div><span class="hint">위로 · 아래로 · 삭제</span></div></div></div><div class="row" style="gap:8px"><div class="btn2" style="padding:4px 9px">상태 추가</div><div class="hint" style="align-self:center">드래그 핸들(::)과 «위로/아래로» 메뉴 <strong style="color:#71717a">두 경로</strong></div></div><div class="card" style="padding:12px;border:1.5px solid #52525b;background:#f4f4f5"><div class="hint" style="margin-bottom:5px">저장 시 영향</div><div style="font-size:11px;color:#27272a">저장하면 보드의 열이 3 → 4개가 됩니다.</div></div></div></div></div></div></div></div></div>
+</body>
+</html>

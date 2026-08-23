@@ -1,0 +1,27 @@
+{
+  "name": "Waggle",
+  "palette": {
+    "hue": 38,
+    "band": "dark",
+    "scheme": "duo",
+    "sat": 0.95,
+    "bg": "#0f172a",
+    "surface": "#1e293b",
+    "text": "#f1f5f9",
+    "accent": "#fbbf24",
+    "accent2": "#c4b5fd"
+  },
+  "fonts": {
+    "heading": { "family": "Pretendard Variable", "class": "grotesque", "weights": [500, 600, 700] },
+    "body": { "family": "Pretendard Variable", "class": "grotesque", "weights": [400, 500, 600] },
+    "mono": { "family": "JetBrains Mono", "class": "mono", "weights": [400, 500] }
+  },
+  "density": 1,
+  "radius": 6,
+  "layoutStyle": "list",
+  "dividers": "hairline",
+  "buttonAlign": "center",
+  "imageTreatment": "none",
+  "modes": ["dark", "light"],
+  "defaultMode": "dark"
+}

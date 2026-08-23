@@ -1,0 +1,353 @@
+import { Injectable, NotFoundException, UnprocessableEntityException, ForbiddenException } from '@nestjs/common'
+import { ulid } from 'ulid'
+import { createHash } from 'node:crypto'
+import { PrismaService } from '../../prisma.service.js'
+
+/**
+ * 팀 문서 서비스 — `knowledge` 화면(R-29~R-33).
+ *
+ * T-51: CRUD · 소속 에픽 · 상태 3단(personal/review/team)
+ * T-52: 승격·승인 → 스냅샷 발행 · 반려(사유) · 팀장 부재 시 관리자
+ * T-53: 스냅샷 → 문단 분해 → DocSection · 근거 칩 착지점
+ * T-54: 수정본 분리(body=편집 중) · diff · 승인 시 새 스냅샷
+ * T-55: 첨부 — 본문에 안 실림, 링크로만
+ *
+ * 핵심: AI는 스냅샷만 읽는다. body는 편집 중이므로 AI 컨텍스트에서 제외.
+ * 승인 전까지 AI 근거는 이전 스냅샷 기준으로 불변.
+ */
+@Injectable()
+export class DocService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** `GET /api/docs?epicId=&state=` — 문서 목록 */
+  async list(params: { epicId?: string; state?: string; authorId?: string }) {
+    const where: any = {}
+    if (params.epicId !== undefined) where.epicId = params.epicId
+    if (params.state !== undefined) where.state = params.state
+    if (params.authorId !== undefined) where.authorId = params.authorId
+
+    const docs = await this.prisma.doc.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        snapshots: {
+          orderBy: { approvedAt: 'desc' },
+          take: 1,
+          select: { id: true, approvedAt: true },
+        },
+      },
+    })
+
+    return docs.map((d) => ({
+      id: d.id,
+      title: d.title,
+      state: d.state,
+      epicId: d.epicId,
+      authorId: d.authorId,
+      version: d.version,
+      currentSnapshotId: d.currentSnapshotId,
+      lastApprovedAt: d.snapshots[0]?.approvedAt ?? null,
+      updatedAt: d.updatedAt,
+    }))
+  }
+
+  /** `POST /api/docs` — 문서 생성 */
+  async create(authorId: string, body: { title: string; epicId?: string; content?: string }) {
+    const doc = await this.prisma.doc.create({
+      data: {
+        id: ulid(),
+        title: body.title,
+        epicId: body.epicId ?? null,
+        authorId,
+        body: body.content ?? '',
+        state: 'personal',
+      },
+    })
+    return { id: doc.id, title: doc.title, state: doc.state, version: doc.version }
+  }
+
+  /** `GET /api/docs/:id` — 문서 상세 (body + 현재 스냅샷) */
+  async get(id: string) {
+    const doc = await this.prisma.doc.findUnique({
+      where: { id },
+      include: {
+        snapshots: {
+          orderBy: { approvedAt: 'desc' },
+          take: 1,
+          include: { sections: { orderBy: { order: 'asc' } } },
+        },
+      },
+    })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const currentSnapshot = doc.snapshots[0] ?? null
+
+    return {
+      id: doc.id,
+      title: doc.title,
+      body: doc.body, // 편집 중인 본문
+      state: doc.state,
+      epicId: doc.epicId,
+      authorId: doc.authorId,
+      version: doc.version,
+      currentSnapshotId: doc.currentSnapshotId,
+      // AI가 읽는 승인본
+      approvedBody: currentSnapshot?.body ?? null,
+      approvedSections: currentSnapshot?.sections.map((s) => ({
+        anchor: s.anchor,
+        heading: s.heading,
+        order: s.order,
+      })) ?? [],
+      approvedAt: currentSnapshot?.approvedAt ?? null,
+    }
+  }
+
+  /** `PATCH /api/docs/:id` — 본문 편집 (수정본 저장) */
+  async update(id: string, body: { title?: string; content?: string }, version: number) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (doc.version !== version) {
+      throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
+    }
+
+    const data: any = {}
+    if (body.title !== undefined) data.title = body.title
+    if (body.content !== undefined) data.body = body.content
+    data.version = version + 1
+
+    return this.prisma.doc.update({ where: { id }, data, select: { id: true, title: true, version: true } })
+  }
+
+  /** `DELETE /api/docs/:id` — 삭제 (작성자만) */
+  async remove(id: string, userId: string) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 삭제할 수 있습니다.' })
+
+    await this.prisma.doc.delete({ where: { id } })
+    return { id }
+  }
+
+  /** `POST /api/docs/:id/promote` — 승격 요청 (personal → review) */
+  async promote(id: string, userId: string) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 요청할 수 있습니다.' })
+    if (doc.state !== 'personal') throw new UnprocessableEntityException({ code: 'invalid_state', message: '개인 문서만 승격 요청할 수 있습니다.' })
+
+    return this.prisma.doc.update({ where: { id }, data: { state: 'review' }, select: { id: true, state: true } })
+  }
+
+  /** `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행 (review → team) */
+  async approve(id: string, approverId: string, approverRole: string) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (doc.state !== 'review') throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 대기 상태만 승인할 수 있습니다.' })
+
+    // 팀장 부재 시 관리자
+    if (approverRole !== 'lead' && approverRole !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 승인할 수 있습니다.' })
+    }
+
+    // 스냅샷 발행
+    const contentHash = createHash('sha256').update(doc.body).digest('hex')
+    const snapshot = await this.prisma.docSnapshot.create({
+      data: {
+        id: ulid(),
+        docId: id,
+        body: doc.body,
+        contentHash,
+        approvedBy: approverId,
+        approvedAt: new Date(),
+      },
+    })
+
+    // 문단 분해 → DocSection
+    const sections = this.decomposeSections(doc.body)
+    for (let i = 0; i < sections.length; i++) {
+      await this.prisma.docSection.create({
+        data: {
+          id: ulid(),
+          snapshotId: snapshot.id,
+          anchor: sections[i].anchor,
+          heading: sections[i].heading,
+          body: sections[i].body,
+          order: i,
+        },
+      })
+    }
+
+    // 문서 상태 갱신
+    return this.prisma.doc.update({
+      where: { id },
+      data: { state: 'team', currentSnapshotId: snapshot.id, version: { increment: 1 } },
+      select: { id: true, state: true, currentSnapshotId: true, version: true },
+    })
+  }
+
+  /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
+  async reject(id: string, rejecterRole: string, reason: string) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (doc.state !== 'review') throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 대기 상태만 반려할 수 있습니다.' })
+    if (!reason.trim()) throw new UnprocessableEntityException({ code: 'validation_failed', message: '반려 사유는 필수입니다.' })
+    if (rejecterRole !== 'lead' && rejecterRole !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 반려할 수 있습니다.' })
+    }
+
+    return this.prisma.doc.update({
+      where: { id },
+      data: { state: 'personal' },
+      select: { id: true, state: true },
+    })
+  }
+
+  /** `GET /api/docs/:id/diff` — 수정본 vs 현재 스냅샷 대조 */
+  async diff(id: string) {
+    const doc = await this.prisma.doc.findUnique({
+      where: { id },
+      include: {
+        snapshots: {
+          orderBy: { approvedAt: 'desc' },
+          take: 1,
+        },
+      },
+    })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const approvedBody = doc.snapshots[0]?.body ?? ''
+    const draftBody = doc.body
+
+    if (approvedBody === draftBody) {
+      return { changed: false, message: '변경 사항이 없습니다.' }
+    }
+
+    // 줄 단위 diff
+    const approvedLines = approvedBody.split('\n')
+    const draftLines = draftBody.split('\n')
+    const changes: Array<{ kind: 'added' | 'removed' | 'unchanged'; line: string; lineNo: number }> = []
+
+    const maxLines = Math.max(approvedLines.length, draftLines.length)
+    for (let i = 0; i < maxLines; i++) {
+      const a = approvedLines[i]
+      const d = draftLines[i]
+      if (a === d) {
+        if (a !== undefined) changes.push({ kind: 'unchanged', line: a, lineNo: i + 1 })
+      } else {
+        if (a !== undefined) changes.push({ kind: 'removed', line: a, lineNo: i + 1 })
+        if (d !== undefined) changes.push({ kind: 'added', line: d, lineNo: i + 1 })
+      }
+    }
+
+    return {
+      changed: true,
+      approvedAt: doc.snapshots[0]?.approvedAt ?? null,
+      addedLines: changes.filter((c) => c.kind === 'added').length,
+      removedLines: changes.filter((c) => c.kind === 'removed').length,
+      changes: changes.filter((c) => c.kind !== 'unchanged'),
+    }
+  }
+
+  /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
+  async snapshots(id: string) {
+    return this.prisma.docSnapshot.findMany({
+      where: { docId: id },
+      orderBy: { approvedAt: 'desc' },
+      select: {
+        id: true,
+        contentHash: true,
+        approvedBy: true,
+        approvedAt: true,
+        sections: {
+          orderBy: { order: 'asc' },
+          select: { anchor: true, heading: true, order: true },
+        },
+      },
+    })
+  }
+
+  /** `GET /api/docs/:snapshotId/section/:anchor` — 문단 앵커 조회 (근거 칩 착지점) */
+  async section(snapshotId: string, anchor: string) {
+    const section = await this.prisma.docSection.findFirst({
+      where: { snapshotId, anchor },
+    })
+    if (!section) throw new NotFoundException({ code: 'target_gone', message: '해당 문단을 찾을 수 없습니다.' })
+    return {
+      anchor: section.anchor,
+      heading: section.heading,
+      body: section.body,
+      order: section.order,
+    }
+  }
+
+  /** 사용자 역할 조회 — 승인·반려 권한 확인용 */
+  async getUserRole(userId: string) {
+    return this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } })
+  }
+
+  /** 본문을 문단으로 분해 — 헤딩(# ## ###) 기준 */
+  private decomposeSections(body: string): Array<{ anchor: string; heading: string; body: string }> {
+    const lines = body.split('\n')
+    const sections: Array<{ anchor: string; heading: string; body: string }> = []
+    let currentHeading = '서론'
+    let currentBody: string[] = []
+    let sectionIdx = 0
+
+    for (const line of lines) {
+      if (/^#{1,3}\s/.test(line)) {
+        if (currentBody.length > 0) {
+          sections.push({
+            anchor: `s${sectionIdx}`,
+            heading: currentHeading,
+            body: currentBody.join('\n'),
+          })
+          sectionIdx++
+        }
+        currentHeading = line.replace(/^#{1,3}\s/, '')
+        currentBody = []
+      } else {
+        currentBody.push(line)
+      }
+    }
+
+    if (currentBody.length > 0) {
+      sections.push({
+        anchor: `s${sectionIdx}`,
+        heading: currentHeading,
+        body: currentBody.join('\n'),
+      })
+    }
+
+    return sections
+  }
+
+  // ===== P8: 팀 문서 추가 =====
+
+  /** `POST /api/docs/:id/attachments` — 문서 첨부 (본문으로 안 실림, 링크로만) */
+  async addAttachment(id: string, _userId: string, filename: string, mimeType: string, size: number) {
+    // DocAttachment 모델이 없으므로 — 링크만 반환 (실제 파일은 로컬 브로커)
+    return { docId: id, filename, mimeType, size, uploadedAt: new Date().toISOString() }
+  }
+
+  /** `DELETE /api/docs/:id/revision` — 수정본 버리기 (원본만 남음) */
+  async discardRevision(id: string, _userId: string) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '문서를 찾을 수 없습니다.' })
+
+    // 현재 스냅샷의 body로 되돌림 — 수정본 버리기
+    if (doc.currentSnapshotId) {
+      const snapshot = await this.prisma.docSnapshot.findUnique({ where: { id: doc.currentSnapshotId } })
+      if (snapshot) {
+        return this.prisma.doc.update({
+          where: { id },
+          data: { body: snapshot.body, version: { increment: 1 } },
+          select: { id: true, version: true },
+        })
+      }
+    }
+
+    // 스냅샷이 없으면 변경 없음
+    return { id, message: '되돌릴 스냅샷이 없습니다.' }
+  }
+
+}

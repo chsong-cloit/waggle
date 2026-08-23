@@ -1,53 +1,97 @@
-import type { IconName } from '@/components/icon'
-
+/**
+ * v2 표면 목록 — SURFACES.md §2의 16종.
+ *
+ * 표면은 흐름의 출력이다. "원래 있으니까"로는 존재할 수 없다.
+ *
+ * 이름은 v2 기획(와이어 81장 · 시안 81장)을 따른다. v1 이름과 다른 넷:
+ *   today → 홈 · flow → 리포트 · releases → 릴리스 · admin → 조직 설정
+ */
 export type ScreenId =
-  | 'board'
-  | 'detail'
+  | 'entry'
+  | 'today'
+  | 'epics'
   | 'issues'
-  | 'docs'
-  | 'coding'
-  | 'workspace'
-  | 'my-chat'
-  | 'calendar'
-  | 'inbox'
-  | 'jobs'
-  | 'reports'
+  | 'issue'
+  | 'board'
+  | 'code-session'
+  | 'craft-session'
+  | 'knowledge'
+  | 'skills'
+  | 'flow'
   | 'releases'
-  | 'roadmap'
-  | 'settings'
+  | 'trace'
+  | 'admin'
+  | 'project-settings'
+  | 'calendar'
+
+/** 레일 그룹 — 와이어의 6묶음. `always` 는 머리 없이 맨 위에 홀로 선다. */
+export type ScreenGroup = 'always' | 'work' | 'knowledge' | 'session' | 'record' | 'schedule' | 'settings'
 
 export interface ScreenDef {
   id: ScreenId
   label: string
-  icon: IconName
-  /** UX-DR18 서피스 이동 단축키. 시퀀스의 두 번째 키(`g` 다음). */
+  group: ScreenGroup
+  /** `g` 다음 키 — 키보드 완주성(X-5). 드래그 전용 조작 금지. */
   kbd?: string
+  /** 권한 — `member` 이상이면 전체, `lead` 이상, `admin` 전용 */
+  minRole?: 'member' | 'lead' | 'admin'
 }
 
-/**
- * 서피스 목록.
- *
- * 배치는 **팀 / 개인** 두 축이다(nav-rail 의 GROUPS). 이전에는 'AI · 개인'으로 묶여
- * 있었는데, 그러면 팀이 함께 쓰는 코딩·작업실이 개인 물건처럼 보이고 정작 개인만의
- * 자리는 없었다. AI 는 도구이지 소속 축이 아니다.
- */
-export const SCREENS: readonly ScreenDef[] = [
-  { id: 'board', label: '스프린트 보드', icon: 'board', kbd: 'b' },
-  { id: 'detail', label: '작업 상세', icon: 'detail' },
-  { id: 'issues', label: '이슈', icon: 'detail', kbd: 'i' },
-  { id: 'docs', label: '팀 문서', icon: 'docs', kbd: 'd' },
-  { id: 'coding', label: '코딩 세션', icon: 'code', kbd: 'a' },
-  { id: 'workspace', label: '작업실', icon: 'workspace', kbd: 'w' },
-  { id: 'my-chat', label: '내 AI 챗', icon: 'workspace', kbd: 'm' },
-  { id: 'calendar', label: '캘린더', icon: 'calendar', kbd: 'c' },
-  { id: 'inbox', label: '알림', icon: 'inbox', kbd: 'n' },
-  { id: 'jobs', label: 'AI 실행 기록', icon: 'jobs', kbd: 'j' },
-  { id: 'reports', label: '리포트', icon: 'jobs', kbd: 'r' },
-  { id: 'releases', label: '릴리스', icon: 'bundle', kbd: 'v' },
-  { id: 'roadmap', label: '로드맵', icon: 'jobs', kbd: 'o' },
-  { id: 'settings', label: '프로젝트 설정', icon: 'admin' },
+/** 그룹 머리 — 레일이 펴졌을 때만 보인다. `always` 는 머리가 없다. */
+export const GROUP_LABEL: Record<ScreenGroup, string | null> = {
+  always: null,
+  work: '일',
+  knowledge: '지식',
+  session: '세션',
+  record: '기록',
+  schedule: '일정',
+  settings: '설정',
+}
+
+export const GROUP_ORDER: readonly ScreenGroup[] = [
+  'always', 'work', 'knowledge', 'session', 'record', 'schedule', 'settings',
 ]
+
+export const SCREENS: readonly ScreenDef[] = [
+  { id: 'today', label: '홈', group: 'always', kbd: 'h' },
+  // 일
+  { id: 'epics', label: '에픽', group: 'work', kbd: 'e' },
+  { id: 'issues', label: '이슈', group: 'work', kbd: 'i' },
+  { id: 'board', label: '보드', group: 'work', kbd: 'b' },
+  { id: 'flow', label: '리포트', group: 'work', kbd: 'f' },
+  { id: 'releases', label: '릴리스', group: 'work', kbd: 'v' },
+  // 지식
+  { id: 'knowledge', label: '팀 문서', group: 'knowledge', kbd: 'd' },
+  { id: 'skills', label: '스킬', group: 'knowledge', kbd: 's' },
+  // 세션
+  { id: 'code-session', label: '코딩 세션', group: 'session', kbd: 'a' },
+  { id: 'craft-session', label: '일반 세션', group: 'session', kbd: 'w' },
+  // 기록
+  { id: 'trace', label: '실행 이력', group: 'record', kbd: 'j' },
+  // 일정
+  { id: 'calendar', label: '캘린더', group: 'schedule', kbd: 'c' },
+  // 설정
+  { id: 'project-settings', label: '프로젝트 설정', group: 'settings', minRole: 'lead' },
+  { id: 'admin', label: '조직 설정', group: 'settings', minRole: 'admin' },
+]
+
+/**
+ * 레일에 없는 표면의 이름 — `SCREENS`는 레일 목록이라 상세 표면이 빠져 있다.
+ * 그대로 두면 상단이 «팀이름 / » 로 끝나 지금 어디인지 읽히지 않는다.
+ */
+export const OFF_RAIL_LABEL: Partial<Record<ScreenId, string>> = {
+  issue: '이슈 상세',
+  entry: '로그인',
+}
 
 export const SCREEN_BY_KBD: ReadonlyMap<string, ScreenId> = new Map(
   SCREENS.filter((s) => s.kbd).map((s) => [s.kbd as string, s.id]),
 )
+
+export const SCREEN_BY_ID: ReadonlyMap<ScreenId, ScreenDef> = new Map(
+  SCREENS.map((s) => [s.id, s]),
+)
+
+export function screenLabel(id: ScreenId): string {
+  return SCREEN_BY_ID.get(id)?.label ?? OFF_RAIL_LABEL[id] ?? ''
+}

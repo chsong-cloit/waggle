@@ -18,7 +18,9 @@
     "@prisma/adapter-pg": "7.9.1",
     "@prisma/client": "7.9.1",
     "@prisma/client-runtime-utils": "7.9.1",
+    "@types/bcryptjs": "^3.0.0",
     "@waggle/contracts": "workspace:*",
+    "bcryptjs": "^3.0.3",
     "fastify": "^5.0.0",
     "jose": "6.2.8",
     "pg": "8.23.0",
@@ -34,6 +36,7 @@
     "@types/node": "^24.0.0",
     "@types/pg": "8.21.0",
     "prisma": "7.9.1",
+    "tsx": "^4.23.12",
     "typescript": "^5.9.0"
   },
   "type": "module"

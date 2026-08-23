@@ -1,0 +1,73 @@
+<!-- @dsCard group="Components" name="Buttons" subtitle="앰버 채움은 화면당 하나 — 나머지는 선과 고스트" viewport="640x520" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 버튼</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; gap: var(--w-space-2); flex-wrap: wrap; }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">종류</div>
+  <div class="row">
+    <button type="button" class="w-btn w-btn-accent">저장</button>
+    <button type="button" class="w-btn w-btn-outline">영향 미리보기</button>
+    <button type="button" class="w-btn w-btn-ghost">취소</button>
+    <button type="button" class="w-btn w-btn-accent" disabled>저장</button>
+  </div>
+  <p class="note">앰버 채움(<code>.w-btn-accent</code>)은 그 화면에서 <b>가장 되돌리기 어려운 행동 하나</b>에만 붙입니다. «저장»·«전원에게 배포»·«릴리스 확정» 같은 것들입니다. 두 개가 나란히 앰버면 무엇이 주된 행동인지 사라집니다.</p>
+
+  <div class="demo-head">승인과 반려는 같은 무게로</div>
+  <div class="row">
+    <button type="button" class="w-btn w-btn-sm w-btn-success">승인</button>
+    <button type="button" class="w-btn w-btn-sm w-btn-danger">반려</button>
+  </div>
+  <p class="note">둘 다 선 버튼이고 색만 다릅니다. 승인을 앰버 채움으로 키우면 «그냥 승인하라»는 압력이 됩니다 — 반려도 같은 크기여야 합니다.</p>
+
+  <div class="demo-head">작은 크기 — 목록 행 안</div>
+  <div class="row">
+    <button type="button" class="w-btn w-btn-sm w-btn-outline">검색</button>
+    <button type="button" class="w-btn w-btn-sm w-btn-outline">새로고침</button>
+    <button type="button" class="w-btn w-btn-sm w-btn-accent">검토 요청</button>
+  </div>
+
+  <div class="demo-head">진행 중</div>
+  <div class="row">
+    <button type="button" class="w-btn w-btn-accent" disabled><span class="w-spinner"></span>저장 중…</button>
+    <button type="button" class="w-btn w-btn-outline" disabled><span class="w-spinner"></span>초안 생성 중…</button>
+  </div>
+  <p class="note">진행 중에는 라벨 자체를 바꿉니다(«저장» → «저장 중…»). 버튼을 비활성만 시키고 라벨을 그대로 두면 눌린 건지 죽은 건지 구분이 안 됩니다.</p>
+
+  <div class="demo-head">눌리지 않을 때는 왜인지 함께</div>
+  <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start">
+    <button type="button" class="w-btn w-btn-accent" disabled>저장</button>
+    <p class="note" style="margin:0;display:flex;align-items:flex-start;gap:6px">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px;color:var(--w-warning)"><path d="M12 3 2 20h20z"/><path d="M12 9v5"/><path d="M12 17h.01"/></svg>
+      검사를 통과해야 저장할 수 있습니다. 2단계의 근거 선언이 비어 있습니다.
+    </p>
+  </div>
+  <p class="note">
+    비활성 버튼은 <b>사유와 한 덩어리</b>입니다. 회색 버튼만 남기면 «왜 안 눌리지»를 사용자가 추측해야 합니다.
+    사유는 무엇이 막았는지와 무엇을 하면 풀리는지를 함께 말합니다.
+  </p>
+  <p class="note">
+    <b>«비활성»과 «부재»는 다릅니다.</b> 조건이 아직 안 찼으면(검사 미통과·필수 입력 누락) 비활성 + 사유입니다 —
+    사용자가 채우면 풀리기 때문입니다. 반면 <b>권한이 없으면 아예 렌더하지 않습니다</b> — 회색으로 남겨
+    «있는데 못 쓴다»고 말하지 않습니다.
+  </p>
+
+  <div class="demo-head">상태</div>
+  <p class="note">호버는 액센트 램프 한 단계(<code>--w-accent-hover</code>), 키보드 포커스는 2px 앰버 <code>:focus-visible</code> 링에 2px 오프셋입니다. 브라우저 기본 파란 링은 어디에도 남기지 않습니다. 비활성은 45~50% 불투명도입니다.</p>
+</main>
+</body>
+</html>

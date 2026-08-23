@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="../../../_ds/waggle-60f3d21f-dc41-428c-8345-05c067872688/styles.css">
+<script src="../../../_ds/waggle-60f3d21f-dc41-428c-8345-05c067872688/_ds_bundle.js"></script>
+<style>
+body { margin: 0 }
+a { color: var(--w-accent-strong) }
+a:hover { color: var(--w-accent-hover) }
+</style>
+</helmet>
+<div class="{{ themeClass }}" style="min-height:100vh;min-width:max-content;background:var(--w-panel);color:var(--w-ink-primary);font-family:var(--w-font-sans);padding:var(--w-space-6);display:flex;flex-direction:column;align-items:flex-start;gap:var(--w-space-3)">
+
+  <div style="width:1360px;display:flex;align-items:center;gap:var(--w-space-2)">
+    <span class="w-top-team" style="color:var(--w-ink-secondary)">로그인 · 시안</span>
+    <div style="display:flex;gap:var(--w-space-1);margin-left:var(--w-space-3)">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+        <button class="{{ t.cls }}" onClick="{{ t.pick }}">{{ t.name }}</button>
+      </sc-for>
+    </div>
+    <div class="w-grow"></div>
+    <div style="display:flex;gap:var(--w-space-1)">
+      <sc-for list="{{ themes }}" as="m" hint-placeholder-count="2">
+        <button class="{{ m.cls }}" onClick="{{ m.pick }}">{{ m.name }}</button>
+      </sc-for>
+    </div>
+  </div>
+
+  <div data-screen-label="로그인" style="width:1360px;height:820px;display:flex;align-items:center;justify-content:center;border:1px solid var(--w-border);border-radius:var(--w-radius-lg);overflow:hidden;background:var(--w-canvas)">
+
+    <sc-if value="{{ isBooting }}">
+      <div role="status" aria-live="polite" style="display:flex;align-items:center;gap:var(--w-space-2);color:var(--w-ink-secondary)">
+        <span class="w-spinner" aria-hidden="true"></span>
+        <span class="w-body">세션을 확인하고 있습니다</span>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{ showForm }}" hint-placeholder-val="{{ true }}">
+      <div style="width:380px;display:flex;flex-direction:column;align-items:center;gap:var(--w-space-6)">
+
+        <div style="display:flex;align-items:center;gap:var(--w-space-2)">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color:var(--w-accent)"><path d="m12 3 7 4v10l-7 4-7-4V7z"></path><path d="M12 3v18"></path><path d="m5 7 7 4 7-4"></path></svg>
+          <span class="w-heading">Waggle</span>
+        </div>
+
+        <div class="w-card" style="width:100%;overflow:hidden">
+
+          <div aria-live="assertive" style="min-height:64px;padding:var(--w-space-3) var(--w-space-4);border-bottom:1px solid var(--w-border-subtle);display:flex;align-items:center;background:var(--w-panel)">
+
+            <sc-if value="{{ isDown }}">
+              <div style="flex:1;display:flex;align-items:flex-start;gap:var(--w-space-2);border-left:2px solid var(--w-warning);border-radius:var(--w-radius-sm);background:var(--w-warning-surface);padding:var(--w-space-2) var(--w-space-3)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px;color:var(--w-warning)"><path d="M12 3 2 20h20z"></path><path d="M12 9v5"></path><path d="M12 17h.01"></path></svg>
+                <div>
+                  <p class="w-body-sm" style="margin:0;color:var(--w-warning)"><b>연결 실패</b> — 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.</p>
+                  <p class="w-caption w-ink-secondary" style="margin:2px 0 0">계속되면 관리자에게 문의하세요.</p>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isBadCred }}">
+              <div style="flex:1;display:flex;align-items:flex-start;gap:var(--w-space-2);border-left:2px solid var(--w-danger);border-radius:var(--w-radius-sm);background:var(--w-danger-surface);padding:var(--w-space-2) var(--w-space-3)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px;color:var(--w-danger)"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"></path><path d="m9 9 6 6"></path><path d="m15 9-6 6"></path></svg>
+                <div>
+                  <p class="w-body-sm" style="margin:0;color:var(--w-danger)"><b>인증 오류</b> — 아이디 또는 비밀번호가 올바르지 않습니다.</p>
+                  <p class="w-caption w-ink-secondary" style="margin:2px 0 0">비밀번호를 다시 입력하세요.</p>
+                </div>
+              </div>
+            </sc-if>
+
+            <sc-if value="{{ isSubmitting }}">
+              <div style="flex:1;display:flex;align-items:center;gap:var(--w-space-2);border-left:2px solid var(--w-running);border-radius:var(--w-radius-sm);background:var(--w-running-surface);padding:var(--w-space-2) var(--w-space-3)">
+                <span class="w-spinner" aria-hidden="true" style="flex:none;color:var(--w-running)"></span>
+                <p class="w-body-sm" style="margin:0;color:var(--w-running)"><b>진행</b> — 자격 증명을 확인하고 있습니다.</p>
+              </div>
+            </sc-if>
+          </div>
+
+          <div style="padding:var(--w-space-4);display:flex;flex-direction:column;gap:var(--w-space-4)">
+            <h1 class="w-heading-sm" style="margin:0">로그인</h1>
+
+            <div>
+              <label class="w-field-label" for="wg-id">아이디</label>
+              <input class="w-field" id="wg-id" type="text" autoComplete="username" value="{{ idValue }}" onChange="{{ onId }}">
+            </div>
+
+            <div>
+              <label class="w-field-label" for="wg-pw">비밀번호</label>
+              <div class="w-field" style="display:flex;align-items:center;gap:var(--w-space-2);padding-top:0;padding-bottom:0;padding-right:var(--w-space-1)">
+                <input id="wg-pw" type="{{ pwType }}" autoComplete="current-password" aria-invalid="{{ isBadCred }}" value="{{ pwValue }}" onChange="{{ onPw }}" style="min-width:0;flex:1;border:none;background:transparent;color:inherit;font-family:inherit;font-size:var(--w-text-body);line-height:20px;padding:var(--w-space-2) 0">
+                <button class="w-btn w-btn-sm w-btn-ghost" type="button" onClick="{{ togglePw }}" aria-pressed="{{ pwShown }}" style="flex:none;min-width:24px;min-height:24px;color:var(--w-ink-secondary)">{{ pwToggleLabel }}</button>
+              </div>
+            </div>
+
+            <button class="w-btn w-btn-accent" type="submit" disabled="{{ isSubmitting }}" style="justify-content:center;padding:var(--w-space-2)">
+              <sc-if value="{{ isSubmitting }}">
+                <span class="w-spinner" aria-hidden="true"></span>
+              </sc-if>
+              {{ submitLabel }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+
+  <div style="width:1360px;display:flex;flex-direction:column;gap:var(--w-space-1)">
+    <p class="w-body-sm w-ink-secondary" style="margin:0">{{ stateNote }}</p>
+    <p class="w-caption w-ink-secondary" style="margin:0">대비(다크 · 라이트) — 본문/카드 <span class="w-mono-sm">12.8:1</span> · <span class="w-mono-sm">17.9:1</span> / 연결 실패 문구 <span class="w-mono-sm">9.5:1</span> · <span class="w-mono-sm">4.7:1</span> / 인증 오류 문구 <span class="w-mono-sm">8.5:1</span> · <span class="w-mono-sm">6.0:1</span> / 진행 문구 <span class="w-mono-sm">8.1:1</span> · <span class="w-mono-sm">6.1:1</span> / 배너 보조문 <span class="w-mono-sm">9.9:1</span> · <span class="w-mono-sm">6.8:1</span> / 로그인 버튼 <span class="w-mono-sm">9.0:1</span> · <span class="w-mono-sm">7.0:1</span> / 표시 토글 <span class="w-mono-sm">7.0:1</span> · <span class="w-mono-sm">6.1:1</span> — 전부 AA <span class="w-mono-sm">4.5:1</span> 이상. 상태 문구는 각자 짝이 되는 틴트 위에 얹었다</p>
+    <p class="w-caption w-ink-secondary" style="margin:0">해당 없는 상태 — <b>빈 상태</b>: 로그인 폼이 이 화면의 기본이라 빌 수 없다. <b>권한 없음</b>: 미인증이 이 화면의 기본이다. (entry.md §5)</p>
+    <p class="w-caption w-ink-secondary" style="margin:0">Tab 순서 아이디 → 비밀번호 → 표시 토글 → 로그인. 자동 포커스는 아이디, Enter는 폼 어디서든 제출. 전역 레일·상단바는 렌더하지 않는다.</p>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;viewState&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;기본&quot;,&quot;서버 무응답&quot;,&quot;자격 증명 오류&quot;,&quot;로그인하는 중&quot;,&quot;세션 확인 중&quot;],&quot;default&quot;:&quot;기본&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;시안&quot;},&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;다크&quot;,&quot;라이트&quot;],&quot;default&quot;:&quot;다크&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;시안&quot;}}">
+const VIEWS = [
+  { id: 'base', name: '기본', note: '기본 — 상태 영역이 비어 있어도 자리를 차지한다. 오류가 떠도 카드 높이가 흔들리지 않는다.' },
+  { id: 'down', name: '서버 무응답', note: '저하 — 서버 무응답. 입력값을 유지하고 재시도할 수 있다. 자격 증명 오류와 문구를 뭉치지 않는다(할 수 있는 일이 다르다).' },
+  { id: 'bad', name: '자격 증명 오류', note: '오류 — 아이디는 남기고 비밀번호만 비운다. 포커스가 비밀번호로 간다.' },
+  { id: 'submitting', name: '로그인하는 중', note: '로딩 — 버튼 라벨 자체가 «로그인하는 중»으로 바뀌고 제출이 잠긴다.' },
+  { id: 'booting', name: '세션 확인 중', note: '로딩 — 부팅 중에는 카드를 렌더하지 않는다. 유효 세션이면 로그인 화면이 깜빡이지 않고 홈으로 넘어간다.' },
+];
+const THEMES = [{ id: 'dark', name: '다크' }, { id: 'light', name: '라이트' }];
+
+class Component extends DCLogic {
+  state = { view: null, theme: null, id: 'hong', pw: 'waggle-2026', shown: false };
+  propView() {
+    return (VIEWS.find((v) => v.name === (this.props.viewState ?? '기본')) || VIEWS[0]).id;
+  }
+  propTheme() {
+    return (this.props.theme ?? '다크') === '라이트' ? 'light' : 'dark';
+  }
+  componentDidUpdate(prev) {
+    if (prev.viewState !== this.props.viewState) this.setState({ view: null });
+    if (prev.theme !== this.props.theme) this.setState({ theme: null });
+  }
+  renderVals() {
+    const view = this.state.view ?? this.propView();
+    const theme = this.state.theme ?? this.propTheme();
+    const isBadCred = view === 'bad';
+    const isSubmitting = view === 'submitting';
+    const btn = (on) => 'w-btn w-btn-sm ' + (on ? 'w-btn-accent' : 'w-btn-outline');
+    return {
+      themeClass: theme === 'dark' ? 'dark' : '',
+      tabs: VIEWS.map((v) => ({ name: v.name, cls: btn(v.id === view), pick: () => this.setState({ view: v.id }) })),
+      themes: THEMES.map((m) => ({ name: m.name, cls: btn(m.id === theme), pick: () => this.setState({ theme: m.id }) })),
+      stateNote: (VIEWS.find((v) => v.id === view) || VIEWS[0]).note,
+      isBooting: view === 'booting',
+      showForm: view !== 'booting',
+      isDown: view === 'down',
+      isBadCred,
+      isSubmitting,
+      idValue: this.state.id,
+      pwValue: isBadCred ? '' : this.state.pw,
+      pwType: this.state.shown ? 'text' : 'password',
+      pwShown: this.state.shown,
+      pwToggleLabel: this.state.shown ? '숨김' : '표시',
+      submitLabel: isSubmitting ? '로그인하는 중' : '로그인',
+      onId: (e) => this.setState({ id: e.target.value }),
+      onPw: (e) => this.setState({ pw: e.target.value }),
+      togglePw: () => this.setState((s) => ({ shown: !s.shown })),
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -18,7 +18,7 @@ process.env.WAGGLE_E2E_KC ??= 'http://localhost:58080'
 
 const only = process.argv.slice(2)
 const files = readdirSync('test')
-  .filter((f) => f.endsWith('.e2e.mjs'))
+  .filter((f) => f.endsWith('.e2e.mjs') || f.endsWith('.unit.ts'))
   .filter((f) => only.length === 0 || only.some((o) => f.includes(o)))
   .sort()
 
@@ -27,7 +27,9 @@ console.log(`대상 스택 — api=${process.env.WAGGLE_E2E_API} kc=${process.en
 const results = []
 for (const f of files) {
   console.log(`\n=== test/${f} ===`)
-  const r = spawnSync(process.execPath, [`test/${f}`], { stdio: 'inherit' })
+  // `.unit.ts` 는 스택 없이 도는 단위 테스트 — 노드 타입 스트리핑 + 내장 러너로 돌린다.
+  const argv = f.endsWith('.unit.ts') ? ['--test', `test/${f}`] : [`test/${f}`]
+  const r = spawnSync(process.execPath, argv, { stdio: 'inherit' })
   results.push({ file: f, code: r.status ?? 1 })
 }
 

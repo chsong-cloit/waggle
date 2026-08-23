@@ -1,0 +1,79 @@
+<!-- @dsCard group="Components" name="Table" subtitle="키는 mono 고정폭 — 자릿수가 맞아야 훑을 수 있다" viewport="640x460" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 표</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+.wrap { border: 1px solid var(--w-border); border-radius: var(--w-radius-lg); overflow: hidden; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">이슈 목록</div>
+  <div class="wrap">
+  <table class="w-table">
+    <thead>
+      <tr><th style="width:32px"><input type="checkbox" /></th><th>키</th><th>타입</th><th>제목</th><th>우선순위</th><th>크기</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><input type="checkbox" /></td>
+        <td class="w-mono-sm w-ink-muted">WGL-118</td>
+        <td><span class="w-tag w-t-task">작업</span></td>
+        <td>세션 컨텍스트 패널 근거 인용 표시</td>
+        <td><span class="w-prio w-p-high"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar"></i></span>상</span></td>
+        <td class="w-label">5</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" checked /></td>
+        <td class="w-mono-sm w-ink-muted">WGL-121</td>
+        <td><span class="w-tag w-t-bug">결함</span></td>
+        <td>승인 대기 인라인 처리 연결</td>
+        <td><span class="w-prio w-p-highest"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar"></i></span>최상</span></td>
+        <td class="w-label">3</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" /></td>
+        <td class="w-mono-sm w-ink-muted">WGL-093</td>
+        <td><span class="w-tag w-t-subtask">하위</span></td>
+        <td>스냅샷 diff 렌더러 분리</td>
+        <td><span class="w-prio w-p-low"><span class="w-bars"><i class="w-bar"></i><i class="w-bar off"></i><i class="w-bar off"></i></span>하</span></td>
+        <td class="w-label">2</td>
+      </tr>
+      <tr>
+        <td><input type="checkbox" /></td>
+        <td class="w-mono-sm w-ink-muted">WGL-076</td>
+        <td><span class="w-tag w-t-task">작업</span></td>
+        <td>감사 로그 대상 종류 필터</td>
+        <td><span class="w-prio w-p-low"><span class="w-bars"><i class="w-bar"></i><i class="w-bar off"></i><i class="w-bar off"></i></span>하</span></td>
+        <td class="w-label">3</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="demo-head">일괄 바 — 선택이 있을 때만 나타난다</div>
+  <div style="display:flex;align-items:center;gap:var(--w-space-2);background:var(--w-inset);border-radius:var(--w-radius-md);padding:8px 12px">
+    <span class="w-label w-ink-muted">1건 선택</span>
+    <select class="w-field" style="width:auto;padding:4px 8px;font-size:var(--w-text-label)"><option>우선순위 변경</option></select>
+    <button class="w-btn w-btn-sm w-btn-ghost">해제</button>
+  </div>
+
+  <div class="demo-head">규칙</div>
+  <p class="note">
+    머리행은 <code>--w-panel</code> 이고 스크롤 시 고정됩니다. 행 구분은 1px <code>--w-border</code> 하나 — 얼룩말 줄무늬는 쓰지 않습니다.
+    키·크기·버전처럼 <b>훑어서 비교하는 값</b>은 mono 고정폭이라 자릿수가 맞습니다.
+    0건일 때는 빈 표를 남기지 않고 «이슈가 없습니다» + 다음 행동을 보여 줍니다.
+  </p>
+</main>
+</body>
+</html>

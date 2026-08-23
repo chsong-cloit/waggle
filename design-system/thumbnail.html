@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle</title>
+<link rel="stylesheet" href="styles.css" />
+<style>
+body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+.cover { width: 100%; max-width: 560px; padding: var(--w-space-6); }
+.mark { display: flex; align-items: center; gap: var(--w-space-3); }
+.mark i { display: flex; color: var(--w-accent); }
+.swatches { display: flex; gap: 6px; margin-top: var(--w-space-6); }
+.swatches div { flex: 1; height: 48px; border-radius: var(--w-radius-sm); border: 1px solid var(--w-border); }
+.meta { display: flex; gap: var(--w-space-4); margin-top: var(--w-space-4); }
+.meta span { font-family: var(--w-font-mono); font-size: var(--w-text-mono-sm); color: var(--w-ink-muted); }
+</style>
+</head>
+<body>
+<div class="cover">
+  <div class="mark">
+    <i><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 8-4 4 4 4"/><path d="m15 8 4 4-4 4"/></svg></i>
+    <div>
+      <div class="w-display" style="margin:0">Waggle</div>
+      <div class="w-body-sm w-ink-muted">개발팀용 AI 통합 플랫폼</div>
+    </div>
+  </div>
+
+  <div class="swatches">
+    <div style="background:var(--w-accent)"></div>
+    <div style="background:var(--w-ai-draft)"></div>
+    <div style="background:var(--w-running)"></div>
+    <div style="background:var(--w-success)"></div>
+    <div style="background:var(--w-danger)"></div>
+    <div style="background:var(--w-panel)"></div>
+    <div style="background:var(--w-card)"></div>
+    <div style="background:var(--w-inset)"></div>
+  </div>
+
+  <div class="meta">
+    <span>Pretendard Variable</span>
+    <span>radius 4 · 6 · 10</span>
+    <span>dark / light</span>
+  </div>
+</div>
+</body>
+</html>

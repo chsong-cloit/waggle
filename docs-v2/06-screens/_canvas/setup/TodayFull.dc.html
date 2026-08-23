@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .lbl { font-size: 11px; color: #52525b; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .in { height: 34px; border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; display: flex; align-items: center; padding: 0 10px; box-sizing: border-box; font-size: 12px; color: #3f3f46; }
+    .btn { height: 34px; border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #27272a; padding: 0 14px; }
+    .btn2 { height: 34px; border: 1.5px solid #d4d4d8; border-radius: 6px; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #52525b; padding: 0 14px; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 10px 12px; font-size: 10px; color: #a1a1aa; line-height: 1.7; }
+    .h { font-size: 15px; color: #27272a; }
+    .sub { font-size: 12px; color: #71717a; }
+  </style>
+</helmet>
+<div style="width: 1280px; height: 800px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; flex-direction: column;">
+  <div style="height: 46px; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; padding: 0 20px; gap: 16px;">
+    <div style="font-size: 12px; color: #a1a1aa;">전역 레일 · 상단</div>
+    <div style="margin-left:auto;display:flex;align-items:center;gap:6px;"><div style="border:1.5px solid #52525b;border-radius:11px;padding:2px 9px;font-size:10px;color:#27272a;">대기 3</div></div>
+  </div>
+  <div style="flex-grow: 1; overflow: hidden; padding: 24px 0;">
+    <div style="width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between;">
+        <div style="font-size: 19px; color: #27272a;">오늘</div><div class="hint">2026년 8월 19일</div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; align-items: baseline; gap: 8px;"><div style="font-size: 13px; color: #27272a;">나를 기다리는 것</div><div class="hint">(3)</div></div>
+        <div style="border: 1px solid #e4e4e7; border-radius: 8px; background: #fff;">
+'          <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #f4f4f5; border-left: 3px solid #52525b;">
+            <div style="border:1px solid #d4d4d8;border-radius:3px;padding:2px 6px;font-size:9px;color:#52525b;">승격</div>
+            <div style="flex-grow:1;font-size:12px;color:#3f3f46;">홍길동 · «API 컨벤션» 을 팀에 올렸습니다</div>
+            <div class="btn2" style="height:26px;font-size:11px;">반려</div><div class="btn" style="height:26px;font-size:11px;">승인</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid #f4f4f5; border-left: 3px solid #52525b;">
+            <div style="border:1px solid #d4d4d8;border-radius:3px;padding:2px 6px;font-size:9px;color:#52525b;">되묻기</div>
+            <div style="flex-grow:1;"><div style="font-size:12px;color:#3f3f46;">«회고 정리» 실행이 질문을 기다립니다</div><div class="hint">답하지 않으면 실행이 대기 상태로 남습니다.</div></div>
+            <div style="font-size:14px;color:#a1a1aa;">-></div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-left: 3px solid #52525b;">
+            <div style="border:1px solid #d4d4d8;border-radius:3px;padding:2px 6px;font-size:9px;color:#52525b;">멘션</div>
+            <div style="flex-grow:1;font-size:12px;color:#3f3f46;">WGL-142 코멘트에서 나를 언급했습니다</div>
+            <div style="font-size:14px;color:#a1a1aa;">-></div>
+          </div>
+<div class="hint" style="padding: 8px 14px;">처리 전까지 상단에 남는다 — 읽어도 내려가지 않는다</div>        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; align-items: baseline; gap: 8px;"><div style="font-size: 13px; color: #27272a;">내 이슈</div><div class="hint">(3)</div></div>
+        <div style="border: 1px solid #e4e4e7; border-radius: 8px; background: #fff;">
+          <div style="display: grid; grid-template-columns: 90px 1fr 90px 100px; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #f4f4f5; align-items: center;">
+            <div style="font-size:11px;color:#71717a;font-variant-numeric:tabular-nums;">WGL-142</div>
+            <div style="font-size:12px;color:#3f3f46;">로그인 착지 판정 구현</div>
+            <div style="font-size:11px;color:#52525b;">진행 중</div>
+            <div class="hint">—</div>
+          </div>
+          <div style="display: grid; grid-template-columns: 90px 1fr 90px 100px; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #f4f4f5; align-items: center;">
+            <div style="font-size:11px;color:#71717a;font-variant-numeric:tabular-nums;">WGL-138</div>
+            <div style="font-size:12px;color:#3f3f46;">상태 정의 저장 시 영향 요약</div>
+            <div style="font-size:11px;color:#52525b;">할 일</div>
+            <div style="display:flex;align-items:center;gap:5px;font-size:10px;color:#3f3f46;"><span style="width:12px;height:12px;border:1.5px solid #52525b;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:8px;">!</span>마감 지남</div>
+          </div>
+          <div style="display: grid; grid-template-columns: 90px 1fr 90px 100px; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #f4f4f5; align-items: center;">
+            <div style="font-size:11px;color:#71717a;font-variant-numeric:tabular-nums;">WGL-131</div>
+            <div style="font-size:12px;color:#3f3f46;">계정 발급 폼</div>
+            <div style="font-size:11px;color:#52525b;">할 일</div>
+            <div class="hint">—</div>
+          </div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; align-items: baseline; gap: 8px;"><div style="font-size: 13px; color: #27272a;">오늘 일정</div><div class="hint"></div></div>
+        <div style="border: 1px solid #e4e4e7; border-radius: 8px; background: #fff;">
+          <div style="display: grid; grid-template-columns: 80px 1fr 90px; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #f4f4f5; align-items: center;">
+            <div style="font-size:11px;color:#71717a;">10:00</div><div style="font-size:12px;color:#3f3f46;">주기 계획</div><div class="hint">팀 일정</div>
+          </div>
+          <div style="display: grid; grid-template-columns: 80px 1fr 90px; gap: 10px; padding: 12px 14px; align-items: center;">
+            <div style="font-size:11px;color:#71717a;">17:00</div><div style="font-size:12px;color:#3f3f46;">주기 종료 · 회고</div><div class="hint">팀 일정</div>
+          </div>
+<div class="hint" style="padding: 8px 14px;">팀 일정 한 겹 — 회사 일정 연동은 보류(R-112)</div>        </div>
+      </div>
+      <div style="border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between;">
+        <div><div style="font-size:12px;color:#3f3f46;">2026-08 2주차 · 남은 4일</div><div class="hint">담긴 크기 21 · 완료 8</div></div>
+        <div class="btn2" style="height:28px;font-size:11px;">판으로</div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

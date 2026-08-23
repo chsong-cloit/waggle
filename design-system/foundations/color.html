@@ -1,0 +1,89 @@
+<!-- @dsCard group="Foundations" name="Color" subtitle="역할 색과 표면 4단 램프 — 라이트·다크가 같은 방향으로 움직인다" viewport="640x760" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 색</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+/* 데모 비계일 뿐 — 보이는 값은 전부 ../styles.css 에서 온다. */
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; gap: var(--w-space-2); flex-wrap: wrap; }
+.stack { display: grid; gap: var(--w-space-2); }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+.sw { display:grid; grid-template-columns: 44px 1fr auto; align-items:center; gap:var(--w-space-3);
+  padding:var(--w-space-2); border:1px solid var(--w-border-subtle); border-radius:var(--w-radius-md); }
+.chip { width:44px; height:28px; border-radius:var(--w-radius-sm); border:1px solid var(--w-border); }
+.sw b { font-weight:500; font-size:var(--w-text-body-sm); }
+.sw span { font-family:var(--w-font-mono); font-size:var(--w-text-mono-sm); color:var(--w-ink-muted); }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:var(--w-space-3); }
+.mode { padding:var(--w-space-3); border-radius:var(--w-radius-lg); border:1px solid var(--w-border); }
+.ramp { display:flex; gap:6px; }
+.ramp div { flex:1; height:40px; border-radius:var(--w-radius-sm); border:1px solid var(--w-border);
+  display:flex; align-items:flex-end; justify-content:center; font-size:9px; padding-bottom:2px; }
+#light { color-scheme: light; }
+#light { --w-surface-base:#f8fafc; --w-surface-raised:#fff; --w-surface-sunken:#f1f5f9;
+  --w-ink-primary:#0f172a; --w-ink-secondary:#475569; --w-ink-muted:#64748b;
+  --w-border-subtle:#e2e8f0; --w-border:#e2e8f0; --w-running:#1d4ed8; --w-running-surface:#eff6ff;
+  --w-danger:#b91c1c; --w-danger-surface:#fef2f2;
+  --w-canvas:var(--w-surface-base); --w-card:var(--w-surface-raised); --w-inset:#e2e8f0; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">역할 색 — 뜻이 붙은 이름만 쓴다</div>
+  <div class="stack">
+    <div class="sw"><i class="chip" style="background:var(--w-accent)"></i><b>액센트</b><span>--w-accent</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-accent-surface)"></i><b>액센트 틴트 — 칩·강조 배경</b><span>--w-accent-surface</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-ai-draft)"></i><b>AI 초안 — 사람 확정 전</b><span>--w-ai-draft</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-running)"></i><b>진행 중</b><span>--w-running</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-success)"></i><b>완료</b><span>--w-success</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-warning)"></i><b>주의</b><span>--w-warning</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-danger)"></i><b>실패·차단</b><span>--w-danger</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-doc-team)"></i><b>팀 문서</b><span>--w-doc-team</span></div>
+    <div class="sw"><i class="chip" style="background:var(--w-doc-personal)"></i><b>개인 문서</b><span>--w-doc-personal</span></div>
+  </div>
+
+  <div class="demo-head">표면 4단 — canvas 를 가운데 두고 panel 은 눌리고 card 는 뜬다</div>
+  <div class="ramp">
+    <div style="background:var(--w-panel)">panel</div>
+    <div style="background:var(--w-canvas)">canvas</div>
+    <div style="background:var(--w-card)">card</div>
+    <div style="background:var(--w-inset)">inset</div>
+  </div>
+  <p class="note">panel 은 크롬(레일·상단바·사이드·컬럼 컨테이너), card 는 그 안에 놓이는 내용 카드, inset 은 칩·입력·호버 채움입니다. 라이트와 다크에서 램프 <em>방향</em>이 같습니다 — 다크에서 panel 이 canvas 보다 어둡고 card 가 밝습니다.</p>
+
+  <div class="demo-head">두 모드</div>
+  <div class="pair">
+    <div class="mode" style="background:var(--w-canvas)">
+      <div class="w-label w-ink-muted">다크 (기본)</div>
+      <div class="w-card" style="margin-top:8px;padding:10px">
+        <div class="w-body">카드 위의 본문</div>
+        <div class="row" style="margin-top:8px">
+          <span class="w-tag w-s-doing">진행 중</span>
+          <span class="w-tag w-t-bug">결함</span>
+        </div>
+      </div>
+    </div>
+    <div class="mode" id="light" style="background:var(--w-canvas)">
+      <div class="w-label w-ink-muted">라이트</div>
+      <div class="w-card" style="margin-top:8px;padding:10px">
+        <div class="w-body">카드 위의 본문</div>
+        <div class="row" style="margin-top:8px">
+          <span class="w-tag w-s-doing">진행 중</span>
+          <span class="w-tag w-t-bug">결함</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="demo-head">색 단독 금지</div>
+  <p class="note">상태를 색으로만 말하지 않습니다. 모든 배지·칩·막대에 한글 라벨이 함께 갑니다 — 흑백 출력과 색각 이상에서도 읽혀야 합니다. 텍스트가 얹히지 않는 2px 상태 바·7px 도트에만 <code>--w-solid-*</code> 를 씁니다.</p>
+</main>
+</body>
+</html>

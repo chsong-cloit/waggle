@@ -1,0 +1,51 @@
+import { Module } from '@nestjs/common'
+import { ProjectService } from './project.service.js'
+import { StatusService } from './status.service.js'
+import { EpicService } from './epic.service.js'
+import { EpicAiService } from './epic-ai.service.js'
+import { IssueService } from './issue.service.js'
+import { TransitionService } from './transition.service.js'
+import { CommentService } from './comment.service.js'
+import { AttachmentService } from './attachment.service.js'
+import { IssueExtensionService } from './issue-extension.service.js'
+import { QueryService } from './query.service.js'
+import { SavedFilterService } from './saved-filter.service.js'
+import { SprintService } from './sprint.service.js'
+import { WorkflowService } from './workflow.service.js'
+import { BoardAdvancedService } from './board-advanced.service.js'
+import { ProjectController } from './project.controller.js'
+import { EpicController } from './epic.controller.js'
+import { EpicAiController } from './epic-ai.controller.js'
+import { IssueController } from './issue.controller.js'
+import { BoardAdvancedController } from './board-advanced.controller.js'
+import { LlmModule } from '../llm/llm.module.js'
+import { InboxModule } from '../inbox/inbox.module.js'
+
+/**
+ * v2 work 모듈 — 프로젝트·이슈·스프린트·에픽.
+ *
+ * A-13: 상태·전이는 프로젝트가 소유한다.
+ * 1순위: 프로젝트 일반·상태.
+ * 2순위: 에픽 CRUD·의존·진척·AI.
+ * 3순위: 이슈 CRUD·전이·코멘트·첨부·링크·질의·저장조건·스프린트.
+ */
+@Module({
+  imports: [LlmModule, InboxModule],
+  controllers: [ProjectController, EpicController, EpicAiController, IssueController, BoardAdvancedController],
+  providers: [
+    ProjectService, StatusService,
+    EpicService, EpicAiService,
+    IssueService, TransitionService,
+    CommentService, AttachmentService,
+    IssueExtensionService, QueryService,
+    SavedFilterService, SprintService,
+    WorkflowService, BoardAdvancedService,
+  ],
+  exports: [
+    ProjectService, StatusService,
+    EpicService, EpicAiService,
+    IssueService, TransitionService,
+    SprintService, WorkflowService,
+  ],
+})
+export class WorkModule {}

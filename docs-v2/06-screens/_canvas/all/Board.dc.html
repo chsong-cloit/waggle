@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .win { width: 1440px; height: 900px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; }
+    .rail { width: 176px; flex: none; background: #fff; border-right: 1px solid #e4e4e7; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+    .rg { font-size: 9px; color: #a1a1aa; padding: 10px 8px 4px; letter-spacing: .05em; }
+    .ri { font-size: 12px; color: #52525b; padding: 6px 8px; border-radius: 5px; }
+    .ri.on { background: #f4f4f5; color: #27272a; border: 1px solid #d4d4d8; }
+    .main { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 46px; flex: none; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+    .search { flex-grow: 1; max-width: 320px; height: 28px; border: 1px solid #e4e4e7; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; color: #a1a1aa; }
+    .chip { border: 1px solid #d4d4d8; border-radius: 11px; padding: 2px 9px; font-size: 10px; color: #3f3f46; }
+    .body { flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .h1 { font-size: 18px; color: #27272a; }
+    .h2 { font-size: 13px; color: #27272a; }
+    .sub { font-size: 11px; color: #71717a; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .card { border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; }
+    .btn { border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; padding: 6px 12px; font-size: 11px; color: #27272a; display: inline-flex; align-items: center; }
+    .btn2 { border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; padding: 6px 12px; font-size: 11px; color: #52525b; display: inline-flex; align-items: center; }
+    .in { border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: #3f3f46; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 9px 11px; font-size: 9px; color: #a1a1aa; line-height: 1.7; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { display: flex; flex-direction: column; }
+    .tag { border: 1px solid #d4d4d8; border-radius: 3px; padding: 1px 5px; font-size: 9px; color: #52525b; }
+    .k { font-size: 10px; color: #71717a; font-variant-numeric: tabular-nums; }
+</style>
+</helmet>
+<div class="win"><div class="rail"><div class="row" style="padding:2px 8px 12px;gap:8px;"><div style="width:22px;height:22px;border:1.5px dashed #a1a1aa;border-radius:6px;"></div><div style="font-size:13px;color:#3f3f46;">Waggle</div></div><div class="ri">오늘</div><div class="rg">일</div><div class="ri">에픽</div><div class="ri">이슈</div><div class="ri on">판</div><div class="ri">흐름</div><div class="ri">내보내기</div><div class="rg">지식</div><div class="ri">팀이 아는 것</div><div class="ri">만드는 법</div><div class="rg">만들기</div><div class="ri">짓는 자리</div><div class="ri">만드는 자리</div><div class="rg">되돌아보기</div><div class="ri">되짚기</div><div class="rg">일정</div><div class="ri">캘린더</div><div class="rg">설정</div><div class="ri">프로젝트 설정</div><div class="ri">공통 만드는 법 <span class="hint">관리자</span></div><div style="margin-top:auto;padding:8px;font-size:10px;color:#a1a1aa;">홍길동 · 팀원</div></div><div class="main"><div class="top"><div class="search">검색 &nbsp;<span style="margin-left:auto">/</span></div><div style="flex-grow:1"></div><div class="chip">실행 1</div><div class="chip">대기 3</div><div style="width:24px;height:24px;border-radius:50%;border:1px solid #d4d4d8;"></div></div><div class="body">
+<div class="row" style="justify-content:space-between;">
+  <div class="col"><div class="h1">판 · 2026-08 2주차</div><div class="sub">목표: 관문과 오늘을 붙인다 · 남은 4일</div></div>
+  <div class="row"><div class="hint">스윔레인 에픽 ▾</div><div class="btn2">주기 닫기</div></div>
+</div>
+<div class="row" style="gap:6px;flex-wrap:wrap;">
+  <div class="tag" style="background:#f4f4f5;color:#27272a;">내 것</div><div class="tag">마감 임박</div><div class="tag">블로킹됨</div>
+  <div class="hint" style="align-self:center;margin-left:6px;">필터 적용 중 — 전체 24건 중 7건</div>
+</div>
+<div class="card" style="padding:0;flex-grow:1;overflow:hidden;">
+  <div class="row" style="padding:9px 12px;border-bottom:1px solid #e4e4e7;background:#f4f4f5;gap:0;">
+    <div class="hint" style="flex:1">할 일 &nbsp;<span style="color:#3f3f46;">5</span></div>
+    <div class="hint" style="flex:1">진행 중 &nbsp;<span style="color:#3f3f46;">4 / 3</span>
+      &nbsp;<span class="row" style="display:inline-flex;gap:3px;"><span style="width:10px;height:10px;border:1.5px solid #52525b;border-radius:50%;"></span>상한 초과</span></div>
+    <div class="hint" style="flex:1">검토 중 &nbsp;<span style="color:#3f3f46;">2</span></div>
+    <div class="hint" style="flex:1">완료 &nbsp;<span style="color:#3f3f46;">8</span></div>
+  </div>
+  <div style="padding:8px 12px;border-bottom:1px solid #e4e4e7;background:#fafafa;" class="row">
+    <div style="font-size:11px;color:#27272a;">온보딩 개선</div><div class="hint">12/30 (40%)</div><div class="hint" style="margin-left:auto;">▾ 접기</div></div>
+  <div class="row" style="align-items:flex-start;gap:0;padding:10px 12px;">
+    <div class="col" style="flex:1;gap:7px;padding-right:8px;">
+      <div class="card" style="padding:9px;"><div class="k">WGL-138</div><div style="font-size:11px;margin:3px 0;">상태 삭제 시 이동 대상 누락</div>
+        <div class="row" style="gap:5px;"><span class="tag">버그</span><span class="tag">높음</span>
+        <span class="row" style="gap:3px;"><span style="width:10px;height:10px;border:1.5px solid #52525b;border-radius:50%;"></span><span class="hint">블로킹됨</span></span></div></div>
+      <div class="card" style="padding:9px;"><div class="k">WGL-131</div><div style="font-size:11px;margin:3px 0;">전이 조건 편집기</div>
+        <div class="row" style="gap:5px;"><span class="tag">태스크</span><span class="tag">5</span></div></div>
+      <div class="btn2" style="justify-content:center;">+ 이슈</div>
+    </div>
+    <div class="col" style="flex:1;gap:7px;padding:0 8px;">
+      <div class="card" style="padding:9px;"><div class="k">WGL-142</div><div style="font-size:11px;margin:3px 0;">로그인 착지 판정</div>
+        <div class="row" style="gap:5px;"><span class="tag">스토리</span><span class="tag">3</span><span class="hint">홍</span></div></div>
+    </div>
+    <div class="col" style="flex:1;gap:7px;padding:0 8px;">
+      <div class="card" style="padding:9px;"><div class="k">WGL-129</div><div style="font-size:11px;margin:3px 0;">근거 칩 → 문단 앵커</div>
+        <div class="row" style="gap:5px;"><span class="tag">스토리</span></div></div>
+    </div>
+    <div class="col" style="flex:1;gap:7px;padding-left:8px;">
+      <div class="card" style="padding:9px;background:#fafafa;"><div class="k">WGL-120</div><div style="font-size:11px;margin:3px 0;">레일 도달성</div></div>
+    </div>
+  </div>
+  <div style="padding:8px 12px;border-top:1px solid #e4e4e7;background:#fafafa;" class="row">
+    <div style="font-size:11px;color:#71717a;">에픽 없음</div><div class="hint">2</div></div>
+</div>
+<div class="row" style="gap:14px;align-items:flex-start;">
+  <div class="note" style="flex:1"><strong style="color:#71717a;">완료로 옮길 때</strong> — 전이 검증이 돈다. 미충족이면 막히고 «무엇이 왜 안 됐는지» 목록이 뜬다. 카드는 부드럽게 원위치. «이번은 예외로»는 사유 필수.</div>
+  <div class="note" style="flex:1"><strong style="color:#71717a;">에픽은 카드가 아니다</strong> — 스윔레인 머리로만 나타난다. 이슈 줄에 섞이지 않는다.</div>
+  <div class="note" style="flex:1"><strong style="color:#71717a;">AI는 제안만</strong> — 자리의 AI가 카드를 직접 옮기지 않는다. 사람이 «옮기기»를 눌러야 움직인다.</div>
+</div></div></div></div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

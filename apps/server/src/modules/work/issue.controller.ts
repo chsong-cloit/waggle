@@ -1,0 +1,336 @@
+import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req } from '@nestjs/common'
+import type { FastifyRequest } from 'fastify'
+import { PrismaService } from '../../prisma.service.js'
+import { IssueService } from './issue.service.js'
+import { TransitionService } from './transition.service.js'
+import { CommentService } from './comment.service.js'
+import { AttachmentService } from './attachment.service.js'
+import { IssueExtensionService } from './issue-extension.service.js'
+import { QueryService } from './query.service.js'
+import { SavedFilterService } from './saved-filter.service.js'
+import { SprintService } from './sprint.service.js'
+
+/**
+ * 이슈 컨트롤러 — `issues` · `issue` · `board` 화면.
+ * T-31~T-3D 백엔드 라우트.
+ */
+@Controller('api')
+export class IssueController {
+  constructor(
+    private readonly issues: IssueService,
+    private readonly transitions: TransitionService,
+    private readonly comments: CommentService,
+    private readonly attachments: AttachmentService,
+    private readonly extensions: IssueExtensionService,
+    private readonly queries: QueryService,
+    private readonly filters: SavedFilterService,
+    private readonly sprints: SprintService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  private async projectId(): Promise<string> {
+    const project = await this.prisma.project.findFirst()
+    return project?.id ?? ''
+  }
+
+  private actorId(req: FastifyRequest): string {
+    return (req as any).userId as string
+  }
+
+  // ===== 이슈 CRUD =====
+
+  @Post('issues')
+  async create(@Req() req: FastifyRequest, @Body() body: any) {
+    const pid = await this.projectId()
+    if (body.parentId) {
+      return this.issues.createSubtask(pid, this.actorId(req), { parentId: body.parentId, title: body.title })
+    }
+    return this.issues.create(pid, this.actorId(req), body)
+  }
+
+  @Get('issues/:keyOrId')
+  async getOne(@Param('keyOrId') keyOrId: string) {
+    return this.issues.getOne(await this.projectId(), keyOrId)
+  }
+
+  @HttpCode(200)
+  @Post('issues/query')
+  async query(@Body() body: any) {
+    return this.issues.query(await this.projectId(), body)
+  }
+
+  @HttpCode(200)
+  @Post('issues/query/parse')
+  async parseQuery(@Body() body: { text?: string; where?: Record<string, unknown> }) {
+    return { where: body.where ?? {}, text: body.text ?? "", errors: [] }
+  }
+
+  @HttpCode(200)
+  @Post('issues/bulk-update')
+  async bulkUpdate(@Req() req: FastifyRequest, @Body() body: { ids: string[]; patch: Record<string, unknown> }) {
+    return this.issues.bulkUpdate(body.ids, body.patch, this.actorId(req))
+  }
+
+  @Patch('issues/:id')
+  async patch(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    return this.issues.patch(id, body, this.actorId(req))
+  }
+
+  @Post('issues/:id/clone')
+  async clone(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.issues.clone(id, this.actorId(req))
+  }
+
+  @HttpCode(200)
+  @Post('issues/:id/archive')
+  async archive(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.issues.archive(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Delete('issues/:id')
+  async remove(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { subtaskAction: 'detach' | 'delete'; confirmKey: string }) {
+    await this.issues.remove(id, body.subtaskAction, body.confirmKey, this.actorId(req))
+    return { ok: true }
+  }
+
+  @HttpCode(200)
+  @Post('issues/:id/reorder-children')
+  async reorderChildren(@Param('id') id: string, @Body() body: { order: string[] }) {
+    return this.issues.reorderChildren(id, body.order)
+  }
+
+  @Get('issues/:id/activity')
+  async activity(@Param('id') id: string, @Query('actor') actor?: string, @Query('field') field?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.issues.activity(id, { actor, field, from, to })
+  }
+
+  @Get('issues/:id/ai-summary')
+  async aiSummary(@Param('id') id: string) {
+    return this.issues.aiSummary(id)
+  }
+
+  // ===== 상태 전이 =====
+
+  @HttpCode(200)
+  @Post('issues/:id/transition')
+  async transition(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    return this.transitions.transition(id, body, this.actorId(req))
+  }
+
+  @Get('issues/:id/transitions')
+  async listTransitions(@Req() req: FastifyRequest, @Param('id') id: string) {
+    const userId = (req as any).userId as string
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+    return this.transitions.listTransitions(id, userId, user?.role)
+  }
+
+  // ===== 코멘트 =====
+
+  @Get('issues/:id/comments')
+  async listComments(@Param('id') id: string) {
+    return this.comments.list(id)
+  }
+
+  @Post('issues/:id/comments')
+  async createComment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { body: string; mentions?: string[] }) {
+    return this.comments.create(id, this.actorId(req), body.body, body.mentions ?? [])
+  }
+
+  @Patch('comments/:id')
+  async updateComment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { body: string }) {
+    return this.comments.update(id, this.actorId(req), body.body)
+  }
+
+  @Delete('comments/:id')
+  async removeComment(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.comments.remove(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  // ===== 첨부 =====
+
+  @Get('issues/:id/attachments')
+  async listAttachments(@Param('id') id: string) {
+    return this.attachments.list(id)
+  }
+
+  @Post('issues/:id/attachments')
+  async uploadAttachment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { filename: string; mimeType: string; bytes: number; storageKey: string }) {
+    return this.attachments.upload(id, this.actorId(req), body)
+  }
+
+  @Delete('attachments/:id')
+  async removeAttachment(@Param('id') id: string) {
+    await this.attachments.remove(id)
+    return { ok: true }
+  }
+
+  @Get('attachments/:id')
+  async downloadAttachment(@Param('id') id: string) {
+    return this.attachments.download(id)
+  }
+
+  // ===== 링크·워치·투표 =====
+
+  @Get('issues/:id/links')
+  async listLinks(@Param('id') id: string) {
+    return this.extensions.listLinks(id)
+  }
+
+  @Post('issues/:id/links')
+  async addLink(@Param('id') id: string, @Body() body: { type: string; targetId: string }) {
+    return this.extensions.addLink(id, body.type, body.targetId)
+  }
+
+  @Delete('issues/:id/links')
+  async removeLink(@Param('id') id: string, @Body() body: { type: string; targetId: string }) {
+    await this.extensions.removeLink(id, body.type, body.targetId)
+    return { ok: true }
+  }
+
+  @HttpCode(200)
+  @Post('issues/:id/watch')
+  async watch(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.extensions.watch(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Delete('issues/:id/watch')
+  async unwatch(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.extensions.unwatch(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Get('issues/:id/watchers')
+  async listWatchers(@Param('id') id: string) {
+    return this.extensions.listWatchers(id)
+  }
+
+  @HttpCode(200)
+  @Post('issues/:id/vote')
+  async vote(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.extensions.vote(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Delete('issues/:id/vote')
+  async unvote(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.extensions.unvote(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Get('issues/:id/calendar-links')
+  async calendarLinks(@Param('id') id: string) {
+    return this.extensions.calendarLinks(id)
+  }
+
+  // ===== 저장 조건 =====
+
+  @Get('saved-filters')
+  async listFilters(@Req() req: FastifyRequest) {
+    return this.filters.list(this.actorId(req))
+  }
+
+  @Post('saved-filters')
+  async createFilter(@Req() req: FastifyRequest, @Body() body: any) {
+    return this.filters.create(this.actorId(req), body)
+  }
+
+  @Patch('saved-filters/:id')
+  async updateFilter(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    return this.filters.update(id, this.actorId(req), body)
+  }
+
+  @Delete('saved-filters/:id')
+  async removeFilter(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.filters.remove(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @HttpCode(200)
+  @Post('saved-filters/:id/subscribe')
+  async subscribe(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.filters.subscribe(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Delete('saved-filters/:id/subscribe')
+  async unsubscribe(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.filters.unsubscribe(id, this.actorId(req))
+    return { ok: true }
+  }
+
+  @Post('saved-filters/:id/clone')
+  async cloneFilter(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.filters.clone(id, this.actorId(req))
+  }
+
+  // ===== 스프린트 =====
+
+  @Get('sprints')
+  async listSprints() {
+    return this.sprints.list(await this.projectId())
+  }
+
+  @Post('sprints')
+  async createSprint(@Body() body: any) {
+    return this.sprints.create(await this.projectId(), body)
+  }
+
+  @HttpCode(200)
+  @Post('sprints/:id/start')
+  async startSprint(@Param('id') id: string) {
+    await this.sprints.start(id)
+    return { ok: true }
+  }
+
+  @HttpCode(200)
+  @Post('sprints/:id/close')
+  async closeSprint(@Param('id') id: string, @Body() body: any) {
+    await this.sprints.close(id, body)
+    return { ok: true }
+  }
+
+  @Get('board')
+  async board(@Query('sprintId') sprintId: string, @Query('swimlane') swimlane?: string, @Query('filters') filtersStr?: string) {
+    const filters = filtersStr ? JSON.parse(filtersStr) : undefined
+    return this.sprints.board(await this.projectId(), sprintId, swimlane, filters)
+  }
+
+  // ===== P5: 이슈 AI·질의 =====
+
+  @Post('issues/:id/draft')
+  async issueDraft(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { fields: string[] }) {
+    return this.issues.draft(id, (req as any).userId as string, body.fields)
+  }
+
+  @Post('issues/:id/estimate')
+  async issueEstimate(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.issues.estimate(id, (req as any).userId as string)
+  }
+
+  @Post('issues/query/draft')
+  async queryDraft(@Req() req: FastifyRequest, @Body() body: { prompt: string }) {
+    return this.queries.draft(body.prompt, (req as any).userId as string)
+  }
+
+  @Post('issues/export')
+  async exportCsv(@Req() req: FastifyRequest, @Body() body: { where?: any; columns?: string[] }) {
+    return this.queries.exportCsv(body.where ?? {}, body.columns ?? [], (req as any).userId as string)
+  }
+
+
+  // ===== P8: 스프린트 추가 =====
+
+  @Get('sprints/:id/capacity')
+  async sprintCapacity(@Param('id') id: string) {
+    return this.sprints.capacity(id)
+  }
+
+  @Post('backlog/reorder')
+  async reorderBacklog(@Body() body: { items: Array<{ id: string; order: number }> }) {
+    return this.sprints.reorderBacklog(body.items)
+  }
+
+}

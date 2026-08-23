@@ -1,0 +1,47 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "title": "홈 — 기본 (라이트)",
+      "x": 0,
+      "y": 0,
+      "w": 1480,
+      "h": 990
+    },
+    {
+      "file": "DarkHome1.dc.html",
+      "title": "홈 — 기본 (다크)",
+      "x": 1560,
+      "y": 0,
+      "w": 1480,
+      "h": 990
+    },
+    {
+      "file": "Home2.dc.html",
+      "title": "홈 — 전부 빈 상태",
+      "x": 3120,
+      "y": 0,
+      "w": 1480,
+      "h": 990
+    },
+    {
+      "file": "Home3.dc.html",
+      "title": "홈 — AI 미연결",
+      "x": 0,
+      "y": 1090,
+      "w": 1480,
+      "h": 990
+    },
+    {
+      "file": "Home4.dc.html",
+      "title": "홈 — 오프라인 저하",
+      "x": 1560,
+      "y": 1090,
+      "w": 1480,
+      "h": 990
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

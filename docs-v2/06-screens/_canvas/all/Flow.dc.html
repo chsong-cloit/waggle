@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .win { width: 1440px; height: 900px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; }
+    .rail { width: 176px; flex: none; background: #fff; border-right: 1px solid #e4e4e7; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+    .rg { font-size: 9px; color: #a1a1aa; padding: 10px 8px 4px; letter-spacing: .05em; }
+    .ri { font-size: 12px; color: #52525b; padding: 6px 8px; border-radius: 5px; }
+    .ri.on { background: #f4f4f5; color: #27272a; border: 1px solid #d4d4d8; }
+    .main { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 46px; flex: none; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+    .search { flex-grow: 1; max-width: 320px; height: 28px; border: 1px solid #e4e4e7; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; color: #a1a1aa; }
+    .chip { border: 1px solid #d4d4d8; border-radius: 11px; padding: 2px 9px; font-size: 10px; color: #3f3f46; }
+    .body { flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .h1 { font-size: 18px; color: #27272a; }
+    .h2 { font-size: 13px; color: #27272a; }
+    .sub { font-size: 11px; color: #71717a; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .card { border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; }
+    .btn { border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; padding: 6px 12px; font-size: 11px; color: #27272a; display: inline-flex; align-items: center; }
+    .btn2 { border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; padding: 6px 12px; font-size: 11px; color: #52525b; display: inline-flex; align-items: center; }
+    .in { border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: #3f3f46; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 9px 11px; font-size: 9px; color: #a1a1aa; line-height: 1.7; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { display: flex; flex-direction: column; }
+    .tag { border: 1px solid #d4d4d8; border-radius: 3px; padding: 1px 5px; font-size: 9px; color: #52525b; }
+    .k { font-size: 10px; color: #71717a; font-variant-numeric: tabular-nums; }
+</style>
+</helmet>
+<div class="win"><div class="rail"><div class="row" style="padding:2px 8px 12px;gap:8px;"><div style="width:22px;height:22px;border:1.5px dashed #a1a1aa;border-radius:6px;"></div><div style="font-size:13px;color:#3f3f46;">Waggle</div></div><div class="ri">오늘</div><div class="rg">일</div><div class="ri">에픽</div><div class="ri">이슈</div><div class="ri">판</div><div class="ri on">흐름</div><div class="ri">내보내기</div><div class="rg">지식</div><div class="ri">팀이 아는 것</div><div class="ri">만드는 법</div><div class="rg">만들기</div><div class="ri">짓는 자리</div><div class="ri">만드는 자리</div><div class="rg">되돌아보기</div><div class="ri">되짚기</div><div class="rg">일정</div><div class="ri">캘린더</div><div class="rg">설정</div><div class="ri">프로젝트 설정</div><div class="ri">공통 만드는 법 <span class="hint">관리자</span></div><div style="margin-top:auto;padding:8px;font-size:10px;color:#a1a1aa;">홍길동 · 팀원</div></div><div class="main"><div class="top"><div class="search">검색 &nbsp;<span style="margin-left:auto">/</span></div><div style="flex-grow:1"></div><div class="chip">실행 1</div><div class="chip">대기 3</div><div style="width:24px;height:24px;border-radius:50%;border:1px solid #d4d4d8;"></div></div><div class="body">
+<div class="row" style="justify-content:space-between;">
+  <div class="col"><div class="h1">흐름</div><div class="sub">주기가 어떻게 흘렀나</div></div>
+  <div class="row"><div class="hint">2026-08 2주차 ▾</div><div class="btn2">내보내기</div><div class="btn">회고 초안</div></div>
+</div>
+<div class="row" style="gap:6px;flex-wrap:wrap;">
+  <div class="tag" style="background:#f4f4f5;color:#27272a;">남은 양</div><div class="tag">처리량</div><div class="tag">상태별 정체</div>
+  <div class="tag">컨트롤</div><div class="tag">에픽</div><div class="tag">버전</div><div class="tag">주기 리포트</div>
+</div>
+<div class="row" style="gap:12px;align-items:stretch;">
+  <div class="card" style="flex:2;padding:14px;">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;"><div class="h2">남은 양 추이</div><div class="hint">기준: 크기</div></div>
+    <div style="position:relative;height:170px;border-left:1px solid #e4e4e7;border-bottom:1px solid #e4e4e7;">
+      <div style="position:absolute;left:0;top:14px;width:88%;height:1px;background:#e4e4e7;"></div>
+      <div style="position:absolute;left:4%;top:18px;width:26%;height:2px;background:#a1a1aa;transform:rotate(8deg);transform-origin:left;"></div>
+      <div style="position:absolute;left:30%;top:52px;width:20%;height:2px;background:#a1a1aa;"></div>
+      <div style="position:absolute;left:50%;top:52px;width:34%;height:2px;background:#a1a1aa;transform:rotate(14deg);transform-origin:left;"></div>
+      <div style="position:absolute;left:29%;top:44px;width:15px;height:15px;border:1.5px solid #52525b;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-size:9px;">!</div>
+      <div style="position:absolute;left:33%;top:26px;font-size:9px;color:#3f3f46;">8일차 — 꺾임</div>
+    </div>
+    <div class="hint" style="margin-top:8px;">꺾인 지점을 클릭하면 그때 무슨 일이 있었는지 나온다</div>
+  </div>
+  <div class="col" style="flex:1;gap:10px;">
+    <div class="card" style="padding:12px;">
+      <div class="hint" style="margin-bottom:8px;">8일차에 있었던 일</div>
+      <div class="col" style="gap:6px;font-size:11px;color:#3f3f46;">
+        <div class="row"><div style="flex-grow:1">이슈 5건 추가</div><div class="hint">→</div></div>
+        <div class="row"><div style="flex-grow:1">WGL-138 되돌아감 (검토 중 → 할 일)</div><div class="hint">→</div></div>
+        <div class="row"><div style="flex-grow:1">예외 완료 1건</div><div class="hint">→</div></div>
+      </div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="hint" style="margin-bottom:8px;">회고 초안</div>
+      <div style="font-size:11px;color:#3f3f46;line-height:1.8;">
+        8일차에 이슈 5건이 추가되었다.<br>WGL-138이 한 번 되돌아갔다.<br>예외 완료가 1건 있었다.</div>
+      <div class="hint" style="margin-top:8px;">사실까지만 쓴다 — «속도가 느렸다» 같은 평가·해석은 하지 않는다</div>
+      <div class="btn2" style="margin-top:9px;padding:4px 9px;">내 메모로 저장</div>
+    </div>
+  </div>
+</div>
+<div class="note">개인별 집계 화면은 만들지 않는다 · 지표 점을 클릭하면 그것을 구성한 이슈 목록으로 간다</div></div></div></div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

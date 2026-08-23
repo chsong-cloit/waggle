@@ -25,8 +25,6 @@ const bridge = {
 
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('waggle:open-external', url),
 
-  beginAuth: (): Promise<string> => ipcRenderer.invoke('waggle:begin-auth'),
-
   notify: (input: NotifyInput): Promise<boolean> => ipcRenderer.invoke('waggle:notify', input),
 
   setNotificationsEnabled: (enabled: boolean): Promise<void> =>

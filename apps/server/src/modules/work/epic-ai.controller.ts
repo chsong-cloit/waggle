@@ -1,0 +1,106 @@
+import { Controller, Get, Post, Body, Param, Req, HttpCode } from '@nestjs/common'
+import type { FastifyRequest } from 'fastify'
+import { EpicAiService } from './epic-ai.service.js'
+import { RunService } from '../llm/run.service.js'
+import { PrismaService } from '../../prisma.service.js'
+import { resolveGround } from '../llm/grounding.js'
+
+/**
+ * 에픽 AI 컨트롤러 — «AI로 채우기» · «이슈로 쪼개기» · 근거 조회 · 실행 이력.
+ *
+ * A-14: 근거 없는 AI 산출물은 text:null, reason:"no_grounds"
+ * AI 미연결 → 503 ai_unavailable
+ */
+@Controller('api')
+export class EpicAiController {
+  constructor(
+    private readonly epicAi: EpicAiService,
+    private readonly runs: RunService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
+  @Get('epics/:id/draft/eligibility')
+  async eligibility(@Param('id') id: string) {
+    return this.epicAi.eligibility(id)
+  }
+
+  /** `POST /api/epics/:id/draft` — AI로 채우기 */
+  @Post('epics/:id/draft')
+  async draft(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { fields: string[] }) {
+    const actorId = (req as any).userId as string
+    return this.epicAi.draft(id, actorId, body.fields)
+  }
+
+  /** `POST /api/epics/:id/split` — 이슈로 쪼개기 (생성 안 함) */
+  @Post('epics/:id/split')
+  async split(@Req() req: FastifyRequest, @Param('id') id: string) {
+    const actorId = (req as any).userId as string
+    return this.epicAi.split(id, actorId)
+  }
+
+  /** `POST /api/epics/:id/split/dedupe` — 후보 중복 재판정 */
+  @Post('epics/:id/split/dedupe')
+  async dedupe(@Param('id') id: string, @Body() body: { candidates: Array<{ title: string; id?: string }> }) {
+    return this.epicAi.dedupe(id, body.candidates)
+  }
+
+  /** `POST /api/issues/bulk` — 선택한 N건 만들기 (원자적) */
+  @Post('issues/bulk')
+  async bulkCreate(
+    @Req() req: FastifyRequest,
+    @Body() body: {
+      epicId: string
+      items: Array<{ title: string; dod: Array<{ id: string; text: string; checked: boolean }>; size: number | null; type: string }>
+      runId: string
+    },
+  ) {
+    const actorId = (req as any).userId as string
+    return this.epicAi.bulkCreate(body.epicId, body.items, body.runId, actorId)
+  }
+
+  /** `POST /api/issues/bulk/undo` — 10초 되돌리기 */
+  @Post('issues/bulk/undo')
+  @HttpCode(204)
+  async undo(@Body() body: { undoToken: string }) {
+    await this.epicAi.undo(body.undoToken)
+  }
+
+  /** `GET /api/grounds/:id` — 근거 → 인용 문단 */
+  @Get('grounds/:id')
+  async grounds(@Param('id') id: string) {
+    const provenance = await this.prisma.provenance.findUnique({ where: { id } })
+    if (!provenance) {
+      return { code: 'target_gone', message: '대상이 사라졌습니다.' }
+    }
+
+    const resolved = await resolveGround(this.prisma, provenance)
+    if (resolved.gone) {
+      return { code: 'target_gone', message: '대상이 사라졌습니다.' }
+    }
+    return resolved
+  }
+
+  /** `GET /api/runs/:runId` — 실행 이력 */
+  @Get('runs/:runId')
+  async run(@Param('runId') runId: string) {
+    const run = await this.runs.getRun(runId)
+    if (!run) {
+      return { code: 'target_gone', message: '대상이 사라졌습니다.' }
+    }
+    return run
+  }
+
+  // ===== P6: 런 추가 =====
+
+  @Post('runs/:id/answer')
+  async runAnswer(@Param('id') id: string, @Body() body: { stepId: string; value: unknown }) {
+    return this.runs.answer(id, body.stepId, body.value)
+  }
+
+  @Post('runs/:id/sandbox')
+  async runSandbox(@Param('id') id: string, @Body() body: { code: string }) {
+    return this.runs.sandbox(id, body.code)
+  }
+
+}

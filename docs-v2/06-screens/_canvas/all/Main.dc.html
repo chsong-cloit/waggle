@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .win { width: 1440px; height: 900px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; }
+    .rail { width: 176px; flex: none; background: #fff; border-right: 1px solid #e4e4e7; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+    .rg { font-size: 9px; color: #a1a1aa; padding: 10px 8px 4px; letter-spacing: .05em; }
+    .ri { font-size: 12px; color: #52525b; padding: 6px 8px; border-radius: 5px; }
+    .ri.on { background: #f4f4f5; color: #27272a; border: 1px solid #d4d4d8; }
+    .main { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 46px; flex: none; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+    .search { flex-grow: 1; max-width: 320px; height: 28px; border: 1px solid #e4e4e7; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; color: #a1a1aa; }
+    .chip { border: 1px solid #d4d4d8; border-radius: 11px; padding: 2px 9px; font-size: 10px; color: #3f3f46; }
+    .body { flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .h1 { font-size: 18px; color: #27272a; }
+    .h2 { font-size: 13px; color: #27272a; }
+    .sub { font-size: 11px; color: #71717a; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .card { border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; }
+    .btn { border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; padding: 6px 12px; font-size: 11px; color: #27272a; display: inline-flex; align-items: center; }
+    .btn2 { border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; padding: 6px 12px; font-size: 11px; color: #52525b; display: inline-flex; align-items: center; }
+    .in { border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: #3f3f46; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 9px 11px; font-size: 9px; color: #a1a1aa; line-height: 1.7; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { display: flex; flex-direction: column; }
+    .tag { border: 1px solid #d4d4d8; border-radius: 3px; padding: 1px 5px; font-size: 9px; color: #52525b; }
+    .k { font-size: 10px; color: #71717a; font-variant-numeric: tabular-nums; }
+</style>
+</helmet>
+<div class="win">
+<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">
+  <div class="col" style="width:400px;gap:24px;align-items:center;">
+    <div class="col" style="align-items:center;gap:8px;">
+      <div style="width:40px;height:40px;border:1.5px dashed #a1a1aa;border-radius:9px;"></div>
+      <div style="font-size:16px;color:#3f3f46;">Waggle</div>
+    </div>
+    <div class="card" style="width:100%;">
+      <div style="min-height:50px;padding:12px 18px;border-bottom:1px dashed #e4e4e7;" class="col">
+        <div class="hint">상태 영역 — 오류가 떠도 카드가 흔들리지 않게 자리를 항상 차지</div>
+      </div>
+      <div class="col" style="padding:20px 18px;gap:16px;">
+        <div class="h2">로그인</div>
+        <div class="col" style="gap:5px;"><div class="hint">아이디</div><div class="in">hong</div></div>
+        <div class="col" style="gap:5px;"><div class="hint">비밀번호</div>
+          <div class="in" style="justify-content:space-between;">••••••••<span class="tag">표시</span></div></div>
+        <div class="btn" style="justify-content:center;padding:9px;">로그인</div>
+      </div>
+    </div>
+    <div class="note" style="width:100%;">
+      <strong style="color:#71717a;">묻지 않는 것</strong> — 서버 주소 · 팀 · AI 설정 · 모델 · 계정 · 프로젝트.<br>
+      전부 서버 구축 시점에 정해져 배포된다. 받은 계정으로 열면 바로 「오늘」이다.<br>
+      컨트롤 4개 · Tab + Enter로 완주
+    </div>
+  </div>
+</div></div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

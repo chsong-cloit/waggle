@@ -83,6 +83,82 @@ export function Dot({ colorVar, size = 7, round = 'sm' }: { colorVar: ColorRef; 
   )
 }
 
+/**
+ * 이슈 타입 배지 — `IssueType`(story · task · bug · subtask) 전용.
+ *
+ * 색만으로 구분하지 않는다. 한글 라벨이 항상 함께 간다(이중 부호화).
+ * 값은 서버 enum 그대로다 — 화면에서 지어내지 않는다.
+ */
+const TYPE_STYLE: Record<string, { label: string; cls: string }> = {
+  story: { label: '스토리', cls: 'bg-doc-team-surface text-doc-team' },
+  task: { label: '작업', cls: 'bg-inset text-ink-secondary' },
+  bug: { label: '결함', cls: 'bg-danger-surface text-danger' },
+  subtask: { label: '하위', cls: 'bg-inset text-ink-muted' },
+}
+
+export function TypeBadge({ type }: { type: string }) {
+  const s = TYPE_STYLE[type] ?? { label: type, cls: 'bg-inset text-ink-muted' }
+  return (
+    <span className={cn('inline-flex items-center rounded-sm px-1.5 py-0.5 text-label font-medium', s.cls)}>
+      {s.label}
+    </span>
+  )
+}
+
+/**
+ * 우선순위 배지 — `Priority`(highest · high · normal · low · lowest) 전용.
+ *
+ * 막대 높이 + 색 + 라벨 3중 부호화. 색각 이상에서도 막대 개수로 읽힌다.
+ */
+const PRIORITY_STYLE: Record<string, { label: string; bars: number; cls: string }> = {
+  highest: { label: '최상', bars: 3, cls: 'text-danger' },
+  high: { label: '상', bars: 3, cls: 'text-warning' },
+  normal: { label: '보통', bars: 2, cls: 'text-ink-secondary' },
+  low: { label: '하', bars: 1, cls: 'text-ink-muted' },
+  lowest: { label: '최하', bars: 1, cls: 'text-ink-muted' },
+}
+
+export function PriorityBadge({ priority }: { priority: string }) {
+  const s = PRIORITY_STYLE[priority] ?? { label: priority, bars: 0, cls: 'text-ink-muted' }
+  return (
+    <span className={cn('inline-flex items-center gap-1.5 text-label', s.cls)}>
+      <span className="flex items-end gap-px" aria-hidden="true">
+        {[3, 6, 9].map((h, i) => (
+          <span
+            key={h}
+            className="w-[3px] rounded-[1px]"
+            style={{ height: h, background: i < s.bars ? 'currentColor' : 'transparent', opacity: i < s.bars ? 1 : 0.25, boxShadow: i < s.bars ? undefined : 'inset 0 0 0 1px currentColor' }}
+          />
+        ))}
+      </span>
+      {s.label}
+    </span>
+  )
+}
+
+/**
+ * 상태 배지 — 워크플로 상태는 프로젝트마다 이름이 다르다.
+ * 색은 `StatusCategory`(todo · doing · done) 3종에서만 나온다. 이름은 서버가 준 그대로 쓴다.
+ */
+const CATEGORY_CLS: Record<string, string> = {
+  todo: 'bg-inset text-ink-secondary',
+  doing: 'bg-running-surface text-running',
+  done: 'bg-success-surface text-success',
+}
+
+export function StatusBadge({ name, category }: { name: string; category?: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-label font-medium',
+        CATEGORY_CLS[category ?? ''] ?? 'bg-inset text-ink-secondary',
+      )}
+    >
+      {name}
+    </span>
+  )
+}
+
 /** 상태 칩 — 항상 상태 텍스트를 동반한다(색 단독 전달 금지). */
 export function StatusPill({
   children,

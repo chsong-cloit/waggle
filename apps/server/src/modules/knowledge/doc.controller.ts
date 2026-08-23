@@ -1,0 +1,96 @@
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@nestjs/common'
+import type { FastifyRequest } from 'fastify'
+import { DocService } from './doc.service.js'
+
+/**
+ * 팀 문서 컨트롤러 — `knowledge` 화면(R-29~R-33).
+ * T-51~T-55 백엔드 라우트.
+ */
+@Controller('api')
+export class DocController {
+  constructor(private readonly docs: DocService) {}
+
+  /** `GET /api/docs?epicId=&state=` — 목록 */
+  @Get('docs')
+  async list(@Query('epicId') epicId?: string, @Query('state') state?: string, @Query('authorId') authorId?: string) {
+    return this.docs.list({ epicId, state, authorId })
+  }
+
+  /** `POST /api/docs` — 생성 */
+  @Post('docs')
+  async create(@Req() req: FastifyRequest, @Body() body: { title: string; epicId?: string; content?: string }) {
+    const userId = (req as any).userId as string
+    return this.docs.create(userId, body)
+  }
+
+  /** `GET /api/docs/:id` — 상세 */
+  @Get('docs/:id')
+  async get(@Param('id') id: string) {
+    return this.docs.get(id)
+  }
+
+  /** `PATCH /api/docs/:id` — 본문 편집 */
+  @Patch('docs/:id')
+  async update(@Param('id') id: string, @Body() body: { title?: string; content?: string; version: number }) {
+    return this.docs.update(id, { title: body.title, content: body.content }, body.version)
+  }
+
+  /** `DELETE /api/docs/:id` — 삭제 */
+  @Delete('docs/:id')
+  async remove(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.remove(id, (req as any).userId as string)
+  }
+
+  /** `POST /api/docs/:id/promote` — 승격 요청 */
+  @Post('docs/:id/promote')
+  async promote(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.promote(id, (req as any).userId as string)
+  }
+
+  /** `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행 */
+  @Post('docs/:id/approve')
+  async approve(@Req() req: FastifyRequest, @Param('id') id: string) {
+    const userId = (req as any).userId as string
+    const user = await this.docs.getUserRole(userId)
+    return this.docs.approve(id, userId, user?.role ?? 'member')
+  }
+
+  /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
+  @Post('docs/:id/reject')
+  async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason: string }) {
+    const userId = (req as any).userId as string
+    const user = await this.docs.getUserRole(userId)
+    return this.docs.reject(id, user?.role ?? 'member', body.reason)
+  }
+
+  /** `GET /api/docs/:id/diff` — 수정본 대조 */
+  @Get('docs/:id/diff')
+  async diff(@Param('id') id: string) {
+    return this.docs.diff(id)
+  }
+
+  /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
+  @Get('docs/:id/snapshots')
+  async snapshots(@Param('id') id: string) {
+    return this.docs.snapshots(id)
+  }
+
+  /** `GET /api/docs/snapshot/:snapshotId/section/:anchor` — 문단 앵커 */
+  @Get('docs/snapshot/:snapshotId/section/:anchor')
+  async section(@Param('snapshotId') snapshotId: string, @Param('anchor') anchor: string) {
+    return this.docs.section(snapshotId, anchor)
+  }
+
+  // ===== P8: 팀 문서 추가 =====
+
+  @Post('docs/:id/attachments')
+  async docAttachment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { filename: string; mimeType: string; size: number }) {
+    return this.docs.addAttachment(id, (req as any).userId as string, body.filename, body.mimeType, body.size)
+  }
+
+  @Delete('docs/:id/revision')
+  async discardRevision(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.discardRevision(id, (req as any).userId as string)
+  }
+
+}

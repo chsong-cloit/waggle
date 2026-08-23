@@ -1,0 +1,93 @@
+<!-- @dsCard group="Components" name="Badges & status" subtitle="색 단독 금지 — 모든 배지에 한글 라벨이 함께 간다" viewport="640x680" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 배지와 상태</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; gap: var(--w-space-2); flex-wrap: wrap; }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+.gray { filter: grayscale(1); }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">이슈 타입 — IssueType</div>
+  <div class="row">
+    <span class="w-tag w-t-story">스토리</span>
+    <span class="w-tag w-t-task">작업</span>
+    <span class="w-tag w-t-bug">결함</span>
+    <span class="w-tag w-t-subtask">하위</span>
+  </div>
+
+  <div class="demo-head">상태 — 이름은 프로젝트가, 색은 범주가 정한다</div>
+  <div class="row">
+    <span class="w-pill w-s-todo">할 일</span>
+    <span class="w-pill w-s-doing">진행 중</span>
+    <span class="w-pill w-s-doing">검토</span>
+    <span class="w-pill w-s-done">완료</span>
+  </div>
+  <p class="note">워크플로 상태 이름은 프로젝트마다 다릅니다. 색은 <code>StatusCategory</code> 세 가지(todo·doing·done)에서만 나오고, 이름은 서버가 준 그대로 씁니다. «검토»가 «진행 중»과 같은 파랑인 이유입니다 — 둘 다 doing 입니다.</p>
+
+  <div class="demo-head">우선순위 — 막대 + 색 + 라벨 3중 부호화</div>
+  <div class="row">
+    <span class="w-prio w-p-highest"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar"></i></span>최상</span>
+    <span class="w-prio w-p-high"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar"></i></span>상</span>
+    <span class="w-prio w-p-normal"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar off"></i></span>보통</span>
+    <span class="w-prio w-p-low"><span class="w-bars"><i class="w-bar"></i><i class="w-bar off"></i><i class="w-bar off"></i></span>하</span>
+    <span class="w-prio w-p-lowest"><span class="w-bars"><i class="w-bar"></i><i class="w-bar off"></i><i class="w-bar off"></i></span>최하</span>
+  </div>
+  <p class="note">흑백으로 떨어뜨려도 막대 개수로 읽힙니다:</p>
+  <div class="row gray">
+    <span class="w-prio w-p-highest"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar"></i></span>최상</span>
+    <span class="w-prio w-p-normal"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar off"></i></span>보통</span>
+    <span class="w-prio w-p-low"><span class="w-bars"><i class="w-bar"></i><i class="w-bar off"></i><i class="w-bar off"></i></span>하</span>
+  </div>
+
+  <div class="demo-head">실행 상태 — Run.state 6종</div>
+  <div class="row">
+    <span class="w-outline-tag w-r-queued">대기</span>
+    <span class="w-outline-tag w-r-running">실행 중</span>
+    <span class="w-outline-tag w-r-awaiting">승인 대기</span>
+    <span class="w-outline-tag w-r-done">완료</span>
+    <span class="w-outline-tag w-r-failed">실패</span>
+    <span class="w-outline-tag w-r-cancelled">취소</span>
+  </div>
+  <p class="note">서버 원문(<code>awaiting</code>·<code>session_turn</code>)을 한글 화면에 그대로 찍지 않습니다. 모르는 값이 오면 원문을 남깁니다 — 지어내지 않습니다.</p>
+
+  <div class="demo-head">문서 등급 — 개인에서 팀까지</div>
+  <div class="row">
+    <span class="w-outline-tag w-d-personal">개인</span>
+    <span class="w-outline-tag w-d-review">검토 중</span>
+    <span class="w-outline-tag w-d-team">팀</span>
+  </div>
+  <p class="note">승인된 «팀» 문서만 전원의 세션에 흐릅니다. AI가 읽는 것은 승인 시점의 스냅샷입니다.</p>
+
+  <div class="demo-head">AI가 만든 것</div>
+  <div class="row">
+    <span class="w-tag w-ai">AI 초안</span>
+    <span class="w-tag w-ai">사람 확정 전</span>
+    <span class="w-tag" style="background:var(--w-inset);color:var(--w-ink-secondary)">사람</span>
+  </div>
+  <p class="note">보라 계열은 «AI가 손댔고 아직 사람이 확정하지 않았다»는 뜻 하나에만 씁니다. 사람이 확정하면 이 표식은 사라집니다.</p>
+
+  <div class="demo-head">아바타 · 단축키 · 색 도트</div>
+  <div class="row">
+    <span class="w-avatar">송</span>
+    <span class="w-avatar w-avatar-accent">송</span>
+    <span class="w-kbd">g</span><span class="w-kbd">i</span>
+    <i class="w-dot" style="background:var(--w-solid-running)"></i>
+    <i class="w-dot" style="background:var(--w-solid-success)"></i>
+    <i class="w-dot" style="background:var(--w-solid-danger)"></i>
+  </div>
+  <p class="note">도트와 2px 상태 바는 텍스트가 얹히지 않는 소면적 신호라 두 모드에서 채도를 유지합니다(<code>--w-solid-*</code>). 틴트 위 텍스트 대비 규칙의 적용 대상이 아닙니다.</p>
+</main>
+</body>
+</html>

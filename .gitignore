@@ -7,3 +7,7 @@ dist/
 !.env.example
 *.tsbuildinfo
 out/
+
+# 도구 산출물 — 소스가 아니다
+.playwright-mcp/
+*.bak

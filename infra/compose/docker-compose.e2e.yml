@@ -1,12 +1,11 @@
 # E2E 전용 스택 오버레이.
 #
-# 왜 별도 스택인가: `infra/compose/.env` 가 기본 스택을 **사내 vLLM** 으로 돌려놓는데,
-# E2E 는 llm-stub 의 `[[TOOL:name]]` 지시자로 도구 호출을 강제하는 방식으로 쓰여 있다.
-# 실제 모델은 그 지시자를 따를 의무가 없어(도구가 부적절하다고 판단하면 무시한다)
-# 12 스위트 중 6 개가 비결정적으로 깨진다. 스텁은 정확히 이걸 막으려고 존재한다.
+# 왜 별도 스택인가: 기본 스택을 사내 vLLM으로 돌려놓는데,
+# E2E는 llm-stub의 `[[TOOL:name]]` 지시자로 도구 호출을 강제하는 방식으로 쓰여 있다.
+# 실제 모델은 그 지시자를 따를 의무가 없어(도구가 부적절하면 무시한다)
+# 비결정적으로 깨진다. 스텁은 정확히 이걸 막으려고 존재한다.
 #
-# 그렇다고 기본 스택을 스텁으로 되돌리면 앱이 실제 모델을 잃는다. 그래서 **둘을 나란히**
-# 띄운다 — 포트·DB·Keycloak 전부 분리된 독립 스택이고, 기본 스택은 손대지 않는다.
+# v2: Keycloak이 없다 — 서버 발급 계정 + 세션 토큰.
 #
 # 사용:
 #   pnpm e2e:up      # 스택 기동 (최초 1회 빌드)
@@ -16,7 +15,7 @@
 # ⚠ LLM_* 는 **일부러 하드코딩**한다. `${LLM_BASE_URL:-...}` 로 두면 같은 디렉터리의
 #   `.env` 가 주입돼 다시 실제 모델을 보게 된다 — 이 파일의 존재 이유가 사라진다.
 # ⚠ `ports` 에는 **`!override` 가 필수**다. 리스트는 기본이 병합이라 그냥 두면 기본 스택의
-#   3000·5432·8080·8000 까지 같이 바인딩하려다 포트 충돌로 기동에 실패한다.
+#   3000·5432·8000 까지 같이 바인딩하려다 포트 충돌로 기동에 실패한다.
 
 name: waggle-e2e
 
@@ -25,38 +24,31 @@ services:
     ports: !override
       - '${E2E_POSTGRES_PORT:-55432}:5432'
 
-  keycloak:
-    ports: !override
-      - '${E2E_KEYCLOAK_PORT:-58080}:8080'
-
   llm:
     ports: !override
       - '${E2E_LLM_PORT:-58000}:8000'
 
   api:
     environment:
-      # 토큰 발급자는 테스트가 실제로 붙는 호스트 주소다 — 여기가 어긋나면 전 스위트가 401.
-      OIDC_ISSUER: http://localhost:${E2E_KEYCLOAK_PORT:-58080}/realms/waggle
       LLM_BASE_URL: http://llm:8000/v1
-      LLM_MODEL: waggle-stub-1
+      LLM_MODEL_CODE: waggle-stub-code
+      LLM_MODEL_TEXT: waggle-stub-text
       LLM_API_KEY: ''
       LLM_TIMEOUT_MS: '60000'
+      SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
     ports: !override
       - '${E2E_API_PORT:-53000}:3000'
 
   worker:
     environment:
-      OIDC_ISSUER: http://localhost:${E2E_KEYCLOAK_PORT:-58080}/realms/waggle
       LLM_BASE_URL: http://llm:8000/v1
-      LLM_MODEL: waggle-stub-1
+      LLM_MODEL_CODE: waggle-stub-code
+      LLM_MODEL_TEXT: waggle-stub-text
       LLM_API_KEY: ''
       LLM_TIMEOUT_MS: '60000'
+      SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
 
-  # 샌드박스는 기본 스택과 **같은 Dockerfile·같은 컨텍스트**라 결과 이미지가 동일하다.
-  # 프로젝트마다 새로 빌드하면 python 베이스를 다시 당겨오는 순수한 낭비이고,
-  # 사내망처럼 레지스트리가 느린 환경에서는 그 풀 하나로 기동이 통째로 막힌다.
-  # 그래서 이미 만들어진 이미지를 가리킨다 — 없으면 `docker compose -p waggle build sandbox`
-  # 로 한 번 만들거나 E2E_SANDBOX_IMAGE 로 다른 태그를 주면 된다.
+  # 샌드박스는 기본 스택과 같은 Dockerfile·같은 컨텍스트라 결과 이미지가 동일하다.
   sandbox:
     build: !reset null
     image: ${E2E_SANDBOX_IMAGE:-waggle-sandbox:latest}

@@ -37,6 +37,12 @@
      accent-strong 은 "밝은 표면 위 앰버 텍스트"용(대비 7.09:1)이라 버튼 호버로 쓰면
      라이트 모드에서 버튼이 갈색으로 어두워진다 — 호버는 별도 역할이 필요하다. */
   --w-accent-hover: #d97706;
+  /* 포커스 링 — accent(#f59e0b)는 흰 표면 대비 2.15:1 로 비텍스트 3:1 미달. 7.09:1 로 내린다 */
+  --w-focus-ring: #92400e;
+  /* 틴트 위 앰버 «텍스트» — accent on accent-surface 는 1.93:1 로 AA 미달 → 6.37:1 */
+  --w-accent-on-surface: #92400e;
+  /* 좌변 2px «처리 필요» 바 — 보이는 테두리라 3:1 이 필요하다 → 7.09:1 */
+  --w-accent-bar: #92400e;
   /* accent-surface 도 추가 토큰 — AD-18이 요구하는 job-status-chip의 6번째 변형
      `승인 대기`(accent 계열·스피너 없음)를 담을 틴트 표면이 DESIGN.md에 없다. */
   --w-accent-surface: #fef3c7;
@@ -45,6 +51,9 @@
   --w-ai-draft: #6d28d9;
   --w-ai-draft-surface: #f5f3ff;
   --w-ai-draft-border: #c4b5fd;
+  /* AI 파선 — «아직 굳지 않은 것»의 형태 언어라 뜻을 지는 선이다.
+     ai-draft-border 는 흰 카드 1.85:1 · 틴트 위 1.68:1 로 미달 → 7.10:1 */
+  --w-ai-draft-line: #6d28d9;
 
   /* ── Status ── */
   --w-success: #15803d;
@@ -63,6 +72,27 @@
   --w-doc-personal: #57534e;
   --w-doc-personal-surface: #f5f5f4;
 
+  /* ── 상태 바·도트 ──
+     뜻을 전달하므로 비텍스트 3:1 이 필요하다(WCAG 1.4.11). 모드별로 갈려야 양쪽 다 통과한다. */
+  --w-bar-todo: #64748b;
+  --w-bar-doing: #1d4ed8;
+  --w-bar-done: #15803d;
+  --w-bar-blocked: #b91c1c;
+
+  /* 코드·명령·원문 — 입력 칸(inset)과 면이 달라야 «칠 수 있는 칸»으로 안 읽힌다 */
+  --w-code-surface: #f1f5f9;
+
+  /* 변경 대조 — 앰버를 빌리면 «처리 필요»와 겹친다. +/− 표식이 항상 동행 */
+  --w-diff-add-surface: #f0fdf4;  --w-diff-add-line: #15803d;
+  --w-diff-del-surface: #fef2f2;  --w-diff-del-line: #b91c1c;
+
+  /* 차트 계열 — 액센트·상태 4색은 계열로 쓰지 않는다. 색 «와» 선 모양으로 갈린다 */
+  --w-series-1: #475569;  --w-series-2: #1d4ed8;  --w-series-3: #0f766e;
+  --w-chart-grid: #e2e8f0;  --w-chart-axis: #cbd5e1;
+
+  /* 끌어 놓을 자리 — 위치이지 뜻이 아니라 중성. 파선은 3:1 필요 */
+  --w-drop-surface: #e2e8f0;  --w-drop-line: #64748b;
+
   /* ── Solid status ──
      2px 상태 바·7px 도트처럼 "텍스트가 얹히지 않는" 소면적 색 신호 전용.
      대비 규칙(틴트 위 텍스트)의 적용 대상이 아니므로 두 모드에서 채도를 유지한다.
@@ -73,11 +103,20 @@
   --w-solid-danger: #b91c1c;
   --w-solid-success: #15803d;
 
-  /* ── Surface roles ── */
-  --w-canvas: var(--w-surface-base);
-  --w-panel: var(--w-surface-raised);
-  --w-card: var(--w-surface-base);
-  --w-inset: var(--w-surface-sunken);
+  /* ── Surface roles — 4단 램프 ──
+     canvas < panel < card < inset 이 아니라, canvas 를 가운데 두고
+     panel 은 한 단 눌리고 card 는 한 단 뜬다. 두 모드에서 방향이 같다.
+
+       panel  = 크롬(레일·상단·사이드·컬럼 컨테이너) — canvas 보다 눌린 면
+       card   = 내용 카드 — canvas 보다 뜬 면. panel 위에 놓여도 뜬다.
+       inset  = 칩·호버 채움·입력 — card 위에서도 구분되는 면
+
+     이전 배치는 card 가 canvas 와 같은 값이라 카드가 헤어라인만 남고 사라졌다.
+     라이트·다크 양쪽에서 그랬다. */
+  --w-canvas: var(--w-surface-base);   /* #f8fafc */
+  --w-panel: var(--w-surface-sunken);  /* #f1f5f9 */
+  --w-card: var(--w-surface-raised);   /* #ffffff */
+  --w-inset: #e2e8f0;
 }
 
 .dark {
@@ -97,11 +136,15 @@
   --w-accent-foreground: #451a03;
   --w-accent-strong: #fcd34d;
   --w-accent-hover: #fcd34d;
+  --w-focus-ring: #fbbf24;
+  --w-accent-on-surface: #fbbf24;
+  --w-accent-bar: #fbbf24;
   --w-accent-surface: #451a03;
 
   --w-ai-draft: #c4b5fd;
   --w-ai-draft-surface: #2e1065;
   --w-ai-draft-border: #6d28d9;
+  --w-ai-draft-line: #c4b5fd;
 
   --w-success: #4ade80;
   --w-success-surface: #052e16;
@@ -118,13 +161,24 @@
   --w-doc-personal: #d6d3d1;
   --w-doc-personal-surface: #292524;
 
+  --w-bar-todo: #94a3b8;
+  --w-bar-doing: #93c5fd;
+  --w-bar-done: #4ade80;
+  --w-bar-blocked: #fca5a5;
+  --w-code-surface: #020617;
+  --w-diff-add-surface: #052e16;  --w-diff-add-line: #4ade80;
+  --w-diff-del-surface: #450a0a;  --w-diff-del-line: #fca5a5;
+  --w-series-1: #cbd5e1;  --w-series-2: #93c5fd;  --w-series-3: #5eead4;
+  --w-chart-grid: #334155;  --w-chart-axis: #475569;
+  --w-drop-surface: #334155;  --w-drop-line: #94a3b8;
+
   --w-solid-neutral: #334155;
 
-  /* 라이트와 반전: 패널이 sunken, 칩이 raised */
-  --w-canvas: var(--w-surface-base);
-  --w-panel: var(--w-surface-sunken);
-  --w-card: var(--w-surface-base);
-  --w-inset: var(--w-surface-raised);
+  /* 라이트와 같은 방향의 램프 — panel 은 눌리고 card 는 뜬다 */
+  --w-canvas: var(--w-surface-base);   /* #0f172a */
+  --w-panel: var(--w-surface-sunken);  /* #020617 */
+  --w-card: var(--w-surface-raised);   /* #1e293b */
+  --w-inset: #334155;
 }
 
 @theme inline {
@@ -148,6 +202,20 @@
   --color-line-strong: var(--w-border-strong);
 
   /* 액센트 */
+  --color-focus-ring: var(--w-focus-ring);
+  --color-accent-on-surface: var(--w-accent-on-surface);
+  --color-accent-bar: var(--w-accent-bar);
+  --color-bar-todo: var(--w-bar-todo);
+  --color-bar-doing: var(--w-bar-doing);
+  --color-bar-done: var(--w-bar-done);
+  --color-bar-blocked: var(--w-bar-blocked);
+  --color-code-surface: var(--w-code-surface);
+  --color-diff-add-surface: var(--w-diff-add-surface);
+  --color-diff-add-line: var(--w-diff-add-line);
+  --color-diff-del-surface: var(--w-diff-del-surface);
+  --color-diff-del-line: var(--w-diff-del-line);
+  --color-drop-surface: var(--w-drop-surface);
+  --color-drop-line: var(--w-drop-line);
   --color-accent: var(--w-accent);
   --color-accent-fg: var(--w-accent-foreground);
   --color-accent-strong: var(--w-accent-strong);
@@ -158,6 +226,7 @@
   --color-ai: var(--w-ai-draft);
   --color-ai-surface: var(--w-ai-draft-surface);
   --color-ai-border: var(--w-ai-draft-border);
+  --color-ai-line: var(--w-ai-draft-line);
 
   /* 상태 */
   --color-success: var(--w-success);
@@ -179,6 +248,15 @@
   /* 서체 */
   --font-sans: 'Pretendard Variable', Pretendard, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* shadcn 호환 별칭 — 기존 화면과 새 화면에서 쓰는 클래스명을 Waggle 토큰으로 매핑 */
+  --color-foreground: var(--w-ink-primary);
+  --color-muted-foreground: var(--w-ink-muted);
+  --color-border: var(--w-border-subtle);
+  --color-background: var(--w-canvas);
+  --color-primary: var(--w-accent);
+  --color-primary-foreground: var(--w-accent-foreground);
+  --color-accent-foreground: var(--w-accent-foreground);
 
   /* 타이포 램프 — rem 기반(WCAG 1.4.4 200% 확대) */
   --text-display: 1.5rem;
@@ -234,7 +312,7 @@
 
   /* Accessibility Floor — 모든 인터랙티브 요소에 AA 대비 포커스 링 */
   :where(a, button, [role='button'], [tabindex]:not([tabindex='-1'])):focus-visible {
-    outline: 2px solid var(--w-accent);
+    outline: 2px solid var(--w-focus-ring);
     outline-offset: 2px;
     border-radius: var(--radius-sm);
   }

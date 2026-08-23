@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .lbl { font-size: 11px; color: #52525b; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .in { height: 34px; border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; display: flex; align-items: center; padding: 0 10px; box-sizing: border-box; font-size: 12px; color: #3f3f46; }
+    .btn { height: 34px; border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #27272a; padding: 0 14px; }
+    .btn2 { height: 34px; border: 1.5px solid #d4d4d8; border-radius: 6px; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #52525b; padding: 0 14px; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 10px 12px; font-size: 10px; color: #a1a1aa; line-height: 1.7; }
+    .h { font-size: 15px; color: #27272a; }
+    .sub { font-size: 12px; color: #71717a; }
+  </style>
+</helmet>
+<div style="width: 1280px; height: 800px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; flex-direction: column;">
+  <div style="height: 46px; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; padding: 0 20px; gap: 16px;">
+    <div style="font-size: 12px; color: #a1a1aa;">전역 레일</div>
+    <div style="font-size: 13px; color: #27272a;">프로젝트 설정</div>
+  </div>
+  <div style="flex-grow: 1; display: flex;">
+    <div style="width: 200px; border-right: 1px solid #e4e4e7; background: #fff; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px;">
+      <div style="padding: 8px 10px; border-radius: 6px; font-size: 12px; color: #52525b;">일반</div>
+      <div style="padding: 8px 10px; border-radius: 6px; font-size: 12px; color: #27272a; background: #f4f4f5; border: 1px solid #d4d4d8;">상태</div>
+      <div style="border-top: 1px dashed #e4e4e7; margin: 10px 0 6px;"></div>
+      <div class="hint" style="padding: 0 10px; line-height: 1.8;">1순위에는 탭이 2개뿐이다.<br>워크플로(4순위) · 이슈 타입 · 필드 · 화면 배치 · 판(8순위) · 권한 · 알림 · 자동화 · 컴포넌트(11순위)는 <strong style="color:#71717a;">렌더되지 않는다</strong> — «준비 중» 자리표시도 두지 않는다.</div>
+    </div>
+    <div style="flex-grow: 1; padding: 24px 28px; display: flex; flex-direction: column; gap: 16px;">
+      <div><div class="h">상태</div><div class="sub">이슈가 놓일 자리를 정합니다. 여기서 정한 것이 판의 열이 됩니다.</div></div>
+      <div style="border: 1px solid #e4e4e7; border-radius: 8px; background: #fff;">
+        <div style="display: grid; grid-template-columns: 40px 1.6fr 1.2fr 0.8fr 1.4fr; padding: 10px 14px; border-bottom: 1px solid #e4e4e7; background: #f4f4f5;">
+          <div class="hint">순서</div><div class="hint">이름</div><div class="hint">범주</div><div class="hint">이슈</div><div class="hint">작업</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 40px 1.6fr 1.2fr 0.8fr 1.4fr; padding: 12px 14px; font-size: 11px; color: #3f3f46; border-bottom: 1px solid #f4f4f5; align-items: center;">
+          <div style="color:#a1a1aa;">::</div><div>할 일</div><div>할 일 v</div><div>8</div><div style="color:#52525b;">위로 · 아래로 · 삭제</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 40px 1.6fr 1.2fr 0.8fr 1.4fr; padding: 12px 14px; font-size: 11px; color: #3f3f46; border-bottom: 1px solid #f4f4f5; align-items: center;">
+          <div style="color:#a1a1aa;">::</div><div>진행 중</div><div>진행 중 v</div><div>4</div><div style="color:#52525b;">위로 · 아래로 · 삭제</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 40px 1.6fr 1.2fr 0.8fr 1.4fr; padding: 12px 14px; font-size: 11px; color: #3f3f46; border-bottom: 1px solid #f4f4f5; align-items: center; background: #fafafa;">
+          <div style="color:#a1a1aa;">::</div><div style="border-bottom: 1px solid #52525b; display: inline;">검토 중</div><div>진행 중 v</div><div>0</div><div style="color:#52525b;">위로 · 아래로 · 삭제</div>
+        </div>
+        <div style="display: grid; grid-template-columns: 40px 1.6fr 1.2fr 0.8fr 1.4fr; padding: 12px 14px; font-size: 11px; color: #3f3f46; align-items: center;">
+          <div style="color:#a1a1aa;">::</div><div>완료</div><div>완료 v</div><div>12</div><div style="color:#52525b;">위로 · 아래로 · 삭제</div>
+        </div>
+      </div>
+      <div style="display: flex; gap: 10px;"><div class="btn2" style="height:30px;font-size:11px;">상태 추가</div><div class="hint" style="align-self:center;">드래그 핸들(::) 과 «위로/아래로» 메뉴 두 경로</div></div>
+      <div style="border: 1.5px solid #52525b; border-radius: 8px; background: #f4f4f5; padding: 14px;">
+        <div class="hint" style="margin-bottom: 6px;">저장 시 영향 (aria-live)</div>
+        <div style="font-size: 12px; color: #27272a;">저장하면 판의 열이 3 → 4개가 됩니다.</div>
+      </div>
+      <div style="display: flex; gap: 10px; justify-content: flex-end;"><div class="btn2">되돌리기</div><div class="btn">저장</div></div>
+      <div class="note">완료 범주인 상태가 최소 하나 있어야 한다 · 이슈가 남은 상태는 이동 대상을 먼저 고르게 한다 · R-7 · R-83</div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

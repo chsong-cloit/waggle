@@ -1,0 +1,115 @@
+<!-- @dsCard group="Components" name="Cards & rows" subtitle="목록의 한 줄이 이 시스템의 기본 단위다" viewport="640x620" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 카드와 행</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.stack { display: grid; gap: 6px; }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wait { display: flex; align-items: flex-start; gap: var(--w-space-3); padding: 10px 12px; }
+.wait .kind { margin-top: 2px; width: 40px; flex: none; justify-content: center; }
+.irow { display: flex; align-items: center; gap: var(--w-space-3); padding: 8px 12px; }
+.bcard { border: 1px solid var(--w-border); background: var(--w-card);
+  border-radius: var(--w-radius-sm); padding: 8px; width: 224px; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">나를 기다리는 것 — 바로 처리할 수 있는 것만 앰버 바</div>
+  <div class="stack">
+    <div class="w-card w-actionable wait">
+      <span class="w-tag kind" style="background:var(--w-doc-team-surface);color:var(--w-doc-team)">승격</span>
+      <div style="min-width:0;flex:1">
+        <p class="w-body" style="margin:0">«세션 재개 규칙» 문서를 팀 문서로 올리자는 요청</p>
+        <p class="w-caption w-ink-muted" style="margin:2px 0 0">근거 3건이 모두 팀 문서입니다</p>
+      </div>
+      <div style="display:flex;flex:none;gap:4px">
+        <button class="w-btn w-btn-sm w-btn-success">승인</button>
+        <button class="w-btn w-btn-sm w-btn-danger">반려</button>
+      </div>
+    </div>
+    <div class="w-card wait">
+      <span class="w-tag kind w-ai">질문</span>
+      <div style="min-width:0;flex:1">
+        <p class="w-body" style="margin:0">스킬 «릴리스 노트 초안»이 입력값을 되묻습니다</p>
+        <p class="w-caption w-ink-muted" style="margin:2px 0 0">대상 버전이 비어 있습니다</p>
+      </div>
+    </div>
+    <div class="w-card wait">
+      <span class="w-tag kind" style="background:var(--w-inset);color:var(--w-ink-secondary)">언급</span>
+      <div style="min-width:0;flex:1">
+        <p class="w-body" style="margin:0">박서윤님이 WGL-102 댓글에서 언급했습니다</p>
+      </div>
+    </div>
+  </div>
+  <p class="note">좌변 2px 앰버 바(<code>.w-actionable</code>)는 <b>이 자리에서 바로 끝낼 수 있는 항목</b>에만 붙습니다. 어디론가 가야 하는 항목에는 붙이지 않습니다 — 붙이면 «바로 처리 가능»이라는 신호가 값을 잃습니다.</p>
+
+  <div class="demo-head">이슈 행</div>
+  <div class="stack">
+    <div class="w-card irow">
+      <span class="w-mono-sm w-ink-muted" style="width:64px;flex:none">WGL-118</span>
+      <span class="w-body trunc" style="min-width:0;flex:1">세션 컨텍스트 패널 근거 인용 표시</span>
+      <span class="w-tag" style="flex:none;background:var(--w-inset);color:var(--w-ink-secondary)">세션 신뢰도</span>
+      <span class="w-label w-ink-secondary" style="width:56px;flex:none;text-align:right">진행 중</span>
+    </div>
+    <div class="w-card irow">
+      <span class="w-mono-sm w-ink-muted" style="width:64px;flex:none">WGL-121</span>
+      <span class="w-body trunc" style="min-width:0;flex:1">승인 대기 인라인 처리 연결</span>
+      <span class="w-tag" style="flex:none;background:var(--w-danger-surface);color:var(--w-danger)">기한 지남</span>
+      <span class="w-label w-ink-secondary" style="width:56px;flex:none;text-align:right">할 일</span>
+    </div>
+  </div>
+  <p class="note">키는 왼쪽 고정폭, 제목은 남는 폭을 다 먹고 넘치면 자릅니다. 오른쪽 끝의 상태는 폭이 고정이라 위아래로 훑입니다.</p>
+
+  <div class="demo-head">보드 카드</div>
+  <div class="bcard">
+    <div style="display:flex;align-items:center;gap:6px">
+      <span class="w-mono-sm w-ink-muted">WGL-118</span>
+      <span class="w-mono-sm w-ink-secondary" style="margin-left:auto">5</span>
+    </div>
+    <p class="w-body trunc" style="margin:4px 0 0">세션 컨텍스트 패널 근거 인용 표시</p>
+    <div style="margin-top:6px">
+      <span class="w-prio w-p-high"><span class="w-bars"><i class="w-bar"></i><i class="w-bar"></i><i class="w-bar"></i></span>상</span>
+    </div>
+  </div>
+
+  <div class="demo-head">수치 + 부호 + 라벨 — 막대는 혼자 서지 않는다</div>
+  <div class="stack" style="gap:10px">
+    <div class="w-figure"><span class="val">12/30</span><span class="of">40%</span>
+      <span style="width:96px"><span class="w-meter w-meter-sm"><span style="width:40%"></span></span></span>
+      <span class="lab w-trend-up">↗ 증가</span></div>
+    <div class="w-figure"><span class="val">9/11</span><span class="of">82%</span>
+      <span style="width:96px"><span class="w-meter w-meter-sm"><span style="width:82%"></span></span></span>
+      <span class="lab w-trend-down">→ 지연</span></div>
+    <div class="w-figure"><span class="val">0/8</span>
+      <span class="lab">하위 이슈 없음</span></div>
+  </div>
+  <p class="note">
+    막대만으로는 <b>몇 건인지</b> 읽히지 않고, 퍼센트만으로는 <b>모집단</b>이 안 보입니다. 그래서 분수·퍼센트·막대가 함께 갑니다.
+    하위가 0건이면 0%로 그리지 않고 «하위 이슈 없음»이라고 적습니다 — 0%는 «했는데 아무것도 안 됐다»로 읽힙니다.
+    추세도 화살표 단독이 아니라 한글 라벨이 동행합니다(<code>.w-trend-*</code>).
+  </p>
+
+  <div class="demo-head">섹션 헤더와 진행 막대</div>
+  <div class="w-card" style="padding:var(--w-space-4)">
+    <div style="display:flex;align-items:baseline;gap:var(--w-space-2)">
+      <h2 class="w-heading-sm" style="margin:0">스프린트 24</h2>
+      <span class="w-label w-ink-muted">2026-08-26 마감</span>
+      <span class="w-label w-ink-secondary" style="margin-left:auto;font-weight:500">5일 남음</span>
+    </div>
+    <div class="w-meter" style="margin-top:var(--w-space-3)"><span style="width:56%"></span></div>
+    <p class="w-label w-ink-secondary" style="margin:var(--w-space-2) 0 0">완료 <span class="w-mono" style="color:var(--w-ink-primary)">19</span> / 예정 <span class="w-mono" style="color:var(--w-ink-primary)">34</span></p>
+  </div>
+  <p class="note">막대는 <b>서버가 준 두 수의 비율</b>만 그립니다 — 추이 그래프가 아닙니다. 그래서 숫자를 항상 함께 적습니다. 채움 단독으로 진척을 말하지 않습니다.</p>
+</main>
+</body>
+</html>

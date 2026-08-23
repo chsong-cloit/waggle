@@ -1,0 +1,117 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    a { color: #52525b; } a:hover { color: #27272a; }
+    .win { width: 1440px; height: 900px; background: #fafafa; box-sizing: border-box; border: 1px solid #d4d4d8; display: flex; }
+    .rail { width: 176px; flex: none; background: #fff; border-right: 1px solid #e4e4e7; padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+    .rg { font-size: 9px; color: #a1a1aa; padding: 10px 8px 4px; letter-spacing: .05em; }
+    .ri { font-size: 12px; color: #52525b; padding: 6px 8px; border-radius: 5px; }
+    .ri.on { background: #f4f4f5; color: #27272a; border: 1px solid #d4d4d8; }
+    .main { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+    .top { height: 46px; flex: none; border-bottom: 1px solid #e4e4e7; background: #fff; display: flex; align-items: center; gap: 12px; padding: 0 18px; }
+    .search { flex-grow: 1; max-width: 320px; height: 28px; border: 1px solid #e4e4e7; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font-size: 11px; color: #a1a1aa; }
+    .chip { border: 1px solid #d4d4d8; border-radius: 11px; padding: 2px 9px; font-size: 10px; color: #3f3f46; }
+    .body { flex-grow: 1; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .h1 { font-size: 18px; color: #27272a; }
+    .h2 { font-size: 13px; color: #27272a; }
+    .sub { font-size: 11px; color: #71717a; }
+    .hint { font-size: 9px; color: #a1a1aa; }
+    .card { border: 1px solid #e4e4e7; border-radius: 8px; background: #fff; }
+    .btn { border: 1.5px solid #52525b; border-radius: 6px; background: #f4f4f5; padding: 6px 12px; font-size: 11px; color: #27272a; display: inline-flex; align-items: center; }
+    .btn2 { border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; padding: 6px 12px; font-size: 11px; color: #52525b; display: inline-flex; align-items: center; }
+    .in { border: 1.5px solid #a1a1aa; border-radius: 6px; background: #fff; height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: #3f3f46; }
+    .note { border: 1px dashed #d4d4d8; border-radius: 6px; padding: 9px 11px; font-size: 9px; color: #a1a1aa; line-height: 1.7; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .col { display: flex; flex-direction: column; }
+    .tag { border: 1px solid #d4d4d8; border-radius: 3px; padding: 1px 5px; font-size: 9px; color: #52525b; }
+    .k { font-size: 10px; color: #71717a; font-variant-numeric: tabular-nums; }
+</style>
+</helmet>
+<div class="win"><div class="rail"><div class="row" style="padding:2px 8px 12px;gap:8px;"><div style="width:22px;height:22px;border:1.5px dashed #a1a1aa;border-radius:6px;"></div><div style="font-size:13px;color:#3f3f46;">Waggle</div></div><div class="ri">오늘</div><div class="rg">일</div><div class="ri">에픽</div><div class="ri on">이슈</div><div class="ri">판</div><div class="ri">흐름</div><div class="ri">내보내기</div><div class="rg">지식</div><div class="ri">팀이 아는 것</div><div class="ri">만드는 법</div><div class="rg">만들기</div><div class="ri">짓는 자리</div><div class="ri">만드는 자리</div><div class="rg">되돌아보기</div><div class="ri">되짚기</div><div class="rg">일정</div><div class="ri">캘린더</div><div class="rg">설정</div><div class="ri">프로젝트 설정</div><div class="ri">공통 만드는 법 <span class="hint">관리자</span></div><div style="margin-top:auto;padding:8px;font-size:10px;color:#a1a1aa;">홍길동 · 팀원</div></div><div class="main"><div class="top"><div class="search">검색 &nbsp;<span style="margin-left:auto">/</span></div><div style="flex-grow:1"></div><div class="chip">실행 1</div><div class="chip">대기 3</div><div style="width:24px;height:24px;border-radius:50%;border:1px solid #d4d4d8;"></div></div><div class="body">
+<div class="row" style="justify-content:space-between;align-items:flex-start;">
+  <div class="col" style="gap:5px;">
+    <div class="row" style="gap:8px;"><span class="k" style="border:1px solid #e4e4e7;border-radius:4px;padding:2px 6px;">WGL-142</span>
+      <span class="tag">스토리</span><span class="hint">복사</span></div>
+    <div class="h1">로그인 착지 판정 구현</div>
+  </div>
+  <div class="row"><div class="btn2">만들기</div><div class="btn">AI로 짓기</div></div>
+</div>
+<div class="row" style="gap:14px;align-items:flex-start;">
+  <div class="col" style="flex-grow:1;gap:12px;min-width:0;">
+    <div class="card" style="padding:12px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="hint">설명</div><div class="row"><div class="btn2" style="padding:3px 8px;">AI로 채우기</div></div></div>
+      <div style="font-size:11px;line-height:1.7;color:#3f3f46;">로그인 성공 후 복귀 대상이 있으면 그 화면으로, 없으면 「오늘」로 보낸다. 팀 구성 여부는 보지 않는다.</div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;"><div class="hint">완료의 뜻</div><div class="tag">근거</div></div>
+      <div class="col" style="gap:6px;font-size:11px;">
+        <div class="row" style="gap:7px;"><span style="width:12px;height:12px;border:1.5px solid #52525b;border-radius:3px;"></span>복귀 대상이 있으면 그 화면으로 간다</div>
+        <div class="row" style="gap:7px;"><span style="width:12px;height:12px;border:1.5px solid #52525b;border-radius:3px;"></span>세션 유효 시 로그인 화면이 깜빡이지 않는다</div>
+        <div class="row" style="gap:7px;"><span style="width:12px;height:12px;border:1.5px solid #d4d4d8;border-radius:3px;"></span>두 오류 문구가 서로 다르다</div>
+      </div>
+    </div>
+    <div class="row" style="gap:6px;">
+      <div class="tag" style="background:#f4f4f5;">하위태스크 3</div><div class="tag">링크 1</div><div class="tag">활동</div><div class="tag">코멘트 4</div><div class="tag">첨부 2</div>
+    </div>
+    <div class="card">
+      <div class="row" style="padding:9px 12px;border-bottom:1px solid #e4e4e7;background:#f4f4f5;">
+        <div class="hint" style="flex-grow:1">하위태스크</div><div class="hint">2/3</div><div class="btn2" style="padding:3px 8px;">하위 이슈 등록</div></div>
+      <div class="row" style="padding:9px 12px;border-bottom:1px solid #f4f4f5;font-size:11px;"><span style="width:12px;height:12px;border:1.5px solid #52525b;border-radius:3px;"></span>&nbsp;착지 분기 구현<span style="flex-grow:1"></span><span class="hint">::</span></div>
+      <div class="row" style="padding:9px 12px;border-bottom:1px solid #f4f4f5;font-size:11px;"><span style="width:12px;height:12px;border:1.5px solid #52525b;border-radius:3px;"></span>&nbsp;복귀 대상 저장<span style="flex-grow:1"></span><span class="hint">::</span></div>
+      <div class="row" style="padding:9px 12px;font-size:11px;"><span style="width:12px;height:12px;border:1.5px solid #d4d4d8;border-radius:3px;"></span>&nbsp;오류 문구 분리<span style="flex-grow:1"></span><span class="hint">::</span></div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="hint" style="margin-bottom:8px;">코멘트</div>
+      <div class="col" style="gap:9px;">
+        <div class="row" style="align-items:flex-start;gap:8px;"><div style="width:20px;height:20px;border-radius:50%;border:1px solid #d4d4d8;flex:none;"></div>
+          <div class="col"><div class="row" style="gap:6px;"><span style="font-size:11px;color:#27272a;">김철수</span><span class="hint">2시간 전</span></div>
+            <div style="font-size:11px;color:#3f3f46;">@홍길동 팀 미구성 분기 빼도 되나요?</div></div></div>
+        <div class="in" style="height:auto;padding:9px 10px;color:#a1a1aa;">코멘트 · @로 멘션 · 파일 드롭</div>
+      </div>
+      <div class="hint" style="margin-top:8px;">코멘트는 자리의 맥락에 함께 실린다 — 사람 논의를 AI가 모르는 상태를 만들지 않는다</div>
+    </div>
+  </div>
+  <div class="col" style="width:290px;gap:10px;flex:none;">
+    <div class="card" style="padding:12px;">
+      <div class="col" style="gap:9px;font-size:11px;">
+        <div class="row"><div class="hint" style="width:74px;">상태</div><div style="flex-grow:1">진행 중 ▾</div></div>
+        <div class="row"><div class="hint" style="width:74px;">담당</div><div style="flex-grow:1">홍길동 ▾</div><span class="hint">나에게</span></div>
+        <div class="row"><div class="hint" style="width:74px;">상위 에픽</div><div style="flex-grow:1;color:#52525b;border-bottom:1px solid #d4d4d8;">온보딩 개선</div></div>
+        <div class="row"><div class="hint" style="width:74px;">우선순위</div><div style="flex-grow:1">높음 ▾</div></div>
+        <div class="row"><div class="hint" style="width:74px;">크기</div><div style="flex-grow:1">3</div><span class="btn2" style="padding:2px 7px;">추정</span></div>
+        <div class="row"><div class="hint" style="width:74px;">주기</div><div style="flex-grow:1">2026-08 2주차 ▾</div></div>
+        <div class="row"><div class="hint" style="width:74px;">컴포넌트</div><div style="flex-grow:1">앱</div></div>
+        <div class="row"><div class="hint" style="width:74px;">포함 버전</div><div style="flex-grow:1">v0.3</div></div>
+        <div class="row"><div class="hint" style="width:74px;">라벨</div><div style="flex-grow:1">인증 ×</div></div>
+        <div class="row"><div class="hint" style="width:74px;">마감</div><div style="flex-grow:1">—</div></div>
+        <div class="row" style="padding-top:7px;border-top:1px dashed #e4e4e7;"><div class="hint" style="width:74px;">재현 절차</div><div class="hint" style="flex-grow:1">버그 타입에만 노출</div></div>
+      </div>
+    </div>
+    <div class="card" style="padding:12px;">
+      <div class="hint" style="margin-bottom:7px;">AI 관여</div>
+      <div class="col" style="gap:5px;font-size:11px;">
+        <div class="row"><div style="flex-grow:1">실행 3회 · 초안 2건 반영</div><div class="tag">되짚기</div></div>
+        <div class="hint">쪼개기로 생성 · 크기 추정 1회 · 설명 채우기 1회</div>
+      </div>
+    </div>
+    <div class="row" style="gap:6px;"><div class="btn2" style="padding:4px 9px;">워치 2</div><div class="btn2" style="padding:4px 9px;">투표 1</div><div class="btn2" style="padding:4px 9px;">복제</div><div class="btn2" style="padding:4px 9px;">보관</div></div>
+    <div class="note">삭제는 되돌릴 수 없어 <strong style="color:#71717a;">자동 승인 대상에서 제외</strong>된다 · 키는 재사용하지 않는다</div>
+  </div>
+</div></div></div></div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

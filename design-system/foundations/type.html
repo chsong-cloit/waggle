@@ -1,0 +1,50 @@
+<!-- @dsCard group="Foundations" name="Typography" subtitle="Pretendard 9단 램프 — rem 기반이라 200% 확대에서 무너지지 않는다" viewport="640x680" -->
+<!doctype html>
+<html lang="ko" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waggle — 타이포</title>
+<link rel="stylesheet" href="../styles.css" />
+<style>
+.demo { max-width: 620px; margin: 0 auto; padding: var(--w-space-6) var(--w-space-4); }
+.demo-head { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
+  opacity: 0.55; margin: var(--w-space-6) 0 var(--w-space-3); font-weight: 600; }
+.demo-head:first-child { margin-top: 0; }
+.spec { display: grid; grid-template-columns: 1fr auto; align-items: baseline;
+  gap: var(--w-space-3); padding: var(--w-space-2) 0; border-bottom: 1px solid var(--w-border-subtle); }
+.spec span { font-family: var(--w-font-mono); font-size: var(--w-text-mono-sm); color: var(--w-ink-muted); white-space: nowrap; }
+.note { font-size: var(--w-text-body-sm); color: var(--w-ink-muted); max-width: 60ch; }
+code { font-family: var(--w-font-mono); font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main class="demo">
+  <div class="demo-head">램프</div>
+  <div class="spec"><div class="w-display">에픽을 이슈로 쪼갠다</div><span>display · 24px / 700</span></div>
+  <div class="spec"><div class="w-heading">실행 이력</div><span>heading · 18px / 600</span></div>
+  <div class="spec"><div class="w-heading-sm">스프린트 24</div><span>heading-sm · 15px / 600</span></div>
+  <div class="spec"><div class="w-body">세션이 답을 만들 때 참조한 문서를 인용과 함께 보여준다.</div><span>body · 14px</span></div>
+  <div class="spec"><div class="w-body-sm">완료 이슈가 후보로 제시됩니다.</div><span>body-sm · 13px</span></div>
+  <div class="spec"><div class="w-label">승인 대기</div><span>label · 12px / 500 · +0.02em</span></div>
+  <div class="spec"><div class="w-caption">근거 3건이 모두 팀 문서입니다</div><span>caption · 12px</span></div>
+  <div class="spec"><div class="w-mono">WGL-118</div><span>mono · 13px</span></div>
+  <div class="spec"><div class="w-mono-sm">r-208</div><span>mono-sm · 11px</span></div>
+
+  <div class="demo-head">쓰는 자리</div>
+  <p class="note">
+    <b>display</b> 는 빈 상태의 큰 문장 한 줄에만 씁니다. <b>heading</b> 은 상세 화면의 제목,
+    <b>heading-sm</b> 은 상단바의 현재 표면 이름과 카드 제목입니다.
+    본문은 <b>body</b>, 보조 설명은 <b>body-sm</b>, 배지·칩·라벨은 <b>label</b> 입니다.
+    키·ID·시각처럼 <em>자릿수를 맞춰 읽는 값</em>은 반드시 <b>mono</b> 계열로 갑니다 — 본문 서체로 쓰면 자릿수가 어긋나 비교가 안 됩니다.
+  </p>
+
+  <div class="demo-head">대문자 소제목</div>
+  <div class="w-sec-h"><h2>나를 기다리는 것</h2><span class="w-mono-sm w-ink-muted">5</span><span class="w-rule"></span></div>
+  <p class="note">섹션 헤더는 label 크기에 <code>uppercase</code> + <code>0.06em</code> 자간, 뒤에 헤어라인이 따라붙습니다. 건수는 mono-sm 입니다.</p>
+
+  <div class="demo-head">숫자</div>
+  <p class="note"><code>font-feature-settings: 'tnum' 1</code> 이 바탕에 걸려 있어 본문 서체의 숫자도 자릿수가 고정됩니다. 표에서 위아래 숫자가 어긋나지 않습니다.</p>
+</main>
+</body>
+</html>
