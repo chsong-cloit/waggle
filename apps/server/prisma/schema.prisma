@@ -300,7 +300,10 @@ model Attachment {
   filename   String
   mimeType   String   @map("mime_type")
   bytes      Int
-  storageKey String   @map("storage_key")
+  /// 파일 내용. 첨부는 스크린샷·로그 조각이라 본문과 함께 백업·복제되는 편이 낫다.
+  /// 별도 오브젝트 스토어를 두면 「DB 는 살아 있는데 첨부만 사라진」 상태가 생긴다.
+  data       Bytes?
+  storageKey String?  @map("storage_key")
   uploaderId String   @map("uploader_id")
   createdAt  DateTime @default(now()) @map("created_at")
 

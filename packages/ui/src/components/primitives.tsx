@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { PRIORITY_LABEL, TYPE_LABEL } from '@waggle/contracts'
 import { cn } from '@/lib/cn'
 import { color, type ColorRef } from '@/lib/tokens'
 /** 필터 칩 데이터 — 화면 전용 형태다. */
@@ -87,20 +88,21 @@ export function Dot({ colorVar, size = 7, round = 'sm' }: { colorVar: ColorRef; 
  * 이슈 타입 배지 — `IssueType`(story · task · bug · subtask) 전용.
  *
  * 색만으로 구분하지 않는다. 한글 라벨이 항상 함께 간다(이중 부호화).
- * 값은 서버 enum 그대로다 — 화면에서 지어내지 않는다.
+ * **라벨은 계약이 소유한다** — 화면마다 다른 이름을 쓰면(작업/태스크) 같은 값이
+ * 두 이름으로 불린다. 여기는 색만 정한다.
  */
-const TYPE_STYLE: Record<string, { label: string; cls: string }> = {
-  story: { label: '스토리', cls: 'bg-doc-team-surface text-doc-team' },
-  task: { label: '작업', cls: 'bg-inset text-ink-secondary' },
-  bug: { label: '결함', cls: 'bg-danger-surface text-danger' },
-  subtask: { label: '하위', cls: 'bg-inset text-ink-muted' },
+const TYPE_STYLE: Record<string, { cls: string }> = {
+  story: { cls: 'bg-doc-team-surface text-doc-team' },
+  task: { cls: 'bg-inset text-ink-secondary' },
+  bug: { cls: 'bg-danger-surface text-danger' },
+  subtask: { cls: 'bg-inset text-ink-muted' },
 }
 
 export function TypeBadge({ type }: { type: string }) {
-  const s = TYPE_STYLE[type] ?? { label: type, cls: 'bg-inset text-ink-muted' }
+  const cls = TYPE_STYLE[type]?.cls ?? 'bg-inset text-ink-muted'
   return (
-    <span className={cn('inline-flex items-center rounded-sm px-1.5 py-0.5 text-label font-medium', s.cls)}>
-      {s.label}
+    <span className={cn('inline-flex items-center rounded-sm px-1.5 py-0.5 text-label font-medium', cls)}>
+      {TYPE_LABEL[type] ?? type}
     </span>
   )
 }
@@ -110,16 +112,16 @@ export function TypeBadge({ type }: { type: string }) {
  *
  * 막대 높이 + 색 + 라벨 3중 부호화. 색각 이상에서도 막대 개수로 읽힌다.
  */
-const PRIORITY_STYLE: Record<string, { label: string; bars: number; cls: string }> = {
-  highest: { label: '최상', bars: 3, cls: 'text-danger' },
-  high: { label: '상', bars: 3, cls: 'text-warning' },
-  normal: { label: '보통', bars: 2, cls: 'text-ink-secondary' },
-  low: { label: '하', bars: 1, cls: 'text-ink-muted' },
-  lowest: { label: '최하', bars: 1, cls: 'text-ink-muted' },
+const PRIORITY_STYLE: Record<string, { bars: number; cls: string }> = {
+  highest: { bars: 3, cls: 'text-danger' },
+  high: { bars: 3, cls: 'text-warning' },
+  normal: { bars: 2, cls: 'text-ink-secondary' },
+  low: { bars: 1, cls: 'text-ink-muted' },
+  lowest: { bars: 1, cls: 'text-ink-muted' },
 }
 
 export function PriorityBadge({ priority }: { priority: string }) {
-  const s = PRIORITY_STYLE[priority] ?? { label: priority, bars: 0, cls: 'text-ink-muted' }
+  const s = PRIORITY_STYLE[priority] ?? { bars: 0, cls: 'text-ink-muted' }
   return (
     <span className={cn('inline-flex items-center gap-1.5 text-label', s.cls)}>
       <span className="flex items-end gap-px" aria-hidden="true">
@@ -131,7 +133,7 @@ export function PriorityBadge({ priority }: { priority: string }) {
           />
         ))}
       </span>
-      {s.label}
+      {PRIORITY_LABEL[priority] ?? priority}
     </span>
   )
 }

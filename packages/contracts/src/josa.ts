@@ -25,9 +25,18 @@ export function hasFinalConsonant(word: string): boolean {
   return false
 }
 
+/** 받침이 ㄹ 인가 — 「으로/로」만 이 예외를 탄다(«할 일로», «으로»가 아니다). */
+function endsWithRieul(word: string): boolean {
+  const ch = word.trim().slice(-1)
+  const code = ch.charCodeAt(0)
+  if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 === 8
+  return ch.toLowerCase() === 'l'
+}
+
 /** 「이/가」 · 「은/는」 · 「을/를」 · 「과/와」 · 「으로/로」 · 「이라는/라는」 */
 export function josa(word: string, pair: '이/가' | '은/는' | '을/를' | '과/와' | '으로/로' | '이라는/라는'): string {
   const [withFinal, withoutFinal] = pair.split('/')
+  if (pair === '으로/로' && endsWithRieul(word)) return withoutFinal
   return hasFinalConsonant(word) ? withFinal : withoutFinal
 }
 

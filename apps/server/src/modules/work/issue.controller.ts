@@ -1,5 +1,5 @@
-import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req } from '@nestjs/common'
-import type { FastifyRequest } from 'fastify'
+import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req, Res } from '@nestjs/common'
+import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { QueryNode } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { IssueService } from './issue.service.js'
@@ -132,6 +132,12 @@ export class IssueController {
     return this.transitions.transition(id, body, this.actorId(req))
   }
 
+  @HttpCode(200)
+  @Post('issues/:id/transition/check')
+  async checkTransition(@Param('id') id: string, @Body() body: { to: string }) {
+    return this.transitions.checkTransition(id, body.to)
+  }
+
   @Get('issues/:id/transitions')
   async listTransitions(@Req() req: FastifyRequest, @Param('id') id: string) {
     const userId = (req as any).userId as string
@@ -170,7 +176,11 @@ export class IssueController {
   }
 
   @Post('issues/:id/attachments')
-  async uploadAttachment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { filename: string; mimeType: string; bytes: number; storageKey: string }) {
+  async uploadAttachment(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: { filename: string; mimeType?: string; contentBase64: string },
+  ) {
     return this.attachments.upload(id, this.actorId(req), body)
   }
 
@@ -180,9 +190,14 @@ export class IssueController {
     return { ok: true }
   }
 
+  /** 파일을 **파일로** 내려준다 — JSON 으로 감싸면 브라우저가 열 수 없다. */
   @Get('attachments/:id')
-  async downloadAttachment(@Param('id') id: string) {
-    return this.attachments.download(id)
+  async downloadAttachment(@Param('id') id: string, @Res() reply: FastifyReply) {
+    const file = await this.attachments.download(id)
+    void reply
+      .header('content-type', file.mimeType)
+      .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
+      .send(file.data)
   }
 
   // ===== 링크·워치·투표 =====
@@ -225,13 +240,13 @@ export class IssueController {
   @Post('issues/:id/vote')
   async vote(@Req() req: FastifyRequest, @Param('id') id: string) {
     await this.extensions.vote(id, this.actorId(req))
-    return { ok: true }
+    return { count: await this.extensions.voteCount(id) }
   }
 
   @Delete('issues/:id/vote')
   async unvote(@Req() req: FastifyRequest, @Param('id') id: string) {
     await this.extensions.unvote(id, this.actorId(req))
-    return { ok: true }
+    return { count: await this.extensions.voteCount(id) }
   }
 
   @Get('issues/:id/calendar-links')

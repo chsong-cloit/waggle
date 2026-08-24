@@ -156,7 +156,14 @@ export class IssueService {
       },
     })
     if (!issue) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-    return this.toDto(issue)
+
+    // 하위태스크는 이슈 한 장의 일부다 — 「2 / 3」을 세려면 여기 같이 와야 한다
+    const children = await this.prisma.issue.findMany({
+      where: { parentId: issue.id, archived: false },
+      select: { id: true, key: true, title: true, statusId: true, assigneeId: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    return { ...this.toDto(issue), children }
   }
 
   /** `POST /api/issues/query` — 조건 목록 조회 */

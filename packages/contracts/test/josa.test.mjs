@@ -36,3 +36,10 @@ test('빈 문자열은 받침 없음으로 다룬다 (문장이 깨지지 않게
   assert.equal(hasFinalConsonant(''), false)
   assert.equal(josa('', '이/가'), '가')
 })
+
+test('「으로/로」는 ㄹ받침에서 「로」다', () => {
+  assert.equal(josa('완료', '으로/로'), '로')      // 받침 없음
+  assert.equal(josa('할 일', '으로/로'), '로')     // ㄹ받침 — 예외
+  assert.equal(josa('진행 중', '으로/로'), '으로') // 그 밖의 받침
+  assert.equal(josa('검토 중', '으로/로'), '으로')
+})
