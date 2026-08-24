@@ -9,25 +9,25 @@
 
 | 표면 | 묶음 | ① | ② | ③ | ④ | ⑤ | 완료 근거 |
 |---|---|---|---|---|---|---|---|
-| `entry` | 1순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/login/design/` |
-| `admin` | 1순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/admin/design/` |
-| `project-settings`(일반·상태) | 1순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/project-settings/design/` | — | — |
-| `today`(기본) | 1순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/home/design/` |
-| `epics` | 2순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/epic/design/` |
-| `issues` | 3순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/issues/design/` |
-| `issue` | 3순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/issue/design/` |
-| `board` | 3순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/board/design/` |
-| `project-settings`(워크플로) | 4순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
-| `knowledge` | 5순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/knowledge/design/` |
-| `code-session` | 6순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/code-session/design/` |
-| `craft-session` | 7순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/craft-session/design/` |
-| `skills` | 7순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/skills/design/` |
-| `project-settings`(보드·타입·필드) | 8순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
-| `trace` | 9순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/trace/design/` |
-| `flow` | 10순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/flow/design/` |
-| `releases` | 10순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/releases/design/` |
-| `project-settings`(권한·알림·자동화) | 11순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
-| `calendar` | 12순위 | ✅ | ✅ | ✅ | — | — | 디자인 시스템 `screens/calendar/design/` |
+| `entry` | 1순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/login/design/` |
+| `admin` | 1순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/admin/design/` |
+| `project-settings`(일반·상태) | 1순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/project-settings/design/` | — | — |
+| `today`(기본) | 1순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/home/design/` |
+| `epics` | 2순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/epic/design/` |
+| `issues` | 3순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/issues/design/` |
+| `issue` | 3순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/issue/design/` |
+| `board` | 3순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/board/design/` |
+| `project-settings`(워크플로) | 4순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
+| `knowledge` | 5순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/knowledge/design/` |
+| `code-session` | 6순위 | ✅ | ✅ | ✅ | ⏳ | ✅ | 디자인 시스템 `screens/code-session/design/` |
+| `craft-session` | 7순위 | ✅ | ✅ | ✅ | ⏳ | ✅ | 디자인 시스템 `screens/craft-session/design/` |
+| `skills` | 7순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/skills/design/` |
+| `project-settings`(보드·타입·필드) | 8순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
+| `trace` | 9순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/trace/design/` |
+| `flow` | 10순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/flow/design/` |
+| `releases` | 10순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/releases/design/` |
+| `project-settings`(권한·알림·자동화) | 11순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
+| `calendar` | 12순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/calendar/design/` |
 | `today`(확장) | 12순위 | — | — | — | — | — | — |
 
 ## 단계 ① 결과 — 1순위 묶음 (2026-08-19)
@@ -422,3 +422,73 @@
 ### 다음 단계
 
 **④ 백엔드·API화** 또는 **⑤ 프론트엔드**. `_progress.md` 의 ④·⑤ 칸이 16표면 전부 비어 있다.
+
+---
+
+## 단계 ④·⑤ 결과 — 16표면 전부 (2026-08-24)
+
+시안(⑤ 화면 디자인)을 코드로 옮기면서, 화면이 요구하는 것을 서버가 못 주는
+지점을 그때마다 서버에서 먼저 고쳤다(**계약 먼저** — contracts → prisma → 서버 → 화면).
+
+### 서버에서 찾아 고친 것
+
+| # | 무엇이 잘못돼 있었나 | 왜 문제인가 | 어디 |
+|---|---|---|---|
+| 1 | `query/parse` 가 받은 것을 그대로 돌려주는 스텁 | 조건 빌더↔텍스트 양방향이 성립하지 않았다 | `query.service.ts` |
+| 2 | `bulk-update` 가 상태·에픽·마감·삭제를 안 받음 | 시안 Issues4 축의 절반이 없었다 | `issue.service.ts` |
+| 3 | `project.findFirst()` 를 네 곳이 각자 호출 | 프로젝트가 둘 이상이면 `/api/me` 와 목록이 말없이 갈라진다 | `current-project.ts` 신설 |
+| 4 | `GET /api/members` 부재 | 담당·보고자를 이름으로 그릴 수 없었다 | `auth.service.ts` |
+| 5 | 전이 검증이 **실패한 것만** 반환 | 「3건 중 2건」의 3이 어디서 온 숫자인지 알 수 없다 | `transition.service.ts` |
+| 6 | `field_required` 검증기를 처리하지 않음 | 시드가 걸어 둔 규칙이 **조용히 무시**되고 있었다 | `transition.service.ts` |
+| 7 | 예외 전이 사유를 받아서 버림 | 화면은 「기록에 남습니다」라고 약속했다 — 거짓이었다 | `transition.service.ts` |
+| 8 | 첨부에 바이트를 둘 곳이 없음 | 올린 파일이 **이름만 남고 사라졌다** | `attachment.data` 신설 |
+| 9 | 보드 설정 저장이 **한 번도 성공한 적 없음** | upsert `create` 에 `{increment:1}` → Prisma 500. WIP 상한이 저장되지 않았다 | `project.service.ts` |
+| 10 | 스프린트 닫기가 미완료를 한꺼번에만 보냄 | 시안 Board7 은 한 건씩 고르게 한다 | `sprint.service.ts` |
+| 11 | 문서 반려 사유를 버림 | 작성자가 **왜 돌아왔는지** 알 수 없었다 | `doc.service.ts` |
+| 12 | 문서 첨부가 메아리 | 저장하는 척만 했다 | `doc.service.ts` |
+| 13 | 실행 상세가 **두 벌**, 한쪽은 라우트가 없음 | 두 벌은 반드시 갈라진다 | `run.service.ts` 로 통합 |
+| 14 | 기본 제외 경로가 아예 없음 **(보안)** | 폴더 승인 순간 `.env` 가 읽힐 수 있었다 | `code-session.service.ts` |
+| 15 | 제외 목록이 전역 기본을 빼고 반환 | 위와 같은 구멍 | `code-session.service.ts` |
+| 16 | 스킬 검사가 「형식이 올바르지 않습니다」로 끝남 | 어느 줄이 왜 틀렸는지 알 수 없다 | `skill.service.ts` |
+| 17 | 빈 객체 `{}` 를 «선언함»으로 통과 | 근거 없는 단계가 «문제 없음»을 받았다 | `skill.service.ts` |
+| 18 | 일반 세션 목록에 코딩 세션이 섞임 | 로컬 폴더를 안 묻는 화면에 폴더 쓰는 세션이 떴다 | `general-session.service.ts` |
+| 19 | 회고 초안이 «완료»를 **상태 있음**으로 셈 | 회고가 틀린 숫자를 말했다 | `report-release.service.ts` |
+| 20 | 「남은 양 추이」에 점이 하나뿐 | 추이라는 이름이 붙은 채 추이가 없었다 | `report-release.service.ts` |
+| 21 | 에픽 리포트에 진척 없음 | 하위 없음과 0%를 구별하지 못했다 | `report-release.service.ts` |
+| 22 | 릴리스에 담긴 이슈를 읽을 길 없음 | POST·DELETE 만 있었다 | `insight.controller.ts` |
+| 23 | 스킬 배포를 내릴 길 없음 | — | `skill.service.ts` |
+| 24 | 이슈 타입 추가·편집, 컴포넌트 편집·삭제 부재 | 시안 Set5·Set12 | `project.service.ts` |
+| 25 | 차트 토큰이 테마에 매핑 안 됨 | `bg-series-1` 이 아무것도 칠하지 않았다 | `tokens.css` |
+| 26 | 다이얼로그 가림막이 `bg-black/50` 하드코딩 | 다크에서 거의 안 보였다 | `--w-scrim` 신설 |
+| 27 | 배지 라벨이 계약과 화면에 따로 있음 | 같은 값이 「작업/태스크」 두 이름으로 불렸다 | `primitives.tsx` |
+
+### 계약에 새로 넣은 것
+
+- **`query.ts`** — 이슈 질의 언어(필드 카탈로그 · 연산자 · AND/OR/괄호 · 파서 · 포매터).
+  파서를 계약에 둔 이유: 빌더와 텍스트는 같은 것의 두 표현이다. 서버 왕복으로
+  동기화하면 타이핑마다 네트워크를 타고, 서버가 죽으면 조건 편집이 멎는다.
+  화면과 서버가 **같은 함수**를 쓰므로 오류 문구가 갈라질 수 없다. 테스트 17건.
+- **`josa.ts`** — 조사 선택기(이/가 · 은/는 · 을/를 · 으로/로 · 이라는/라는).
+  받침·숫자 소리·ㄹ 예외까지. 문구 만드는 곳에서 조사를 손으로 고르지 않는다.
+  테스트 6건.
+
+### 아직 안 된 것 (정직하게)
+
+| 항목 | 상태 |
+|---|---|
+| **코딩 에이전트 루프** | `createRun` 이 행만 만들고 탐색·계획·편집·검증을 수행하지 않는다. 화면은 있는 척하지 않고 실행 상태를 그대로 보여 준다 |
+| 로컬 파일 브로커 | Electron 쪽 미구현 — 폴더 승인은 기록되지만 실제 읽기/쓰기는 없다 |
+| 컨트롤 차트 | `controlChart()` 가 0을 반환하는 스텁 |
+| 서버 테스트 | 라우트 200여 개에 테스트 0건. 계약 테스트만 30건 |
+| T-05 Keycloak 제거 | compose 에 아직 남아 있다 |
+| 정본 `DESIGN-SYSTEM.md` | 신설 토큰(scrim·series·chart)과 `ai-draft-border` 값이 아직 반영 안 됨 |
+
+### 실주행으로 확인한 것
+
+- 1순위 게이트 — 잘못된 비밀번호 → 「인증 오류」, 올바른 비밀번호 → 아무것도 묻지 않고 홈 착지
+- 조건 언어 — 오타 토큰 지목 → 정상 질의 12→1건 → 칩 복원
+- 전이 거부 — 검증 2건 중 1건 미충족 → 빈 사유 거절 → 사유 입력 → 이동 → 활동에 사유 기록
+- 판 — 「진행 중 3 / 2 · 상한 2 초과」, 레인 「1/4 (25%)」, 블로킹 표식이 막는 쪽 상태를 따라 켜지고 꺼짐
+- 문서 — 승격 → 승인 → 수정 → 대조 +2 −1 → 반려(사유 필수) → 이력에 사유
+- 첨부 — 바이트 왕복, MIME·한글 파일명 보존
+- 14개 레일 표면 전부 실서버 데이터로 렌더
