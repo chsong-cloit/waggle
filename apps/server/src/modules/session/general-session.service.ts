@@ -21,9 +21,14 @@ export class GeneralSessionService {
     return { id: session.id, title: session.title, kind: session.kind }
   }
 
+  /**
+   * `GET /api/general-sessions` — 목록.
+   *
+   * **일반 세션만 돌려준다.** 기본값이 «전부»였던 탓에 이 목록에 코딩 세션이
+   * 섞여 나왔다 — 로컬 폴더를 묻지 않는 화면에 폴더를 쓰는 세션이 뜬다.
+   */
   async list(ownerId: string, kind?: string) {
-    const where: any = { ownerId }
-    if (kind) where.kind = kind
+    const where: any = { ownerId, kind: kind ?? 'general' }
     return this.prisma.workSession.findMany({
       where,
       orderBy: { createdAt: 'desc' },

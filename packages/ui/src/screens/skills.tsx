@@ -1,342 +1,429 @@
-import { useEffect, useState, useCallback, type FormEvent } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { SectionHeading } from '@/components/primitives'
 import { getMe } from '@/lib/auth'
+import { Icon, icons } from '@/components/icon'
 
 /**
- * `skills` — 스킬(R-49 ~ R-53).
+ * `skills` — 스킬(R-70~R-76). 시안 Skill1~4.
  *
- * 목록(공통/내 것) · 단계 편집기 · 검사 · 한 번 돌려보기.
- * 공통 배포는 관리자만. 팀원은 복제해서 내 것으로.
+ * **같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정한다.** 스킬은 그 절차다.
+ *
+ * 팀원은 **실행만 하고 고치지 못한다** — 편집 버튼을 회색으로 두지 않고
+ * 아예 그리지 않는다(A-13.1: 비활성 ≠ 부재).
+ *
+ * 검사는 «형식이 올바르지 않습니다»로 끝내지 않는다. 어느 줄이 왜 틀렸고
+ * 그대로 두면 무엇이 벌어지는지까지 말한다(시안 Skill3).
  */
 
-interface SkillRow {
+interface Skill {
   id: string
   name: string
-  description: string
-  scope: 'common' | 'personal'
-  version: number
-  runCount: number
-  steps: Array<{
-    id: string
-    name: string
-    inputs: Array<{ name: string; type: string }>
-    grounds: Array<{ kind: string; refId: string }>
-    askPoint?: string
-    validate?: string
-  }>
-  updatedAt: string
+  descript: string
+  published: boolean
+  ownerId: string
+  currentVersionId: string | null
 }
 
-type View = 'list' | 'edit' | 'validate' | 'test'
+interface Step {
+  title: string
+  inputs?: unknown
+  grounds?: string[]
+  ask?: string
+  check?: string
+}
 
-export function Skills(): React.JSX.Element {
-  const [skills, setSkills] = useState<SkillRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [view, setView] = useState<View>('list')
-  const [showCreate, setShowCreate] = useState(false)
+interface SkillFull extends Skill {
+  currentSteps: Step[]
+  versions?: Array<{ id: string; seq: number }>
+}
+
+interface ValidateResult {
+  valid: boolean
+  stepCount: number
+  errors: Array<{ line: number; message: string; why: string }>
+}
+
+interface TestResult {
+  dryRun: boolean
+  stepCount: number
+  steps: Array<{ seq: number; title: string; ask?: string; check?: string }>
+}
+
+export function Skills() {
+  const [skills, setSkills] = useState<Skill[]>([])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [offline, setOffline] = useState(false)
+  const [creating, setCreating] = useState(false)
+
+  const me = getMe()
+  const isAdmin = me?.user.role === 'admin'
 
   const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
     try {
-      const data = await api.get<SkillRow[]>('/api/skills')
-      setSkills(data)
+      const list = await api.get<Skill[]>('/api/skills')
+      setSkills(list)
+      setOffline(false); setFailed(null)
+      setOpenId((cur) => cur ?? list[0]?.id ?? null)
     } catch (e) {
-      setError((e as ApiError).message)
-    } finally {
-      setLoading(false)
+      const err = e as ApiError
+      setOffline(err.isOffline); setFailed(err.message)
     }
   }, [])
 
   useEffect(() => { void load() }, [load])
 
-  const selected = skills.find((s) => s.id === selectedId) ?? null
-  const common = skills.filter((s) => s.scope === 'common')
-  const mine = skills.filter((s) => s.scope === 'personal')
+  const common = skills.filter((s) => s.published)
+  const mine = skills.filter((s) => !s.published && s.ownerId === me?.user.id)
 
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 목록 사이드바 */}
-      <aside className="flex w-60 flex-none flex-col border-r border-border bg-panel">
-        <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-sm font-medium text-foreground">스킬</span>
-          <button onClick={() => setShowCreate(true)} className="text-xs text-accent hover:text-accent-hover">새 스킬</button>
+      <nav aria-label="스킬" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
+        <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
+          <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">스킬</span>
+          <div className="flex-1" />
+          <button
+            onClick={() => setCreating(true)}
+            disabled={offline}
+            className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            새 스킬
+          </button>
         </div>
-        <div className="flex-1 overflow-auto px-2">
-          {loading && <p className="py-4 text-center text-xs text-muted-foreground">불러오는 중…</p>}
-          {error && <p className="py-4 px-2 text-xs text-danger">{error}</p>}
-
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          {skills.length === 0 && (
+            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">
+              아직 스킬이 없습니다. 같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정하세요.
+            </p>
+          )}
           {common.length > 0 && (
-            <div className="mb-3">
-              <p className="px-1 py-1 text-label font-semibold uppercase tracking-wide text-muted-foreground">공통</p>
-              {common.map((s) => (
-                <SkillItem key={s.id} skill={s} active={selectedId === s.id} onSelect={() => { setSelectedId(s.id); setView('list') }} />
-              ))}
-            </div>
+            <>
+              <p className="m-0 px-1 pb-1 pt-2 text-label tracking-[0.06em] text-ink-secondary">공통 (관리자 배포)</p>
+              {common.map((s) => <SkillLink key={s.id} s={s} on={openId === s.id} onClick={() => setOpenId(s.id)} />)}
+            </>
           )}
           {mine.length > 0 && (
-            <div>
-              <p className="px-1 py-1 text-label font-semibold uppercase tracking-wide text-muted-foreground">내 것</p>
-              {mine.map((s) => (
-                <SkillItem key={s.id} skill={s} active={selectedId === s.id} onSelect={() => { setSelectedId(s.id); setView('list') }} />
-              ))}
-            </div>
-          )}
-          {!loading && skills.length === 0 && (
-            <p className="py-4 text-center text-xs text-muted-foreground">스킬이 없습니다.</p>
+            <>
+              <p className="m-0 px-1 pb-1 pt-3 text-label tracking-[0.06em] text-ink-secondary">내 것</p>
+              {mine.map((s) => <SkillLink key={s.id} s={s} on={openId === s.id} onClick={() => setOpenId(s.id)} />)}
+            </>
           )}
         </div>
-        <div className="border-t border-border px-3 py-2">
-          <p className="text-xs text-muted-foreground">같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정합니다.</p>
-        </div>
-      </aside>
+      </nav>
 
-      {/* 본문 */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {showCreate ? (
-          <SkillCreate onCreated={(id) => { setShowCreate(false); setSelectedId(id); void load() }} onCancel={() => setShowCreate(false)} />
-        ) : !selected ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            스킬을 선택하거나 새 스킬을 만드세요.
+      {!openId
+        ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
+            <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '스킬을 고르거나 새로 만드세요.'}</p>
+            <p className="m-0 text-body-sm text-ink-secondary">같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정합니다.</p>
           </div>
-        ) : view === 'list' ? (
-          <SkillDetail skill={selected} onEdit={() => setView('edit')} onValidate={() => setView('validate')} onTest={() => setView('test')} />
-        ) : view === 'edit' ? (
-          <SkillEditor skill={selected} onSaved={() => { setView('list'); void load() }} onCancel={() => setView('list')} />
-        ) : view === 'validate' ? (
-          <SkillValidate skill={selected} onBack={() => setView('list')} />
-        ) : (
-          <SkillTest skill={selected} onBack={() => setView('list')} />
-        )}
-      </div>
+        )
+        : <SkillDetail key={openId} skillId={openId} isAdmin={isAdmin} meId={me?.user.id ?? null} offline={offline} onChanged={() => void load()} />}
+
+      {creating && (
+        <NewSkill
+          onCancel={() => setCreating(false)}
+          onCreated={(id) => { setCreating(false); setOpenId(id); void load() }}
+        />
+      )}
     </div>
   )
 }
 
-function SkillItem({ skill, active, onSelect }: { skill: SkillRow; active: boolean; onSelect: () => void }) {
+function SkillLink({ s, on, onClick }: { s: Skill; on: boolean; onClick: () => void }) {
   return (
     <button
-      onClick={onSelect}
+      onClick={onClick}
+      aria-current={on ? 'page' : undefined}
       className={cn(
-        'w-full rounded-md px-2 py-2 text-left transition-colors',
-        active ? 'bg-inset' : 'hover:bg-inset/50',
+        'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-body-sm',
+        on ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
       )}
     >
-      <span className="block truncate text-sm text-foreground">{skill.name}</span>
-      <span className="text-xs text-muted-foreground">실행 {skill.runCount}회</span>
+      <span className="truncate">{s.name}</span>
     </button>
   )
 }
 
-function SkillDetail({ skill, onEdit, onValidate, onTest }: {
-  skill: SkillRow
-  onEdit: () => void
-  onValidate: () => void
-  onTest: () => void
-}) {
-  const me = getMe()
-  const canEdit = skill.scope === 'personal' || me?.user.role === 'admin'
+function NewSkill({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id: string) => void }) {
+  const [name, setName] = useState('')
+  const [descript, setDescript] = useState('')
+  const [err, setErr] = useState<string | null>(null)
   return (
-    <div className="overflow-auto p-6">
-      <div className="mx-auto max-w-2xl space-y-4">
-        <div className="flex items-center gap-2">
-          <h1 className="flex-1 text-xl font-semibold text-foreground">{skill.name}</h1>
-          {canEdit && (
-            <button onClick={onEdit} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">편집</button>
-          )}
-          <button onClick={onValidate} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">검사</button>
-          <button onClick={onTest} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">한 번 돌려보기</button>
-        </div>
-        <p className="text-sm text-muted-foreground">{skill.description}</p>
-
-        <SectionHeading>단계 ({skill.steps.length})</SectionHeading>
-        {skill.steps.length === 0 ? (
-          <p className="text-sm text-muted-foreground">단계가 없습니다.</p>
-        ) : (
-          <div className="space-y-2">
-            {skill.steps.map((step, i) => (
-              <div key={step.id} className="rounded-lg border border-border bg-card px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-muted-foreground">{i + 1}</span>
-                  <span className="text-sm font-medium text-foreground">{step.name}</span>
-                </div>
-                {step.inputs.length > 0 && (
-                  <p className="mt-1 text-xs text-muted-foreground">입력: {step.inputs.map((inp) => inp.name).join(', ')}</p>
-                )}
-                {step.grounds.length > 0 && (
-                  <p className="text-xs text-muted-foreground">근거: {step.grounds.length}건</p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function SkillEditor({ skill, onSaved, onCancel }: { skill: SkillRow; onSaved: () => void; onCancel: () => void }) {
-  const [name, setName] = useState(skill.name)
-  const [description, setDescription] = useState(skill.description)
-  const [saving, setSaving] = useState(false)
-
-  const onSave = async (e: FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      await api.patch(`/api/skills/${skill.id}`, { name, description })
-      onSaved()
-    } catch { /* 저하 */ } finally { setSaving(false) }
-  }
-
-  return (
-    <form onSubmit={onSave} className="flex min-h-0 flex-1 flex-col p-6">
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-3">
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="rounded-md border border-border bg-card px-3 py-2 text-lg font-medium text-foreground focus:border-accent focus:outline-none"
-        />
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="설명"
-          rows={2}
-          className="rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
-        />
-        <div className="flex gap-2">
-          <button type="submit" disabled={saving} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">
-            {saving ? '저장 중…' : '저장'}
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 스킬">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">새 스킬</h2>
+        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+        <label className="mt-3 block text-label text-ink-secondary">이름</label>
+        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="주간 보고" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <label className="mt-2 block text-label text-ink-secondary">설명</label>
+        <input value={descript} onChange={(e) => setDescript(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <div className="mt-3 flex justify-end gap-2">
+          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+          <button
+            onClick={async () => {
+              if (!name.trim()) { setErr('스킬 이름을 적어야 합니다.'); return }
+              try {
+                const s = await api.post<{ id: string }>('/api/skills', { name: name.trim(), descript })
+                onCreated(s.id)
+              } catch (e) { setErr((e as ApiError).message) }
+            }}
+            disabled={!name.trim()}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            만들기
           </button>
-          <button type="button" onClick={onCancel} className="rounded-md border border-border px-4 py-2 text-sm text-muted-foreground">취소</button>
         </div>
-      </div>
-    </form>
-  )
-}
-
-function SkillValidate({ skill, onBack }: { skill: SkillRow; onBack: () => void }) {
-  const [result, setResult] = useState<{ ok: boolean; errors: Array<{ line: number; message: string }> } | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  const run = async () => {
-    setLoading(true)
-    try {
-      const r = await api.post<{ ok: boolean; errors: Array<{ line: number; message: string }> }>(`/api/skills/${skill.id}/validate`)
-      setResult(r)
-    } catch (e) {
-      setResult({ ok: false, errors: [{ line: 0, message: (e as ApiError).message }] })
-    } finally { setLoading(false) }
-  }
-
-  useEffect(() => { void run() }, [])
-
-  return (
-    <div className="overflow-auto p-6">
-      <div className="mx-auto max-w-2xl space-y-4">
-        <SectionHeading>검사 결과</SectionHeading>
-        {loading && <p className="text-sm text-muted-foreground">검사 중…</p>}
-        {result?.ok && (
-          <div className="rounded-lg border border-success/30 bg-success-surface px-3 py-2 text-sm text-success">통과했습니다.</div>
-        )}
-        {result && !result.ok && (
-          <div className="space-y-2">
-            {result.errors.map((err, i) => (
-              <div key={i} className="rounded-lg border border-danger/30 bg-danger-surface px-3 py-2">
-                <p className="text-sm text-danger">줄 {err.line}: {err.message}</p>
-              </div>
-            ))}
-          </div>
-        )}
-        <button onClick={onBack} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground">돌아가기</button>
       </div>
     </div>
   )
 }
 
-function SkillTest({ skill, onBack }: { skill: SkillRow; onBack: () => void }) {
-  const [result, setResult] = useState<{ summary: string; duration: number; grounds: Array<{ kind: string; refId: string }> } | null>(null)
-  const [loading, setLoading] = useState(false)
+// ────────────────────────── 스킬 한 장 ──────────────────────────
 
-  const run = async () => {
-    setLoading(true)
+function SkillDetail({
+  skillId, isAdmin, meId, offline, onChanged,
+}: { skillId: string; isAdmin: boolean; meId: string | null; offline: boolean; onChanged: () => void }) {
+  const [skill, setSkill] = useState<SkillFull | null>(null)
+  const [steps, setSteps] = useState<Step[]>([])
+  const [validation, setValidation] = useState<ValidateResult | null>(null)
+  const [test, setTest] = useState<TestResult | null>(null)
+  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+
+  const load = useCallback(async () => {
     try {
-      const r = await api.post<{ summary: string; duration: number; grounds: Array<{ kind: string; refId: string }> }>(`/api/skills/${skill.id}/test`)
-      setResult(r)
-    } catch { /* 저하 */ } finally { setLoading(false) }
+      const s = await api.get<SkillFull>(`/api/skills/${skillId}`)
+      setSkill(s)
+      setSteps(s.currentSteps ?? [])
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).message })
+    }
+  }, [skillId])
+
+  useEffect(() => { void load() }, [load])
+
+  if (!skill) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
+
+  // 팀원은 실행만 한다 — 편집 컨트롤을 회색으로 남기지 않고 그리지 않는다
+  const canEdit = !skill.published ? skill.ownerId === meId : isAdmin
+
+  const move = (i: number, d: -1 | 1) => {
+    setSteps((p) => {
+      const n = [...p]
+      const j = i + d
+      if (j < 0 || j >= n.length) return p
+      ;[n[i], n[j]] = [n[j], n[i]]
+      return n
+    })
+  }
+
+  const saveVersion = async () => {
+    try {
+      await api.post(`/api/skills/${skillId}/versions`, { steps })
+      setNote({ tone: 'ok', text: '새 버전으로 저장했습니다.' })
+      await load(); onChanged()
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).message })
+    }
   }
 
   return (
-    <div className="overflow-auto p-6">
-      <div className="mx-auto max-w-2xl space-y-4">
-        <SectionHeading>한 번 돌려보기</SectionHeading>
-        <p className="text-xs text-muted-foreground">저장 전에 샘플로 1회 실행해 결과·소요·근거를 봅니다. 시험 결과는 저장되지 않습니다.</p>
-        {!result && !loading && (
-          <button onClick={run} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground">실행</button>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+        <h1 className="m-0 text-heading text-foreground">{skill.name}</h1>
+        {skill.published && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">공통</span>}
+        <div className="flex-1" />
+
+        {canEdit && (
+          <>
+            <button
+              onClick={async () => {
+                try { setValidation(await api.post<ValidateResult>(`/api/skills/${skillId}/validate`, {})); setTest(null) }
+                catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+              }}
+              disabled={offline}
+              className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+            >
+              검사
+            </button>
+            <button
+              onClick={async () => {
+                try { setTest(await api.post<TestResult>(`/api/skills/${skillId}/test`, { inputs: {} })); setValidation(null) }
+                catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+              }}
+              disabled={offline}
+              className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+            >
+              한 번 돌려보기
+            </button>
+            <button
+              onClick={() => void saveVersion()}
+              disabled={offline}
+              className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            >
+              저장
+            </button>
+          </>
         )}
-        {loading && <p className="text-sm text-muted-foreground">실행 중…</p>}
-        {result && (
-          <div className="space-y-3">
-            <div className="rounded-lg border border-border bg-card p-3">
-              <p className="text-sm text-foreground">{result.summary}</p>
-              <p className="mt-1 text-xs text-muted-foreground">소요: {result.duration}ms</p>
-            </div>
-            {result.grounds.length > 0 && (
-              <div>
-                <p className="text-xs text-muted-foreground">근거: {result.grounds.length}건</p>
-              </div>
+        {!canEdit && (
+          <button
+            onClick={async () => {
+              try {
+                const c = await api.post<{ id: string }>('/api/skills', { name: `${skill.name} (내 것)`, descript: skill.descript })
+                await api.post(`/api/skills/${c.id}/versions`, { steps })
+                onChanged()
+                setNote({ tone: 'ok', text: '내 것으로 복제했습니다.' })
+              } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+            }}
+            disabled={offline}
+            className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            복제해서 내 것으로
+          </button>
+        )}
+        {isAdmin && !skill.published && (
+          <button
+            onClick={async () => {
+              try { await api.post(`/api/skills/${skillId}/publish`, {}); await load(); onChanged() }
+              catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+            }}
+            disabled={offline}
+            className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            공통으로 배포
+          </button>
+        )}
+      </header>
+
+      {note && (
+        <p className={cn(
+          'm-0 flex-none border-b border-line px-4 py-2 text-body-sm',
+          note.tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
+        )}>
+          {note.text}
+        </p>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+        {!canEdit && (
+          <p className="m-0 mb-3 text-body-sm text-ink-secondary">
+            공통 스킬은 관리자가 배포합니다. 고치려면 복제해서 내 것으로 가져가세요.
+          </p>
+        )}
+
+        {/* 검사 결과 — 어느 줄이 왜 틀렸는지 지목한다 */}
+        {validation && (
+          <div className={cn('mb-4 rounded-lg border p-3', validation.valid ? 'border-line bg-inset' : 'border-danger bg-danger-surface')}>
+            <p className="m-0 text-body-sm font-semibold text-foreground">
+              {validation.valid ? '검사 결과 — 문제 없음' : `검사 결과 — ${validation.errors.length}건`}
+            </p>
+            {!validation.valid && (
+              <ul className="m-0 mt-2 list-none">
+                {validation.errors.map((e, i) => (
+                  <li key={i} className="flex items-start gap-2 py-1 text-body-sm">
+                    <Icon paths={icons.warning} size={13} className="mt-0.5 flex-none text-danger" />
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 text-foreground">{e.message}</p>
+                      <p className="m-0 text-label text-ink-secondary">{e.why}</p>
+                    </div>
+                    <a href={`#step-${e.line}`} className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-panel">
+                      그 줄로 이동
+                    </a>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
         )}
-        <button onClick={onBack} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground">돌아가기</button>
+
+        {/* 시험 실행 — 결과는 저장되지 않는다(초안 오염 금지) */}
+        {test && (
+          <div className="mb-4 rounded-lg border border-dashed border-line-strong bg-inset p-3">
+            <div className="flex items-center gap-2">
+              <span className="text-body-sm font-semibold text-foreground">시험 실행</span>
+              <span className="rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">저장되지 않음</span>
+              <div className="flex-1" />
+              <button onClick={() => setTest(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+            </div>
+            <ol className="m-0 mt-2 list-none">
+              {test.steps.map((s) => (
+                <li key={s.seq} className="flex items-center gap-2 border-b border-line py-1 last:border-b-0 text-body-sm">
+                  <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
+                  <span className="flex-1 text-foreground">{s.title}</span>
+                  {s.ask && <span className="text-label text-ink-secondary">되묻기</span>}
+                  {s.check && <span className="text-label text-ink-secondary">검사</span>}
+                </li>
+              ))}
+            </ol>
+            <p className="m-0 mt-2 text-label text-ink-secondary">
+              시험 결과는 저장되지 않고 버려집니다 — 초안 오염 금지.
+            </p>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">단계</h2>
+          <span className="font-mono text-mono-sm text-ink-secondary">{steps.length}</span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
+
+        {steps.length === 0
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 단계가 없습니다.</p>
+          : (
+            <ol className="m-0 mt-2 list-none">
+              {steps.map((s, i) => (
+                <li key={i} id={`step-${i + 1}`} className="border-b border-line py-2">
+                  <div className="flex items-start gap-2">
+                    <span className="mt-0.5 w-4 flex-none font-mono text-mono-sm text-ink-secondary">{i + 1}</span>
+                    <div className="min-w-0 flex-1">
+                      {canEdit
+                        ? (
+                          <input
+                            value={s.title ?? ''}
+                            onChange={(e) => setSteps((p) => p.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))}
+                            aria-label={`${i + 1}단계 제목`}
+                            className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
+                          />
+                        )
+                        : <p className="m-0 text-body-sm text-foreground">{s.title}</p>}
+
+                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-label text-ink-secondary">
+                        <span>근거 — {s.grounds?.length ? s.grounds.join(' · ') : <span className="text-warning">선언 없음</span>}</span>
+                        <span>되묻기 — {s.ask || '없음'}</span>
+                        <span>검사 — {s.check || <span className="text-warning">없음</span>}</span>
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <div className="flex flex-none gap-1">
+                        {/* 순서는 드래그만으로 정하지 않는다 — 마우스 없이 완주해야 한다(R-82) */}
+                        <button onClick={() => move(i, -1)} disabled={i === 0} aria-label={`${i + 1}단계 위로`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60">위로</button>
+                        <button onClick={() => move(i, 1)} disabled={i === steps.length - 1} aria-label={`${i + 1}단계 아래로`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60">아래로</button>
+                        <button onClick={() => setSteps((p) => p.filter((_, j) => j !== i))} aria-label={`${i + 1}단계 지우기`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">지우기</button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+
+        {canEdit && (
+          <button
+            onClick={() => setSteps((p) => [...p, { title: '', grounds: [], ask: '', check: '' }])}
+            className="mt-3 rounded-md border border-dashed border-line-strong px-2.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            단계 추가
+          </button>
+        )}
+
+        {canEdit && (
+          <p className="m-0 mt-4 text-body-sm text-ink-secondary">
+            {skill.name}{josa(skill.name, '을/를')} 저장하면 새 버전이 됩니다 — 이전 버전은 남아 있고, 그때 돌린 실행은 그때의 버전을 가리킵니다.
+          </p>
+        )}
       </div>
     </div>
-  )
-}
-
-function SkillCreate({ onCreated, onCancel }: { onCreated: (id: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  const onSave = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!name.trim()) return
-    setSaving(true)
-    try {
-      const r = await api.post<{ id: string }>('/api/skills', { name, description })
-      onCreated(r.id)
-    } catch { /* 저하 */ } finally { setSaving(false) }
-  }
-
-  return (
-    <form onSubmit={onSave} className="flex min-h-0 flex-1 flex-col p-6">
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-3">
-        <h1 className="text-xl font-semibold text-foreground">새 스킬</h1>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="스킬 이름"
-          className="rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
-        />
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="설명"
-          rows={3}
-          className="rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
-        />
-        <div className="flex gap-2">
-          <button type="submit" disabled={saving || !name.trim()} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">
-            {saving ? '저장 중…' : '저장'}
-          </button>
-          <button type="button" onClick={onCancel} className="rounded-md border border-border px-4 py-2 text-sm text-muted-foreground">취소</button>
-        </div>
-      </div>
-    </form>
   )
 }

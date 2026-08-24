@@ -164,17 +164,37 @@ export class SkillService {
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
     if (!skill.versions || skill.versions.length === 0) throw new UnprocessableEntityException({ code: 'no_version', message: '배포된 버전이 없습니다.' })
 
-    // 단계 형식 검사
-    const errors: Array<{ line: number; message: string }> = []
+    // 단계 형식 검사.
+    // **«형식이 올바르지 않습니다»로 끝내지 않는다** — 어느 줄이 왜 틀렸는지,
+    // 그대로 두면 무엇이 벌어지는지까지 말한다(시안 Skill3). 그래야 고칠 수 있다.
+    const errors: Array<{ line: number; message: string; why: string }> = []
     const steps = skill.versions[0].steps as any[]
     steps.forEach((step, i) => {
       const line = i + 1
-      if (!step.title) errors.push({ line, message: '단계 제목이 없습니다.' })
-      if (!step.inputs && !step.grounds) errors.push({ line, message: '입력 또는 근거가 없습니다.' })
-      if (!step.ask && !step.check) errors.push({ line, message: '되묻는 지점 또는 검사가 없습니다.' })
+      if (!step.title) {
+        errors.push({
+          line,
+          message: `${line}단계 — 제목이 없습니다.`,
+          why: '실행 이력에서 어느 단계가 돌았는지 가리킬 이름이 없습니다.',
+        })
+      }
+      if (isEmpty(step.grounds)) {
+        errors.push({
+          line,
+          message: `${line}단계 — 근거 선언이 비어 있습니다.`,
+          why: '근거 없는 단계는 «근거 없음»만 반환하게 됩니다.',
+        })
+      }
+      if (!step.check) {
+        errors.push({
+          line,
+          message: `${line}단계 — 검사 규칙이 없습니다.`,
+          why: '산출물이 형식을 지켰는지 판정할 방법이 없습니다.',
+        })
+      }
     })
 
-    return { errors, valid: errors.length === 0 }
+    return { errors, valid: errors.length === 0, stepCount: steps.length }
   }
 
   /** `GET /api/skills/:id/versions/:v` — 그때의 스킬 버전 */
@@ -225,4 +245,16 @@ export class SkillService {
     }
   }
 
+}
+
+/**
+ * «선언하지 않았다»의 판정.
+ * `{}` 와 `[]` 는 값이 아니라 **빈 자리**다 — 이것을 통과시키면 근거 없는 단계가
+ * 검사를 통과하고, 결과는 «근거 없음»만 반환한다.
+ */
+function isEmpty(v: unknown): boolean {
+  if (v === null || v === undefined || v === '') return true
+  if (Array.isArray(v)) return v.length === 0
+  if (typeof v === 'object') return Object.keys(v as Record<string, unknown>).length === 0
+  return false
 }
