@@ -23,8 +23,14 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/epics\/[^/]+\/draft$/, () => f.draftResult],
   ['POST', /^\/api\/epics\/[^/]+\/split$/, () => f.splitResult],
   ['PATCH', /^\/api\/epics\/[^/]+$/, () => ({ version: 2 })],
-  ['POST', /^\/api\/epics$/, () => ({ id: 'ep-new' })],
+  ['POST', /^\/api\/epics$/, (_m, body) => ({
+    id: 'ep-new', key: 'WGL-E9', title: JSON.parse(String(body ?? '{}')).title ?? '새 에픽',
+  })],
 
+  ['POST', /^\/api\/issues$/, (_m, body) => {
+    const b = JSON.parse(String(body ?? '{}'))
+    return { id: 'i-new', key: 'WGL-170', title: b.title ?? '새 이슈', type: b.type ?? 'task', version: 0 }
+  }],
   ['POST', /^\/api\/issues\/query\/parse$/, () => ({ where: {}, errors: [] })],
   ['POST', /^\/api\/issues\/query$/, () => f.issuesQuery],
   ['POST', /^\/api\/issues\/bulk-update$/, (_m, body) => ({

@@ -58,7 +58,14 @@ export class EpicService {
   }
 
   /** `POST /api/epics` — 새 에픽 (담당·우선순위 없음) */
-  async create(projectId: string, actorId: string, title: string) {
+  /**
+   * `POST /api/epics` — 만들 때 받는 것은 **제목과 설명**이다.
+   *
+   * Jira 도 만들 때 제목(필수)과 설명을 함께 받는다. 예전 우리 기획서는 «제목만»이라
+   * 적었는데, 그러면 방금 머릿속에 있던 한 문단을 **화면을 옮겨 다시 적어야 한다.**
+   * 기간·목표·완료 조건은 여기서 묻지 않는다 — 그건 만든 뒤에 정해지는 것들이다.
+   */
+  async create(projectId: string, actorId: string, title: string, description?: string) {
     const project = await this.prisma.project.findUnique({ where: { id: projectId } })
     if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
@@ -73,6 +80,7 @@ export class EpicService {
         typeKey: 'epic',
         level: 'epic',
         title,
+        descript: description?.trim() ? description.trim() : '',
         reporterId: actorId,
         dod: [],
       },

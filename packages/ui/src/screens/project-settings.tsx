@@ -63,7 +63,7 @@ export function ProjectSettings() {
   if (!me) return null
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <nav aria-label="설정 탭" className="w-44 flex-none border-r border-border bg-panel p-2">
         {TAB.map((t) => (
           <button
@@ -80,7 +80,7 @@ export function ProjectSettings() {
         ))}
       </nav>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-4">
           <div>
             <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">

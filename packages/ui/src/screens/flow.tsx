@@ -93,7 +93,7 @@ export function Flow() {
   const hasHistory = closedCount > 0 || (burndown?.points.length ?? 0) > 1
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">리포트</h1>
         <span className="text-body-sm text-ink-secondary">스프린트가 어떻게 흘렀나</span>
@@ -158,7 +158,7 @@ export function Flow() {
         ))}
       </nav>
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {/* 회고 초안 — 사실만 */}
         {retro && (
           <section className="mb-4 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">

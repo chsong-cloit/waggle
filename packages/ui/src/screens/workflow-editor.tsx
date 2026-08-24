@@ -134,7 +134,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
   const statusMap = new Map(workflow.statuses.map((s) => [s.id, s.name]))
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* 헤더 */}
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <h2 className="text-sm font-semibold text-foreground">워크플로</h2>
@@ -160,9 +160,9 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         {/* 전이 표 */}
-        <div className="min-h-0 flex-1 overflow-auto p-4">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
           <table className="w-full text-sm">
             <thead className="sticky top-0 bg-panel">
               <tr className="border-b border-border text-xs text-muted-foreground">

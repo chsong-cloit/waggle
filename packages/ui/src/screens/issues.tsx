@@ -183,7 +183,7 @@ export function Issues() {
   const visibleCols = COLUMNS.filter((c) => c.fixed || cols.has(c.id))
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">이슈</h1>
         <div className="flex-1" />
@@ -301,7 +301,7 @@ export function Issues() {
       </div>
 
       {/* ── 목록 ── */}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
         {loading && items.length === 0 && (
           <p className="m-0 px-4 py-6 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
         )}
@@ -381,6 +381,20 @@ export function Issues() {
         )}
       </div>
 
+      {created && (
+        <p className="m-0 flex flex-none items-center gap-2 border-t border-line bg-inset px-4 py-2 text-body-sm text-foreground" aria-live="polite">
+          <span className="font-mono text-mono-sm text-ink-secondary">{created.key}</span>
+          <span className="min-w-0 flex-1 truncate">{created.title}</span>
+          {/* 지금 걸린 조건에 안 맞으면 목록에 안 나타난다 — 그래서 여는 길을 여기 둔다 */}
+          <a href={`#/issue?key=${created.key}`} className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-panel">
+            열기
+          </a>
+          <button onClick={() => setCreated(null)} className="flex-none rounded px-1.5 text-label text-ink-secondary hover:text-foreground">
+            닫기
+          </button>
+        </p>
+      )}
+
       {bulkResult && <BulkResultPanel result={bulkResult} onClose={() => setBulkResult(null)} />}
 
       {selected.size > 0 && !bulkResult && (
@@ -406,6 +420,19 @@ export function Issues() {
             void run(node, sort)
           }}
           onCancel={() => setSelected(new Set())}
+        />
+      )}
+
+      {creating && (
+        <NewIssue
+          epics={epics}
+          sprints={sprints}
+          onCancel={() => setCreating(false)}
+          onCreated={(issue) => {
+            setCreating(false)
+            setCreated(issue)
+            void run(node, sort)
+          }}
         />
       )}
     </div>
@@ -1038,6 +1065,170 @@ function BulkResultPanel({ result, onClose }: { result: BulkOutcome; onClose: ()
           ))}
         </ul>
       )}
+    </div>
+  )
+}
+
+/**
+ * 새 이슈 — 목록에서 바로 만든다.
+ *
+ * 여기서 받는 것은 **처음에 정해야 하는 것뿐**이다(타입·제목, 그리고 지금 알고 있다면
+ * 에픽·스프린트). 담당·크기·설명은 이슈 한 장에서 채운다 — 만들기 전에 다 물으면
+ * 만들다 말고 닫는다.
+ *
+ * 실패하면 **닫지 않고 이유를 말한다.** 조용히 닫히면 만들어진 줄 알고 넘어간다.
+ */
+function NewIssue({
+  epics, sprints, onCancel, onCreated,
+}: {
+  epics: EpicRow[]
+  sprints: SprintRow[]
+  onCancel: () => void
+  onCreated: (issue: { key: string; title: string }) => void
+}) {
+  const [type, setType] = useState('task')
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [epicId, setEpicId] = useState('')
+  const [sprintId, setSprintId] = useState('')
+  const [again, setAgain] = useState(false)
+  const [made, setMade] = useState<{ key: string; title: string } | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const issue = await api.post<{ key: string; title: string }>('/api/issues', {
+        type,
+        title: title.trim(),
+        description,
+        epicId: epicId || null,
+        sprintId: sprintId || null,
+      })
+      // 「하나 더 만들기」 — 타입·에픽·스프린트는 그대로 두고 제목·설명만 비운다.
+      // 이슈는 대개 **같은 자리에 여러 개**를 만든다.
+      if (again) {
+        setMade({ key: issue.key, title: issue.title })
+        setTitle('')
+        setDescription('')
+      } else {
+        onCreated({ key: issue.key, title: issue.title })
+      }
+    } catch (e2) {
+      setErr((e2 as ApiError).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="새 이슈"
+      onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
+    >
+      <form onSubmit={submit} className="flex w-96 flex-col gap-3 rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">새 이슈</h2>
+
+        {err && (
+          <p className="m-0 flex items-center gap-2 rounded-md border border-border bg-danger-surface px-3 py-1.5 text-body-sm text-danger">
+            <Icon paths={icons.warning} size={14} className="flex-none" />
+            {err}
+          </p>
+        )}
+
+        <div className="flex gap-1">
+          {(['story', 'task', 'bug'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setType(t)}
+              aria-pressed={type === t}
+              className={cn(
+                'rounded-md border px-2.5 py-1 text-label',
+                type === t ? 'border-accent bg-inset font-medium text-foreground' : 'border-line text-ink-secondary hover:bg-inset',
+              )}
+            >
+              {TYPE_LABEL[t] ?? t}
+            </button>
+          ))}
+        </div>
+
+        {made && (
+          <p className="m-0 flex items-center gap-2 rounded-md border border-line bg-inset px-3 py-1.5 text-body-sm text-foreground" aria-live="polite">
+            <Icon paths={icons.check} size={14} className="flex-none text-success" />
+            <span className="font-mono text-mono-sm text-ink-secondary">{made.key}</span> 만들었습니다.
+          </p>
+        )}
+
+        <label className="flex flex-col gap-1">
+          <span className="text-label text-ink-secondary">제목</span>
+          <input
+            autoFocus value={title} onChange={(e) => setTitle(e.target.value)}
+            className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground focus:border-accent focus:outline-none"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="text-label text-ink-secondary">설명</span>
+          <textarea
+            rows={3} value={description} onChange={(e) => setDescription(e.target.value)}
+            className="resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground focus:border-accent focus:outline-none"
+          />
+        </label>
+
+        <div className="flex gap-2">
+          <label className="flex flex-1 flex-col gap-1">
+            <span className="text-label text-ink-secondary">에픽</span>
+            <select
+              value={epicId} onChange={(e) => setEpicId(e.target.value)}
+              className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground"
+            >
+              <option value="">없음</option>
+              {epics.map((ep) => <option key={ep.id} value={ep.id}>{ep.title}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-1 flex-col gap-1">
+            <span className="text-label text-ink-secondary">스프린트</span>
+            <select
+              value={sprintId} onChange={(e) => setSprintId(e.target.value)}
+              className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground"
+            >
+              <option value="">백로그</option>
+              {sprints.filter((sp) => sp.state !== 'closed').map((sp) => (
+                <option key={sp.id} value={sp.id}>{sp.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <label className="flex items-center gap-1.5 text-label text-ink-secondary">
+          <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} />
+          하나 더 만들기
+        </label>
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => (made ? onCreated(made) : onCancel())}
+            className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset"
+          >
+            {made ? '닫기' : '취소'}
+          </button>
+          <button
+            type="submit" disabled={!title.trim() || busy}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            {busy ? '만드는 중' : '만들기'}
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

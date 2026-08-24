@@ -180,6 +180,11 @@ export class CodeSessionController {
     return this.sessions.listDeniedAccess(id, (req as any).userId as string)
   }
 
+  @Get('sessions/:id/tree')
+  async tree(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.tree(id, (req as any).userId as string)
+  }
+
   @Get('sessions/:id/file')
   async readFile(@Req() req: FastifyRequest, @Param('id') id: string, @Query('path') path: string) {
     return this.sessions.readFile(id, (req as any).userId as string, path)

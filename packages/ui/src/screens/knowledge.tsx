@@ -131,7 +131,7 @@ export function Knowledge() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">팀 문서</h1>
         <span className="text-body-sm text-ink-secondary">승인된 문서만 전원의 세션에 흐릅니다.</span>
@@ -173,7 +173,7 @@ export function Knowledge() {
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
         {loading && docs.length === 0 && <p className="m-0 px-4 py-6 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
         {failed && !offline && (
           <div className="px-4 py-6">
@@ -348,7 +348,7 @@ function DocDetail({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <button onClick={onBack} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
           ← 팀 문서
@@ -422,8 +422,8 @@ function DocDetail({
         ))}
       </nav>
 
-      <div className="flex min-h-0 flex-1">
-        <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
           {view === 'edit' && (
             <>
               <textarea

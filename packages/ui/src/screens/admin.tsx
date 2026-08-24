@@ -74,7 +74,7 @@ export function Admin() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">조직 설정</h1>
         <span className="text-body-sm text-ink-secondary">
@@ -93,7 +93,7 @@ export function Admin() {
         </p>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         <section>
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포됨</h2>

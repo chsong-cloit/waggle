@@ -93,7 +93,7 @@ export function Trace() {
   const nameOf = (id: string | null) => members.find((m) => m.id === id)?.name ?? '—'
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">실행 이력</h1>
         <span className="text-body-sm text-ink-secondary">근거를 끝까지 따라갑니다</span>
@@ -134,7 +134,7 @@ export function Trace() {
 
       {view === 'audit'
         ? (
-          <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
             {auditDenied
               ? <p className="m-0 text-body-sm text-ink-secondary">전체 조회는 팀장 이상만 볼 수 있습니다.</p>
               : audit.length === 0
@@ -169,7 +169,7 @@ export function Trace() {
           </div>
         )
         : (
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1">
             <div className="min-h-0 w-80 flex-none overflow-y-auto border-r border-border">
               {runs.length === 0
                 ? <p className="m-0 px-4 py-6 text-body-sm text-ink-secondary">실행 기록이 없습니다.</p>
@@ -199,7 +199,7 @@ export function Trace() {
                 )}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
               {selected ? <RunView runId={selected} nameOf={nameOf} /> : <p className="m-0 text-body-sm text-ink-secondary">실행을 고르세요.</p>}
             </div>
           </div>

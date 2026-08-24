@@ -187,7 +187,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   ]
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <span className="font-mono text-mono-sm text-ink-secondary">{issue.key}</span>
         <TypeBadge type={issue.type} />
@@ -231,8 +231,8 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
         />
       )}
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex flex-none items-start gap-2 px-4 pt-4">
             <TitleField value={issue.title} onSave={(v) => void patch({ title: v })} />
           </div>
@@ -256,7 +256,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
             ))}
           </nav>
 
-          <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
             {tab === 'body' && (
               <BodyTab issue={issue} onPatch={patch} />
             )}
@@ -885,7 +885,10 @@ function CommentsTab({
           ref={boxRef}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit() }}
+          onKeyDown={(e) => {
+            // 엔터로 남긴다. 줄바꿈은 Shift+Enter.
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
+          }}
           rows={3}
           placeholder="코멘트 · @로 멘션"
           aria-label="코멘트 작성"
@@ -899,7 +902,7 @@ function CommentsTab({
           >
             남기기
           </button>
-          <span className="text-body-sm text-ink-secondary">⌘Enter 로도 보냅니다.</span>
+          <span className="text-body-sm text-ink-secondary">엔터로 남깁니다 · 줄바꿈은 Shift+Enter</span>
         </div>
       </div>
     </section>

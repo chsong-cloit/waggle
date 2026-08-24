@@ -124,7 +124,7 @@ export function CodeSession() {
   const orphan = sessions.filter((s) => !epics.some((e) => e.id === s.epicId))
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       {/* ── 좌: 세션 목록 ── */}
       <nav aria-label="내 세션" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
         <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
@@ -338,8 +338,8 @@ function SessionView({
   }
 
   return (
-    <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
           <h1 className="m-0 text-heading text-foreground">{session.title || '코딩 세션'}</h1>
           {closed && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
@@ -375,7 +375,7 @@ function SessionView({
           ? <AccessPane sessionId={sessionId} grants={grants} offline={offline} onChanged={() => void load()} />
           : (
             <>
-              <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+              <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
                 {turns.length === 0
                   ? (
                     <p className="m-0 text-body-sm text-ink-secondary">
@@ -400,7 +400,10 @@ function SessionView({
                   <textarea
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send() }}
+                    onKeyDown={(e) => {
+                      // 엔터로 보낸다. 줄바꿈은 Shift+Enter — 한 줄 치고 버튼을 찾아가지 않게.
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+                    }}
                     rows={2}
                     disabled={closed || offline}
                     placeholder={closed ? '닫힌 세션입니다.' : '무엇을 할지 말로 입력'}
@@ -415,6 +418,7 @@ function SessionView({
                     {busy ? '보내는 중' : '보내기'}
                   </button>
                 </div>
+                <p className="m-0 mt-1 text-label text-ink-secondary">엔터로 보냅니다 · 줄바꿈은 Shift+Enter</p>
               </div>
             </>
           )}
@@ -894,7 +898,7 @@ function AccessPane({
   useEffect(() => { void load() }, [load])
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+    <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
       <p className="m-0 text-body-sm text-ink-secondary">
         탐색은 승인받은 범위 안에서만 진행합니다. 범위 밖은 도구가 거부합니다.
       </p>

@@ -25,6 +25,8 @@ export class IssueService {
   async create(projectId: string, actorId: string, body: {
     type: string
     title: string
+    description?: string
+    assigneeId?: string | null
     epicId?: string | null
     sprintId?: string | null
     statusId?: string
@@ -74,7 +76,9 @@ export class IssueService {
         typeKey,
         level,
         title: body.title,
+        descript: body.description?.trim() ? body.description.trim() : '',
         reporterId: actorId,
+        assigneeId: body.assigneeId ?? null,
         epicId,
         sprintId: body.sprintId ?? null,
         statusId: level === 'epic' ? null : statusId,
@@ -161,7 +165,8 @@ export class IssueService {
     const children = await this.prisma.issue.findMany({
       where: { parentId: issue.id, archived: false },
       select: { id: true, key: true, title: true, statusId: true, assigneeId: true },
-      orderBy: { createdAt: 'asc' },
+      // 사람이 정한 순서가 먼저다. 안 정했으면(전부 0) 만든 차례로 떨어진다.
+      orderBy: [{ rank: 'asc' }, { createdAt: 'asc' }],
     })
     return { ...this.toDto(issue), children }
   }
@@ -401,12 +406,28 @@ export class IssueService {
     })
   }
 
-  /** `POST /api/issues/:id/reorder-children` — 하위 순서 */
-  async reorderChildren(_id: string, order: string[]) {
-    // 순서는 order 필드가 아니라 배열 인덱스로 관리
-    // 실제로는 parentId만 같고 order 필드가 없으므로 임시 구현
-    // TODO: order 필드가 없으므로 별도 테이블이나 필드 필요
-    return { order }
+  /**
+   * `POST /api/issues/:id/reorder-children` — 하위태스크 순서.
+   *
+   * 예전에는 **받은 것을 그대로 돌려주기만 했다** — 화면은 저장됐다고 믿고,
+   * 새로고침하면 순서가 돌아왔다. 저장하지 않으면서 성공을 반환하는 것이
+   * 저장 실패보다 나쁘다. 지금은 백로그와 같은 `rank` 에 적는다.
+   */
+  async reorderChildren(id: string, order: string[]) {
+    if (!Array.isArray(order) || order.length === 0) return { order: [] as string[] }
+
+    // 남의 자식을 섞어 보내도 이 부모의 것만 다시 매긴다
+    const children = await this.prisma.issue.findMany({
+      where: { parentId: id, id: { in: order } },
+      select: { id: true },
+    })
+    const mine = new Set(children.map((c) => c.id))
+    const kept = order.filter((x) => mine.has(x))
+
+    await this.prisma.$transaction(
+      kept.map((childId, i) => this.prisma.issue.update({ where: { id: childId }, data: { rank: i + 1 } })),
+    )
+    return { order: kept }
   }
 
   /** `POST /api/issues/bulk-update` — 벌크 편집 (부분 성공) */

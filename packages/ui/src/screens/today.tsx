@@ -53,6 +53,8 @@ export function Today() {
   const [offline, setOffline] = useState(false)
   /** 인라인 처리 결과 — 그 자리에서 확정 표시한다(수용 기준 8). */
   const [settled, setSettled] = useState<Record<string, true>>({})
+  /** 처리하지 못한 건과 이유. 「처리했습니다」와 같은 자리에 반대 사실을 적는다. */
+  const [failed, setFailed] = useState<Record<string, string>>({})
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [reasonError, setReasonError] = useState(false)
@@ -83,7 +85,11 @@ export function Today() {
     try {
       await api.post(`/api/inbox/${id}/approve`)
       setSettled((s) => ({ ...s, [id]: true }))
-    } catch { /* 저하 — 보류함이 받는다(T-1B) */ } finally { setBusy(null) }
+      setFailed((f) => { const n = { ...f }; delete n[id]; return n })
+    } catch (e) {
+      // 승인은 **되돌릴 수 없는 쪽**이다. 실패를 삼키면 승인된 줄 알고 넘어간다.
+      setFailed((f) => ({ ...f, [id]: (e as ApiError).message }))
+    } finally { setBusy(null) }
   }
 
   const reject = async (id: string) => {
@@ -93,7 +99,11 @@ export function Today() {
       await api.post(`/api/inbox/${id}/reject`, { reason })
       setSettled((s) => ({ ...s, [id]: true }))
       setRejecting(null); setReason(''); setReasonError(false)
-    } catch { /* 저하 */ } finally { setBusy(null) }
+      setFailed((f) => { const n = { ...f }; delete n[id]; return n })
+    } catch (e) {
+      // 사유는 지우지 않는다 — 다시 쓰게 만들지 않는다
+      setFailed((f) => ({ ...f, [id]: (e as ApiError).message }))
+    } finally { setBusy(null) }
   }
 
   const today = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -148,6 +158,12 @@ export function Today() {
                     {w.title}
                     {w.notice && <span className="mt-0.5 block text-caption text-ink-secondary">{w.notice}</span>}
                   </a>
+
+                  {failed[w.id] && (
+                    <span className="flex flex-none items-center gap-1 text-label text-danger">
+                      <Icon paths={icons.warning} size={14} />처리하지 못했습니다 — {failed[w.id]}
+                    </span>
+                  )}
 
                   {settled[w.id] ? (
                     <span className="flex flex-none items-center gap-1 text-label text-success">

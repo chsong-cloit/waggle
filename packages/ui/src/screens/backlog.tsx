@@ -225,7 +225,7 @@ export function Backlog() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">백로그</h1>
         <div className="flex-1" />
@@ -259,7 +259,7 @@ export function Backlog() {
         </p>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {groups.map((g) => {
           const isBacklog = g.id === BACKLOG
           const shut = collapsed.has(g.id)

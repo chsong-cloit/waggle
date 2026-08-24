@@ -79,7 +79,7 @@ export function Skills() {
   const mine = skills.filter((s) => !s.published && s.ownerId === me?.user.id)
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <nav aria-label="스킬" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
         <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
           <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">스킬</span>
@@ -230,7 +230,7 @@ function SkillDetail({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">{skill.name}</h1>
         {skill.published && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">공통</span>}
@@ -306,7 +306,7 @@ function SkillDetail({
         </p>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {!canEdit && (
           <p className="m-0 mb-3 text-body-sm text-ink-secondary">
             공통 스킬은 관리자가 배포합니다. 고치려면 복제해서 내 것으로 가져가세요.

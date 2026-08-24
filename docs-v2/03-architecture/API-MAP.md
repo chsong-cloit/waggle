@@ -129,7 +129,7 @@ created: 2026-08-19
 |---|---|---|---|---|
 | 시간축 로드 | `GET /api/epics?from=&to=` | — | `{ items[] }` — 각 항목에 `progress{ done,total,size,category }` · `delay` · `deps[]` · `releaseMarkers[]` | 진척은 **완료 범주 기준** 집계 |
 | 기간 범위 전환 | 같은 API의 `from/to` | — | — | 클라이언트 재요청 |
-| «새 에픽» | `POST /api/epics` | `{ title }` | `{ epic }` | **담당·우선순위 필드 없음** |
+| «새 에픽» | `POST /api/epics` | `{ title, description? }` | `{ epic }` | 제목만 필수 · **담당·우선순위 필드 없음**(R-28) |
 | 기간 지정 (드래그·입력 공통) | `PATCH /api/epics/:id` | `{ startsOn, endsOn, version }` | `{ epic }` | `409 conflict` |
 | 상세 편집 | `PATCH /api/epics/:id` | `{ goal?, scope?, dod?, version }` | `{ epic }` | |
 | 의존 추가·제거 | `POST/DELETE /api/epics/:id/deps` | `{ dependsOn }` | `{ deps }` | 순환 의존은 `422` |
@@ -178,8 +178,9 @@ created: 2026-08-19
 | 상태 전이 | `POST /api/issues/:id/transition` | `{ to, version }` | 실패 시 `422 transition_denied` + `detail.failed[]` |
 | 예외 전이 | `POST /api/issues/:id/transition` | `{ to, override:{ reason } }` | **사유 필수** |
 | 커스텀 필드 값 | `PATCH /api/issues/:id/fields/:fieldId` | `{ value }` | 화면 배치가 노출하는 것만 |
+| **새 이슈** | `POST /api/issues` | `{ type, title, description?, epicId?, sprintId?, assigneeId? }` | 제목만 필수. 화면 `issues` 의 «새 이슈» |
 | 하위 이슈 등록 | `POST /api/issues` | `{ parentId, title }` | **타입은 서버가 `subtask`로 강제** |
-| 하위 순서 | `POST /api/issues/:id/reorder-children` | `{ order[] }` | |
+| 하위 순서 | `POST /api/issues/:id/reorder-children` | `{ order[] }` | 백로그와 **같은 `rank`** 에 저장한다. 이 부모의 자식만 다시 매긴다 |
 | 링크 추가·제거 | `POST/DELETE /api/issues/:id/links` | `{ type, targetId }` | 자기참조·중복 `422` |
 | 활동 이력 | `GET /api/issues/:id/activity` | `?actor=&field=&from=&to=` | **사람·전이 후처리·AI·자동화 병합** |
 | 코멘트 | `GET/POST /api/issues/:id/comments` | `{ body, mentions[] }` | 멘션 → 알림 |

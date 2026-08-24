@@ -66,7 +66,7 @@ export function CraftSession() {
   const mine = skills.filter((s) => !s.published)
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1">
       <nav aria-label="스킬과 세션" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
         <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
           <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">스킬</span>
@@ -228,13 +228,13 @@ function SkillLauncher({
   const grounds = [...new Set(steps.flatMap((s) => s.grounds ?? []))]
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">{skill.name}</h1>
         <span className="font-mono text-mono-sm text-ink-secondary">입력 {fields.length}개 · 단계 {steps.length}</span>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {err && <p className="m-0 mb-3 text-body-sm text-danger">{err}</p>}
         {skill.descript && <p className="m-0 mb-3 text-body-sm text-ink-secondary">{skill.descript}</p>}
 
@@ -332,7 +332,7 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
   const closed = !!session.closedAt
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">{session.title}</h1>
         {closed && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
@@ -352,7 +352,7 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
 
       {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{note}</p>}
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {(session.turns ?? []).length === 0
           ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 말로 적으면 됩니다. 로컬 폴더는 묻지 않습니다.</p>
           : (
@@ -367,7 +367,10 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send() }}
+            onKeyDown={(e) => {
+              // 엔터로 보낸다. 줄바꿈은 Shift+Enter.
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+            }}
             rows={2}
             disabled={closed || offline}
             placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 말로 입력'}
@@ -382,6 +385,7 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
             {busy ? '보내는 중' : '보내기'}
           </button>
         </div>
+        <p className="m-0 mt-1 text-label text-ink-secondary">엔터로 보냅니다 · 줄바꿈은 Shift+Enter</p>
       </div>
     </div>
   )

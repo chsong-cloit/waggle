@@ -25,10 +25,10 @@ export class EpicController {
 
   /** `POST /api/epics` — 새 에픽 */
   @Post()
-  async create(@Req() req: FastifyRequest, @Body() body: { title: string }) {
+  async create(@Req() req: FastifyRequest, @Body() body: { title: string; description?: string }) {
     const projectId = await currentProjectId(this.prisma)
     const actorId = (req as any).userId as string
-    return this.epics.create(projectId, actorId, body.title)
+    return this.epics.create(projectId, actorId, body.title, body.description)
   }
 
   /** `PATCH /api/epics/:id` — 기간·상세 편집 */

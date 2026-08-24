@@ -112,7 +112,7 @@ export function Epics() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">에픽</h1>
         <span className="font-mono text-mono-sm text-ink-secondary">{epics.length}건</span>
@@ -173,7 +173,7 @@ export function Epics() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
         <Timeline epics={dated} mode={mode} selectedId={selectedId} onSelect={setSelectedId} />
       </div>
 
@@ -287,14 +287,41 @@ function Timeline({ epics, mode, selectedId, onSelect }: {
   )
 }
 
+/**
+ * 새 에픽 — **제목만 받는다**(R-28). 기간은 미정인 채로 트레이에 올라가고,
+ * 목표·범위·완료 조건은 만든 뒤 상세에서 채운다.
+ *
+ * 실패하면 닫지 않고 이유를 말한다. 예전에는 실패를 삼켜서, 만들기를 눌러도
+ * **아무 일도 안 일어나는 것처럼** 보였다.
+ */
 function CreateDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [again, setAgain] = useState(false)
+  const [made, setMade] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!title.trim() || busy) return
     setBusy(true)
-    try { await api.post('/api/epics', { title }); onDone() } catch { /* 저하 */ } finally { setBusy(false) }
+    setErr(null)
+    try {
+      const epic = await api.post<{ key?: string; title?: string }>('/api/epics', { title: title.trim(), description })
+      // 「하나 더 만들기」를 켜 두면 닫지 않고 칸만 비운다 — 에픽은 몰아서 만든다
+      if (again) {
+        setMade(epic.key ?? title.trim())
+        setTitle('')
+        setDescription('')
+      } else {
+        onDone()
+      }
+    } catch (e2) {
+      setErr((e2 as ApiError).message)
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim" onClick={onCancel}>
@@ -304,12 +331,55 @@ function CreateDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
         className="flex w-80 flex-col gap-3 rounded-lg border border-border-strong bg-card p-4"
       >
         <h2 className="m-0 text-heading-sm text-foreground">새 에픽</h2>
+        {err && (
+          <p className="m-0 flex items-center gap-2 rounded-md border border-border bg-danger-surface px-3 py-1.5 text-body-sm text-danger">
+            <Icon paths={icons.warning} size={14} className="flex-none" />
+            {err}
+          </p>
+        )}
+        {made && (
+          <p className="m-0 flex items-center gap-2 rounded-md border border-border bg-inset px-3 py-1.5 text-body-sm text-foreground" aria-live="polite">
+            <Icon paths={icons.check} size={14} className="flex-none text-success" />
+            <span className="font-mono text-mono-sm text-ink-secondary">{made}</span> 만들었습니다.
+          </p>
+        )}
+
+        <label className="text-label text-ink-secondary" htmlFor="wg-ep-title">제목</label>
         <input
-          autoFocus value={title} onChange={(e) => setTitle(e.target.value)} aria-label="에픽 제목"
+          id="wg-ep-title"
+          autoFocus value={title} onChange={(e) => setTitle(e.target.value)}
+          placeholder="검색 고도화"
           className="rounded-md border border-border bg-inset px-3 py-2 text-body text-foreground focus:border-accent focus:outline-none"
         />
+
+        {/*
+          설명은 **만들 때 받는다.** 지금 머릿속에 있는 한 문단을 적어 두지 못하면
+          화면을 옮겨 다시 적게 된다. 목표·범위·완료 조건은 여기서 묻지 않는다 —
+          그건 이 에픽을 놓고 이야기한 뒤에 정해지는 것들이다.
+        */}
+        <label className="text-label text-ink-secondary" htmlFor="wg-ep-desc">설명</label>
+        <textarea
+          id="wg-ep-desc" rows={3} value={description} onChange={(e) => setDescription(e.target.value)}
+          placeholder="무엇을 왜 하는지 한두 문단"
+          className="resize-y rounded-md border border-border bg-inset px-3 py-2 text-body-sm text-foreground focus:border-accent focus:outline-none"
+        />
+
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-label text-ink-secondary">
+            <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} />
+            하나 더 만들기
+          </label>
+          <div className="flex-1" />
+        </div>
+
         <div className="flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="rounded-md px-3 py-1.5 text-body-sm text-ink-secondary hover:bg-inset">취소</button>
+          <button
+            type="button"
+            onClick={made ? onDone : onCancel}
+            className="rounded-md px-3 py-1.5 text-body-sm text-ink-secondary hover:bg-inset"
+          >
+            {made ? '닫기' : '취소'}
+          </button>
           <button
             type="submit" disabled={!title.trim() || busy}
             className="rounded-md bg-accent px-3 py-1.5 text-body-sm font-medium text-accent-fg disabled:opacity-50"
@@ -384,8 +454,12 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
 
   const runDraft = async () => {
     setBusy(true)
-    try { setDraft(await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, { fields: ['goal', 'scope', 'dod'] })) }
-    catch { /* 저하 */ } finally { setBusy(false) }
+    try {
+      setDraft(await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, { fields: ['goal', 'scope', 'dod'] }))
+      setSaveError(null)
+    } catch (e) {
+      setSaveError(`AI로 채우지 못했습니다 — ${(e as ApiError).message}`)
+    } finally { setBusy(false) }
   }
 
   const runSplit = async () => {
@@ -395,7 +469,10 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
       setSplit(res)
       // 중복은 자동으로 체크 해제된다
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
-    } catch { /* 저하 */ } finally { setBusy(false) }
+      setSaveError(null)
+    } catch (e) {
+      setSaveError(`이슈 후보를 만들지 못했습니다 — ${(e as ApiError).message}`)
+    } finally { setBusy(false) }
   }
 
   const createPicked = async () => {
@@ -408,14 +485,24 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
       })
       setUndoToken(res.undoToken)
       setSplit(null)
+      setSaveError(null)
       onChanged()
       window.setTimeout(() => setUndoToken(null), 10_000)
-    } catch { /* 저하 */ } finally { setBusy(false) }
+    } catch (e) {
+      setSaveError(`이슈를 만들지 못했습니다 — ${(e as ApiError).message}`)
+    } finally { setBusy(false) }
   }
 
   const undo = async () => {
     if (!undoToken) return
-    try { await api.post('/api/issues/bulk/undo', { undoToken }); setUndoToken(null); onChanged() } catch { /* 저하 */ }
+    try {
+      await api.post('/api/issues/bulk/undo', { undoToken })
+      setUndoToken(null)
+      onChanged()
+    } catch (e) {
+      // 되돌리기가 실패했는데 토큰을 지우면 **다시 시도할 길이 사라진다**
+      setSaveError(`되돌리지 못했습니다 — ${(e as ApiError).message}`)
+    }
   }
 
   const field = 'w-full rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50'

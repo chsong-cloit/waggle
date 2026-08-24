@@ -485,17 +485,35 @@ export class CodeSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
 
-    // 승인 범위 확인
-    const grants = await this.prisma.localGrant.findMany({ where: { sessionId: id, revokedAt: null } })
-    const isAllowed = grants.some((g) => path.startsWith(g.path))
-    if (!isAllowed) {
-      // 차단 기록
-      await this.prisma.deniedAccess.create({ data: { id: ulid(), sessionId: id, path, reason: 'out_of_scope' } })
-      throw new ForbiddenException({ code: 'out_of_scope', message: `승인 범위 밖입니다 — ${path}` })
+    // 경계는 **브로커가 지킨다.** 브로커는 승인된 폴더를 루트로 잡고 정규화 후 검사한다.
+    // 여기서 또 절대 경로 접두사로 검사하면, 화면이 보내는 상대 경로(`src/a.ts`)가
+    // 늘 «범위 밖»으로 떨어진다 — 실제로 그랬다. 두 겹으로 막으면 어느 겹이
+    // 막았는지도 알 수 없다.
+    try {
+      const file = await this.broker.read(path)
+      return { path, content: file.content, bytes: file.bytes }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (/작업공간 밖|경로/.test(msg)) {
+        await this.prisma.deniedAccess.create({ data: { id: ulid(), sessionId: id, path, reason: 'out_of_scope' } })
+        throw new ForbiddenException({ code: 'out_of_scope', message: `승인 범위 밖입니다 — ${path}` })
+      }
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: msg, detail: msg })
     }
+  }
 
-    // 실제 파일 읽기는 로컬 브로커가 수행 — 서버는 승인 게이트만 담당
-    return { path, granted: true }
+  /** `GET /api/sessions/:id/tree` — 승인된 폴더의 파일 목록. 워크스페이스가 이것으로 그린다. */
+  async tree(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
+    const grants = await this.prisma.localGrant.findMany({ where: { sessionId: id, revokedAt: null } })
+    if (!grants.some((g) => g.tier === 'work')) return { tree: [], reason: 'no_grant' as const }
+    try {
+      return { ...(await this.broker.tree()), reason: null }
+    } catch {
+      return { tree: [], reason: 'broker_down' as const }
+    }
   }
 
   /** `POST /api/checkpoints/:id/revert` — 체크포인트 되돌리기 (서비스에 revertCheckpoint 있음, 별도 라우트) */

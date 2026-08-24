@@ -283,7 +283,8 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
           </button>
         </header>
 
-        <main className="flex min-h-0 flex-1 flex-col">
+        {/* min-w-0 이 없으면 본문의 긴 줄이 셸 전체를 밀어내 폭이 끝없이 늘어난다 */}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Active />
         </main>
       </div>
