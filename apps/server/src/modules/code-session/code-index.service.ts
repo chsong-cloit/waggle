@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { josa } from '@waggle/contracts'
 
 /**
  * 코드 인덱스 서비스 — T-67·T-6B(R-52~R-55).
@@ -130,7 +131,7 @@ export class CodeIndexService {
     if (symbols.length === 0) {
       return {
         indexReady: true,
-        message: `'${symbolName}'이(가) 색인에 없습니다.`,
+        message: `«${symbolName}»${josa(symbolName, '이/가')} 색인에 없습니다.`,
         references: [],
         testCount: 0,
       }

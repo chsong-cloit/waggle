@@ -116,6 +116,13 @@ export class RunService {
   }
 
   /** `GET /api/runs/:runId` — 실행 상세 */
+  /**
+   * `GET /api/runs/:id` — 실행 한 건의 전부.
+   *
+   * **실행 상세는 한 벌만 있다.** 예전에는 여기와 ExecutionHistoryService 에 두 벌이
+   * 있었고, 라우트가 붙은 쪽은 근거를 주고 안 붙은 쪽은 입력·스킬 버전을 줬다.
+   * 두 벌은 반드시 갈라진다 — 화면마다 다른 실행 이야기를 하게 된다.
+   */
   async getRun(runId: string) {
     const run = await this.prisma.run.findUnique({
       where: { id: runId },
@@ -125,13 +132,24 @@ export class RunService {
       },
     })
     if (!run) return null
+
+    const skillVersion = run.skillVersionId
+      ? await this.prisma.skillVersion.findUnique({
+          where: { id: run.skillVersionId },
+          select: { id: true, seq: true, steps: true, skill: { select: { name: true } } },
+        })
+      : null
+
     return {
       id: run.id,
       kind: run.kind,
       state: run.state,
+      terminalReason: run.terminalReason,
+      actorId: run.actorId,
+      input: run.input,
       startedAt: run.startedAt.toISOString(),
       endedAt: run.endedAt?.toISOString() ?? null,
-      steps: run.steps.map((s) => ({ id: s.id, seq: s.seq, kind: s.kind, label: s.label, state: s.state })),
+      steps: run.steps.map((s) => ({ id: s.id, seq: s.seq, kind: s.kind, label: s.label, state: s.state, detail: s.detail })),
       artifacts: run.artifacts.map((a) => ({
         id: a.id,
         kind: a.kind,
@@ -139,6 +157,7 @@ export class RunService {
         accepted: a.accepted,
         grounds: a.grounds.map((g) => ({ id: g.id, kind: g.kind, refId: g.refId, quote: g.quote })),
       })),
+      skillVersion,
     }
   }
 

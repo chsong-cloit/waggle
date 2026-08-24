@@ -453,20 +453,54 @@ export class CodeSessionService {
   }
 
   /** `GET /api/grants/exclusions` — 제외 경로 목록 */
+  /**
+   * `GET /api/grants/exclusions` — **승인해도 읽히지 않는** 경로.
+   *
+   * 세션 것만 돌려주면 기본 제외가 빠진다 — 폴더를 승인한 순간 `.env` 가 읽힌다.
+   * 전역 기본과 세션 추가분을 **함께** 돌려준다. 이 목록은 승인보다 강하다.
+   */
   async listExclusions(sessionId?: string) {
-    const where: any = {}
-    if (sessionId) where.sessionId = sessionId
-    else where.sessionId = null // 전역 기본
-    return this.prisma.grantExclusion.findMany({ where })
+    await this.ensureBuiltinExclusions()
+    return this.prisma.grantExclusion.findMany({
+      where: sessionId ? { OR: [{ sessionId: null }, { sessionId }] } : { sessionId: null },
+      orderBy: [{ builtin: 'desc' }, { pattern: 'asc' }],
+    })
+  }
+
+  /**
+   * 기본 제외 — 비밀이 흘러나가는 흔한 경로.
+   * 코드에 두는 이유는 시드가 돌지 않은 환경에서도 **반드시** 있어야 하기 때문이다.
+   * 데이터가 없으면 없는 대로 동작하는 종류의 규칙이 아니다.
+   */
+  private async ensureBuiltinExclusions(): Promise<void> {
+    const builtin = ['.env', '.env.*', '*.pem', '*.key', '.ssh/', '*credential*', '*secret*', '.git/config', 'id_rsa*']
+    const have = await this.prisma.grantExclusion.findMany({ where: { sessionId: null, builtin: true }, select: { pattern: true } })
+    const missing = builtin.filter((p) => !have.some((h) => h.pattern === p))
+    if (missing.length === 0) return
+    await this.prisma.grantExclusion.createMany({
+      data: missing.map((pattern) => ({ id: ulid(), sessionId: null, pattern, builtin: true })),
+      skipDuplicates: true,
+    })
   }
 
   /** `POST /api/grants/exclusions` — 제외 경로 추가 */
   async addExclusion(sessionId: string | null, pattern: string, _userId: string) {
-    return this.prisma.grantExclusion.create({ data: { id: ulid(), sessionId, pattern, builtin: false } })
+    if (!pattern.trim()) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '제외할 경로나 패턴을 적어야 합니다.' })
+    }
+    return this.prisma.grantExclusion.create({ data: { id: ulid(), sessionId, pattern: pattern.trim(), builtin: false } })
   }
 
-  /** `DELETE /api/grants/exclusions` — 제외 경로 제거 */
+  /** `DELETE /api/grants/exclusions` — 제외 경로 제거. **기본 제외는 지울 수 없다.** */
   async removeExclusion(id: string) {
+    const x = await this.prisma.grantExclusion.findUnique({ where: { id } })
+    if (!x) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (x.builtin) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '기본 제외는 지울 수 없습니다. 비밀이 세션으로 흘러들지 않게 하는 최소선입니다.',
+      })
+    }
     return this.prisma.grantExclusion.delete({ where: { id } })
   }
 

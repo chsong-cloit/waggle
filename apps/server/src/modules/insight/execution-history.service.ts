@@ -11,43 +11,9 @@ import { resolveGround } from '../llm/grounding.js'
 export class ExecutionHistoryService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /api/runs/:id` — 실행 상세 (5요소: run·steps·artifacts·skill·input) */
-  async getDetail(runId: string) {
-    const run = await this.prisma.run.findUnique({
-      where: { id: runId },
-      include: {
-        steps: { orderBy: { seq: 'asc' } },
-        artifacts: true,
-      },
-    })
-    if (!run) throw new NotFoundException({ code: 'target_gone', message: '실행 이력을 찾을 수 없습니다.' })
-
-    // 스킬 버전 정보 (있으면)
-    let skillVersion = null
-    if (run.skillVersionId) {
-      skillVersion = await this.prisma.skillVersion.findUnique({
-        where: { id: run.skillVersionId },
-        select: { id: true, seq: true, steps: true, skill: { select: { name: true } } },
-      })
-    }
-
-    return {
-      run: {
-        id: run.id, kind: run.kind, state: run.state,
-        terminalReason: run.terminalReason,
-        actorId: run.actorId,
-        startedAt: run.startedAt, endedAt: run.endedAt,
-        input: run.input,
-      },
-      steps: run.steps.map((s) => ({
-        id: s.id, seq: s.seq, kind: s.kind, state: s.state, label: s.label, detail: s.detail,
-      })),
-      artifacts: run.artifacts.map((a) => ({
-        id: a.id, kind: a.kind, payload: a.payload, accepted: a.accepted,
-      })),
-      skillVersion,
-    }
-  }
+  // 실행 상세(`GET /api/runs/:id`)는 RunService.getRun 이 단일 출처다.
+  // 여기 있던 두 번째 구현은 라우트가 붙지 않은 채 남아 있었고, 붙어 있는 쪽과
+  // 돌려주는 것이 서로 달랐다 — 두 벌은 반드시 갈라진다.
 
   /** `GET /api/runs/:id/grounds/:artifactId` — 그때 것 보기 (산출물의 근거 원문) */
   async getArtifactGrounds(runId: string, artifactId: string) {

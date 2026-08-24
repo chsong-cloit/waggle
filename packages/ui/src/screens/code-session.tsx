@@ -1,362 +1,1033 @@
-import { useEffect, useState, useCallback, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
-import { SectionHeading } from '@/components/primitives'
-import { getMe } from '@/lib/auth'
 
 /**
- * `code-session` — 코딩 세션(R-29 ~ R-42 · R-60 · R-62).
+ * `code-session` — 코딩 세션(R-48~R-6F). 시안 Code1~Code9.
  *
- * 세션 목록(에픽 ▸ 내 세션) · 컨텍스트 칩 · 대화 · 계획 · 변경 diff · 명령 승인 · 검증 · 접근 내역 · 체크포인트.
- * 남의 세션은 보이지 않는다. AI는 상태 이동을 제안만 한다.
+ * 세 칸이다 — 왼쪽은 **어느 에픽의 어느 세션인지**, 가운데는 **대화**,
+ * 오른쪽은 **AI가 무엇을 보고 있는지와 무엇을 할 수 있는지**.
+ *
+ * 오른쪽이 이 화면의 핵심이다. 컨텍스트·코드 인덱스·승인 범위가 보이지 않으면
+ * AI의 답이 왜 그런지 알 수 없고, 무엇을 못 하는지도 알 수 없다.
+ *
+ * **읽는 일은 승인을 묻지 않는다** — 폴더 승인이 이미 그 권한을 줬다.
+ * 대신 범위 밖 접근은 조용히 실패하지 않고 «차단된 접근»에 남는다(시안 Code8).
  */
 
-interface SessionRow {
+interface Session {
   id: string
   kind: string
-  title: string
   epicId: string
+  title: string
+  autoApprove: boolean
+  planMode: boolean
+  resumeNote: string
   closedAt: string | null
+  isClosed?: boolean
 }
 
-interface ContextItem {
-  id: string
-  kind: string
-  title: string
-  source: string
-  quote: string
+interface Turn { id: string; seq: number; input: string; runId: string | null; state: string; createdAt: string }
+interface Grant { id: string; path: string; mode: 'read' | 'write'; tier: string; grantedAt: string; revokedAt: string | null }
+interface Exclusion { id: string; pattern: string; sessionId: string | null }
+interface Denied { id: string; path: string; reason: string; createdAt: string }
+interface Process { id: string; command: string; state: string; startedAt: string; stoppedAt: string | null }
+interface IndexStatus { state: string; symbolCount: number; fileCount: number; rootPath?: string }
+interface Context {
+  docs: Array<{ id: string; kind: string }>
+  issues: Array<{ id: string }>
+  comments: Array<{ id: string }>
+  notes: Array<{ id: string }>
+  conventions: Array<{ id: string }>
+  codeIndex: { state: string; symbolCount: number; fileCount: number } | null
+}
+interface EpicRow { id: string; title: string }
+
+interface RunArtifact { id: string; kind: string; payload: Record<string, unknown>; accepted: boolean; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }
+interface RunDetail {
+  id: string; kind: string; state: string; terminalReason: string | null
+  steps: Array<{ id: string; seq: number; kind: string; label: string; state: string; detail: unknown }>
+  artifacts: RunArtifact[]
 }
 
-interface Turn {
-  id: string
-  seq: number
-  role: 'user' | 'assistant' | 'tool'
-  content: string
-  state: string
-  createdAt: string
+const INDEX_STATE_LABEL: Record<string, string> = {
+  none: '아직 만들지 않음', building: '만드는 중', ready: '완료', degraded: '저하 — 문자열 검색만',
 }
 
-interface EpicRow {
-  id: string
-  key: string
-  title: string
-}
-
-type Panel = 'chat' | 'context' | 'access' | 'checkpoint'
-
-export function CodeSession(): React.JSX.Element {
-  const me = getMe()
-  const [sessions, setSessions] = useState<SessionRow[]>([])
+export function CodeSession() {
+  const [sessions, setSessions] = useState<Session[]>([])
   const [epics, setEpics] = useState<EpicRow[]>([])
-  const [activeId, setActiveId] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [panel, setPanel] = useState<Panel>('chat')
-  const [context, setContext] = useState<ContextItem[]>([])
-  const [turns, setTurns] = useState<Turn[]>([])
-  const [input, setInput] = useState('')
-  const [planMode, setPlanMode] = useState(false)
-  const [sending, setSending] = useState(false)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [pane, setPane] = useState<'chat' | 'access'>('chat')
+  const [failed, setFailed] = useState<string | null>(null)
+  const [offline, setOffline] = useState(false)
+  const [creating, setCreating] = useState(false)
 
   const loadSessions = useCallback(async () => {
-    setLoading(true)
-    setError(null)
     try {
-      const data = await api.get<SessionRow[]>('/api/sessions')
-      setSessions(data)
-      if (data.length > 0 && !activeId) setActiveId(data[0].id)
+      const list = await api.get<Session[]>('/api/sessions')
+      setSessions(list.filter((s) => s.kind === 'code'))
+      setOffline(false); setFailed(null)
+      setOpenId((cur) => cur ?? list.find((s) => s.kind === 'code' && !s.closedAt)?.id ?? null)
     } catch (e) {
-      setError((e as ApiError).message)
-    } finally {
-      setLoading(false)
+      const err = e as ApiError
+      setOffline(err.isOffline); setFailed(err.message)
     }
-  }, [activeId])
-
-  const loadEpics = useCallback(async () => {
-    try {
-      const data = await api.get<EpicRow[]>('/api/epics')
-      setEpics(data)
-    } catch { /* 저하 */ }
   }, [])
 
-  useEffect(() => { void loadSessions(); void loadEpics() }, [loadSessions, loadEpics])
+  useEffect(() => { void loadSessions() }, [loadSessions])
+  useEffect(() => { void api.get<EpicRow[]>('/api/epics').then(setEpics).catch(() => undefined) }, [])
 
-  const loadContext = useCallback(async () => {
-    if (!activeId) return
-    try {
-      const data = await api.get<ContextItem[]>(`/api/sessions/${activeId}/context`)
-      setContext(data)
-    } catch { /* 저하 */ }
-  }, [activeId])
-
-  const loadTurns = useCallback(async () => {
-    if (!activeId) return
-    try {
-      const data = await api.get<Turn[]>(`/api/sessions/${activeId}/turns`)
-      setTurns(data)
-    } catch { /* 저하 */ }
-  }, [activeId])
-
-  useEffect(() => {
-    if (activeId) { void loadContext(); void loadTurns() }
-  }, [activeId, loadContext, loadTurns])
-
-  const onCreate = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!me || epics.length === 0) return
-    try {
-      const s = await api.post<{ id: string }>('/api/sessions', { epicId: epics[0].id })
-      setActiveId(s.id)
-      void loadSessions()
-    } catch (e) {
-      setError((e as ApiError).message)
-    }
-  }
-
-  const onSend = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!activeId || !input.trim()) return
-    setSending(true)
-    try {
-      await api.post(`/api/sessions/${activeId}/turns`, { content: input, planMode })
-      setInput('')
-      void loadTurns()
-    } catch (e) {
-      setError((e as ApiError).message)
-    } finally {
-      setSending(false)
-    }
-  }
-
-  const open = sessions.filter((s) => !s.closedAt)
-  const closed = sessions.filter((s) => s.closedAt)
+  const byEpic = epics
+    .map((e) => ({ epic: e, items: sessions.filter((s) => s.epicId === e.id) }))
+    .filter((g) => g.items.length > 0)
+  const orphan = sessions.filter((s) => !epics.some((e) => e.id === s.epicId))
 
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 세션 사이드바 */}
-      <aside className="flex w-56 flex-none flex-col border-r border-border bg-panel">
-        <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-sm font-medium text-foreground">내 세션</span>
-          <button onClick={onCreate} title="새 세션" className="rounded p-1 text-muted-foreground hover:bg-inset hover:text-foreground">
-            <Icon paths={icons.decompose} size={14} />
-          </button>
-        </div>
-        <div className="flex-1 overflow-auto px-2">
-          {loading && <p className="py-4 text-center text-xs text-muted-foreground">불러오는 중…</p>}
-          {error && <p className="py-4 px-2 text-xs text-danger">{error}</p>}
-          {open.length > 0 && (
-            <div className="mb-3">
-              <p className="px-1 py-1 text-label font-semibold uppercase tracking-wide text-muted-foreground">열린 세션</p>
-              {open.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setActiveId(s.id)}
-                  className={cn(
-                    'w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                    activeId === s.id ? 'bg-inset text-foreground' : 'text-ink-secondary hover:bg-inset/50',
-                  )}
-                >
-                  <span className="block truncate">{s.title}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {closed.length > 0 && (
-            <div>
-              <p className="px-1 py-1 text-label font-semibold uppercase tracking-wide text-muted-foreground">닫힌 세션</p>
-              {closed.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setActiveId(s.id)}
-                  className={cn(
-                    'w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors',
-                    activeId === s.id ? 'bg-inset text-foreground' : 'text-ink-secondary hover:bg-inset/50',
-                  )}
-                >
-                  <span className="block truncate opacity-60">{s.title}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {!loading && sessions.length === 0 && (
-            <p className="py-4 text-center text-xs text-muted-foreground">세션이 없습니다.</p>
-          )}
-        </div>
-      </aside>
-
-      {/* 메인 영역 */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* 패널 탭 */}
-        <div className="flex h-10 flex-none items-center gap-1 border-b border-border bg-panel px-3">
-          {(['chat', 'context', 'access', 'checkpoint'] as Panel[]).map((p) => (
-            <button
-              key={p}
-              onClick={() => setPanel(p)}
-              className={cn(
-                'rounded-md px-3 py-1 text-sm transition-colors',
-                panel === p ? 'bg-inset text-foreground font-medium' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {p === 'chat' ? '대화' : p === 'context' ? '컨텍스트' : p === 'access' ? '접근 내역' : '체크포인트'}
-            </button>
-          ))}
+      {/* ── 좌: 세션 목록 ── */}
+      <nav aria-label="내 세션" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
+        <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
+          <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">내 세션</span>
           <div className="flex-1" />
           <button
-            onClick={() => setPlanMode((v) => !v)}
-            className={cn(
-              'rounded-md border px-2.5 py-1 text-xs transition-colors',
-              planMode ? 'border-accent bg-accent-surface text-accent' : 'border-border text-muted-foreground hover:text-foreground',
-            )}
+            onClick={() => setCreating(true)}
+            disabled={offline}
+            className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
           >
-            {planMode ? '✓ 계획 모드' : '계획 모드'}
+            새 세션
           </button>
         </div>
-
-        {/* 패널 본문 */}
-        <div className="min-h-0 flex-1 overflow-auto">
-          {panel === 'chat' && (
-            <ChatPanel turns={turns} input={input} setInput={setInput} onSend={onSend} sending={sending} />
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          {sessions.length === 0 && (
+            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">
+              아직 세션이 없습니다. 세션은 에픽 단위로 열립니다.
+            </p>
           )}
-          {panel === 'context' && (
-            <ContextPanel items={context} sessionId={activeId} />
-          )}
-          {panel === 'access' && (
-            <AccessPanel sessionId={activeId} />
-          )}
-          {panel === 'checkpoint' && (
-            <CheckpointPanel sessionId={activeId} />
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/** 대화 패널 — 턴 목록 + 입력 */
-function ChatPanel({ turns, input, setInput, onSend, sending }: {
-  turns: Turn[]
-  input: string
-  setInput: (v: string) => void
-  onSend: (e: FormEvent) => void
-  sending: boolean
-}) {
-  return (
-    <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-auto p-4">
-        {turns.length === 0 && (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            첫 질문을 입력하세요.
-          </div>
-        )}
-        <div className="mx-auto max-w-2xl space-y-3">
-          {turns.map((t) => (
-            <div key={t.id} className={cn('flex', t.role === 'user' ? 'justify-end' : 'justify-start')}>
-              <div className={cn(
-                'max-w-[80%] rounded-lg px-3 py-2 text-sm',
-                t.role === 'user' ? 'bg-accent text-accent-foreground' : 'bg-card border border-border text-foreground',
-              )}>
-                <p className="whitespace-pre-wrap">{t.content}</p>
-                {t.state === 'pending' && <span className="text-xs text-muted-foreground">대기 중…</span>}
-              </div>
+          {byEpic.map((g) => (
+            <div key={g.epic.id} className="mb-2">
+              <p className="m-0 px-1 pb-1 pt-2 text-label tracking-[0.06em] text-ink-secondary">
+                {g.epic.title} <span className="font-mono">{g.items.length}</span>
+              </p>
+              {g.items.map((s) => (
+                <SessionLink key={s.id} s={s} on={openId === s.id} onClick={() => { setOpenId(s.id); setPane('chat') }} />
+              ))}
             </div>
           ))}
-        </div>
-      </div>
-      <form onSubmit={onSend} className="flex-none border-t border-border p-3">
-        <div className="mx-auto flex max-w-2xl gap-2">
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="무엇을 할까요?"
-            className="flex-1 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={sending || !input.trim()}
-            className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50"
-          >
-            {sending ? '전송 중…' : '전송'}
-          </button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
-/** 컨텍스트 패널 — 자동 적재된 4종 + 인덱스 */
-function ContextPanel({ items, sessionId }: { items: ContextItem[]; sessionId: string | null }) {
-  if (!sessionId) return <EmptyPanel text="세션을 선택하세요." />
-  return (
-    <div className="p-4">
-      <div className="mx-auto max-w-2xl space-y-3">
-        <SectionHeading>컨텍스트 ({items.length}건)</SectionHeading>
-        {items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">적재된 컨텍스트가 없습니다.</p>
-        ) : (
-          items.map((item) => (
-            <div key={item.id} className="rounded-lg border border-border bg-card px-3 py-2">
-              <div className="flex items-center gap-2">
-                <span className="rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground">{item.kind}</span>
-                <span className="text-sm font-medium text-foreground">{item.title}</span>
-              </div>
-              {item.quote && (
-                <p className="mt-1.5 text-xs text-muted-foreground line-clamp-2">{item.quote}</p>
-              )}
+          {orphan.length > 0 && (
+            <div className="mb-2">
+              <p className="m-0 px-1 pb-1 pt-2 text-label tracking-[0.06em] text-ink-secondary">에픽 없음</p>
+              {orphan.map((s) => (
+                <SessionLink key={s.id} s={s} on={openId === s.id} onClick={() => { setOpenId(s.id); setPane('chat') }} />
+              ))}
             </div>
-          ))
+          )}
+        </div>
+      </nav>
+
+      {/* ── 중·우 ── */}
+      {!openId
+        ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
+            <p className="m-0 text-body text-foreground">
+              {failed && !offline ? failed : '세션을 고르거나 새로 여세요.'}
+            </p>
+            <p className="m-0 text-body-sm text-ink-secondary">
+              세션은 <strong className="font-semibold text-foreground">에픽 단위</strong>로 열립니다 — 그 에픽의 문서·이슈·코멘트가 컨텍스트가 됩니다.
+            </p>
+          </div>
+        )
+        : (
+          <SessionView
+            key={openId}
+            sessionId={openId}
+            pane={pane}
+            onPane={setPane}
+            offline={offline}
+            onChanged={() => void loadSessions()}
+          />
         )}
+
+      {creating && (
+        <NewSession
+          epics={epics}
+          onCancel={() => setCreating(false)}
+          onCreated={(id) => { setCreating(false); setOpenId(id); void loadSessions() }}
+        />
+      )}
+    </div>
+  )
+}
+
+function SessionLink({ s, on, onClick }: { s: Session; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-current={on ? 'page' : undefined}
+      className={cn(
+        'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-body-sm',
+        on ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
+      )}
+    >
+      <span className="truncate">{s.title || '제목 없는 세션'}</span>
+      {s.closedAt && <span className="ml-auto flex-none text-label text-ink-secondary">닫힘</span>}
+    </button>
+  )
+}
+
+function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: () => void; onCreated: (id: string) => void }) {
+  const [epicId, setEpicId] = useState(epics[0]?.id ?? '')
+  const [title, setTitle] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 세션">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">새 코딩 세션</h2>
+        {epics.length === 0
+          ? (
+            <>
+              <p className="m-0 mt-2 text-body-sm text-foreground">먼저 에픽이 있어야 합니다.</p>
+              <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+                세션의 컨텍스트 경계가 에픽입니다 — 에픽이 없으면 AI가 무엇을 볼지 정할 수 없습니다.
+              </p>
+              <div className="mt-3 flex justify-end gap-2">
+                <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">닫기</button>
+                <a href="#/epics" className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg no-underline hover:bg-accent-hover">에픽으로</a>
+              </div>
+            </>
+          )
+          : (
+            <>
+              {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+              <label className="mt-3 block text-label text-ink-secondary">에픽</label>
+              <select value={epicId} onChange={(e) => setEpicId(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+                {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+              </select>
+              <label className="mt-2 block text-label text-ink-secondary">제목</label>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="착지 분기 구현" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+              <div className="mt-3 flex justify-end gap-2">
+                <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+                <button
+                  onClick={async () => {
+                    try {
+                      const s = await api.post<{ id: string }>('/api/sessions', { epicId, title: title.trim(), kind: 'code' })
+                      onCreated(s.id)
+                    } catch (e) { setErr((e as ApiError).message) }
+                  }}
+                  className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover"
+                >
+                  열기
+                </button>
+              </div>
+            </>
+          )}
       </div>
     </div>
   )
 }
 
-/** 접근 내역 패널 — 승인·차단 기록 */
-function AccessPanel({ sessionId }: { sessionId: string | null }) {
-  const [denied, setDenied] = useState<Array<{ id: string; path: string; reason: string; createdAt: string }>>([])
+// ────────────────────────── 세션 한 장 ──────────────────────────
 
-  useEffect(() => {
-    if (!sessionId) return
-    void api.get<typeof denied>(`/api/sessions/${sessionId}/denied-access`).then(setDenied).catch(() => setDenied([]))
+function SessionView({
+  sessionId, pane, onPane, offline, onChanged,
+}: {
+  sessionId: string
+  pane: 'chat' | 'access'
+  onPane: (p: 'chat' | 'access') => void
+  offline: boolean
+  onChanged: () => void
+}) {
+  const [session, setSession] = useState<Session | null>(null)
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [context, setContext] = useState<Context | null>(null)
+  const [index, setIndex] = useState<IndexStatus | null>(null)
+  const [grants, setGrants] = useState<Grant[]>([])
+  const [processes, setProcesses] = useState<Process[]>([])
+  const [input, setInput] = useState('')
+  const [note, setNote] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    const [s, t, c, i, g, p] = await Promise.allSettled([
+      api.get<Session>(`/api/sessions/${sessionId}`),
+      api.get<Turn[]>(`/api/sessions/${sessionId}/turns`),
+      api.get<Context>(`/api/sessions/${sessionId}/context`),
+      api.get<IndexStatus>(`/api/sessions/${sessionId}/index`),
+      api.get<Grant[]>(`/api/sessions/${sessionId}/grants`),
+      api.get<Process[]>(`/api/sessions/${sessionId}/processes`),
+    ])
+    if (s.status === 'fulfilled') setSession(s.value)
+    if (t.status === 'fulfilled') setTurns(t.value)
+    if (c.status === 'fulfilled') setContext(c.value)
+    if (i.status === 'fulfilled') setIndex(i.value)
+    if (g.status === 'fulfilled') setGrants(g.value)
+    if (p.status === 'fulfilled') setProcesses(p.value)
   }, [sessionId])
 
-  if (!sessionId) return <EmptyPanel text="세션을 선택하세요." />
+  useEffect(() => { void load() }, [load])
+
+  if (!session) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
+
+  const closed = !!session.closedAt
+
+  const send = async () => {
+    if (!input.trim()) return
+    setBusy(true); setNote(null)
+    try {
+      await api.post(`/api/sessions/${sessionId}/turns`, { input: input.trim() })
+      setInput('')
+      await load()
+    } catch (e) {
+      setNote((e as ApiError).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const patchSession = async (body: Partial<Session>) => {
+    try {
+      await api.patch(`/api/sessions/${sessionId}`, body)
+      await load(); onChanged()
+    } catch (e) {
+      setNote((e as ApiError).message)
+    }
+  }
+
   return (
-    <div className="p-4">
-      <div className="mx-auto max-w-2xl space-y-3">
-        <SectionHeading>차단 기록</SectionHeading>
-        <p className="text-xs text-muted-foreground">탐색은 승인받은 범위 안에서만 진행합니다. 범위 밖은 도구가 거부합니다.</p>
-        {denied.length === 0 ? (
-          <p className="text-sm text-muted-foreground">차단된 접근이 없습니다.</p>
-        ) : (
-          denied.map((d) => (
-            <div key={d.id} className="rounded-lg border border-border bg-danger-surface px-3 py-2">
-              <p className="font-mono text-sm text-foreground">{d.path}</p>
-              <p className="text-xs text-danger">{d.reason}</p>
-            </div>
-          ))
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+          <h1 className="m-0 text-heading text-foreground">{session.title || '코딩 세션'}</h1>
+          {closed && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
+          <div className="flex-1" />
+          <div className="flex gap-1" role="group" aria-label="보기">
+            {([['chat', '대화'], ['access', '로컬 접근']] as const).map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => onPane(id)}
+                aria-pressed={pane === id}
+                className={cn('rounded-md px-2.5 py-1 text-label', pane === id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {!closed && (
+            <button
+              onClick={async () => {
+                try { await api.post(`/api/sessions/${sessionId}/close`, {}); await load(); onChanged() }
+                catch (e) { setNote((e as ApiError).message) }
+              }}
+              className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+            >
+              세션 닫기
+            </button>
+          )}
+        </header>
+
+        {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{note}</p>}
+
+        {pane === 'access'
+          ? <AccessPane sessionId={sessionId} grants={grants} offline={offline} onChanged={() => void load()} />
+          : (
+            <>
+              <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+                {turns.length === 0
+                  ? (
+                    <p className="m-0 text-body-sm text-ink-secondary">
+                      무엇을 할지 말로 적으면 됩니다. 읽는 일은 승인을 묻지 않습니다 — 폴더 승인이 이미 그 권한을 줬습니다.
+                    </p>
+                  )
+                  : (
+                    <ul className="m-0 flex list-none flex-col gap-4">
+                      {[...turns].reverse().map((t) => <TurnBlock key={t.id} turn={t} onChanged={() => void load()} />)}
+                    </ul>
+                  )}
+              </div>
+
+              <div className="flex-none border-t border-border bg-panel px-4 py-3">
+                {session.planMode && (
+                  <p className="m-0 mb-2 flex items-center gap-2 rounded-md border border-dashed border-line-strong bg-inset px-2.5 py-1.5 text-body-sm text-foreground">
+                    <Icon paths={icons.lock} size={13} className="flex-none text-ink-secondary" />
+                    계획 모드 — 쓰기 도구가 유효 집합에서 빠졌습니다. 승인 거부가 아니라 호출 자체가 불가능합니다.
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <textarea
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send() }}
+                    rows={2}
+                    disabled={closed || offline}
+                    placeholder={closed ? '닫힌 세션입니다.' : '무엇을 할지 말로 입력'}
+                    aria-label="세션 입력"
+                    className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
+                  />
+                  <button
+                    onClick={() => void send()}
+                    disabled={closed || offline || busy || !input.trim()}
+                    className="self-end rounded-md bg-accent px-3 py-2 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+                  >
+                    {busy ? '보내는 중' : '보내기'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+      </div>
+
+      <RightRail
+        session={session}
+        context={context}
+        index={index}
+        grants={grants}
+        processes={processes}
+        offline={offline}
+        onPatch={patchSession}
+        onChanged={() => void load()}
+      />
+    </div>
+  )
+}
+
+// ────────────────────────── 턴 한 개 ──────────────────────────
+
+const TURN_STATE_LABEL: Record<string, string> = {
+  running: '도는 중', done: '끝남', failed: '실패', cancelled: '취소됨',
+}
+
+function TurnBlock({ turn, onChanged }: { turn: Turn; onChanged: () => void }) {
+  const [run, setRun] = useState<RunDetail | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!turn.runId) return
+    void api.get<RunDetail>(`/api/runs/${turn.runId}`).then(setRun).catch(() => setRun(null))
+  }, [turn.runId])
+
+  return (
+    <li>
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label font-medium text-ink-secondary">나</span>
+        <p className="m-0 whitespace-pre-wrap text-body-sm text-foreground">{turn.input}</p>
+      </div>
+
+      <div className="mt-2 flex items-start gap-2">
+        <span className="mt-0.5 flex-none rounded-sm bg-ai-surface px-1.5 py-0.5 text-label font-medium text-ai">AI</span>
+        <div className="min-w-0 flex-1">
+          {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
+
+          {!run && (
+            <p className="m-0 text-body-sm text-ink-secondary">
+              {TURN_STATE_LABEL[turn.state] ?? turn.state}
+              {turn.state === 'running' && ' — 아직 결과가 없습니다.'}
+            </p>
+          )}
+
+          {run && (
+            <>
+              <div className="flex items-center gap-2">
+                <span className="text-body-sm text-ink-secondary">{RUN_STATE_LABEL[run.state] ?? run.state}</span>
+                {run.terminalReason && <span className="text-body-sm text-warning">{run.terminalReason}</span>}
+                {run.state === 'running' && (
+                  <button
+                    onClick={async () => {
+                      try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); onChanged() }
+                      catch (e) { setErr((e as ApiError).message) }
+                    }}
+                    className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                  >
+                    탐색 그만
+                  </button>
+                )}
+              </div>
+
+              {/* 탐색 갈래 — 무엇을 알아보고 있는지 숨기지 않는다(시안 Code3) */}
+              {run.steps.length > 0 && (
+                <ol className="m-0 mt-2 list-none rounded-lg border border-line">
+                  {run.steps.map((s) => (
+                    <li key={s.id} className="flex items-start gap-2 border-b border-line px-2.5 py-1.5 last:border-b-0 text-body-sm">
+                      <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
+                      <span className="flex-1 text-foreground">{s.label}</span>
+                      <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {run.artifacts.map((a) => (
+                <ArtifactBlock key={a.id} turnId={turn.id} artifact={a} onChanged={onChanged} onError={setErr} />
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
+
+const RUN_STATE_LABEL: Record<string, string> = {
+  queued: '기다리는 중', running: '도는 중', awaiting: '되묻는 중', done: '끝남', failed: '실패', cancelled: '취소됨',
+}
+const STEP_STATE_LABEL: Record<string, string> = {
+  queued: '대기', running: '진행 중', done: '완료', failed: '실패', skipped: '건너뜀',
+}
+
+/**
+ * 산출물 한 개. **종류마다 물어야 할 것이 다르다** —
+ * 계획은 사람이 누르고(자동 승인 면역), 편집은 줄 단위로 뺄 수 있고,
+ * 되돌릴 수 없는 명령은 자동 승인이 켜져 있어도 사람이 누른다(시안 Code4~6).
+ */
+function ArtifactBlock({
+  turnId, artifact, onChanged, onError,
+}: { turnId: string; artifact: RunArtifact; onChanged: () => void; onError: (m: string) => void }) {
+  const p = artifact.payload as Record<string, any>
+
+  const call = async (path: string, body?: unknown) => {
+    try { await api.post(path, body ?? {}); onChanged() }
+    catch (e) { onError((e as ApiError).message) }
+  }
+
+  if (artifact.kind === 'plan') {
+    const steps: Array<{ text: string; files?: string[] }> = p.steps ?? []
+    return (
+      <section className="mt-2 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">계획</span>
+          {artifact.grounds.length > 0 && (
+            <span className="text-label text-ink-secondary">근거 {artifact.grounds.length}건</span>
+          )}
+        </div>
+        <ol className="m-0 mt-2 list-decimal pl-5 text-body-sm text-foreground">
+          {steps.map((s, i) => (
+            <li key={i} className="py-0.5">
+              {s.text}
+              {s.files?.length ? <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">{s.files.join(' · ')}</span> : null}
+            </li>
+          ))}
+        </ol>
+        {p.verify && (
+          <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+            검증 계획 — <span className="font-mono text-mono-sm">{Array.isArray(p.verify) ? p.verify.join(' · ') : String(p.verify)}</span>
+          </p>
         )}
-      </div>
-    </div>
+        {!artifact.accepted && (
+          <>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps })} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
+                이대로 진행
+              </button>
+              <button onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps: steps.slice(0, -1) })} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
+                마지막 하나 빼고
+              </button>
+              <button onClick={() => void call(`/api/turns/${turnId}/probes/stop`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
+                다시 계획
+              </button>
+            </div>
+            <p className="m-0 mt-1.5 text-label text-ink-secondary">
+              자동 승인이 켜져 있어도 <strong className="font-semibold text-foreground">계획 승인은 사람이 누릅니다</strong>.
+            </p>
+          </>
+        )}
+      </section>
+    )
+  }
+
+  if (artifact.kind === 'edit') {
+    const lines: Array<{ kind: 'add' | 'del' | 'same'; text: string; no?: number }> = p.lines ?? []
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-mono-sm text-ink-secondary">{p.path ?? '파일'}</span>
+          <div className="flex-1" />
+          {p.impact && (
+            <span className="text-label text-ink-secondary">
+              {p.impact.references ?? 0}곳에서 사용 · 테스트 {p.impact.tests ?? 0}개
+            </span>
+          )}
+        </div>
+        <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm">
+          {lines.map((l, i) => (
+            <div
+              key={i}
+              className={cn(
+                'flex gap-2 border-l-2 pl-2',
+                l.kind === 'add' ? 'border-l-diff-add-line bg-diff-add-surface text-diff-add-line'
+                : l.kind === 'del' ? 'border-l-diff-del-line bg-diff-del-surface text-diff-del-line'
+                : 'border-l-transparent text-ink-secondary',
+              )}
+            >
+              <span aria-hidden="true">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
+              <span className="whitespace-pre-wrap">{l.text || ' '}</span>
+            </div>
+          ))}
+        </pre>
+        {!artifact.accepted && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={() => void call(`/api/turns/${turnId}/edits/${artifact.id}/apply`, { excludeLines: [] })} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
+              반영
+            </button>
+            <button
+              onClick={() => {
+                const nos = lines.filter((l) => l.kind === 'add' && l.no !== undefined).map((l) => l.no as number)
+                void call(`/api/turns/${turnId}/edits/${artifact.id}/apply`, { excludeLines: nos.slice(-1) })
+              }}
+              className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
+            >
+              마지막 줄만 빼기
+            </button>
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  if (artifact.kind === 'command') {
+    const irreversible = p.irreversible === true
+    return (
+      <section className={cn('mt-2 rounded-lg border p-3', irreversible ? 'border-danger bg-danger-surface' : 'border-line bg-panel')}>
+        <div className="flex items-center gap-2">
+          <span className={cn('text-body-sm font-semibold', irreversible ? 'text-danger' : 'text-foreground')}>
+            {irreversible ? '되돌릴 수 없는 명령' : '명령 실행 요청'}
+          </span>
+        </div>
+        <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface px-2 py-1.5 font-mono text-mono-sm text-foreground">
+          {String(p.command ?? '')}
+        </pre>
+        <p className="m-0 mt-1.5 text-label text-ink-secondary">
+          작업 폴더 — <span className="font-mono">{String(p.cwd ?? '—')}</span>
+          {p.effect ? ` · 예상 영향 — ${String(p.effect)}` : ''}
+        </p>
+        {irreversible && (
+          <p className="m-0 mt-1 text-body-sm text-danger">
+            자동 승인이 켜져 있어도 사람이 눌러야 합니다. 분류표에 없는 새 패턴은 보수적으로 비가역 취급합니다.
+          </p>
+        )}
+        {!artifact.accepted && (
+          <div className="mt-3 flex gap-2">
+            <button onClick={() => void call(`/api/turns/${turnId}/commands/${artifact.id}/approve`)} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
+              실행
+            </button>
+            <button onClick={() => void call(`/api/turns/${turnId}/verify/stop`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
+              건너뛰기
+            </button>
+          </div>
+        )}
+      </section>
+    )
+  }
+
+  if (artifact.kind === 'verify') {
+    const checks: Array<{ command: string; ok: boolean; note?: string; output?: string }> = p.checks ?? []
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">검증</span>
+          {p.attempt != null && <span className="font-mono text-mono-sm text-ink-secondary">{p.attempt}회차</span>}
+          <div className="flex-1" />
+          <button onClick={() => void call(`/api/turns/${turnId}/verify/stop`)} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">
+            여기서 멈춰
+          </button>
+        </div>
+        <ul className="m-0 mt-2 list-none">
+          {checks.map((c, i) => (
+            <li key={i} className="border-b border-line py-1.5 last:border-b-0">
+              <div className="flex items-center gap-2 text-body-sm">
+                <span
+                  className={cn('flex size-4 flex-none items-center justify-center rounded-full', c.ok ? 'bg-success-surface text-success' : 'bg-danger-surface text-danger')}
+                  aria-hidden="true"
+                >
+                  <Icon paths={c.ok ? icons.check : icons.close} size={10} />
+                </span>
+                <span className="font-mono text-mono-sm text-foreground">{c.command}</span>
+                <span className="text-ink-secondary">{c.note ?? (c.ok ? '통과' : '실패')}</span>
+              </div>
+              {/* 실패 출력은 **원문 그대로** — 요약하면 고칠 단서가 사라진다 */}
+              {!c.ok && c.output && (
+                <pre className="m-0 mt-1 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">
+                  {c.output}
+                </pre>
+              )}
+            </li>
+          ))}
+        </ul>
+        {p.retryNote && <p className="m-0 mt-2 text-body-sm text-warning">{String(p.retryNote)}</p>}
+      </section>
+    )
+  }
+
+  // 알 수 없는 종류 — 지어내지 않고 있는 그대로 보여 준다
+  return (
+    <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+      <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">{artifact.kind}</span>
+      <pre className="m-0 mt-1 overflow-x-auto font-mono text-mono-sm text-foreground">
+        {JSON.stringify(artifact.payload, null, 2)}
+      </pre>
+    </section>
   )
 }
 
-/** 체크포인트 패널 — 턴 단위 되돌리기 */
-function CheckpointPanel({ sessionId }: { sessionId: string | null }) {
-  if (!sessionId) return <EmptyPanel text="세션을 선택하세요." />
+// ────────────────────────── 오른쪽 레일 ──────────────────────────
+
+function RightRail({
+  session, context, index, grants, processes, offline, onPatch, onChanged,
+}: {
+  session: Session
+  context: Context | null
+  index: IndexStatus | null
+  grants: Grant[]
+  processes: Process[]
+  offline: boolean
+  onPatch: (b: Partial<Session>) => Promise<void>
+  onChanged: () => void
+}) {
+  const [note, setNote] = useState(session.resumeNote)
+  const savedNote = useRef(session.resumeNote)
+  useEffect(() => { setNote(session.resumeNote); savedNote.current = session.resumeNote }, [session.resumeNote])
+
+  const work = grants.find((g) => g.tier === 'work')
+  const refs = grants.filter((g) => g.tier !== 'work')
+
   return (
-    <div className="p-4">
-      <div className="mx-auto max-w-2xl space-y-3">
-        <SectionHeading>체크포인트</SectionHeading>
-        <p className="text-xs text-muted-foreground">턴 단위로 되돌릴 수 있습니다. 부작용은 되돌아가지 않습니다.</p>
-        <p className="text-sm text-muted-foreground">체크포인트가 없습니다.</p>
-      </div>
-    </div>
+    <aside className="flex w-72 flex-none flex-col overflow-y-auto border-l border-border bg-panel px-4 py-4">
+      <section>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">컨텍스트</p>
+        {context
+          ? (
+            <>
+              <ul className="m-0 mt-1 list-none text-body-sm text-foreground">
+                <li>문서 {context.docs.length}</li>
+                <li>이슈 {context.issues.length}</li>
+                <li>코멘트 {context.comments.length}</li>
+                <li>개인 문서 {context.notes.length}</li>
+                <li>컨벤션 {context.conventions.length}</li>
+              </ul>
+              <p className="m-0 mt-1 text-label text-ink-secondary">
+                에픽 단위 · 승인본만 흐릅니다.
+              </p>
+            </>
+          )
+          : <p className="m-0 mt-1 text-body-sm text-ink-secondary">아직 없습니다.</p>}
+      </section>
+
+      <section className="mt-3 border-t border-line pt-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">코드 인덱스</p>
+        <p className="m-0 mt-1 text-body-sm text-foreground">
+          {INDEX_STATE_LABEL[index?.state ?? 'none'] ?? index?.state}
+          {index && index.symbolCount > 0 && (
+            <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">심볼 {index.symbolCount.toLocaleString('ko-KR')}</span>
+          )}
+        </p>
+        {index?.state !== 'ready' && (
+          <p className="m-0 mt-1 text-label text-ink-secondary">
+            색인이 끝나기 전에도 <strong className="font-semibold text-foreground">문자열 검색으로 먼저 동작</strong>합니다.
+            심볼·참조 질의는 색인 후 열립니다.
+          </p>
+        )}
+        <button
+          onClick={async () => { await api.post(`/api/sessions/${session.id}/index/rebuild`, {}).catch(() => undefined); onChanged() }}
+          disabled={offline}
+          className="mt-1.5 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+        >
+          다시 색인
+        </button>
+      </section>
+
+      <section className="mt-3 border-t border-line pt-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">로컬 접근</p>
+        {work
+          ? <p className="m-0 mt-1 font-mono text-mono-sm text-foreground">{work.path}</p>
+          : <p className="m-0 mt-1 text-body-sm text-ink-secondary">승인된 작업 폴더가 없습니다.</p>}
+        <p className="m-0 mt-0.5 text-label text-ink-secondary">
+          참고 폴더 {refs.length}{refs.length > 0 ? ' · 읽기만' : ''}
+        </p>
+      </section>
+
+      <section className="mt-3 border-t border-line pt-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인</p>
+        <label className="mt-1 flex items-center gap-2 text-body-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={session.autoApprove}
+            disabled={offline}
+            onChange={(e) => void onPatch({ autoApprove: e.target.checked })}
+          />
+          자동 승인 — 파일 쓰기
+        </label>
+        <label className="mt-1 flex items-center gap-2 text-body-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={session.planMode}
+            disabled={offline}
+            onChange={(e) => void onPatch({ planMode: e.target.checked })}
+          />
+          계획 모드 — 쓰기 도구 제외
+        </label>
+        <p className="m-0 mt-1 text-label text-ink-secondary">
+          이 세션에만 적용됩니다. 계획 승인과 되돌릴 수 없는 명령은 자동 승인이 켜져 있어도 사람이 누릅니다.
+        </p>
+      </section>
+
+      <section className="mt-3 border-t border-line pt-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">돌고 있는 것</p>
+        {processes.filter((p) => p.state === 'running').length === 0
+          ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">없습니다.</p>
+          : (
+            <ul className="m-0 mt-1 list-none">
+              {processes.filter((p) => p.state === 'running').map((p) => (
+                <li key={p.id} className="flex items-center gap-2 py-1 text-body-sm">
+                  <span className="flex-1 truncate font-mono text-mono-sm text-foreground">{p.command}</span>
+                  <button
+                    onClick={async () => { await api.post(`/api/sessions/${session.id}/processes/${p.id}/stop`, {}).catch(() => undefined); onChanged() }}
+                    className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                  >
+                    멈추기
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        <p className="m-0 mt-1 text-label text-ink-secondary">
+          끝나지 않는 명령은 턴을 붙잡지 않습니다.
+        </p>
+      </section>
+
+      <section className="mt-3 border-t border-line pt-3">
+        <label className="m-0 block text-label uppercase tracking-[0.06em] text-ink-secondary" htmlFor="wg-resume">
+          이어가기 메모
+        </label>
+        <textarea
+          id="wg-resume"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onBlur={async () => {
+            if (note === savedNote.current) return
+            await api.post(`/api/sessions/${session.id}/resume-note`, { note }).catch(() => undefined)
+            savedNote.current = note
+            onChanged()
+          }}
+          rows={3}
+          disabled={offline}
+          className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground"
+        />
+        <p className="m-0 mt-1 text-label text-ink-secondary">다음에 열었을 때 어디부터인지 알려면 여기에 적어 둡니다.</p>
+      </section>
+    </aside>
   )
 }
 
-function EmptyPanel({ text }: { text: string }) {
+// ────────────────────────── 로컬 접근 ──────────────────────────
+
+/**
+ * 시안 Code8 — 탐색은 승인받은 범위 안에서만 진행한다.
+ * 참고 폴더에는 **쓰기 도구가 유효 집합에서 빠진다** — 승인 거부가 아니라 호출 자체가 불가능하다.
+ * 막힌 접근은 **조용히 실패하지 않는다** — 무엇을 읽으려 했는지 사람이 확인할 수 있다.
+ */
+function AccessPane({
+  sessionId, grants, offline, onChanged,
+}: { sessionId: string; grants: Grant[]; offline: boolean; onChanged: () => void }) {
+  const [exclusions, setExclusions] = useState<Exclusion[]>([])
+  const [denied, setDenied] = useState<Denied[]>([])
+  const [pattern, setPattern] = useState('')
+  const [newPath, setNewPath] = useState('')
+  const [newTier, setNewTier] = useState<'work' | 'reference'>('reference')
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const [x, d] = await Promise.allSettled([
+      api.get<Exclusion[]>(`/api/grants/exclusions?sessionId=${sessionId}`),
+      api.get<Denied[]>(`/api/sessions/${sessionId}/denied-access`),
+    ])
+    if (x.status === 'fulfilled') setExclusions(x.value)
+    if (d.status === 'fulfilled') setDenied(d.value)
+  }, [sessionId])
+
+  useEffect(() => { void load() }, [load])
+
   return (
-    <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{text}</div>
+    <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <p className="m-0 text-body-sm text-ink-secondary">
+        탐색은 승인받은 범위 안에서만 진행합니다. 범위 밖은 도구가 거부합니다.
+      </p>
+      {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
+
+      <section className="mt-4">
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">승인된 폴더</h2>
+          <span className="font-mono text-mono-sm text-ink-secondary">{grants.length}</span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
+        {grants.length === 0
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">승인된 폴더가 없습니다. 폴더를 승인해야 파일을 읽을 수 있습니다.</p>
+          : (
+            <table className="mt-2 w-full border-collapse text-body-sm">
+              <thead>
+                <tr className="border-b border-line text-left">
+                  {['경로', '권한', '등급', '승인', '작업'].map((h) => (
+                    <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {grants.map((g) => (
+                  <tr key={g.id} className="border-b border-line">
+                    <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{g.path}</td>
+                    <td className="px-2 py-1.5 text-ink-secondary">{g.mode === 'write' ? '읽기 + 쓰기' : '읽기'}</td>
+                    <td className="px-2 py-1.5 text-ink-secondary">{g.tier === 'work' ? '작업 폴더' : '참고 폴더'}</td>
+                    <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                      {new Date(g.grantedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}
+                    </td>
+                    <td className="flex gap-1 px-2 py-1.5">
+                      <button
+                        onClick={async () => {
+                          try { await api.patch(`/api/grants/${g.id}`, { mode: g.mode === 'write' ? 'read' : 'write' }); onChanged(); await load() }
+                          catch (e) { setErr((e as ApiError).message) }
+                        }}
+                        disabled={offline}
+                        className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+                      >
+                        권한 바꾸기
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try { await api.delete(`/api/grants/${g.id}`); onChanged(); await load() }
+                          catch (e) { setErr((e as ApiError).message) }
+                        }}
+                        disabled={offline}
+                        className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+                      >
+                        철회
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+          참고 폴더에는 쓰기 도구가 유효 집합에서 빠집니다 — 승인 거부가 아니라 <strong className="font-semibold text-foreground">호출 자체가 불가능</strong>합니다.
+        </p>
+
+        <div className="mt-2 flex items-end gap-2">
+          <label className="flex-1">
+            <span className="block text-label text-ink-secondary">폴더 경로</span>
+            <input value={newPath} onChange={(e) => setNewPath(e.target.value)} placeholder="~/work/waggle" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
+          </label>
+          <label>
+            <span className="block text-label text-ink-secondary">등급</span>
+            <select value={newTier} onChange={(e) => setNewTier(e.target.value as 'work' | 'reference')} className="mt-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+              <option value="work">작업 폴더 (읽기 + 쓰기)</option>
+              <option value="reference">참고 폴더 (읽기만)</option>
+            </select>
+          </label>
+          <button
+            onClick={async () => {
+              if (!newPath.trim()) { setErr('폴더 경로를 적어야 합니다.'); return }
+              try {
+                await api.post(`/api/sessions/${sessionId}/grants`, {
+                  path: newPath.trim(), mode: newTier === 'work' ? 'write' : 'read', tier: newTier,
+                })
+                setNewPath(''); setErr(null); onChanged(); await load()
+              } catch (e) { setErr((e as ApiError).message) }
+            }}
+            disabled={offline}
+            className="rounded-md border border-line px-2.5 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            폴더 승인
+          </button>
+        </div>
+      </section>
+
+      <section className="mt-5">
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">제외 경로</h2>
+          <span className="text-label text-ink-secondary">승인해도 읽히지 않습니다</span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {exclusions.map((x) => (
+            <span key={x.id} className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas py-0.5 pl-2 pr-1 font-mono text-mono-sm text-foreground">
+              {x.pattern}
+              {x.sessionId === null
+                ? <span className="ml-1 font-sans text-label text-ink-secondary">기본</span>
+                : (
+                  <button
+                    onClick={async () => {
+                      try { await api.delete('/api/grants/exclusions', { id: x.id }); await load() }
+                      catch (e) { setErr((e as ApiError).message) }
+                    }}
+                    aria-label={`${x.pattern} 제외 해제`}
+                    className="rounded p-0.5 text-ink-secondary hover:text-foreground"
+                  >
+                    <Icon paths={icons.close} size={10} />
+                  </button>
+                )}
+            </span>
+          ))}
+        </div>
+        <div className="mt-2 flex gap-2">
+          <input
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value)}
+            onKeyDown={async (e) => {
+              if (e.key !== 'Enter' || !pattern.trim()) return
+              try { await api.post('/api/grants/exclusions', { sessionId, pattern: pattern.trim() }); setPattern(''); await load() }
+              catch (err) { setErr((err as ApiError).message) }
+            }}
+            placeholder="경로 또는 패턴 추가"
+            aria-label="제외 경로 추가"
+            className="flex-1 rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
+          />
+          <button
+            onClick={async () => {
+              if (!pattern.trim()) return
+              try { await api.post('/api/grants/exclusions', { sessionId, pattern: pattern.trim() }); setPattern(''); await load() }
+              catch (e) { setErr((e as ApiError).message) }
+            }}
+            disabled={offline}
+            className="rounded-md border border-line px-2.5 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            추가
+          </button>
+        </div>
+      </section>
+
+      <section className="mt-5">
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">차단된 접근</h2>
+          <span className="font-mono text-mono-sm text-ink-secondary">{denied.length}</span>
+          <span className="h-px flex-1 bg-line" />
+        </div>
+        {denied.length === 0
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">막힌 접근이 없습니다.</p>
+          : (
+            <table className="mt-2 w-full border-collapse text-body-sm">
+              <thead>
+                <tr className="border-b border-line text-left">
+                  {['시각', '경로', '사유'].map((h) => (
+                    <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {denied.map((d) => (
+                  <tr key={d.id} className="border-b border-line">
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                      {new Date(d.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{d.path}</td>
+                    <td className="px-2 py-1.5 text-ink-secondary">{d.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+          무엇을 읽으려 했는지 사람이 확인할 수 있습니다 — 조용히 실패하지 않습니다.
+        </p>
+      </section>
+    </div>
   )
 }
