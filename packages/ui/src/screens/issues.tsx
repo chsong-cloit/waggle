@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  QUERY_FIELDS, OP_LABEL, PRIORITY_LABEL,
+  QUERY_FIELDS, OP_LABEL, PRIORITY_LABEL, TYPE_LABEL,
   condLabel, findField, formatQuery, opTakesValue, parseQuery,
   type QueryCond, type QueryError, type QueryGroup, type QueryNode, type QueryOp,
 } from '@waggle/contracts'
@@ -98,6 +98,10 @@ export function Issues() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [bulkResult, setBulkResult] = useState<BulkOutcome | null>(null)
 
+  const [creating, setCreating] = useState(false)
+  /** 방금 만든 이슈 — 목록에서 강조하고 바로 열 수 있게 한다. */
+  const [created, setCreated] = useState<{ key: string; title: string } | null>(null)
+
   // 사전 — 담당·상태·에픽·스프린트를 이름으로 그린다. id 를 보여 주는 칸은 없다.
   const [members, setMembers] = useState<Member[]>([])
   const [statuses, setStatuses] = useState<Status[]>([])
@@ -184,7 +188,11 @@ export function Issues() {
         <h1 className="m-0 text-heading text-foreground">이슈</h1>
         <div className="flex-1" />
         <ExportButton node={node} disabled={offline} />
-        <button className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover">
+        <button
+          onClick={() => setCreating(true)}
+          disabled={offline}
+          className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+        >
           새 이슈
         </button>
       </header>

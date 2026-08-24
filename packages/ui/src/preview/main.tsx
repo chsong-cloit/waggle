@@ -8,7 +8,7 @@ import { installMockApi } from './mock-api'
 import '@/styles/tokens.css'
 
 /**
- * 디자인 프리뷰 — 16표면을 서버 없이 전부 띄운다.
+ * 디자인 프리뷰 — 17표면을 서버 없이 전부 띄운다.
  *
  * `pnpm --filter @waggle/ui dev` 후 http://localhost:5273/preview.html
  * 하단 바에서 표면을 고르고 라이트/다크를 바꾼다. 실제 앱 코드를 그대로 렌더한다.

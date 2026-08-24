@@ -83,6 +83,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
+      BROKER_URL: ${BROKER_URL:-http://host.docker.internal:4823}
+      BROKER_API_KEY: ${BROKER_API_KEY:-waggle-local-broker}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     ports:
       - '${API_PORT:-3000}:3000'
@@ -112,6 +114,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
+      BROKER_URL: ${BROKER_URL:-http://host.docker.internal:4823}
+      BROKER_API_KEY: ${BROKER_API_KEY:-waggle-local-broker}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     networks: [default, sandbox-net]
     extra_hosts:

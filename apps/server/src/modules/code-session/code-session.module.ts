@@ -3,6 +3,8 @@ import { CodeSessionService } from './code-session.service.js'
 import { CodeIndexService } from './code-index.service.js'
 import { CodeSessionController } from './code-session.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
+import { AgentService } from './agent.service.js'
+import { BrokerClient } from './broker.client.js'
 
 /**
  * 코딩 세션 모듈 — `code-session` 화면(R-43~R-58).
@@ -13,7 +15,7 @@ import { LlmModule } from '../llm/llm.module.js'
 @Module({
   imports: [LlmModule],
   controllers: [CodeSessionController],
-  providers: [CodeSessionService, CodeIndexService],
-  exports: [CodeSessionService, CodeIndexService],
+  providers: [CodeSessionService, CodeIndexService, AgentService, BrokerClient],
+  exports: [CodeSessionService, CodeIndexService, BrokerClient],
 })
 export class CodeSessionModule {}

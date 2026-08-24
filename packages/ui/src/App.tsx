@@ -92,7 +92,7 @@ function useRailExpanded(): [boolean, () => void] {
   return [expanded, toggle]
 }
 
-/** `g` 다음 한 글자로 16표면 도달. 입력 중에는 가로채지 않는다. */
+/** `g` 다음 한 글자로 17표면 도달. 입력 중에는 가로채지 않는다. */
 function useSurfaceShortcuts(onNavigate: (id: ScreenId) => void, onToggleRail: () => void) {
   const pendingG = useRef(false)
   const timer = useRef<number | undefined>(undefined)

@@ -64,6 +64,9 @@ const BACKLOG = '__backlog__'
 
 const STATE_LABEL: Record<string, string> = { planned: '계획', active: '진행 중', closed: '닫힘' }
 
+/** 진행 중 → 계획(시작이 가까운 순). 백로그는 언제나 맨 아래다. */
+const STATE_ORDER: Record<string, number> = { active: 0, planned: 1 }
+
 export function Backlog() {
   const [sprints, setSprints] = useState<Sprint[]>([])
   const [bySprint, setBySprint] = useState<Record<string, Row[]>>({})
@@ -95,8 +98,12 @@ export function Backlog() {
         api.get<Sprint[]>('/api/sprints'),
         api.get<Row[]>('/api/backlog'),
       ])
-      // 닫힌 스프린트는 계획 화면에 남지 않는다 — 담을 수 없는 곳이다
-      const open = list.filter((s) => s.state !== 'closed')
+      // 닫힌 스프린트는 계획 화면에 남지 않는다 — 담을 수 없는 곳이다.
+      // 차례는 **지금 도는 것이 맨 위**다. 서버는 시작일 내림차순으로 주므로
+      // 그대로 두면 아직 시작도 안 한 스프린트가 도는 스프린트 위에 앉는다.
+      const open = list
+        .filter((s) => s.state !== 'closed')
+        .sort((a, b) => (STATE_ORDER[a.state] ?? 9) - (STATE_ORDER[b.state] ?? 9) || a.startsOn.localeCompare(b.startsOn))
       setSprints(open)
       setBacklog(back)
       const entries = await Promise.all(
@@ -221,7 +228,6 @@ export function Backlog() {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">백로그</h1>
-        <span className="text-body-sm text-ink-secondary">다음에 무엇을 담을지 정합니다</span>
         <div className="flex-1" />
         <button
           onClick={() => setCreating(true)}
@@ -314,9 +320,6 @@ export function Backlog() {
                 {unsized > 0 && (
                   <span className="text-label text-ink-secondary">크기 미입력 {unsized}건</span>
                 )}
-                {/* 무엇으로 정렬돼 있는지 말한다 — 순서가 뒤바뀐 것처럼 보이는 첫 번째 이유다 */}
-                <span className="text-label text-ink-secondary">정렬: 순위</span>
-
                 <div className="flex-1" />
 
                 {!isBacklog && g.sprint!.state === 'planned' && (
@@ -378,7 +381,7 @@ export function Backlog() {
                 g.rows.length === 0
                   ? (
                     <p className="m-0 px-3 py-4 text-center text-body-sm text-ink-secondary">
-                      {isBacklog ? '백로그가 비었습니다.' : '여기로 이슈를 끌어 놓거나 «옮기기»로 담으세요.'}
+                      {isBacklog ? '백로그가 비었습니다.' : '아직 담긴 것이 없습니다.'}
                     </p>
                   )
                   : (
@@ -422,17 +425,14 @@ export function Backlog() {
 
               {/*
                 담긴 양과 지난 처리량을 **나란히 놓기만 한다**(시안 Board6).
-                「이만큼 담으세요」라고 말하지 않는다 — 팀의 사정은 숫자에 없다.
+                「이만큼 담으세요」라고 조언하지 않는다 — 그 규칙은 화면에 문장으로 적지 않고
+                여기 컨트롤이 없다는 것으로 지킨다.
               */}
               {!shut && cap && (cap.totalSize > 0 || cap.pastThroughput.length > 0) && (
                 <div className="flex flex-wrap items-end gap-3 border-t border-line px-3 py-2">
                   <span className="self-center text-label uppercase tracking-[0.06em] text-ink-secondary">담긴 양</span>
                   <Bar label="이번" value={cap.totalSize} />
                   {cap.pastThroughput.map((p) => <Bar key={p.sprint} label={p.sprint} value={p.count} muted />)}
-                  <p className="m-0 self-center text-body-sm text-ink-secondary">
-                    {cap.counted < cap.issueCount && `크기 미입력 ${cap.issueCount - cap.counted}건. `}
-                    숫자를 나란히 놓을 뿐, 담을 양을 조언하지 않습니다.
-                  </p>
                 </div>
               )}
             </section>

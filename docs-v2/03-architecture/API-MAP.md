@@ -211,7 +211,10 @@ created: 2026-08-19
 | 스프린트 닫기 | `POST /api/sprints/:id/close` | `{ carryOver:[{ issueId, to }] }` |
 | 스프린트 목록·전환 | `GET /api/sprints?state=` | 계획·진행·종료 |
 | 스프린트 편집 | `PATCH /api/sprints/:id` | 이름·기간·목표 |
-| 백로그 순위 | `POST /api/backlog/reorder` | 드래그·메뉴 공통 경로 |
+| 백로그 순위 | `POST /api/backlog/reorder` | `{ items:[{ id, order }] }` — 드래그·메뉴 공통 경로. **`rank` 에 저장한다(`priority` 아님)** |
+| 백로그 목록 | `GET /api/backlog` | 스프린트 미배정 · 순위 순. 화면 `backlog` |
+| 스프린트에 담긴 것 | `GET /api/sprints/:id/issues` | 순위 순 |
+| 스프린트 삭제 | `DELETE /api/sprints/:id` | 담긴 이슈는 **백로그로 돌아간다**. 진행 중이면 `422` |
 
 ---
 

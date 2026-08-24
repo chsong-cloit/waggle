@@ -44,6 +44,14 @@ const schema = z.object({
   LLM_MAX_TOKENS: z.coerce.number().int().positive().default(8_000),
 
   /**
+   * 로컬 브로커 — 데스크탑 앱이 사용자의 컴퓨터에 여는 좁은 창구.
+   * 서버는 컨테이너 안에 있으므로 호스트를 거쳐 닿는다.
+   */
+  BROKER_URL: z.string().url().default('http://host.docker.internal:4823'),
+  BROKER_API_KEY: z.string().default('waggle-local-broker'),
+  BROKER_TIMEOUT_MS: z.coerce.number().int().positive().default(130_000),
+
+  /**
    * A-15: 일반 세션 코드 실행은 일회용 격리 컨테이너에서 한다.
    */
   SANDBOX_URL: z.string().url().default('http://sandbox:8100'),

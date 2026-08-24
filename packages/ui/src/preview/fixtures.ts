@@ -1,5 +1,5 @@
 /**
- * 디자인 프리뷰용 고정 데이터 — 16표면을 서버 없이 전부 렌더한다.
+ * 디자인 프리뷰용 고정 데이터 — 17표면을 서버 없이 전부 렌더한다.
  *
  * 목적은 시안 검토다. 실제 앱 코드(`screens/*.tsx`)를 그대로 띄우고 토큰만 보므로
  * 별도 아트보드와 달리 "구현과 다른 시안"이 생길 수 없다.
@@ -147,10 +147,12 @@ export const transitions = [
   { id: 'tr-2', to: 'st-1', name: '되돌리기' },
 ]
 
+// 서버 순서 그대로 — `startsOn` 내림차순. 계획 화면이 «진행 중»을 맨 위로 끌어올리는지
+// 프리뷰에서 확인하려면 목도 서버처럼 «계획»을 앞에 두어야 한다.
 export const sprints = [
-  { id: 'sp-24', name: '스프린트 24', goal: '세션이 근거를 말하게 한다', state: 'active', startsOn: '2026-08-12', endsOn: '2026-08-26', version: 3 },
   // 계획 중인 스프린트가 있어야 «시작 · 고치기 · 지우기»가 프리뷰에서 보인다
   { id: 'sp-25', name: '스프린트 25', goal: '설정에서 만든 규칙이 판에 그대로 걸린다', state: 'planned', startsOn: '2026-08-27', endsOn: '2026-09-09', version: 1 },
+  { id: 'sp-24', name: '스프린트 24', goal: '세션이 근거를 말하게 한다', state: 'active', startsOn: '2026-08-12', endsOn: '2026-08-26', version: 3 },
   { id: 'sp-23', name: '스프린트 23', goal: '', state: 'closed', startsOn: '2026-07-29', endsOn: '2026-08-11', version: 9 },
 ]
 
@@ -195,30 +197,37 @@ export const statuses = [
 ]
 
 export const board = {
-  // 서버가 주는 이름 그대로 — `count` · `limit`. 예전 프리뷰는 `wip` 이라 적어
-  // 열 머리가 «할 일 undefined / undefined» 로 떴다.
+  // 서버가 주는 이름 그대로다. 예전 프리뷰는 열에 `wip`, 레인에 `lane` 이라 적어
+  // 열 머리가 «할 일 undefined / undefined» 로 뜨고, 레인은 이름 없이 «2건» 만 떴다.
+  // 목이 계약을 어기면 시안 검토가 없는 버그를 보고 있는 버그를 놓친다.
+  sprint: { id: 'sp-24', name: '스프린트 24', goal: '세션이 근거를 말하게 한다', state: 'active', daysLeft: 4 },
+  swimlaneBy: 'epic',
+  total: 8,
+  filtered: 8,
   // `진행 중`만 상한을 걸어 초과 표시까지 보이게 한다(상한 없음 = null).
   columns: statuses.map((s) => ({
     id: s.id,
     name: s.name,
     category: s.category,
-    count: { 'st-1': 2, 'st-2': 2, 'st-3': 1, 'st-4': 2 }[s.id] ?? 0,
+    count: issueRows.filter((i) => i.statusId === s.id).length,
     limit: s.id === 'st-2' ? 1 : null,
   })),
   swimlanes: [
-    {
-      lane: '세션 신뢰도',
-      cards: issueRows.filter((i) => i.epicId === 'ep-1').map(({ id, key, title, statusId, assigneeId, size, priority }) => ({ id, key, title, statusId, assigneeId, size, priority })),
-    },
-    {
-      lane: '프로젝트 설정',
-      cards: issueRows.filter((i) => i.epicId === 'ep-2').map(({ id, key, title, statusId, assigneeId, size, priority }) => ({ id, key, title, statusId, assigneeId, size, priority })),
-    },
-    {
-      lane: '에픽 없음',
-      cards: issueRows.filter((i) => i.epicId === null).map(({ id, key, title, statusId, assigneeId, size, priority }) => ({ id, key, title, statusId, assigneeId, size, priority })),
-    },
-  ],
+    { key: 'ep-1', label: '세션 신뢰도', progress: { done: 0, total: 2, percent: 0 } },
+    { key: 'ep-2', label: '프로젝트 설정', progress: { done: 1, total: 2, percent: 50 } },
+    { key: 'ep-3', label: '팀 지식 승격', progress: { done: 1, total: 2, percent: 50 } },
+    { key: '__none__', label: '에픽 없음', progress: null },
+  ].map((lane) => ({
+    ...lane,
+    cards: issueRows
+      .filter((i) => (lane.key === '__none__' ? i.epicId === null : i.epicId === lane.key))
+      .map((i) => ({
+        id: i.id, key: i.key, title: i.title, type: i.type,
+        statusId: i.statusId, assigneeId: i.assigneeId, epicId: i.epicId,
+        priority: i.priority, size: i.size, dueOn: null,
+        blocked: i.key === 'WGL-121', overridden: false, version: i.version,
+      })),
+  })),
 }
 
 export const calendar = [

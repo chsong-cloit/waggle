@@ -2,6 +2,8 @@ import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityE
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { AgentService } from './agent.service.js'
+import { BrokerClient } from './broker.client.js'
 
 /**
  * 코딩 세션 서비스 — `code-session` 화면(R-43~R-58).
@@ -19,6 +21,8 @@ export class CodeSessionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
+    private readonly agent: AgentService,
+    private readonly broker: BrokerClient,
   ) {}
 
   /** `POST /api/sessions` — 세션 열기 (에픽 단위) */
@@ -163,6 +167,13 @@ export class CodeSessionService {
     await this.prisma.sessionTurn.update({
       where: { id: turn.id },
       data: { runId },
+    })
+
+    // **여기서 실제로 돈다.** 예전에는 Run 행만 만들고 아무도 실행하지 않아
+    // 화면이 영원히 「도는 중」이었다 — 기능이 없는 것과 같았다.
+    // 응답은 기다리지 않는다: 턴은 몇십 초가 걸리고, 화면은 단계가 쌓이는 것을 본다.
+    void this.agent.runTurn(turn.id, runId, id, input).catch(() => {
+      // runTurn 이 스스로 실패를 기록한다. 여기서 또 삼키지 않도록 남길 것은 없다.
     })
 
     return { turnId: turn.id, seq, runId }
@@ -334,27 +345,71 @@ export class CodeSessionService {
   }
 
   /** `POST /api/turns/:turnId/edits/:editId/apply` — 변경 반영 */
-  async applyEdit(turnId: string, _editId: string, userId: string, excludeLines: number[]) {
+  /**
+   * `POST /api/turns/:turnId/edits/:editId/apply` — 제안된 변경을 **실제로 쓴다.**
+   *
+   * 여기가 승인이 값을 갖는 지점이다. 예전에는 `applied: true` 만 돌려주고 파일을
+   * 건드리지 않아, 사람이 «반영»을 눌러도 아무 일도 일어나지 않았다.
+   */
+  async applyEdit(turnId: string, editId: string, userId: string, excludeLines: number[]) {
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
 
     const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
     if (!session || session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 반영할 수 있습니다.' })
 
-    // 줄 제외 목록과 함께 반영 — 실제 파일 쓰기는 로컬 브로커가 수행
-    return { turnId, editId: _editId, applied: true, excludedLines: excludeLines }
+    const artifact = await this.prisma.artifact.findUnique({ where: { id: editId } })
+    if (!artifact || artifact.kind !== 'edit') {
+      throw new NotFoundException({ code: 'target_gone', message: '반영할 변경을 찾을 수 없습니다.' })
+    }
+    const p = artifact.payload as { path: string; after: string; lines?: Array<{ kind: string; text: string; no?: number }> }
+
+    // 「이 줄만 빼기」 — 제외된 추가 줄을 되돌린 내용을 만든다
+    const excluded = new Set(excludeLines)
+    const content = excluded.size === 0
+      ? p.after
+      : (p.lines ?? [])
+          .filter((l) => !(l.kind === 'add' && l.no !== undefined && excluded.has(l.no)))
+          .filter((l) => l.kind !== 'del')
+          .map((l) => l.text)
+          .join('\n')
+
+    const written = await this.broker.write(p.path, content)
+    await this.prisma.artifact.update({ where: { id: editId }, data: { accepted: true } })
+
+    // 되돌릴 수 있게 그 직전 내용을 체크포인트로 남긴다
+    await this.prisma.checkpoint.create({
+      data: {
+        id: ulid(), sessionId: turn.sessionId, turnId,
+        files: [{ path: p.path, before: written.before }] as any,
+      },
+    })
+
+    return { turnId, editId, applied: true, path: p.path, excludedLines: excludeLines }
   }
 
   /** `POST /api/turns/:turnId/commands/:cmdId/approve` — 명령 승인 */
-  async approveCommand(turnId: string, _cmdId: string, userId: string) {
+  /** `POST /api/turns/:turnId/commands/:cmdId/approve` — 제안된 명령을 **실제로 돌린다.** */
+  async approveCommand(turnId: string, cmdId: string, userId: string) {
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
 
     const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
     if (!session || session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 승인할 수 있습니다.' })
 
-    // 비가역 명령은 자동 승인 무시 — 항상 사람이 승인
-    return { turnId, cmdId: _cmdId, approved: true }
+    const artifact = await this.prisma.artifact.findUnique({ where: { id: cmdId } })
+    if (!artifact || artifact.kind !== 'command') {
+      throw new NotFoundException({ code: 'target_gone', message: '실행할 명령을 찾을 수 없습니다.' })
+    }
+    const p = artifact.payload as { command: string; args?: string[] }
+    const [head, ...rest] = p.command.split(/\s+/)
+    const result = await this.broker.exec(head, p.args?.length ? p.args : rest)
+
+    await this.prisma.artifact.update({
+      where: { id: cmdId },
+      data: { accepted: true, payload: { ...(artifact.payload as object), result } as any },
+    })
+    return { turnId, cmdId, approved: true, result }
   }
 
   /** `POST /api/turns/:turnId/verify/stop` — 검증 루프 중단 */

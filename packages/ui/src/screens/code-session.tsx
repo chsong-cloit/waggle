@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { desktop } from '@waggle/contracts/desktop'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
@@ -49,6 +50,44 @@ interface RunDetail {
   id: string; kind: string; state: string; terminalReason: string | null
   steps: Array<{ id: string; seq: number; kind: string; label: string; state: string; detail: unknown }>
   artifacts: RunArtifact[]
+}
+
+/**
+ * 서버가 파일에 닿는 유일한 창구. 데스크탑 앱이 사용자의 기계에서 연다.
+ * 키는 서버의 `BROKER_API_KEY` 기본값과 같아야 한다 — 다르면 브로커가 401 을 낸다.
+ */
+const BROKER_KEY = 'waggle-local-broker'
+
+/**
+ * 승인된 작업 폴더가 있으면 브로커를 켠다.
+ *
+ * 예전에는 아무도 이 다리를 놓지 않아, 폴더를 승인해도 서버는 파일에 닿을 수 없었다 —
+ * 세션이 «도는 중»에서 멈추던 이유의 절반이다.
+ * 웹으로 열었으면 데스크탑 브리지가 없으므로 **그 사실을 그대로 알린다.**
+ */
+function useBroker(workPath: string | undefined): { on: boolean; reason: string | null } {
+  const [state, setState] = useState<{ on: boolean; reason: string | null }>({ on: false, reason: null })
+
+  useEffect(() => {
+    const bridge = desktop()
+    if (!bridge) {
+      setState({ on: false, reason: '브라우저에서는 로컬 폴더를 읽을 수 없습니다. 데스크탑 앱으로 여세요.' })
+      return
+    }
+    if (!workPath) {
+      setState({ on: false, reason: '승인된 작업 폴더가 없습니다.' })
+      return
+    }
+    let alive = true
+    void bridge.startBroker(workPath, BROKER_KEY)
+      .then(() => { if (alive) setState({ on: true, reason: null }) })
+      .catch((e: unknown) => {
+        if (alive) setState({ on: false, reason: `로컬 브로커를 켜지 못했습니다 — ${String(e)}` })
+      })
+    return () => { alive = false }
+  }, [workPath])
+
+  return state
 }
 
 const INDEX_STATE_LABEL: Record<string, string> = {
@@ -268,6 +307,9 @@ function SessionView({
 
   useEffect(() => { void load() }, [load])
 
+  const workPath = grants.find((g) => g.tier === 'work')?.path
+  const broker = useBroker(workPath)
+
   if (!session) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
 
   const closed = !!session.closedAt
@@ -380,6 +422,7 @@ function SessionView({
 
       <RightRail
         session={session}
+        broker={broker}
         context={context}
         index={index}
         grants={grants}
@@ -672,9 +715,10 @@ function ArtifactBlock({
 // ────────────────────────── 오른쪽 레일 ──────────────────────────
 
 function RightRail({
-  session, context, index, grants, processes, offline, onPatch, onChanged,
+  session, broker, context, index, grants, processes, offline, onPatch, onChanged,
 }: {
   session: Session
+  broker: { on: boolean; reason: string | null }
   context: Context | null
   index: IndexStatus | null
   grants: Grant[]
@@ -742,6 +786,9 @@ function RightRail({
           : <p className="m-0 mt-1 text-body-sm text-ink-secondary">승인된 작업 폴더가 없습니다.</p>}
         <p className="m-0 mt-0.5 text-label text-ink-secondary">
           참고 폴더 {refs.length}{refs.length > 0 ? ' · 읽기만' : ''}
+        </p>
+        <p className={cn('m-0 mt-1 text-label', broker.on ? 'text-ink-secondary' : 'text-warning')}>
+          {broker.on ? '로컬 브로커 켜짐 — 파일을 읽을 수 있습니다.' : broker.reason ?? '로컬 브로커 꺼짐'}
         </p>
       </section>
 
