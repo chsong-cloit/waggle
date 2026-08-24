@@ -1,255 +1,269 @@
-import { useEffect, useState, useCallback, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { getMe } from '@/lib/auth'
+import { Icon, icons } from '@/components/icon'
 
 /**
- * `epics` — 에픽(R-12 ~ R-21 · R-87 · R-110).
+ * `epics` — 에픽 (T-21 · R-12 ~ R-21 · R-87 · R-110).
  *
- * 시간축 + 기간 미정 트레이 + 상세 패널.
- * 겹치는 에픽은 아래 행으로 자동 배치.
- * 진척은 숫자와 함께 (색 채움 단독 금지).
- * 하위 0건은 «하위 이슈 없음» — 0%로 안 그려진다.
+ * **이 화면이 제품의 관문이다.** 에픽이 AI 의 맥락 경계이므로 에픽이 없으면 AI 를 켤 수 없다.
+ *
+ * 시간축이 주인공이고, 겹치는 에픽은 아래 행으로 자동 배치된다.
+ * 진척은 **숫자와 함께** 그린다 — 채움 단독 금지. 하위 0건은 0% 가 아니라 «하위 이슈 없음».
+ *
+ * AI 가 만들고 사람이 확정하기 «전»인 것(초안·후보)은 바이올렛 + 파선 + 배지 3중이고,
+ * 넣기·만들기로 확정되면 그 세 흔적이 모두 사라진다.
+ *
+ * 드래그(막대 끝·본체)에는 상세 패널의 **날짜 입력**이 키보드 대체 경로로 붙는다.
  */
 
+type ViewMode = 'quarter' | 'half' | 'year'
+const MONTHS: Record<ViewMode, number> = { quarter: 3, half: 6, year: 12 }
+const MODE_LABEL: Record<ViewMode, string> = { quarter: '분기', half: '반기', year: '연' }
+
+interface Ground { id: string; kind: string; refId: string; quote: string }
 interface EpicBar {
-  id: string
-  key: string
-  title: string
-  goal: string
-  scope: string
-  startsOn: string | null
-  endsOn: string | null
+  id: string; key: string; title: string; goal: string; scope: string
+  startsOn: string | null; endsOn: string | null
   progress: { done: number; total: number; size: number; category: string } | null
   delay: boolean
   deps: string[]
   releaseMarkers: Array<{ id: string; name: string; date: string }>
+  version?: number
 }
-
 interface DraftResult {
   runId: string
-  drafts: Array<{ field: string; text: string | null; reason?: string; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }>
+  drafts: Array<{ field: string; text: string | null; reason?: string; grounds: Ground[] }>
 }
-
 interface SplitResult {
   runId: string
-  candidates: Array<{ title: string; dod: Array<{ id: string; text: string; checked: boolean }>; size: number | null; type: string; grounds: Array<{ id: string; kind: string; refId: string; quote: string }>; duplicateOf?: string }>
+  candidates: Array<{
+    title: string; dod: Array<{ id: string; text: string; checked: boolean }>
+    size: number | null; type: string; grounds: Ground[]; duplicateOf?: string
+  }>
 }
 
-type ViewMode = 'quarter' | 'half' | 'year'
+const DAY = 86_400_000
 
 export function Epics() {
-  const [epics, setEpics] = useState<EpicBar[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const me = getMe()
+  const [epics, setEpics] = useState<EpicBar[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [offline, setOffline] = useState(false)
+  const [mode, setMode] = useState<ViewMode>('quarter')
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<ViewMode>('quarter')
-  const [showCreate, setShowCreate] = useState(false)
-  const [newTitle, setNewTitle] = useState('')
+  const [creating, setCreating] = useState(false)
 
   const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+    setFailed(false)
     try {
-      const data = await api.get<EpicBar[]>('/api/epics')
-      setEpics(data)
+      setEpics(await api.get<EpicBar[]>('/api/epics'))
+      setOffline(false)
     } catch (e) {
-      setError((e as ApiError).message)
-    } finally {
-      setLoading(false)
+      const err = e as ApiError
+      if (err.isOffline) setOffline(true)
+      else { setFailed(true); setEpics((cur) => cur ?? []) }
     }
   }, [])
 
   useEffect(() => { void load() }, [load])
 
-  const onCreate = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!newTitle.trim()) return
-    try {
-      await api.post('/api/epics', { title: newTitle })
-      setNewTitle('')
-      setShowCreate(false)
-      void load()
-    } catch (e) {
-      setError((e as ApiError).message)
-    }
+  const selected = epics?.find((e) => e.id === selectedId) ?? null
+  const dated = epics?.filter((e) => e.startsOn && e.endsOn) ?? []
+  const undated = epics?.filter((e) => !e.startsOn || !e.endsOn) ?? []
+
+  if (epics === null) {
+    return <div className="m-6 h-40 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />
   }
 
-  const dated = epics.filter((e) => e.startsOn && e.endsOn)
-  const undated = epics.filter((e) => !e.startsOn || !e.endsOn)
-  const selected = epics.find((e) => e.id === selectedId) ?? null
-
-  // 빈 상태 — 큰 CTA
-  if (!loading && epics.length === 0 && !error) {
+  // 빈 상태 — 빈 표가 아니라 화면 중앙 큰 CTA 하나
+  if (epics.length === 0 && !failed) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4">
         <div className="text-center">
-          <h1 className="mb-2 text-xl font-semibold text-foreground">첫 에픽을 세우세요.</h1>
-          <p className="text-sm text-muted-foreground">에픽은 AI가 볼 맥락의 단위입니다. 에픽이 없으면 AI를 켤 수 없습니다.</p>
+          <h1 className="m-0 text-display text-foreground">첫 에픽을 세우세요.</h1>
+          <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+            에픽은 AI가 볼 맥락의 단위입니다. 에픽이 없으면 AI를 켤 수 없습니다.
+          </p>
         </div>
-        <button onClick={() => setShowCreate(true)} className="rounded-lg bg-accent px-6 py-3 text-sm font-medium text-accent-foreground">
+        <button
+          onClick={() => setCreating(true)}
+          className="rounded-lg bg-accent px-6 py-3 text-body font-medium text-accent-fg hover:bg-accent-hover"
+        >
           첫 에픽 세우기
         </button>
-        {showCreate && <CreateDialog title={newTitle} setTitle={setNewTitle} onSubmit={onCreate} onCancel={() => setShowCreate(false)} />}
+        {creating && <CreateDialog onDone={() => { setCreating(false); void load() }} onCancel={() => setCreating(false)} />}
       </div>
     )
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* 헤더 */}
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
+        <h1 className="m-0 text-heading text-foreground">에픽</h1>
         <span className="font-mono text-mono-sm text-ink-secondary">{epics.length}건</span>
         <div className="flex-1" />
-        <div className="flex gap-1">
-          {(['quarter', 'half', 'year'] as const).map((m) => (
+        <div className="flex gap-1" role="group" aria-label="기간 범위">
+          {(Object.keys(MONTHS) as ViewMode[]).map((m) => (
             <button
               key={m}
-              onClick={() => setViewMode(m)}
-              className={cn('rounded px-2 py-1 text-xs', viewMode === m ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-inset')}
+              onClick={() => setMode(m)}
+              aria-pressed={mode === m}
+              className={cn(
+                'rounded-md px-2 py-1 text-label',
+                mode === m ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset',
+              )}
             >
-              {m === 'quarter' ? '분기' : m === 'half' ? '반기' : '연'}
+              {MODE_LABEL[m]}
             </button>
           ))}
         </div>
-        <button onClick={() => setShowCreate(true)} className="rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-foreground">
+        <button
+          onClick={() => setCreating(true)}
+          className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover"
+        >
           새 에픽
         </button>
       </header>
 
-      {error && <div className="bg-danger-surface px-4 py-2 text-body-sm text-danger">{error} <button onClick={() => void load()} className="underline">다시 시도</button></div>}
+      {offline && (
+        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={15} className="flex-none" />
+          오프라인 — 마지막으로 받은 내용입니다.
+        </p>
+      )}
+      {failed && (
+        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-card px-4 py-2 text-body-sm text-ink-secondary">
+          <Icon paths={icons.warning} size={14} className="flex-none text-warning" />
+          불러오지 못했습니다.
+          <button onClick={() => void load()} className="text-accent-strong underline">다시 시도</button>
+        </p>
+      )}
 
-      {/* 기간 미정 트레이 */}
+      {/* 기간 미정 트레이 — 제목만 만든 에픽이 축에서 사라지지 않게 축 «위»에 상주한다 */}
       {undated.length > 0 && (
-        <div className="border-b border-border bg-inset px-4 py-2">
-          <span className="mb-1 block text-xs text-muted-foreground">기간 미정 ({undated.length})</span>
-          <div className="flex flex-wrap gap-2">
-            {undated.map((e) => (
-              <button
-                key={e.id}
-                onClick={() => setSelectedId(e.id)}
-                className={cn('rounded border px-2 py-1 text-xs', selectedId === e.id ? 'border-accent bg-accent/10' : 'border-border bg-card hover:bg-inset')}
-              >
-                {e.title}
-              </button>
-            ))}
-          </div>
+        <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-inset px-4 py-2">
+          <span className="text-label text-ink-secondary">기간 미정 {undated.length}</span>
+          {undated.map((e) => (
+            <button
+              key={e.id}
+              onClick={() => setSelectedId(e.id)}
+              className={cn(
+                'rounded-md border px-2 py-1 text-label',
+                selectedId === e.id ? 'border-accent-bar bg-card text-foreground' : 'border-border bg-card text-ink-secondary hover:text-foreground',
+              )}
+            >
+              {e.title}
+            </button>
+          ))}
         </div>
       )}
 
-      {/* 시간축 */}
       <div className="min-h-0 flex-1 overflow-auto p-4">
-        {loading ? (
-          <p className="text-sm text-muted-foreground">불러오는 중…</p>
-        ) : (
-          <Timeline epics={dated} viewMode={viewMode} selectedId={selectedId} onSelect={setSelectedId} />
-        )}
+        <Timeline epics={dated} mode={mode} selectedId={selectedId} onSelect={setSelectedId} />
       </div>
 
-      {/* 상세 패널 */}
-      {selected && <DetailPanel epic={selected} onUpdated={load} />}
+      {selected && (
+        <DetailPanel
+          key={selected.id}
+          epic={selected}
+          aiConnected={me?.aiConnected ?? false}
+          offline={offline}
+          onChanged={load}
+        />
+      )}
 
-      {showCreate && <CreateDialog title={newTitle} setTitle={setNewTitle} onSubmit={onCreate} onCancel={() => setShowCreate(false)} />}
+      {creating && <CreateDialog onDone={() => { setCreating(false); void load() }} onCancel={() => setCreating(false)} />}
     </div>
   )
 }
 
-/** 시간축 — 겹침 자동 배치 */
-function Timeline({ epics, viewMode, selectedId, onSelect }: {
-  epics: EpicBar[]
-  viewMode: ViewMode
-  selectedId: string | null
-  onSelect: (id: string) => void
+/** 시간축 — 겹치면 아래 행으로 자동 배치. 오늘 세로선이 항상 보인다. */
+function Timeline({ epics, mode, selectedId, onSelect }: {
+  epics: EpicBar[]; mode: ViewMode; selectedId: string | null; onSelect: (id: string) => void
 }) {
-  const now = new Date()
-  const months = viewMode === 'quarter' ? 3 : viewMode === 'half' ? 6 : 12
-  const startMonth = new Date(now.getFullYear(), now.getMonth() - Math.floor(months / 3), 1)
-  const endMonth = new Date(startMonth.getFullYear(), startMonth.getMonth() + months, 0)
-  const totalDays = (endMonth.getTime() - startMonth.getTime()) / 86_400_000
+  const { start, totalDays, months } = useMemo(() => {
+    const now = new Date()
+    const n = MONTHS[mode]
+    const s = new Date(now.getFullYear(), now.getMonth() - Math.floor(n / 3), 1)
+    const e = new Date(s.getFullYear(), s.getMonth() + n, 0)
+    const days = (e.getTime() - s.getTime()) / DAY
+    const ms = Array.from({ length: n }, (_, i) => {
+      const d = new Date(s.getFullYear(), s.getMonth() + i, 1)
+      return { label: `${d.getMonth() + 1}월`, left: ((d.getTime() - s.getTime()) / DAY / days) * 100 }
+    })
+    return { start: s, totalDays: days, months: ms }
+  }, [mode])
 
-  // 행 배치 — 겹치면 아래로
-  const rows: EpicBar[][] = []
-  for (const epic of epics) {
-    let placed = false
-    for (const row of rows) {
-      const last = row[row.length - 1]
-      if (last.endsOn && epic.startsOn && new Date(last.endsOn) < new Date(epic.startsOn)) {
-        row.push(epic)
-        placed = true
-        break
-      }
+  const rows = useMemo(() => {
+    const out: EpicBar[][] = []
+    for (const epic of epics) {
+      const row = out.find((r) => {
+        const last = r[r.length - 1]
+        return last.endsOn && epic.startsOn && new Date(last.endsOn) < new Date(epic.startsOn)
+      })
+      if (row) row.push(epic)
+      else out.push([epic])
     }
-    if (!placed) rows.push([epic])
-  }
+    return out
+  }, [epics])
 
-  const monthLabels: Array<{ label: string; left: number }> = []
-  for (let i = 0; i < months; i++) {
-    const d = new Date(startMonth.getFullYear(), startMonth.getMonth() + i, 1)
-    const left = ((d.getTime() - startMonth.getTime()) / 86_400_000) / totalDays * 100
-    monthLabels.push({ label: `${d.getMonth() + 1}월`, left })
-  }
-
-  const todayLeft = ((now.getTime() - startMonth.getTime()) / 86_400_000) / totalDays * 100
+  const todayLeft = ((Date.now() - start.getTime()) / DAY / totalDays) * 100
 
   return (
-    <div className="relative min-w-[600px]">
-      {/* 월 라벨 */}
+    <div className="relative min-w-[40rem]">
       <div className="relative h-6 border-b border-border">
-        {monthLabels.map((m, i) => (
-          <div key={i} className="absolute top-0 pl-1.5 text-label font-medium text-ink-secondary" style={{ left: `${m.left}%` }}>
+        {months.map((m, i) => (
+          <span key={i} className="absolute top-0 pl-1.5 text-label font-medium text-ink-secondary" style={{ left: `${m.left}%` }}>
             {m.label}
-          </div>
+          </span>
         ))}
       </div>
-
-      {/* 월 경계 세로선 — 막대가 어느 달에 걸쳐 있는지 눈으로 읽히게 한다 */}
-      {monthLabels.map((m, i) => (
-        <div key={`grid-${i}`} className="absolute top-0 bottom-0 w-px bg-line" style={{ left: `${m.left}%` }} aria-hidden="true" />
+      {months.map((m, i) => (
+        <span key={`g-${i}`} className="absolute bottom-0 top-0 w-px bg-line" style={{ left: `${m.left}%` }} aria-hidden="true" />
       ))}
-
-      {/* 오늘 세로선 — 선만으로는 무엇인지 모른다. 라벨을 붙인다 */}
       {todayLeft >= 0 && todayLeft <= 100 && (
-        <div className="absolute top-0 bottom-0 w-px bg-accent" style={{ left: `${todayLeft}%` }}>
+        <span className="absolute bottom-0 top-0 w-px bg-accent-bar" style={{ left: `${todayLeft}%` }}>
           <span className="absolute -top-0.5 left-1 whitespace-nowrap rounded-sm bg-accent px-1 text-label font-semibold text-accent-fg">
             오늘
           </span>
-        </div>
+        </span>
       )}
 
-      {/* 에픽 막대 */}
-      <div className="relative space-y-1 pt-1">
-        {rows.map((row, rowIdx) => (
-          <div key={rowIdx} className="relative h-10">
+      <div className="relative flex flex-col gap-1 pt-1">
+        {rows.map((row, ri) => (
+          <div key={ri} className="relative h-10">
             {row.map((epic) => {
-              const start = epic.startsOn ? new Date(epic.startsOn) : null
-              const end = epic.endsOn ? new Date(epic.endsOn) : null
-              if (!start || !end) return null
-              const left = Math.max(0, ((start.getTime() - startMonth.getTime()) / 86_400_000) / totalDays * 100)
-              const width = Math.min(100 - left, ((end.getTime() - start.getTime()) / 86_400_000) / totalDays * 100)
-              const progressPct = epic.progress ? (epic.progress.done / epic.progress.total) * 100 : 0
-
+              const s = new Date(epic.startsOn!).getTime()
+              const e = new Date(epic.endsOn!).getTime()
+              const left = Math.max(0, ((s - start.getTime()) / DAY / totalDays) * 100)
+              const width = Math.min(100 - left, ((e - s) / DAY / totalDays) * 100)
+              const pct = epic.progress && epic.progress.total > 0
+                ? Math.round((epic.progress.done / epic.progress.total) * 100) : 0
               return (
                 <button
                   key={epic.id}
                   onClick={() => onSelect(epic.id)}
+                  aria-pressed={selectedId === epic.id}
                   className={cn(
-                    'absolute top-0 flex h-9 items-center rounded border px-2 text-xs transition-colors',
-                    selectedId === epic.id ? 'border-accent ring-1 ring-accent' : 'border-border hover:border-accent/50',
+                    'absolute top-0 flex h-9 items-center gap-2 overflow-hidden rounded-md border px-2 text-label',
                     epic.delay ? 'bg-danger-surface' : 'bg-card',
+                    selectedId === epic.id ? 'border-accent-bar ring-1 ring-accent-bar' : 'border-border hover:border-border-strong',
                   )}
-                  style={{ left: `${left}%`, width: `${Math.max(2, width)}%` }}
-                  title={epic.title}
+                  style={{ left: `${left}%`, width: `${Math.max(4, width)}%` }}
                 >
-                  <span className="truncate">{epic.title}</span>
-                  {epic.progress && (
-                    <span className="ml-auto flex-none pl-2 text-muted-foreground">
-                      {epic.progress.done}/{epic.progress.total}
-                      {epic.progress.total > 0 && ` (${Math.round(progressPct)}%)`}
+                  <span className="truncate text-foreground">{epic.title}</span>
+                  <span className="ml-auto flex-none font-mono text-mono-sm text-ink-secondary">
+                    {epic.progress
+                      ? `${epic.progress.done}/${epic.progress.total} (${pct}%)`
+                      : '하위 이슈 없음'}
+                  </span>
+                  {epic.delay && (
+                    <span className="flex flex-none items-center gap-0.5 font-medium text-danger">
+                      <Icon paths={icons.warning} size={12} />지연
                     </span>
                   )}
-                  {!epic.progress && (
-                    <span className="ml-auto flex-none pl-2 text-muted-foreground">하위 이슈 없음</span>
-                  )}
-                  {epic.delay && <span className="flex-none pl-1 font-medium text-danger">지연</span>}
                 </button>
               )
             })}
@@ -260,236 +274,282 @@ function Timeline({ epics, viewMode, selectedId, onSelect }: {
   )
 }
 
-/** 상세 패널 */
-function DetailPanel({ epic, onUpdated }: { epic: EpicBar; onUpdated: () => void }) {
-  const [goal, setGoal] = useState(epic.goal)
-  const [scope, setScope] = useState(epic.scope)
-  const [version, setVersion] = useState(0)
-  const [drafts, setDrafts] = useState<DraftResult | null>(null)
-  const [splitResult, setSplitResult] = useState<SplitResult | null>(null)
-  const [eligibility, setEligibility] = useState<{ ok: boolean; reason?: string } | null>(null)
-  const [aiLoading, setAiLoading] = useState(false)
-  const [aiError, setAiError] = useState<string | null>(null)
-  const [selectedCandidates, setSelectedCandidates] = useState<Set<number>>(new Set())
-  const [undoToken, setUndoToken] = useState<string | null>(null)
-  const [saveMsg, setSaveMsg] = useState<string | null>(null)
-
-  useEffect(() => {
-    setGoal(epic.goal)
-    setScope(epic.scope)
-    // eligibility 조회
-    api.get<{ ok: boolean; reason?: string }>(`/api/epics/${epic.id}/draft/eligibility`)
-      .then(setEligibility)
-      .catch(() => setEligibility(null))
-  }, [epic.id])
-
-  const onPatch = async (patch: Record<string, unknown>) => {
-    try {
-      const res = await api.patch<{ version: number }>(`/api/epics/${epic.id}`, { ...patch, version })
-      setVersion(res.version)
-      onUpdated()
-    } catch (e) {
-      setAiError((e as ApiError).message)
-    }
+function CreateDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true)
+    try { await api.post('/api/epics', { title }); onDone() } catch { /* 저하 */ } finally { setBusy(false) }
   }
-
-  const onAiDraft = async () => {
-    setAiLoading(true)
-    setAiError(null)
-    try {
-      const res = await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, { fields: ['goal', 'scope', 'dod'] })
-      setDrafts(res)
-    } catch (e) {
-      setAiError((e as ApiError).message)
-    } finally {
-      setAiLoading(false)
-    }
-  }
-
-  const onSplit = async () => {
-    setAiLoading(true)
-    setAiError(null)
-    try {
-      const res = await api.post<SplitResult>(`/api/epics/${epic.id}/split`)
-      setSplitResult(res)
-      // 중복 후보는 자동 해제
-      const initial = new Set<number>()
-      res.candidates.forEach((c, i) => { if (!c.duplicateOf) initial.add(i) })
-      setSelectedCandidates(initial)
-    } catch (e) {
-      setAiError((e as ApiError).message)
-    } finally {
-      setAiLoading(false)
-    }
-  }
-
-  const onBulkCreate = async () => {
-    if (!splitResult) return
-    const items = splitResult.candidates.filter((_, i) => selectedCandidates.has(i))
-    if (items.length === 0) return
-    try {
-      const res = await api.post<{ items: Array<{ id: string; key: string; title: string }>; undoToken: string }>(
-        '/api/issues/bulk',
-        { epicId: epic.id, items, runId: splitResult.runId },
-      )
-      setUndoToken(res.undoToken)
-      setSaveMsg(`${res.items.length}건을 만들었습니다.`)
-      setSplitResult(null)
-      onUpdated()
-      setTimeout(() => setUndoToken(null), 10_000)
-    } catch (e) {
-      setAiError((e as ApiError).message)
-    }
-  }
-
-  const onUndo = async () => {
-    if (!undoToken) return
-    try {
-      await api.post('/api/issues/bulk/undo', { undoToken })
-      setUndoToken(null)
-      setSaveMsg('되돌렸습니다.')
-      onUpdated()
-    } catch (e) {
-      setAiError((e as ApiError).message)
-    }
-  }
-
-  const aiDisabled = eligibility ? !eligibility.ok : undefined
-  const aiDisabledReason = eligibility?.reason === 'no_team_docs' ? '이 팀에 아직 공유된 문서가 없습니다.' : null
-
   return (
-    <div className="flex-none border-t border-border bg-panel p-4" style={{ maxHeight: '40vh', overflowY: 'auto' }}>
-      <div className="mb-3 flex items-center gap-2">
-        <h2 className="text-sm font-semibold text-foreground">{epic.title}</h2>
-        <span className="font-mono text-xs text-muted-foreground">{epic.key}</span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        {/* 좌: 목표·범 */}
-        <div className="space-y-2">
-          <div>
-            <label className="text-xs text-muted-foreground">목표</label>
-            <textarea value={goal} onChange={(e) => setGoal(e.target.value)} onBlur={() => goal !== epic.goal && onPatch({ goal })} rows={2} className="w-full rounded border border-border bg-inset px-2 py-1 text-sm" />
-          </div>
-          <div>
-            <label className="text-xs text-muted-foreground">범위</label>
-            <textarea value={scope} onChange={(e) => setScope(e.target.value)} onBlur={() => scope !== epic.scope && onPatch({ scope })} rows={2} className="w-full rounded border border-border bg-inset px-2 py-1 text-sm" />
-          </div>
-        </div>
-
-        {/* 우: 진척·AI 버튼 */}
-        <div className="space-y-2">
-          {epic.progress ? (
-            <div className="text-xs text-muted-foreground">
-              하위 이슈 {epic.progress.total} (완료 {epic.progress.done}) · 크기 {epic.progress.size}%
-              {epic.delay && <span className="font-medium text-danger"> · 지연</span>}
-            </div>
-          ) : (
-            <div className="text-xs text-muted-foreground">하위 이슈 없음</div>
-          )}
-
-          <div className="flex gap-2">
-            <button onClick={onAiDraft} disabled={aiLoading || aiDisabled} className="rounded bg-accent px-3 py-1.5 text-xs text-accent-foreground disabled:opacity-50" title={aiDisabledReason ?? ''}>
-              AI로 채우기
-            </button>
-            <button onClick={onSplit} disabled={aiLoading || aiDisabled} className="rounded border border-border px-3 py-1.5 text-xs disabled:opacity-50" title={aiDisabledReason ?? ''}>
-              이슈로 쪼개기
-            </button>
-          </div>
-          {aiDisabledReason && <p className="text-xs text-muted-foreground">{aiDisabledReason}</p>}
-          {aiError && <p className="rounded-md bg-danger-surface px-2 py-1 text-label text-danger">{aiError}</p>}
-        </div>
-      </div>
-
-      {/* 초안 패널 */}
-      {drafts && (
-        <div className="mt-3 space-y-2 rounded border border-border bg-card p-3">
-          <h3 className="text-xs font-medium text-foreground">AI 초안 — 사람 확정 전</h3>
-          {drafts.drafts.map((d) => (
-            <div key={d.field}>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">{d.field}</span>
-                {d.text === null && <span className="text-xs text-muted-foreground">근거 없음</span>}
-                {d.grounds.length > 0 && d.grounds.map((g) => (
-                  <span key={g.id} className="rounded bg-inset px-1 py-0.5 text-xs text-muted-foreground" title={g.quote}>
-                    근거: {g.quote}
-                  </span>
-                ))}
-              </div>
-              {d.text !== null && <p className="mt-1 text-sm text-foreground">{d.text}</p>}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 쪼개기 후보 */}
-      {splitResult && (
-        <div className="mt-3 space-y-2 rounded border border-border bg-card p-3">
-          <h3 className="text-xs font-medium text-foreground">후보 {splitResult.candidates.length}건 — 아직 만들어지지 않았습니다.</h3>
-          {splitResult.candidates.map((c, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <input type="checkbox" checked={selectedCandidates.has(i)} onChange={(e) => {
-                const next = new Set(selectedCandidates)
-                if (e.target.checked) { next.add(i) } else { next.delete(i) }
-                setSelectedCandidates(next)
-              }} disabled={!!c.duplicateOf} />
-              <input value={c.title} onChange={(e) => {
-                const next = [...splitResult.candidates]
-                next[i] = { ...c, title: e.target.value }
-                setSplitResult({ ...splitResult, candidates: next })
-              }} className="flex-1 rounded border border-border bg-inset px-2 py-1 text-sm" />
-              {c.duplicateOf && <span className="text-xs text-muted-foreground">이미 있음</span>}
-              <select value={c.type} onChange={(e) => {
-                const next = [...splitResult.candidates]
-                next[i] = { ...c, type: e.target.value }
-                setSplitResult({ ...splitResult, candidates: next })
-              }} className="rounded border border-border bg-inset px-1 py-1 text-xs">
-                <option value="story">스토리</option>
-                <option value="task">태스크</option>
-                <option value="bug">버그</option>
-              </select>
-            </div>
-          ))}
-          <button onClick={onBulkCreate} disabled={selectedCandidates.size === 0} className="rounded bg-accent px-3 py-1.5 text-xs text-accent-foreground disabled:opacity-50">
-            선택한 {selectedCandidates.size}건 만들기
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onCancel}>
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-80 flex-col gap-3 rounded-lg border border-border-strong bg-card p-4"
+      >
+        <h2 className="m-0 text-heading-sm text-foreground">새 에픽</h2>
+        <input
+          autoFocus value={title} onChange={(e) => setTitle(e.target.value)} aria-label="에픽 제목"
+          className="rounded-md border border-border bg-inset px-3 py-2 text-body text-foreground focus:border-accent focus:outline-none"
+        />
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="rounded-md px-3 py-1.5 text-body-sm text-ink-secondary hover:bg-inset">취소</button>
+          <button
+            type="submit" disabled={!title.trim() || busy}
+            className="rounded-md bg-accent px-3 py-1.5 text-body-sm font-medium text-accent-fg disabled:opacity-50"
+          >
+            만들기
           </button>
         </div>
-      )}
-
-      {/* 되돌리기 토스트 */}
-      {undoToken && (
-        <div className="mt-2 flex items-center gap-2 rounded bg-inset px-3 py-2 text-sm">
-          <span>{saveMsg}</span>
-          <button onClick={onUndo} className="text-accent underline">되돌리기</button>
-        </div>
-      )}
-      {!undoToken && saveMsg && <div className="mt-2 text-sm text-muted-foreground">{saveMsg}</div>}
+      </form>
     </div>
   )
 }
 
-function CreateDialog({ title, setTitle, onSubmit, onCancel }: {
-  title: string
-  setTitle: (v: string) => void
-  onSubmit: (e: FormEvent) => void
-  onCancel: () => void
+function DetailPanel({ epic, aiConnected, offline, onChanged }: {
+  epic: EpicBar; aiConnected: boolean; offline: boolean; onChanged: () => void
 }) {
+  const [goal, setGoal] = useState(epic.goal ?? '')
+  const [scope, setScope] = useState(epic.scope ?? '')
+  const [startsOn, setStartsOn] = useState(epic.startsOn ?? '')
+  const [endsOn, setEndsOn] = useState(epic.endsOn ?? '')
+  const [version, setVersion] = useState(epic.version ?? 0)
+  const [eligible, setEligible] = useState<{ ok: boolean; reason?: string } | null>(null)
+  const [draft, setDraft] = useState<DraftResult | null>(null)
+  const [split, setSplit] = useState<SplitResult | null>(null)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [undoToken, setUndoToken] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [openGround, setOpenGround] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.get<{ ok: boolean; reason?: string }>(`/api/epics/${epic.id}/draft/eligibility`)
+      .then(setEligible).catch(() => setEligible(null))
+  }, [epic.id])
+
+  const patch = async (p: Record<string, unknown>) => {
+    try {
+      const res = await api.patch<{ version: number }>(`/api/epics/${epic.id}`, { ...p, version })
+      setVersion(res.version)
+      onChanged()
+    } catch { /* 저하 — 보류함이 받는다 */ }
+  }
+
+  // AI 를 켤 수 없는 사유는 «비활성 + 사유» 로 함께 말한다. 회색 버튼만 남기지 않는다.
+  const aiReason = offline ? '오프라인 — 마지막으로 받은 내용입니다.'
+    : !aiConnected ? 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.'
+    : eligible && !eligible.ok && eligible.reason === 'no_team_docs' ? '이 팀에 아직 공유된 문서가 없습니다.'
+    : eligible && !eligible.ok ? '지금은 AI를 켤 수 없습니다.'
+    : null
+
+  const runDraft = async () => {
+    setBusy(true)
+    try { setDraft(await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, { fields: ['goal', 'scope', 'dod'] })) }
+    catch { /* 저하 */ } finally { setBusy(false) }
+  }
+
+  const runSplit = async () => {
+    setBusy(true)
+    try {
+      const res = await api.post<SplitResult>(`/api/epics/${epic.id}/split`, {})
+      setSplit(res)
+      // 중복은 자동으로 체크 해제된다
+      setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
+    } catch { /* 저하 */ } finally { setBusy(false) }
+  }
+
+  const createPicked = async () => {
+    if (!split || picked.size === 0) return
+    setBusy(true)
+    try {
+      const items = split.candidates.filter((_, i) => picked.has(i))
+      const res = await api.post<{ items: unknown[]; undoToken: string }>('/api/issues/bulk', {
+        epicId: epic.id, items, runId: split.runId,
+      })
+      setUndoToken(res.undoToken)
+      setSplit(null)
+      onChanged()
+      window.setTimeout(() => setUndoToken(null), 10_000)
+    } catch { /* 저하 */ } finally { setBusy(false) }
+  }
+
+  const undo = async () => {
+    if (!undoToken) return
+    try { await api.post('/api/issues/bulk/undo', { undoToken }); setUndoToken(null); onChanged() } catch { /* 저하 */ }
+  }
+
+  const field = 'w-full rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50'
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onCancel}>
-      <form onSubmit={onSubmit} onClick={(e) => e.stopPropagation()} className="w-80 space-y-3 rounded-lg bg-panel p-4">
-        <h2 className="text-sm font-semibold text-foreground">새 에픽</h2>
-        <input
-          autoFocus
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="제목"
-          className="w-full rounded border border-border bg-inset px-3 py-2 text-sm"
-        />
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="rounded px-3 py-1.5 text-sm text-muted-foreground">취소</button>
-          <button type="submit" disabled={!title.trim()} className="rounded bg-accent px-3 py-1.5 text-sm text-accent-foreground disabled:opacity-50">만들기</button>
+    <div className="max-h-[40vh] flex-none overflow-y-auto border-t border-border bg-panel p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <h2 className="m-0 text-heading-sm text-foreground">{epic.title}</h2>
+        <span className="font-mono text-mono-sm text-ink-secondary">{epic.key}</span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div className="flex flex-col gap-2">
+          <div>
+            <label className="text-label text-ink-secondary">목표</label>
+            <textarea rows={2} value={goal} disabled={offline}
+              onChange={(e) => setGoal(e.target.value)}
+              onBlur={() => goal !== (epic.goal ?? '') && void patch({ goal })}
+              className={cn(field, 'resize-none')} />
+          </div>
+          <div>
+            <label className="text-label text-ink-secondary">범위</label>
+            <textarea rows={2} value={scope} disabled={offline}
+              onChange={(e) => setScope(e.target.value)}
+              onBlur={() => scope !== (epic.scope ?? '') && void patch({ scope })}
+              className={cn(field, 'resize-none')} />
+          </div>
+          {/* 막대 드래그의 키보드 대체 경로 — 드래그만으로 되는 조작을 두지 않는다 */}
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <label htmlFor={`s-${epic.id}`} className="text-label text-ink-secondary">시작</label>
+              <input id={`s-${epic.id}`} type="date" value={startsOn} disabled={offline}
+                onChange={(e) => setStartsOn(e.target.value)}
+                onBlur={() => startsOn !== (epic.startsOn ?? '') && void patch({ startsOn: startsOn || null })}
+                className={cn(field, 'font-mono')} />
+            </div>
+            <div className="flex-1">
+              <label htmlFor={`e-${epic.id}`} className="text-label text-ink-secondary">종료</label>
+              <input id={`e-${epic.id}`} type="date" value={endsOn} disabled={offline}
+                onChange={(e) => setEndsOn(e.target.value)}
+                onBlur={() => endsOn !== (epic.endsOn ?? '') && void patch({ endsOn: endsOn || null })}
+                className={cn(field, 'font-mono')} />
+            </div>
+          </div>
         </div>
-      </form>
+
+        <div className="flex flex-col gap-2">
+          <p className="m-0 text-label text-ink-secondary">
+            {epic.progress
+              ? <>하위 이슈 <span className="font-mono text-foreground">{epic.progress.total}</span> (완료 <span className="font-mono text-foreground">{epic.progress.done}</span>) · 크기 <span className="font-mono text-foreground">{epic.progress.size}</span>
+                {epic.delay && <span className="ml-1 font-medium text-danger">· 지연</span>}</>
+              : '하위 이슈 없음'}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button onClick={() => void runDraft()} disabled={busy || !!aiReason}
+              className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50">
+              AI로 채우기
+            </button>
+            <button onClick={() => void runSplit()} disabled={busy || !!aiReason}
+              className="rounded-md border border-border px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-50">
+              이슈로 쪼개기
+            </button>
+            {aiReason && <span className="text-label text-ink-secondary">{aiReason}</span>}
+          </div>
+        </div>
+      </div>
+
+      {/* AI 초안 — 면 + 파선 + 배지 3중. 넣으면 이 흔적이 사라진다. */}
+      {draft && (
+        <div className="mt-3 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+          <div className="mb-2 flex items-center gap-2">
+            <span className="rounded-sm border border-ai-line bg-ai-surface px-1.5 py-0.5 text-label font-medium text-ai">AI 초안 · 사람 확정 전</span>
+          </div>
+          <div className="flex flex-col gap-2">
+            {draft.drafts.map((d) => (
+              <div key={d.field} className="rounded-md border border-border bg-card px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-label text-ink-secondary">{d.field}</span>
+                  {d.grounds.length > 0 ? (
+                    d.grounds.map((g) => (
+                      <button key={g.id} onClick={() => setOpenGround(openGround === g.id ? null : g.id)}
+                        className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground">
+                        근거 · {g.refId}
+                      </button>
+                    ))
+                  ) : (
+                    <span className="rounded-sm border border-dashed border-border-strong px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary">
+                      근거 없음
+                    </span>
+                  )}
+                  <span className="flex-1" />
+                  {d.text !== null && (
+                    <>
+                      <button
+                        onClick={() => { void patch({ [d.field]: d.text }); setDraft({ ...draft, drafts: draft.drafts.filter((x) => x.field !== d.field) }) }}
+                        className="rounded-md border border-border px-2 py-0.5 text-label font-medium text-success hover:bg-success-surface">넣기</button>
+                      <button
+                        onClick={() => setDraft({ ...draft, drafts: draft.drafts.filter((x) => x.field !== d.field) })}
+                        className="rounded-md border border-border px-2 py-0.5 text-label font-medium text-danger hover:bg-danger-surface">버리기</button>
+                    </>
+                  )}
+                </div>
+                {d.text !== null
+                  ? <p className="m-0 mt-1 text-body-sm text-foreground">{d.text}</p>
+                  : <p className="m-0 mt-1 text-body-sm text-ink-secondary">근거 없음</p>}
+                {d.grounds.filter((g) => g.id === openGround).map((g) => (
+                  <p key={g.id} className="m-0 mt-2 rounded-md bg-panel px-2 py-1 text-body-sm text-ink-secondary">{g.quote}</p>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 쪼개기 후보 — 아직 만들어지지 않았다 */}
+      {split && (
+        <div className="mt-3 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+          <p className="m-0 mb-2 text-body-sm text-foreground">
+            <b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.
+          </p>
+          <div className="flex flex-col gap-1">
+            {split.candidates.map((c, i) => (
+              <div key={i} className="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
+                <input type="checkbox" checked={picked.has(i)} disabled={!!c.duplicateOf}
+                  aria-label={`${c.title} 선택`}
+                  onChange={(e) => {
+                    const n = new Set(picked)
+                    if (e.target.checked) n.add(i); else n.delete(i)
+                    setPicked(n)
+                  }}
+                  className="size-4 flex-none accent-[var(--w-accent)]" />
+                <input value={c.title}
+                  onChange={(e) => {
+                    const next = [...split.candidates]; next[i] = { ...c, title: e.target.value }
+                    setSplit({ ...split, candidates: next })
+                  }}
+                  aria-label={`후보 ${i + 1} 제목`}
+                  className="min-w-0 flex-1 rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none" />
+                {c.duplicateOf && (
+                  <span className="flex flex-none items-center gap-1 rounded-sm border border-warning bg-warning-surface px-1.5 py-0.5 text-label text-warning">
+                    <Icon paths={icons.warning} size={12} />이미 있음 · {c.duplicateOf}
+                  </span>
+                )}
+                <select value={c.type}
+                  onChange={(e) => {
+                    const next = [...split.candidates]; next[i] = { ...c, type: e.target.value }
+                    setSplit({ ...split, candidates: next })
+                  }}
+                  aria-label={`후보 ${i + 1} 타입`}
+                  className="flex-none rounded-md border border-border bg-inset px-1.5 py-1 text-label text-foreground">
+                  <option value="story">스토리</option>
+                  <option value="task">태스크</option>
+                  <option value="bug">버그</option>
+                </select>
+              </div>
+            ))}
+          </div>
+          <button onClick={() => void createPicked()} disabled={picked.size === 0 || busy}
+            className="mt-2 rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50">
+            선택한 {picked.size}건 만들기
+          </button>
+        </div>
+      )}
+
+      {undoToken && (
+        <div className="mt-2 flex items-center gap-2 rounded-md bg-inset px-3 py-2 text-body-sm text-foreground" aria-live="polite">
+          만들었습니다.
+          <button onClick={() => void undo()} className="text-accent-strong underline">되돌리기</button>
+        </div>
+      )}
     </div>
   )
 }
