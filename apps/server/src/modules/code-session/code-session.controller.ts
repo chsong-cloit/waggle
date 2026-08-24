@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@nestjs/common'
+import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { CodeSessionService } from './code-session.service.js'
 import { CodeIndexService } from './code-index.service.js'
@@ -178,6 +178,12 @@ export class CodeSessionController {
   @Get('sessions/:id/denied-access')
   async listDeniedAccess(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.sessions.listDeniedAccess(id, (req as any).userId as string)
+  }
+
+  @HttpCode(200)
+  @Post('sessions/:id/worktree/exit')
+  async exitWorktree(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { action: 'apply' | 'discard' | 'keep' }) {
+    return this.sessions.exitWorktree(id, (req as any).userId as string, body.action ?? 'keep')
   }
 
   @Get('sessions/:id/progress')

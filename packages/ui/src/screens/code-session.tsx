@@ -25,6 +25,8 @@ interface Session {
   autoApprove: boolean
   planMode: boolean
   resumeNote: string
+  worktreeBranch: string | null
+  worktreePath: string | null
   closedAt: string | null
   isClosed?: boolean
 }
@@ -348,6 +350,30 @@ function SessionView({
         <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
           <h1 className="m-0 text-heading text-foreground">{session.title || '코딩 세션'}</h1>
           {closed && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
+          {session.worktreeBranch && (
+            <>
+              {/* 격리 트리에서 일하는 중 — 사람의 작업 트리는 그대로다 */}
+              <span className="inline-flex items-center gap-1 rounded-full border border-warning bg-warning-surface px-2 py-0.5 text-label font-semibold text-warning">
+                <Icon paths={icons.decompose} size={11} className="flex-none" />
+                {session.worktreeBranch}
+              </span>
+              {(['apply', 'discard', 'keep'] as const).map((a) => (
+                <button
+                  key={a}
+                  onClick={async () => {
+                    try {
+                      const r = await api.post<{ done: string[] }>(`/api/sessions/${sessionId}/worktree/exit`, { action: a })
+                      setNote(r.done.join(' · '))
+                      await load()
+                    } catch (e) { setNote((e as ApiError).text) }
+                  }}
+                  className="rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset"
+                >
+                  {a === 'apply' ? '가져오기' : a === 'discard' ? '버리기' : '남겨두기'}
+                </button>
+              ))}
+            </>
+          )}
           <div className="flex-1" />
           <div className="flex gap-1" role="group" aria-label="보기">
             {([['chat', '대화'], ['access', '로컬 접근']] as const).map(([id, label]) => (
@@ -714,6 +740,38 @@ function ArtifactBlock({
             </button>
           </div>
         )}
+      </section>
+    )
+  }
+
+  if (artifact.kind === 'todos') {
+    const todos: Array<{ text: string; state: string }> = p.todos ?? []
+    const done = todos.filter((t) => t.state === 'done').length
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">할 일</span>
+          <span className="font-mono text-mono-sm text-ink-secondary">{done} / {todos.length}</span>
+        </div>
+        <ul className="m-0 mt-2 list-none">
+          {todos.map((t, i) => (
+            <li key={i} className="flex items-center gap-2 py-0.5 text-body-sm">
+              {/* 상태를 형태로도 가른다 — 색만으로는 흑백에서 사라진다 */}
+              <span
+                className={cn(
+                  'flex size-4 flex-none items-center justify-center rounded-sm',
+                  t.state === 'done' ? 'bg-success-surface text-success'
+                  : t.state === 'doing' ? 'bg-inset text-foreground'
+                  : 'border border-line text-ink-secondary',
+                )}
+                aria-hidden="true"
+              >
+                {t.state === 'done' ? <Icon paths={icons.check} size={10} /> : t.state === 'doing' ? '·' : ''}
+              </span>
+              <span className={cn('flex-1', t.state === 'done' && 'text-ink-secondary line-through')}>{t.text}</span>
+            </li>
+          ))}
+        </ul>
       </section>
     )
   }

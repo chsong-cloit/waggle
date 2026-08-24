@@ -51,6 +51,14 @@ const schema = z.object({
   BROKER_API_KEY: z.string().default('waggle-local-broker'),
   BROKER_TIMEOUT_MS: z.coerce.number().int().positive().default(130_000),
 
+  /** 외부 MCP 서버 호출 상한. */
+  MCP_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+  /**
+   * 세션에 붙일 MCP 서버 — JSON 배열.
+   * 예: `[{"name":"wiki","url":"http://mcp.internal/wiki"}]`
+   */
+  MCP_SERVERS: z.string().default('[]'),
+
   /**
    * A-15: 일반 세션 코드 실행은 일회용 격리 컨테이너에서 한다.
    */

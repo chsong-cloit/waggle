@@ -107,6 +107,63 @@ export class CodeSessionService {
 
   /** `POST /api/sessions/:id/close` — 세션 닫기 */
   /**
+   * `POST /api/sessions/:id/worktree/exit` — 격리 트리에서 나온다.
+   *
+   * 세 갈래다 — **가져오기**(변경을 사람의 트리로 옮긴다) · **버리기**(전부 없앤다) ·
+   * **남겨두기**(트리를 그대로 두고 세션만 나온다). AI 가 정하지 않는다.
+   */
+  async exitWorktree(id: string, userId: string, action: 'apply' | 'discard' | 'keep') {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 나올 수 있습니다.' })
+    if (!session.worktreePath || !session.worktreeBranch) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '격리 트리가 없습니다.',
+        detail: '격리 트리가 없습니다.',
+      })
+    }
+    const dir = session.worktreePath
+    const branch = session.worktreeBranch
+    const done: string[] = []
+
+    if (action === 'apply') {
+      // 워크트리의 변경을 패치로 뽑아 사람의 트리에 얹는다.
+      // 커밋을 만들지 않는 이유: 커밋 메시지는 사람이 쓴다.
+      await this.broker.exec('git', ['-C', dir, 'add', '-A'])
+      const diff = await this.broker.exec('git', ['-C', dir, 'diff', '--cached'])
+      if (diff.stdout.trim()) {
+        await this.broker.write('.waggle/apply.patch', diff.stdout)
+        const applied = await this.broker.exec('git', ['apply', '.waggle/apply.patch'])
+        if (applied.exitCode !== 0) {
+          throw new UnprocessableEntityException({
+            code: 'validation_failed',
+            message: '변경을 옮기지 못했습니다.',
+            detail: `변경을 옮기지 못했습니다 — ${applied.stderr.slice(0, 300)}`,
+          })
+        }
+        done.push('변경을 작업 트리로 옮겼습니다')
+      } else {
+        done.push('옮길 변경이 없었습니다')
+      }
+    }
+
+    if (action === 'apply' || action === 'discard') {
+      await this.broker.exec('git', ['worktree', 'remove', '--force', dir])
+      await this.broker.exec('git', ['branch', '-D', branch])
+      done.push('격리 트리를 정리했습니다')
+    } else {
+      done.push(`격리 트리는 «${branch}» 로 남겨 두었습니다`)
+    }
+
+    await this.prisma.workSession.update({
+      where: { id },
+      data: { worktreeBranch: null, worktreePath: null },
+    })
+    return { action, branch, done }
+  }
+
+  /**
    * `GET /api/sessions/:id/progress` — 이어갈 것이 있는가.
    *
    * 세션을 넘어 일이 이어지는 유일한 장치다. 사람이 손으로 적는 메모와 다르게,

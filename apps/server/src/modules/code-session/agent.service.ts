@@ -3,6 +3,7 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { BrokerClient, BrokerUnavailable } from './broker.client.js'
+import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
 
 /**
  * 코딩 세션 에이전트 루프 — 턴 하나가 실제로 «도는» 곳.
@@ -163,6 +164,82 @@ const TOOLS = [
   {
     type: 'function' as const,
     function: {
+      name: 'enter_worktree',
+      description:
+        '격리된 작업 트리를 만들어 그 안에서 일한다. 사람의 작업 트리를 건드리지 않아야 할 때 쓴다. ' +
+        '이후 모든 파일 도구는 이 트리 안에서만 움직인다.',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', description: '브랜치 이름 (agent/ 가 앞에 붙는다)' } },
+        required: ['name'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'run_verify',
+      description:
+        '만든 것을 **스스로 돌려 본다.** 타입 검사·테스트·린트처럼 되돌릴 수 있는 확인 명령만 부를 수 있다. ' +
+        '승인 없이 바로 돈다 — 확인은 바꾸는 일이 아니다. 실패하면 출력을 보고 고친 뒤 다시 부른다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: '예: pnpm typecheck · pnpm test · tsc --noEmit' },
+        },
+        required: ['command'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'write_todos',
+      description:
+        '긴 작업을 쪼개 할 일 목록으로 세운다. 하나를 끝낼 때마다 다시 불러 상태를 갱신한다. ' +
+        '사람이 진행을 보고, 나도 내 위치를 잃지 않는다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          todos: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                state: { type: 'string', enum: ['todo', 'doing', 'done'] },
+              },
+              required: ['text', 'state'],
+            },
+          },
+        },
+        required: ['todos'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'probe',
+      description:
+        '큰 조사를 여러 갈래로 **동시에** 나눠 본다. 각 갈래는 자기 맥락에서 따로 조사하고 결론만 돌려준다 — ' +
+        '내 맥락이 조사 내용으로 가득 차지 않는다. 어디를 봐야 할지조차 모를 때 먼저 쓴다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          questions: {
+            type: 'array',
+            description: '갈래마다 하나씩, 2~5개',
+            items: { type: 'string' },
+          },
+        },
+        required: ['questions'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
       name: 'exit_plan_mode',
       description:
         '조사가 끝나 계획이 섰을 때 호출한다. 계획을 사람에게 보이고 승인을 받는다. ' +
@@ -240,6 +317,8 @@ const REVERSIBLE = [
 const PLAN_ALLOWED = new Set([
   'list_files', 'read_file', 'search_code',
   'git_status', 'git_diff', 'git_log',
+  // 조사와 할 일 정리는 계획을 세우는 일 자체다 — 막으면 계획을 세울 수 없다
+  'probe', 'write_todos',
   'exit_plan_mode',
 ])
 
@@ -253,7 +332,18 @@ export class AgentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly broker: BrokerClient,
+    private readonly mcp: McpClient,
   ) {}
+
+  /** 설정에 적힌 MCP 서버 — 깨진 JSON 때문에 세션이 안 열리지는 않게. */
+  private mcpServers(): McpServer[] {
+    try {
+      const raw = JSON.parse(loadConfig().MCP_SERVERS) as unknown
+      return Array.isArray(raw) ? (raw as McpServer[]).filter((s) => s?.name && s?.url) : []
+    } catch {
+      return []
+    }
+  }
 
   /**
    * 턴 하나를 끝까지 굴린다. 실패해도 **왜 멈췄는지 남기고** 끝낸다 —
@@ -310,9 +400,14 @@ export class AgentService {
       let toolSteps = 0
       let lastSignature = ''
       let repeats = 0
+      // 워크트리가 켜져 있으면 파일 도구가 그 안에서만 움직인다
+      const wt = { branch: session.worktreeBranch, path: session.worktreePath }
+      // 바깥 도구 — 붙지 않으면 빈 목록이고, 세션은 그대로 돈다
+      const servers = this.mcpServers()
+      const mcpTools = servers.length ? await this.mcp.load(sessionId, servers) : []
 
       for (let hop = 0; hop < MAX_HOPS; hop++) {
-        const reply = await this.callLlm(messages, session.planMode)
+        const reply = await this.callLlm(messages, session.planMode, mcpTools)
         const calls: ToolCall[] = reply.tool_calls ?? []
 
         if (calls.length === 0) {
@@ -356,7 +451,9 @@ export class AgentService {
             break
           }
 
-          const result = await this.runTool(runId, sessionId, name, args, step, finish)
+          const result = name.startsWith('mcp_')
+            ? await this.runMcpTool(servers, mcpTools, name, args, step, finish)
+            : await this.runTool(runId, sessionId, wt, name, args, step, finish)
           messages.push({
             role: 'tool', tool_call_id: call.id, name,
             // ① Budget Reduction — 도구 출력 1건의 상한
@@ -386,6 +483,7 @@ export class AgentService {
   private async runTool(
     runId: string,
     sessionId: string,
+    wt: { branch: string | null; path: string | null },
     name: string,
     args: Record<string, unknown>,
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
@@ -394,6 +492,19 @@ export class AgentService {
     // **자동 승인으로 뚫리지 않는 검사.** 제안 단계에서 표식을 달아,
     // 승인 화면이 「이건 자동으로 넘어가지 않는다」를 말할 수 있게 한다.
     const danger = safetyCheck(name, args)
+
+    /**
+     * 워크트리가 켜져 있으면 그 안으로 경로를 옮긴다. 도구는 이 사실을 몰라도 된다.
+     *
+     * **두 번 붙이지 않는다.** 모델에게 트리 경로를 알려 주면 스스로 앞에 붙이는데,
+     * 여기서 또 붙이면 `.waggle/wt/x/.waggle/wt/x/a.ts` 가 되어 파일을 못 찾는다.
+     */
+    const at = (rel: string) => {
+      if (!wt.path) return rel
+      const clean = rel.replace(/^\.\//, '')
+      if (clean === wt.path || clean.startsWith(`${wt.path}/`)) return clean
+      return `${wt.path}/${clean}`.replace(/\/+/g, '/')
+    }
     if (name === 'list_files') {
       const id = await step('step', '파일 목록 보기')
       try {
@@ -423,7 +534,7 @@ export class AgentService {
       const path = String(args.path ?? '')
       const id = await step('step', `읽기 — ${path}`)
       try {
-        const r = await this.broker.read(path)
+        const r = await this.broker.read(at(path))
         await finish(id, 'done', { path, bytes: r.bytes })
         return { path, content: r.content }
       } catch (e) {
@@ -439,13 +550,118 @@ export class AgentService {
       }
     }
 
+    if (name === 'enter_worktree') {
+      const raw = String(args.name ?? '').trim().replace(/[^\w.\-/]/g, '-')
+      if (!raw) return { error: '브랜치 이름이 필요합니다.' }
+      const branch = raw.startsWith('agent/') ? raw : `agent/${raw}`
+      const dir = `.waggle/wt/${branch.replace(/\//g, '-')}`
+      const id = await step('step', `격리 트리 만들기 — ${branch}`)
+      try {
+        const r = await this.broker.exec('git', ['worktree', 'add', '-B', branch, dir])
+        if (r.exitCode !== 0) {
+          await finish(id, 'failed', { stderr: r.stderr })
+          return { error: `워크트리를 만들지 못했습니다: ${r.stderr.slice(0, 300)}` }
+        }
+        await this.prisma.workSession.update({
+          where: { id: sessionId },
+          data: { worktreeBranch: branch, worktreePath: dir },
+        })
+        wt.branch = branch
+        wt.path = dir
+        await finish(id, 'done', { branch, dir })
+        return {
+          branch, dir,
+          note:
+            '이제부터 파일 도구는 이 트리 안에서만 움직입니다. 사람의 작업 트리는 그대로입니다. ' +
+            '**경로는 그대로 저장소 기준으로 쓰세요** — 트리 경로를 앞에 붙이지 마세요. 자동으로 붙습니다. ' +
+            '또한 이 트리에는 커밋된 파일만 있습니다.',
+        }
+      } catch (e) {
+        await finish(id, 'failed', { error: String(e) })
+        return { error: String(e) }
+      }
+    }
+
+    if (name === 'run_verify') {
+      const cmd = String(args.command ?? '').trim()
+      // **확인은 바꾸는 일이 아니다** — 되돌릴 수 있는 확인 명령만 승인 없이 돈다.
+      // 목록 밖이면 실행하지 않고 승인 경로로 돌린다.
+      if (!REVERSIBLE.some((re) => re.test(cmd))) {
+        return {
+          error: '확인 명령으로 분류되지 않았습니다. propose_command 로 승인을 받으세요.',
+          allowed: '타입 검사 · 테스트 · 린트 · 빌드 · 읽기 전용 git',
+        }
+      }
+      const [head, ...rest] = cmd.split(/\s+/)
+      const id = await step('check', `검증 — ${cmd}`)
+      try {
+        const r = await this.broker.exec(head, wt.path ? ['-C', wt.path, ...rest] : rest)
+        const ok = r.exitCode === 0
+        await finish(id, ok ? 'done' : 'failed', {
+          command: cmd, exitCode: r.exitCode, durationMs: r.durationMs,
+        })
+        await this.prisma.artifact.create({
+          data: {
+            id: ulid(), runId, kind: 'verify',
+            payload: {
+              checks: [{
+                command: cmd, ok,
+                note: ok ? `통과 · ${(r.durationMs / 1000).toFixed(1)}초` : '실패',
+                // 실패 출력은 **원문 그대로** — 요약하면 고칠 단서가 사라진다
+                ...(ok ? {} : { output: `${r.stdout}\n${r.stderr}`.trim().slice(0, 4000) }),
+              }],
+            } as any,
+          },
+        })
+        return ok
+          ? { ok: true, durationMs: r.durationMs }
+          : { ok: false, exitCode: r.exitCode, output: `${r.stdout}\n${r.stderr}`.trim().slice(0, 6000) }
+      } catch (e) {
+        await finish(id, 'failed', { error: String(e) })
+        return { error: String(e) }
+      }
+    }
+
+    if (name === 'write_todos') {
+      const todos = Array.isArray(args.todos) ? args.todos : []
+      const id = await step('step', `할 일 ${todos.length}건 갱신`)
+      // 목록은 **하나만** 유지한다 — 갱신할 때마다 쌓이면 어느 것이 지금인지 모른다
+      const prev = await this.prisma.artifact.findFirst({
+        where: { runId, kind: 'todos' }, orderBy: { createdAt: 'desc' },
+      })
+      if (prev) await this.prisma.artifact.update({ where: { id: prev.id }, data: { payload: { todos } as any } })
+      else await this.prisma.artifact.create({ data: { id: ulid(), runId, kind: 'todos', payload: { todos } as any } })
+      await finish(id, 'done', { count: todos.length })
+      return { ok: true, todos }
+    }
+
+    if (name === 'probe') {
+      const questions = (Array.isArray(args.questions) ? args.questions : []).map(String).slice(0, 5)
+      if (questions.length === 0) return { error: '조사할 갈래가 없습니다.' }
+      const id = await step('fanout', `탐색 ${questions.length}갈래`, { questions })
+      // 갈래마다 **자기 맥락**에서 돈다 — 결론만 돌아오므로 내 맥락이 조사로 차지 않는다
+      const answers = await Promise.all(questions.map(async (q, i) => {
+        const sub = await step('step', `${i + 1}. ${q}`)
+        try {
+          const text = await this.probeOne(q, wt)
+          await finish(sub, 'done', { answer: text.slice(0, 400) })
+          return { question: q, answer: text }
+        } catch (e) {
+          await finish(sub, 'failed', { error: String(e) })
+          return { question: q, answer: `조사하지 못했습니다: ${String(e)}` }
+        }
+      }))
+      await finish(id, 'done', { count: answers.length })
+      return { answers }
+    }
+
     if (name === 'git_status' || name === 'git_diff' || name === 'git_log') {
       const argv = name === 'git_status' ? ['status', '--short', '--branch']
         : name === 'git_diff' ? ['diff', ...(args.path ? ['--', String(args.path)] : [])]
         : ['log', '--oneline', `-${Math.min(50, Number(args.limit ?? 10))}`]
       const id = await step('step', `git ${argv[0]}`)
       try {
-        const r = await this.broker.exec('git', argv)
+        const r = await this.broker.exec('git', wt.path ? ['-C', wt.path, ...argv] : argv)
         await finish(id, r.exitCode === 0 ? 'done' : 'failed', { exitCode: r.exitCode })
         return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
       } catch (e) {
@@ -477,13 +693,13 @@ export class AgentService {
 
       // 전/후를 함께 세워 둔다 — 「무엇이 바뀌나」를 사람이 보고 판단해야 한다
       let before: string | null = null
-      try { before = (await this.broker.read(path)).content } catch { before = null }
+      try { before = (await this.broker.read(at(path))).content } catch { before = null }
 
       await this.prisma.artifact.create({
         data: {
           id: ulid(), runId, kind: 'edit',
           payload: {
-            path, why, before, after: content,
+            path: at(path), why, before, after: content,
             lines: diffLines(before ?? '', content),
             // 보호 경로면 자동 승인이 켜져 있어도 사람이 눌러야 한다
             ...(danger ? { safetyBlock: danger } : {}),
@@ -536,6 +752,82 @@ ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지
 
 ${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}세션에 실린 팀 맥락:
 ${context || '(없음)'}`
+  }
+
+  /** 바깥 도구 하나를 부른다. 어느 서버의 무엇을 불렀는지 단계로 남는다. */
+  private async runMcpTool(
+    servers: McpServer[],
+    tools: McpTool[],
+    name: string,
+    args: Record<string, unknown>,
+    step: (kind: string, label: string, detail?: unknown) => Promise<string>,
+    finish: (id: string, state: string, detail?: unknown) => Promise<void>,
+  ): Promise<unknown> {
+    const tool = tools.find((t) => t.name === name)
+    if (!tool) return { error: `알 수 없는 바깥 도구: ${name}` }
+    const id = await step('step', `${tool.server} · ${tool.originalName}`, { args })
+    try {
+      const out = await this.mcp.call(servers, tool, args)
+      await finish(id, 'done')
+      return out
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      await finish(id, 'failed', { error: msg })
+      return { error: msg }
+    }
+  }
+
+  /**
+   * 갈래 하나를 **독립된 맥락**에서 조사한다.
+   *
+   * 부모 맥락에 조사 과정을 쌓지 않는 것이 요점이다 — 파일 열 개를 읽어도
+   * 부모에게는 결론 한 문단만 돌아온다. 그래서 큰 조사를 감당할 수 있다.
+   * 읽는 도구만 준다: 조사가 무언가를 바꾸면 그건 조사가 아니다.
+   */
+  private async probeOne(question: string, wt: { path: string | null }): Promise<string> {
+    const readOnly = TOOLS.filter((t) => ['list_files', 'read_file', 'search_code', 'git_status', 'git_diff', 'git_log'].includes(t.function.name))
+    const messages: Array<Record<string, unknown>> = [
+      {
+        role: 'system',
+        content:
+          '당신은 코드베이스를 조사하는 조사원입니다. 주어진 질문 하나만 조사하고, ' +
+          '**결론을 3문장 안으로** 돌려주세요. 파일 경로와 줄 번호를 근거로 답하고, ' +
+          '찾지 못했으면 못 찾았다고 쓰세요. 지어내지 마세요.',
+      },
+      { role: 'user', content: question },
+    ]
+
+    // 갈래 하나에 허용하는 왕복 — 조사가 본 작업만큼 길어지면 나눈 의미가 없다
+    for (let hop = 0; hop < 8; hop++) {
+      const reply = await this.callLlmWith(messages, readOnly)
+      const calls: ToolCall[] = reply.tool_calls ?? []
+      if (calls.length === 0) return String(reply.content ?? '').trim() || '결론을 내지 못했습니다.'
+
+      messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: calls })
+      for (const call of calls) {
+        let a: Record<string, unknown> = {}
+        try { a = JSON.parse(call.function?.arguments || '{}') } catch { /* 무시 */ }
+        const at = (rel: string) => (wt.path ? `${wt.path}/${rel}`.replace(/\/+/g, '/') : rel)
+        let out: unknown
+        try {
+          const n = call.function?.name
+          if (n === 'list_files') out = { files: (await this.broker.tree()).tree.map((t) => t.path).slice(0, 400) }
+          else if (n === 'read_file') out = await this.broker.read(at(String(a.path ?? '')))
+          else if (n === 'search_code') out = await this.broker.search(String(a.query ?? ''))
+          else if (n === 'git_status') out = await this.broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'status', '--short'])
+          else if (n === 'git_diff') out = await this.broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'diff'])
+          else if (n === 'git_log') out = await this.broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'log', '--oneline', '-10'])
+          else out = { error: '조사에서는 쓸 수 없는 도구입니다.' }
+        } catch (e) {
+          out = { error: String(e) }
+        }
+        messages.push({
+          role: 'tool', tool_call_id: call.id, name: call.function?.name,
+          content: JSON.stringify(out).slice(0, TOOL_OUTPUT_BUDGET),
+        })
+      }
+    }
+    return '조사가 길어져 멈췄습니다. 질문을 더 좁혀 주세요.'
   }
 
   /**
@@ -630,15 +922,27 @@ ${context || '(없음)'}`
   private async callLlm(
     messages: Array<Record<string, unknown>>,
     planMode: boolean,
+    mcpTools: McpTool[] = [],
   ): Promise<{ content?: string | null; tool_calls?: ToolCall[] }> {
-    const config = loadConfig()
     // 계획 모드에서는 **읽기 도구와 exit_plan_mode 만** 유효 집합에 남는다 —
     // 승인 거부가 아니라 호출 자체가 불가능해야 한다(시안 Code4).
     // 블랙리스트가 아니라 화이트리스트인 이유: 도구를 새로 넣을 때 빠뜨리면
     // 계획 모드에서 쓰기가 열린다. 빠뜨려서 안전한 쪽으로 기울여 둔다.
-    const tools = planMode
-      ? TOOLS.filter((t) => PLAN_ALLOWED.has(t.function.name))
-      : TOOLS
+    const base = planMode ? TOOLS.filter((t) => PLAN_ALLOWED.has(t.function.name)) : TOOLS
+    // 계획 모드에서는 부작용을 밝힌 MCP 도구를 뺀다 — 계획은 바꾸지 않는다
+    const extra = (planMode ? mcpTools.filter((t) => !t.gated) : mcpTools).map((t) => ({
+      type: 'function' as const,
+      function: { name: t.name, description: t.description, parameters: t.parameters },
+    }))
+    return this.callLlmWith(messages, [...base, ...extra] as typeof TOOLS)
+  }
+
+  /** 모델 한 번 부르기 — 도구 집합만 다르고 나머지는 같다. */
+  private async callLlmWith(
+    messages: Array<Record<string, unknown>>,
+    tools: typeof TOOLS,
+  ): Promise<{ content?: string | null; tool_calls?: ToolCall[] }> {
+    const config = loadConfig()
 
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',

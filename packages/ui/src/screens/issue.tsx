@@ -616,20 +616,31 @@ function ChildrenTab({
         )}
 
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
-      <div className="mt-3 flex gap-2">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') void add() }}
-          placeholder="하위 이슈 제목"
-          aria-label="하위 이슈 등록"
-          className="flex-1 rounded-md border border-line bg-canvas px-2.5 py-1 text-body-sm text-foreground"
-        />
-        <button onClick={() => void add()} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
-          하위 이슈 등록
-        </button>
-      </div>
-      <p className="m-0 mt-1 text-body-sm text-ink-secondary">하위는 타입을 고르지 않습니다 — 하위태스크로 만들어집니다.</p>
+
+      {/*
+        하위태스크는 **더 아래를 갖지 않는다**(R-38, 2단으로 끝난다).
+        폼을 그려 두면 눌러 봐야 서버가 거절한다 — 못 하는 일은 애초에 안 보여 준다.
+      */}
+      {issue.level === 'subtask'
+        ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">하위태스크는 더 아래를 갖지 않습니다.</p>
+        : (
+          <>
+            <div className="mt-3 flex gap-2">
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') void add() }}
+                placeholder="하위 이슈 제목"
+                aria-label="하위 이슈 등록"
+                className="flex-1 rounded-md border border-line bg-canvas px-2.5 py-1 text-body-sm text-foreground"
+              />
+              <button onClick={() => void add()} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
+                하위 이슈 등록
+              </button>
+            </div>
+            <p className="m-0 mt-1 text-body-sm text-ink-secondary">하위는 타입을 고르지 않습니다 — 하위태스크로 만들어집니다.</p>
+          </>
+        )}
     </section>
   )
 }
