@@ -362,7 +362,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
 
       {/* 영향 요약 모달 */}
       {showImpact && impact && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setShowImpact(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim" onClick={() => setShowImpact(false)}>
           <div className="w-96 space-y-3 rounded-lg bg-panel p-4" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-sm font-semibold text-foreground">저장 전 영향 요약</h3>
             <p className="text-sm text-foreground">{impact.message}</p>

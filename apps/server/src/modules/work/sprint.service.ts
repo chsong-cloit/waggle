@@ -73,7 +73,26 @@ export class SprintService {
   }
 
   /** `POST /api/sprints/:id/close` — 닫기 (이월 처리) */
-  async close(sprintId: string, body: { carryOver: 'sprint' | 'backlog'; targetSprintId?: string }) {
+  /**
+   * `GET /api/sprints/:id/incomplete` — 닫기 전에 «어디로 보낼지» 정할 대상.
+   * 닫고 나서 어디로 갔는지 찾게 하지 않는다 — 먼저 보여 주고 고르게 한다(시안 Board7).
+   */
+  async incomplete(sprintId: string) {
+    const doneIds = (await this.prisma.status.findMany({ where: { category: 'done' }, select: { id: true } })).map((s) => s.id)
+    const issues = await this.prisma.issue.findMany({
+      where: { sprintId, archived: false, OR: [{ statusId: null }, { statusId: { notIn: doneIds } }] },
+      select: { id: true, key: true, title: true, statusId: true },
+      orderBy: { key: 'asc' },
+    })
+    return issues
+  }
+
+  async close(sprintId: string, body: {
+    carryOver: 'sprint' | 'backlog'
+    targetSprintId?: string
+    /** 한 건씩 정한 행선지. 있으면 이쪽이 이긴다 — 사람이 개별로 고른 것을 일괄이 덮지 않는다. */
+    moves?: Array<{ issueId: string; to: 'backlog' | 'sprint'; targetSprintId?: string }>
+  }) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
@@ -91,16 +110,15 @@ export class SprintService {
       },
     })
 
-    if (body.carryOver === 'sprint' && body.targetSprintId) {
-      await this.prisma.issue.updateMany({
-        where: { id: { in: incomplete.map((i) => i.id) } },
-        data: { sprintId: body.targetSprintId },
-      })
-    } else {
-      // backlog — sprintId 제거
-      await this.prisma.issue.updateMany({
-        where: { id: { in: incomplete.map((i) => i.id) } },
-        data: { sprintId: null },
+    const decided = new Map((body.moves ?? []).map((m) => [m.issueId, m]))
+    for (const issue of incomplete) {
+      const m = decided.get(issue.id)
+      const to = m
+        ? (m.to === 'sprint' ? m.targetSprintId ?? body.targetSprintId ?? null : null)
+        : (body.carryOver === 'sprint' ? body.targetSprintId ?? null : null)
+      await this.prisma.issue.update({
+        where: { id: issue.id },
+        data: { sprintId: to, version: { increment: 1 } },
       })
     }
 
@@ -129,65 +147,150 @@ export class SprintService {
   }
 
   /** `GET /api/board?sprintId=&swimlane=&filters=` — 보드 로드 */
+  /**
+   * `GET /api/board` — 판 한 장.
+   *
+   * **열은 상태가 정한다.** 판이 자기 열을 따로 갖지 않는다 — 워크플로에서 상태를
+   * 지우면 열도 같이 사라져야 한다(그렇지 않으면 판이 없는 상태를 가리킨다).
+   *
+   * 카드가 들고 나오는 «블로킹됨»·«예외»는 **판에서 계산하지 않는다**. 링크와 활동에
+   * 이미 있는 사실을 판이 다시 판단하면 두 화면이 다른 말을 하게 된다.
+   */
   async board(projectId: string, sprintId: string, swimlane?: string, filters?: Record<string, unknown>) {
-    // 열은 상태 정의에서 온다
-    const statuses = await this.prisma.status.findMany({
-      where: { projectId },
-      orderBy: { order: 'asc' },
-    })
+    const [statuses, config, sprint] = await Promise.all([
+      this.prisma.status.findMany({ where: { projectId }, orderBy: { order: 'asc' } }),
+      this.prisma.boardConfig.findUnique({ where: { projectId } }),
+      sprintId ? this.prisma.sprint.findUnique({ where: { id: sprintId } }) : Promise.resolve(null),
+    ])
 
-    const where: Record<string, unknown> = {
-      projectId,
-      sprintId,
-      archived: false,
-      level: { not: 'epic' },
-      ...(filters ?? {}),
+    const base = { projectId, sprintId, archived: false, level: { not: 'epic' } }
+    const [issues, total] = await Promise.all([
+      this.prisma.issue.findMany({ where: { ...base, ...(filters ?? {}) } as any, orderBy: { priority: 'asc' } }),
+      this.prisma.issue.count({ where: base as any }),
+    ])
+    const ids = issues.map((i) => i.id)
+
+    // «블로킹됨» — 나를 막는 링크가 있고 그 대상이 아직 완료가 아닌 것만.
+    // 이미 끝난 이슈가 막고 있다고 말하면 카드가 거짓말을 한다.
+    const doneIds = statuses.filter((s) => s.category === 'done').map((s) => s.id)
+    const links = ids.length
+      ? await this.prisma.issueLink.findMany({ where: { dstId: { in: ids }, kind: 'blocks' } })
+      : []
+    const blockerIds = [...new Set(links.map((l) => l.srcId))]
+    const blockers = blockerIds.length
+      ? await this.prisma.issue.findMany({ where: { id: { in: blockerIds } }, select: { id: true, statusId: true, archived: true } })
+      : []
+    const openBlockers = new Set(
+      blockers.filter((b) => !b.archived && (!b.statusId || !doneIds.includes(b.statusId))).map((b) => b.id),
+    )
+    const blocked = new Set(links.filter((l) => openBlockers.has(l.srcId)).map((l) => l.dstId))
+
+    // «예외» 표식 — 검증을 건너뛰고 옮긴 기록이 있는 카드
+    const overrides = ids.length
+      ? await this.prisma.activity.findMany({
+          where: { issueId: { in: ids }, field: 'transition_override' },
+          select: { issueId: true },
+        })
+      : []
+    const overridden = new Set(overrides.map((o) => o.issueId).filter((x): x is string => !!x))
+
+    const laneBy = swimlane ?? config?.swimlaneBy ?? 'epic'
+    const laneKeyOf = (i: (typeof issues)[number]): string => {
+      if (laneBy === 'assignee') return i.assigneeId ?? '__none__'
+      if (laneBy === 'priority') return i.priority
+      if (laneBy === 'none') return '__all__'
+      return i.epicId ?? '__none__'
     }
 
-    const issues = await this.prisma.issue.findMany({ where: where as any })
+    const grouped = new Map<string, typeof issues>()
+    for (const i of issues) {
+      const k = laneKeyOf(i)
+      if (!grouped.has(k)) grouped.set(k, [])
+      grouped.get(k)!.push(i)
+    }
 
-    // 스윔레인 그룹핑
-    const swimlaneField = swimlane ?? 'assigneeId'
-    const grouped: Record<string, Array<{ id: string; key: string; title: string; statusId: string; assigneeId: string | null; size: number | null; priority: string }>> = {}
+    // 레인 이름·진척 — 에픽 레인은 «12/30 (40%)» 처럼 에픽 전체 진척을 함께 말한다.
+    // 이 스프린트에 담긴 것만 세면 에픽이 얼마나 남았는지를 알 수 없다.
+    const laneIds = [...grouped.keys()].filter((k) => !k.startsWith('__'))
+    const [epicRows, userRows] = await Promise.all([
+      laneBy === 'epic' && laneIds.length
+        ? this.prisma.issue.findMany({ where: { id: { in: laneIds } }, select: { id: true, title: true } })
+        : Promise.resolve([]),
+      laneBy === 'assignee' && laneIds.length
+        ? this.prisma.user.findMany({ where: { id: { in: laneIds } }, select: { id: true, name: true } })
+        : Promise.resolve([]),
+    ])
 
-    for (const issue of issues) {
-      const lane = String((issue as any)[swimlaneField] ?? 'unassigned')
-      if (!grouped[lane]) grouped[lane] = []
-      grouped[lane].push({
-        id: issue.id,
-        key: issue.key,
-        title: issue.title,
-        statusId: issue.statusId ?? '',
-        assigneeId: issue.assigneeId,
-        size: issue.size,
-        priority: issue.priority,
+    const epicProgress = new Map<string, { done: number; total: number }>()
+    if (laneBy === 'epic' && laneIds.length) {
+      const all = await this.prisma.issue.findMany({
+        where: { projectId, epicId: { in: laneIds }, archived: false, level: { not: 'epic' } },
+        select: { epicId: true, statusId: true },
       })
+      for (const c of all) {
+        if (!c.epicId) continue
+        const cur = epicProgress.get(c.epicId) ?? { done: 0, total: 0 }
+        cur.total += 1
+        if (c.statusId && doneIds.includes(c.statusId)) cur.done += 1
+        epicProgress.set(c.epicId, cur)
+      }
     }
 
-    // WIP 확인 — 상태별 카드 수
-    const wipMap: Record<string, number> = {}
-    for (const issue of issues) {
-      const sid = issue.statusId ?? ''
-      wipMap[sid] = (wipMap[sid] ?? 0) + 1
-    }
+    const NONE_LABEL: Record<string, string> = { epic: '에픽 없음', assignee: '담당 없음', priority: '우선순위 없음', none: '전체' }
+    const PRIORITY_KO: Record<string, string> = { highest: '최고', high: '높음', normal: '보통', low: '낮음', lowest: '최저' }
+
+    const wipLimits = (config?.wipLimits as Record<string, number>) ?? {}
+    const count: Record<string, number> = {}
+    for (const i of issues) count[i.statusId ?? ''] = (count[i.statusId ?? ''] ?? 0) + 1
+
+    const daysLeft = sprint
+      ? Math.max(0, Math.ceil((sprint.endsOn.getTime() - Date.now()) / 86_400_000))
+      : null
 
     return {
+      sprint: sprint
+        ? { id: sprint.id, name: sprint.name, goal: sprint.goal, state: sprint.state, daysLeft }
+        : null,
+      swimlaneBy: laneBy,
+      total,
+      filtered: issues.length,
       columns: statuses.map((s) => ({
         id: s.id,
         name: s.name,
         category: s.category,
-        wip: wipMap[s.id] ?? 0,
+        count: count[s.id] ?? 0,
+        limit: wipLimits[s.id] ?? null,
       })),
-      swimlanes: Object.entries(grouped).map(([lane, cards]) => ({
-        lane,
-        cards,
-      })),
+      swimlanes: [...grouped.entries()].map(([key, cards]) => {
+        const p = epicProgress.get(key)
+        return {
+          key,
+          label: key.startsWith('__')
+            ? NONE_LABEL[laneBy] ?? '없음'
+            : laneBy === 'epic' ? epicRows.find((e) => e.id === key)?.title ?? '알 수 없는 에픽'
+            : laneBy === 'assignee' ? userRows.find((u) => u.id === key)?.name ?? '알 수 없는 사람'
+            : PRIORITY_KO[key] ?? key,
+          progress: p && p.total > 0 ? { done: p.done, total: p.total, percent: Math.round((p.done / p.total) * 100) } : null,
+          cards: cards.map((i) => ({
+            id: i.id,
+            key: i.key,
+            title: i.title,
+            type: i.typeKey,
+            statusId: i.statusId ?? '',
+            assigneeId: i.assigneeId,
+            epicId: i.epicId,
+            priority: i.priority,
+            size: i.size,
+            dueOn: i.dueOn ? i.dueOn.toISOString().slice(0, 10) : null,
+            blocked: blocked.has(i.id),
+            overridden: overridden.has(i.id),
+            version: i.version,
+          })),
+        }
+      }),
     }
   }
 
-  // ===== P8: 스프린트 추가 =====
-
-  /** `GET /api/sprints/:id/capacity` — 용량 (담긴 크기 + 지난 N회 처리량) */
   async capacity(sprintId: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '스프린트를 찾을 수 없습니다.' })

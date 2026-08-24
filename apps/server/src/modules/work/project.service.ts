@@ -155,12 +155,14 @@ export class ProjectService {
     if (body.wipLimits !== undefined) data.wipLimits = body.wipLimits
     if (body.quickFilters !== undefined) data.quickFilters = body.quickFilters
     if (body.cardFields !== undefined) data.cardFields = body.cardFields
-    data.version = { increment: 1 }
 
+    // 새로 만들 때와 고칠 때의 `version` 은 **다른 값**이다.
+    // 만드는 쪽에 `{ increment: 1 }` 을 그대로 넘기면 Prisma 가 Int 를 기대하는 자리에
+    // 객체를 받아 500 으로 떨어진다 — 저장이 한 번도 성공하지 못했다.
     return this.prisma.boardConfig.upsert({
       where: { projectId },
-      create: { id: ulid(), projectId, ...data },
-      update: data,
+      create: { id: ulid(), projectId, ...data, version: 0 },
+      update: { ...data, version: { increment: 1 } },
     })
   }
 

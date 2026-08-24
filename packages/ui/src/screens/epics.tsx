@@ -284,7 +284,7 @@ function CreateDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
     try { await api.post('/api/epics', { title }); onDone() } catch { /* 저하 */ } finally { setBusy(false) }
   }
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onCancel}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim" onClick={onCancel}>
       <form
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}

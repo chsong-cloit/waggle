@@ -353,6 +353,11 @@ export class IssueController {
 
   // ===== P8: 스프린트 추가 =====
 
+  @Get('sprints/:id/incomplete')
+  async sprintIncomplete(@Param('id') id: string) {
+    return this.sprints.incomplete(id)
+  }
+
   @Get('sprints/:id/capacity')
   async sprintCapacity(@Param('id') id: string) {
     return this.sprints.capacity(id)

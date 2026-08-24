@@ -93,6 +93,10 @@
   /* 끌어 놓을 자리 — 위치이지 뜻이 아니라 중성. 파선은 3:1 필요 */
   --w-drop-surface: #e2e8f0;  --w-drop-line: #64748b;
 
+  /* 다이얼로그 뒤 가림막. 라이트에서 검정 반투명을 그대로 쓰면 다크에서 거의 보이지
+     않는다 — 뒤 화면이 살아 있는 것처럼 읽혀 모달인지 아닌지 헷갈린다. */
+  --w-scrim: rgb(15 23 42 / 0.45);
+
   /* ── Solid status ──
      2px 상태 바·7px 도트처럼 "텍스트가 얹히지 않는" 소면적 색 신호 전용.
      대비 규칙(틴트 위 텍스트)의 적용 대상이 아니므로 두 모드에서 채도를 유지한다.
@@ -171,6 +175,7 @@
   --w-series-1: #cbd5e1;  --w-series-2: #93c5fd;  --w-series-3: #5eead4;
   --w-chart-grid: #334155;  --w-chart-axis: #475569;
   --w-drop-surface: #334155;  --w-drop-line: #94a3b8;
+  --w-scrim: rgb(2 6 23 / 0.66);
 
   --w-solid-neutral: #334155;
 
@@ -216,6 +221,7 @@
   --color-diff-del-line: var(--w-diff-del-line);
   --color-drop-surface: var(--w-drop-surface);
   --color-drop-line: var(--w-drop-line);
+  --color-scrim: var(--w-scrim);
   --color-accent: var(--w-accent);
   --color-accent-fg: var(--w-accent-foreground);
   --color-accent-strong: var(--w-accent-strong);
