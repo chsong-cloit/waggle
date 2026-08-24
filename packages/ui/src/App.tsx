@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  SCREENS, SCREEN_BY_KBD, GROUP_LABEL, GROUP_ORDER, screenLabel,
+  SCREENS, SCREEN_BY_KBD, GROUP_LABEL, GROUP_ORDER,
   type ScreenId, type ScreenGroup,
 } from '@/lib/screens'
 import { cn } from '@/lib/cn'
@@ -101,18 +101,45 @@ function useSurfaceShortcuts(onNavigate: (id: ScreenId) => void, onToggleRail: (
   }, [onNavigate, onToggleRail])
 }
 
+/** `#/board` · `#/issue?key=WGL-1` 형태의 해시를 표면으로 읽는다. */
+function screenFromHash(fallback: ScreenId): ScreenId {
+  const raw = window.location.hash.replace(/^#\/?/, '').split('?')[0]
+  return (SCREEN_COMPONENTS as Record<string, unknown>)[raw] ? (raw as ScreenId) : fallback
+}
+
 export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = {}) {
   const auth = useAuth()
-  const [screen, setScreen] = useState<ScreenId>(initialScreen)
+  const [screen, setScreen] = useState<ScreenId>(() => screenFromHash(initialScreen))
   const [expanded, toggleRail] = useRailExpanded()
-  const navigate = useCallback((id: ScreenId) => setScreen(id), [])
+
+  /**
+   * 이동은 해시를 바꾸고, 화면은 해시를 따라간다.
+   * 딥링크(«그 항목 지점»)가 성립하려면 주소가 상태를 들고 있어야 한다 — R-85.
+   */
+  const navigate = useCallback((id: ScreenId) => {
+    if (window.location.hash.replace(/^#\/?/, '').split('?')[0] !== id) {
+      window.location.hash = `/${id}`
+    }
+    setScreen(id)
+  }, [])
 
   useEffect(() => { void bootstrap() }, [])
+  useEffect(() => {
+    const onHash = () => setScreen((cur) => screenFromHash(cur))
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
   useSurfaceShortcuts(navigate, toggleRail)
 
-  // 세션 확인 중에는 로그인 화면을 깜빡이지 않는다(R-1)
+  // 세션 확인 중에는 로그인 화면을 깜빡이지 않는다(R-1). 카드를 렌더하지 않고 중앙 한 줄만.
+  // 문구는 entry.md §5·§7 이 정한 것을 그대로 쓴다.
   if (auth.loading) {
-    return <div className="flex h-screen items-center justify-center bg-canvas text-ink-secondary">연결 중…</div>
+    return (
+      <div className="flex h-full items-center justify-center gap-2 bg-canvas text-ink-secondary">
+        <span className="animate-w-spin size-3 flex-none rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
+        <span className="text-body">세션을 확인하고 있습니다</span>
+      </div>
+    )
   }
   if (!auth.user) return <Entry />
 
@@ -131,7 +158,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
   const Active = SCREEN_COMPONENTS[screen] ?? Today
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-canvas text-foreground">
+    <div className="flex h-full w-full overflow-hidden bg-canvas text-foreground">
       <nav
         aria-label="표면"
         className={cn(
@@ -205,11 +232,14 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+          {/*
+            상단은 «팀»까지만 말한다. 화면 이름은 각 표면이 본문 제목으로 말하고(시안 계약),
+            레일의 활성 항목이 위치를 표시한다 — 셋이 같은 말을 세 번 하지 않는다.
+            T-17 이 정한 상단 구성은 검색·실행·대기·보류함·내 계정이다.
+          */}
           <span className="text-label font-semibold uppercase tracking-[0.08em] text-ink-secondary">
             {me?.team.name ?? ''}
           </span>
-          <span className="text-ink-secondary" aria-hidden="true">/</span>
-          <h1 className="m-0 text-heading-sm text-foreground">{screenLabel(screen)}</h1>
           <div className="flex-1" />
           {/*
             실행·대기·보내지 못한 변경 배지는 T-15(inbox) · T-16(SSE) · T-1B(보류함)이

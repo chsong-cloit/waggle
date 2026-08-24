@@ -295,6 +295,12 @@
     border-color: var(--w-border-subtle);
   }
 
+  /* 셸이 담기는 칸을 채우려면 루트 체인에 높이가 있어야 한다.
+     App 이 h-screen(100vh) 을 쓰면 프리뷰처럼 «앱보다 작은 칸»에 담길 때 아래가 잘린다. */
+  html, body, #root {
+    height: 100%;
+  }
+
   html {
     background: var(--w-surface-sunken);
   }

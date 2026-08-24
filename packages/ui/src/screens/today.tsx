@@ -1,16 +1,17 @@
-import { useEffect, useState } from 'react'
-import { api } from '@/lib/api'
+import { useCallback, useEffect, useState } from 'react'
+import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useAuth, getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
-import { SectionHeading } from '@/components/primitives'
 
 /**
- * `today` — 오늘(R-10 · R-11 · R-77~R-81 · R-85).
+ * `home` — 홈 (T-19 · R-10 · R-77 · R-78 · R-85).
  *
- * 4섹션 고정 순서: 대기 · 내 이슈 · 일정 · 스프린트.
- * 섹션별 부분 실패 허용 — 한 섹션이 죽어도 나머지가 온다.
- * AI 미연결 배너 — 전 기능은 정상 동작한다(R-84).
+ * 로그인 후 착지 화면. **섹션 순서가 고정이다 — 기다리는 것이 맨 위**이고,
+ * 처리하기 전까지 내려가지 않는다(읽어도 내려가지 않는다).
+ *
+ * **섹션은 서로 독립이다.** 서버가 섹션별 오류를 따로 주므로(`errors[{section}]`)
+ * 한 섹션이 죽어도 나머지는 그려진다. 착지 화면이 통째로 죽으면 갈 곳이 없어진다.
  */
 
 interface WaitingItem {
@@ -22,35 +23,15 @@ interface WaitingItem {
   inlineApprovable: boolean
   createdAt: string
 }
-
 interface MyIssueRow {
-  id: string
-  key: string
-  title: string
-  statusName: string
-  epicTitle: string | null
-  startsOn: string | null
-  dueOn: string | null
-  overdue: boolean
+  id: string; key: string; title: string; statusName: string
+  epicTitle: string | null; startsOn: string | null; dueOn: string | null; overdue: boolean
 }
-
-interface ScheduleRow {
-  id: string
-  at: string
-  title: string
-  source: 'team'
-  deepLink?: string
-}
-
+interface ScheduleRow { id: string; at: string; title: string; source: 'team'; deepLink?: string }
 interface SprintSummary {
-  id: string
-  name: string
-  endsOn: string
-  daysLeft: number
-  sizeCommitted: number
-  sizeDone: number
+  id: string; name: string; endsOn: string; daysLeft: number
+  sizeCommitted: number; sizeDone: number
 }
-
 interface HomeResponse {
   waiting: WaitingItem[] | null
   myIssues: MyIssueRow[] | null
@@ -59,176 +40,341 @@ interface HomeResponse {
   errors: Array<{ section: string; code: string; message: string }>
 }
 
+/** 대기 항목 유형 — 계약의 `WaitingKind` 5종. 색이 아니라 라벨이 뜻을 진다. */
+const KIND_LABEL: Record<string, string> = {
+  promotion: '승격', change: '변경', question: '되묻기', run_done: '완료', mention: '멘션',
+}
+
 export function Today() {
   const auth = useAuth()
   const me = getMe()
   const [home, setHome] = useState<HomeResponse | null>(null)
   const [loading, setLoading] = useState(true)
+  const [offline, setOffline] = useState(false)
+  /** 인라인 처리 결과 — 그 자리에서 확정 표시한다(수용 기준 8). */
+  const [settled, setSettled] = useState<Record<string, true>>({})
+  const [rejecting, setRejecting] = useState<string | null>(null)
+  const [reason, setReason] = useState('')
+  const [reasonError, setReasonError] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!auth.token) return
+  const load = useCallback(async () => {
     setLoading(true)
-    api.get<HomeResponse>('/api/home')
-      .then(setHome)
-      .catch(() => setHome(null))
-      .finally(() => setLoading(false))
-  }, [auth.token])
+    try {
+      const data = await api.get<HomeResponse>('/api/home')
+      setHome(data)
+      setOffline(false)
+    } catch (e) {
+      // 마지막으로 받은 내용을 지우지 않는다 — 저하 상태로 계속 보여 준다
+      if ((e as ApiError).isOffline) setOffline(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { if (auth.token) void load() }, [auth.token, load])
 
   if (!auth.user) return null
 
-  const aiBanner = me && !me.aiConnected
+  const sectionError = (name: string) => home?.errors.find((e) => e.section === name)
+
+  const approve = async (id: string) => {
+    setBusy(id)
+    try {
+      await api.post(`/api/inbox/${id}/approve`)
+      setSettled((s) => ({ ...s, [id]: true }))
+    } catch { /* 저하 — 보류함이 받는다(T-1B) */ } finally { setBusy(null) }
+  }
+
+  const reject = async (id: string) => {
+    if (!reason.trim()) { setReasonError(true); return }
+    setBusy(id)
+    try {
+      await api.post(`/api/inbox/${id}/reject`, { reason })
+      setSettled((s) => ({ ...s, [id]: true }))
+      setRejecting(null); setReason(''); setReasonError(false)
+    } catch { /* 저하 */ } finally { setBusy(null) }
+  }
+
+  const today = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
+  const allEmpty =
+    home !== null &&
+    (home.waiting?.length ?? 0) === 0 &&
+    (home.myIssues?.length ?? 0) === 0 &&
+    (home.schedule?.length ?? 0) === 0 &&
+    home.sprint === null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      {aiBanner && (
-        <div className="flex items-center gap-2 border-b border-border bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.blocked} size={14} />
-          AI가 연결되지 않았습니다. 관리자에게 문의하세요.
+      {/* AI 미연결 — 상시 고지. 재연결 컨트롤을 두지 않는다(서버 설정이다) */}
+      {me && !me.aiConnected && (
+        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={15} className="flex-none" />
+          AI가 연결되지 않았습니다. 관리자에게 문의하세요. 나머지 기능은 정상 동작합니다.
+        </div>
+      )}
+      {offline && (
+        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={15} className="flex-none" />
+          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
         </div>
       )}
 
-      <div className="mx-auto w-full max-w-4xl space-y-6 p-6">
-        {loading && <p className="text-body-sm text-ink-muted">불러오는 중…</p>}
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-4">
+        <div className="flex items-baseline justify-between">
+          <h1 className="m-0 text-heading text-foreground">홈</h1>
+          <span className="font-mono text-mono-sm text-ink-secondary">{today}</span>
+        </div>
 
-        {home && (
-          <>
-            {/* 대기 — 항상 상단 */}
-            <Section title="나를 기다리는 것" items={home.waiting} error={sectionError(home, 'waiting')}>
-              {(items) => items.map((w) => (
+        {allEmpty && (
+          <p className="m-0 rounded-lg border border-border bg-card px-4 py-6 text-center text-body-sm text-ink-secondary">
+            오늘 처리할 것이 없습니다.
+          </p>
+        )}
+
+        {/* 1. 나를 기다리는 것 — 처리 전까지 상단에 남는다 */}
+        <Section title="나를 기다리는 것" count={home?.waiting?.length} error={sectionError('waiting')} onRetry={load} loading={loading && !home}>
+          {home?.waiting && home.waiting.length > 0 && (
+            <div className="overflow-hidden rounded-lg border border-border bg-card" aria-live="polite">
+              {home.waiting.map((w) => (
                 <div
                   key={w.id}
-                  className={cn(
-                    'flex items-start gap-3 rounded-lg border border-border bg-card px-3 py-2.5',
-                    // 바로 처리할 수 있는 항목만 좌변 앰버 바로 끌어올린다
-                    w.inlineApprovable && 'border-l-2 border-l-accent',
-                  )}
+                  className="flex items-center gap-3 border-b border-l-2 border-line border-l-accent-bar px-3 py-2 last:border-b-0"
                 >
-                  <WaitingKindBadge kind={w.kind} />
-                  <div className="min-w-0 flex-1">
-                    <p className="m-0 text-body text-foreground">{w.title}</p>
-                    {w.notice && <p className="m-0 mt-0.5 text-caption text-ink-muted">{w.notice}</p>}
-                  </div>
-                  {w.inlineApprovable && (
-                    <div className="flex flex-none gap-1">
-                      <button className="rounded-md border border-line-mid px-2.5 py-1 text-label font-medium text-success hover:bg-success-surface">승인</button>
-                      <button className="rounded-md border border-line-mid px-2.5 py-1 text-label font-medium text-danger hover:bg-danger-surface">반려</button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </Section>
-
-            {/* 내 이슈 */}
-            <Section title="내 이슈" items={home.myIssues} error={sectionError(home, 'myIssues')}>
-              {(items) => items.map((i) => (
-                <div key={i.id} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
-                  <span className="w-16 flex-none font-mono text-mono-sm text-ink-muted">{i.key}</span>
-                  <span className="min-w-0 flex-1 truncate text-body text-foreground">{i.title}</span>
-                  {i.epicTitle && (
-                    <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{i.epicTitle}</span>
-                  )}
-                  {i.overdue && (
-                    <span className="flex-none rounded-sm bg-danger-surface px-1.5 py-0.5 text-label font-medium text-danger">기한 지남</span>
-                  )}
-                  <span className="w-14 flex-none text-right text-label text-ink-secondary">{i.statusName}</span>
-                </div>
-              ))}
-            </Section>
-
-            {/* 일정 */}
-            <Section title="오늘 일정" items={home.schedule} error={sectionError(home, 'schedule')}>
-              {(items) => items.map((s) => (
-                <div key={s.id} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2">
-                  <span className="w-16 flex-none font-mono text-mono-sm text-ink-secondary">
-                    {new Date(s.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
+                  <span className="w-11 flex-none rounded-sm border border-border px-1.5 py-0.5 text-center text-label text-ink-secondary">
+                    {KIND_LABEL[w.kind] ?? w.kind}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-body text-foreground">{s.title}</span>
+                  <a href={w.deepLink} className="min-w-0 flex-1 text-body-sm text-foreground hover:text-accent-strong">
+                    {w.title}
+                    {w.notice && <span className="mt-0.5 block text-caption text-ink-secondary">{w.notice}</span>}
+                  </a>
+
+                  {settled[w.id] ? (
+                    <span className="flex flex-none items-center gap-1 text-label text-success">
+                      <Icon paths={icons.check} size={14} />처리했습니다.
+                    </span>
+                  ) : w.inlineApprovable ? (
+                    rejecting === w.id ? (
+                      <span className="flex flex-none items-center gap-2">
+                        <input
+                          autoFocus
+                          value={reason}
+                          onChange={(e) => { setReason(e.target.value); setReasonError(false) }}
+                          aria-label="반려 사유"
+                          aria-invalid={reasonError || undefined}
+                          className={cn(
+                            'w-48 rounded-md border bg-inset px-2 py-1 text-body-sm text-foreground focus:outline-none',
+                            reasonError ? 'border-danger' : 'border-border focus:border-accent',
+                          )}
+                        />
+                        {reasonError && <span className="text-label text-danger">반려 사유를 적어야 합니다.</span>}
+                        <button
+                          onClick={() => void reject(w.id)}
+                          disabled={busy === w.id || offline}
+                          className="rounded-md border border-border px-2.5 py-1 text-label font-medium text-danger hover:bg-danger-surface disabled:opacity-50"
+                        >
+                          반려
+                        </button>
+                        <button
+                          onClick={() => { setRejecting(null); setReason(''); setReasonError(false) }}
+                          className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset"
+                        >
+                          취소
+                        </button>
+                      </span>
+                    ) : (
+                      <span className="flex flex-none gap-2">
+                        <button
+                          onClick={() => void approve(w.id)}
+                          disabled={busy === w.id || offline}
+                          className="rounded-md border border-border px-2.5 py-1 text-label font-medium text-success hover:bg-success-surface disabled:opacity-50"
+                        >
+                          승인
+                        </button>
+                        <button
+                          onClick={() => setRejecting(w.id)}
+                          disabled={busy === w.id || offline}
+                          className="rounded-md border border-border px-2.5 py-1 text-label font-medium text-danger hover:bg-danger-surface disabled:opacity-50"
+                        >
+                          반려
+                        </button>
+                      </span>
+                    )
+                  ) : (
+                    <a href={w.deepLink} className="flex-none text-body-sm text-ink-secondary" aria-label="처리 지점으로 이동">→</a>
+                  )}
                 </div>
               ))}
+            </div>
+          )}
+        </Section>
+
+        {/* 2. 내 이슈 */}
+        <Section
+          title="내 이슈"
+          count={home?.myIssues?.length}
+          error={sectionError('myIssues')}
+          onRetry={load}
+          loading={loading && !home}
+          empty={home?.myIssues?.length === 0 ? '지금 맡은 이슈가 없습니다.' : undefined}
+          emptyLink={{ href: '#/issues', label: '이슈 목록' }}
+        >
+          {home?.myIssues && home.myIssues.length > 0 && (
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <table className="w-full text-body-sm">
+                <thead className="bg-panel">
+                  <tr className="text-label text-ink-secondary">
+                    <th className="w-24 px-3 py-2 text-left font-medium">키</th>
+                    <th className="px-3 py-2 text-left font-medium">제목</th>
+                    <th className="w-24 px-3 py-2 text-left font-medium">상태</th>
+                    <th className="w-32 px-3 py-2 text-left font-medium">에픽</th>
+                    <th className="w-28 px-3 py-2 text-left font-medium">마감</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {home.myIssues.map((i) => (
+                    <tr key={i.id} className="border-t border-line hover:bg-inset">
+                      <td className="px-3 py-2"><span className="font-mono text-mono-sm text-ink-secondary">{i.key}</span></td>
+                      <td className="px-3 py-2">
+                        <a href={`#/issue?key=${i.key}`} className="text-foreground hover:text-accent-strong">{i.title}</a>
+                      </td>
+                      <td className="px-3 py-2 text-ink-secondary">{i.statusName}</td>
+                      <td className="px-3 py-2 text-ink-secondary">{i.epicTitle ?? '—'}</td>
+                      <td className="px-3 py-2">
+                        {i.overdue ? (
+                          <span className="inline-flex items-center gap-1 text-label text-danger">
+                            <Icon paths={icons.warning} size={13} className="flex-none" />마감 지남
+                          </span>
+                        ) : (
+                          <span className="font-mono text-mono-sm text-ink-secondary">{i.dueOn ?? '—'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+
+        {/* 3·4. 오늘 일정 · 이번 스프린트 */}
+        <div className="flex items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <Section
+              title="오늘 일정"
+              error={sectionError('schedule')}
+              onRetry={load}
+              loading={loading && !home}
+              empty={home?.schedule?.length === 0 ? '오늘 일정이 없습니다.' : undefined}
+            >
+              {home?.schedule && home.schedule.length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-border bg-card">
+                  <table className="w-full text-body-sm">
+                    <thead className="bg-panel">
+                      <tr className="text-label text-ink-secondary">
+                        <th className="w-20 px-3 py-2 text-left font-medium">시각</th>
+                        <th className="px-3 py-2 text-left font-medium">일정</th>
+                        <th className="w-20 px-3 py-2 text-left font-medium">출처</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {home.schedule.map((s) => (
+                        <tr key={s.id} className="border-t border-line hover:bg-inset">
+                          <td className="px-3 py-2">
+                            <span className="font-mono text-mono-sm text-ink-secondary">
+                              {new Date(s.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <a href={s.deepLink ?? '#/calendar'} className="text-foreground hover:text-accent-strong">{s.title}</a>
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className="rounded-sm border border-border px-1.5 py-0.5 text-label text-ink-secondary">팀</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </Section>
+          </div>
 
-            {/* 스프린트 */}
-            {home.sprint ? (
-              <div className="rounded-lg border border-border bg-card p-4">
-                <div className="flex items-baseline gap-2">
-                  <h2 className="m-0 text-heading-sm text-foreground">{home.sprint.name}</h2>
-                  <span className="text-label text-ink-muted">{home.sprint.endsOn} 마감</span>
-                  <span className="ml-auto text-label font-medium text-ink-secondary">{home.sprint.daysLeft}일 남음</span>
+          <div className="w-80 flex-none">
+            <Section title="이번 스프린트" error={sectionError('sprint')} onRetry={load} loading={loading && !home}>
+              {home && (home.sprint ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
+                  <div className="min-w-0">
+                    <div className="truncate text-body-sm text-foreground">
+                      {home.sprint.name} · 남은 {home.sprint.daysLeft}일
+                    </div>
+                    <div className="font-mono text-mono-sm text-ink-secondary">
+                      담긴 크기 {home.sprint.sizeCommitted} · 완료 {home.sprint.sizeDone}
+                    </div>
+                  </div>
+                  <a
+                    href="#/board"
+                    className="flex-none rounded-md border border-border px-2.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+                  >
+                    판으로
+                  </a>
                 </div>
-                {/* 서버가 주는 두 수(예정·완료)의 비율만 그린다 — 추이 그래프가 아니다 */}
-                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-inset">
-                  <div
-                    className="h-full rounded-full bg-success"
-                    style={{ width: `${Math.min(100, Math.round((home.sprint.sizeDone / Math.max(1, home.sprint.sizeCommitted)) * 100))}%` }}
-                  />
-                </div>
-                <p className="m-0 mt-2 text-label text-ink-secondary">
-                  완료 <span className="font-mono text-foreground">{home.sprint.sizeDone}</span>
-                  {' / 예정 '}
-                  <span className="font-mono text-foreground">{home.sprint.sizeCommitted}</span>
+              ) : (
+                <p className="m-0 rounded-lg border border-border bg-card px-3 py-4 text-body-sm text-ink-secondary">
+                  진행 중인 스프린트가 없습니다.
                 </p>
-              </div>
-            ) : (
-              <div className="rounded-lg border border-border bg-card p-4">
-                <p className="m-0 text-body-sm text-ink-muted">활성 스프린트가 없습니다.</p>
-              </div>
-            )}
-          </>
-        )}
-
-        {!loading && home && home.waiting?.length === 0 && home.myIssues?.length === 0 && (
-          <p className="text-center text-sm text-muted-foreground">오늘 처리할 것이 없습니다.</p>
-        )}
+              ))}
+            </Section>
+          </div>
+        </div>
       </div>
     </div>
   )
 }
 
-function Section<T>({ title, items, error, children }: {
+/**
+ * 섹션 하나 — 제목·건수·오류·빈 상태를 함께 진다.
+ * 섹션끼리 독립이므로 오류·빈 상태가 이 안에서 끝난다.
+ */
+function Section({
+  title, count, error, onRetry, loading, empty, emptyLink, children,
+}: {
   title: string
-  items: T[] | null
+  count?: number
   error?: { message: string }
-  children: (items: T[]) => React.ReactNode
+  onRetry: () => void
+  loading: boolean
+  empty?: string
+  emptyLink?: { href: string; label: string }
+  children?: React.ReactNode
 }) {
   return (
-    <section className="space-y-2">
-      {/* 섹션은 서로 독립이다 — 하나가 죽어도 나머지는 온다(서버가 section별 오류를 따로 준다) */}
-      <SectionHeading count={items ? String(items.length) : undefined}>{title}</SectionHeading>
-      {error ? (
-        <p className="rounded-md bg-danger-surface px-3 py-2 text-body-sm text-danger">{error.message}</p>
-      ) : !items || items.length === 0 ? (
-        <p className="px-1 text-body-sm text-ink-muted">없음</p>
+    <section className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <h2 className="m-0 text-body-sm font-semibold tracking-[0.06em] text-ink-secondary">{title}</h2>
+        {count !== undefined && (
+          <span className="rounded-sm bg-inset px-1.5 font-mono text-mono-sm text-ink-secondary">{count}</span>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="h-16 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />
+      ) : error ? (
+        <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-body-sm text-ink-secondary">
+          <Icon paths={icons.warning} size={14} className="flex-none text-warning" />
+          불러오지 못했습니다.
+          <button onClick={onRetry} className="text-accent-strong underline">다시 시도</button>
+        </p>
+      ) : empty ? (
+        <p className="m-0 rounded-lg border border-border bg-card px-3 py-4 text-body-sm text-ink-secondary">
+          {empty}
+          {emptyLink && (
+            <> <a href={emptyLink.href} className="text-accent-strong underline">{emptyLink.label}</a></>
+          )}
+        </p>
       ) : (
-        <div className="space-y-1.5">{children(items)}</div>
+        children
       )}
     </section>
   )
-}
-
-/**
- * 대기 항목 종류 배지 — 서버 `waiting[].kind` 5종을 그대로 받는다.
- * (`schema.prisma`: promotion · change · question · run_done · mention)
- *
- * 다섯 줄이 전부 같은 모양이면 무엇이 나를 기다리는지 제목을 다 읽어야 안다.
- * 색만으로는 구분하지 않는다 — 라벨이 항상 함께 간다.
- */
-const KIND_STYLE: Record<string, { label: string; cls: string }> = {
-  promotion: { label: '승격', cls: 'bg-doc-team-surface text-doc-team' },
-  change: { label: '변경', cls: 'bg-warning-surface text-warning' },
-  question: { label: '질문', cls: 'bg-ai-surface text-ai' },
-  run_done: { label: '완료', cls: 'bg-success-surface text-success' },
-  mention: { label: '언급', cls: 'bg-inset text-ink-secondary' },
-}
-
-function WaitingKindBadge({ kind }: { kind: string }) {
-  const s = KIND_STYLE[kind] ?? { label: kind, cls: 'bg-inset text-ink-muted' }
-  return (
-    <span className={cn('mt-0.5 w-10 flex-none rounded-sm px-1.5 py-0.5 text-center text-label font-medium', s.cls)}>
-      {s.label}
-    </span>
-  )
-}
-
-function sectionError(home: HomeResponse, section: string): { message: string } | undefined {
-  return home.errors.find((e) => e.section === section)
 }
