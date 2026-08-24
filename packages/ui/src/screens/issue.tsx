@@ -177,9 +177,15 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const doneIds = statuses.filter((s) => s.category === 'done').map((s) => s.id)
   const doneChildren = issue.children.filter((c) => c.statusId && doneIds.includes(c.statusId)).length
 
+  /**
+   * 에픽은 하위태스크를 갖지 않는다(R-38) — 에픽의 하위는 스토리·태스크이고
+   * 그건 백로그·에픽 화면에서 단다. 여기에 탭을 그리면 «에픽에 하위 이슈 등록»이라는
+   * 있어서는 안 되는 폼이 생기고, 눌러 봐야 서버가 거절한다.
+   */
+  const isEpic = issue.level === 'epic'
   const TABS: Array<{ id: TabId; label: string; count?: number }> = [
     { id: 'body', label: '본문' },
-    { id: 'children', label: '하위태스크', count: issue.children.length },
+    ...(isEpic ? [] : [{ id: 'children' as TabId, label: '하위태스크', count: issue.children.length }]),
     { id: 'links', label: '링크', count: links.length },
     { id: 'activity', label: '활동' },
     { id: 'comments', label: '코멘트', count: comments.length },
@@ -191,6 +197,14 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <span className="font-mono text-mono-sm text-ink-secondary">{issue.key}</span>
         <TypeBadge type={issue.type} />
+        {isEpic && (
+          <a
+            href="#/epics"
+            className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary no-underline hover:bg-inset hover:text-foreground"
+          >
+            에픽 화면에서 열기 — 기간·AI·하위 이슈는 거기서
+          </a>
+        )}
         <button
           onClick={async () => {
             try { await navigator.clipboard.writeText(issue.key); setCopied(true); setTimeout(() => setCopied(false), 1500) }
@@ -260,7 +274,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
             {tab === 'body' && (
               <BodyTab issue={issue} onPatch={patch} />
             )}
-            {tab === 'children' && (
+            {tab === 'children' && !isEpic && (
               <ChildrenTab
                 issue={issue} statuses={statuses} done={doneChildren}
                 onAdded={() => void load()}
@@ -353,13 +367,16 @@ function BodyTab({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<string,
         <div className="flex items-center gap-2">
           <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">설명</h2>
           <span className="h-px flex-1 bg-line" />
-          <button
-            onClick={() => void fillWithAi()}
-            disabled={aiBusy}
-            className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-60"
-          >
-            {aiBusy ? '채우는 중' : 'AI로 채우기'}
-          </button>
+          {/* 에픽 설명 AI는 에픽 화면(팀 문서 근거)이 정본 — 여기 것은 형제 이슈 기반이라 에픽엔 근거가 성립하지 않는다 */}
+          {issue.level !== 'epic' && (
+            <button
+              onClick={() => void fillWithAi()}
+              disabled={aiBusy}
+              className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-60"
+            >
+              {aiBusy ? '채우는 중 — 십수 초 걸립니다' : 'AI로 채우기'}
+            </button>
+          )}
         </div>
         {aiNote && <p className="m-0 mt-1 text-body-sm text-warning">{aiNote}</p>}
         <textarea
@@ -482,7 +499,14 @@ function FieldInput({
 /** 완료 조건 — 전이 검증 `dod_checked` 가 보는 바로 그 목록이다. */
 function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<string, unknown>) => Promise<void> }) {
   const [adding, setAdding] = useState('')
-  const dod = issue.dod
+  /**
+   * dod 는 체크리스트 배열이 정본이다. 한때 에픽 AI 초안이 **문자열**을 저장해
+   * 이 화면 전체가 백지로 죽었다(`dod.filter is not a function`). 깨진 값은
+   * 숨기지 않고 보여 주고, 한 번에 체크리스트로 바꿀 길을 준다.
+   */
+  const raw = issue.dod as unknown
+  const dod = Array.isArray(raw) ? issue.dod : []
+  const corruptedText = !Array.isArray(raw) && typeof raw === 'string' && raw.trim() !== '' ? raw : null
 
   const toggle = (id: string) => {
     void onPatch({ dod: dod.map((d) => (d.id === id ? { ...d, checked: !d.checked } : d)) })
@@ -503,8 +527,21 @@ function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<stri
         </span>
         <span className="h-px flex-1 bg-line" />
       </div>
+      {corruptedText && (
+        <div className="mt-2 rounded-md border border-warning bg-warning-surface px-3 py-2">
+          <p className="m-0 text-body-sm text-foreground">
+            완료 조건이 체크리스트가 아니라 글로 저장돼 있습니다: <span className="text-ink-secondary">“{corruptedText}”</span>
+          </p>
+          <button
+            onClick={() => void onPatch({ dod: [{ id: `dod-${Date.now()}`, text: corruptedText, checked: false }] })}
+            className="mt-1.5 rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+          >
+            체크리스트 항목으로 바꾸기
+          </button>
+        </div>
+      )}
       {dod.length === 0
-        ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">완료 조건이 없습니다. 없으면 전이가 이 항목으로 막히지 않습니다.</p>
+        ? !corruptedText && <p className="m-0 mt-2 text-body-sm text-ink-secondary">완료 조건이 없습니다. 없으면 전이가 이 항목으로 막히지 않습니다.</p>
         : (
           <ul className="m-0 mt-2 list-none">
             {dod.map((d) => (
@@ -547,7 +584,7 @@ function ChildrenTab({
       await api.post('/api/issues', { parentId: issue.id, title: title.trim() })
       setTitle(''); setErr(null); onAdded()
     } catch (e) {
-      setErr((e as ApiError).message)
+      setErr((e as ApiError).text)
     }
   }
 
@@ -621,7 +658,7 @@ function LinksTab({ issue, links, onChanged }: { issue: Issue; links: LinkRow[];
       await api.post(`/api/issues/${issue.id}/links`, { type: kind, targetId })
       setQ(''); setHits([]); setErr(null); onChanged()
     } catch (e) {
-      setErr((e as ApiError).message)
+      setErr((e as ApiError).text)
     }
   }
 
@@ -655,7 +692,7 @@ function LinksTab({ issue, links, onChanged }: { issue: Issue; links: LinkRow[];
                     <button
                       onClick={async () => {
                         try { await api.delete(`/api/issues/${issue.id}/links`, { type: l.type, targetId: l.target?.id ?? '' }); onChanged() }
-                        catch (e) { setErr((e as ApiError).message) }
+                        catch (e) { setErr((e as ApiError).text) }
                       }}
                       className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
                     >
@@ -820,7 +857,7 @@ function CommentsTab({
       await api.post(`/api/issues/${issue.id}/comments`, { body: body.trim(), mentions: mentionsIn(body) })
       setBody(''); setErr(null); await onChanged()
     } catch (e) {
-      setErr((e as ApiError).message)
+      setErr((e as ApiError).text)
     }
   }
 
@@ -861,7 +898,7 @@ function CommentsTab({
                             try {
                               await api.patch(`/api/comments/${c.id}`, { body: editBody, mentions: mentionsIn(editBody) })
                               setEditing(null); await onChanged()
-                            } catch (e) { setErr((e as ApiError).message) }
+                            } catch (e) { setErr((e as ApiError).text) }
                           }}
                           className="self-start rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
                         >
@@ -957,7 +994,7 @@ function AttachmentsTab({ issue, attachments, onChanged }: { issue: Issue; attac
       })
       onChanged()
     } catch (e) {
-      setErr((e as ApiError).message)
+      setErr((e as ApiError).text)
     } finally {
       setBusy(false)
     }
@@ -986,7 +1023,7 @@ function AttachmentsTab({ issue, attachments, onChanged }: { issue: Issue; attac
                 <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 text-foreground no-underline hover:underline">{a.filename}</a>
                 <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
                 <button
-                  onClick={async () => { try { await api.delete(`/api/attachments/${a.id}`); onChanged() } catch (e) { setErr((e as ApiError).message) } }}
+                  onClick={async () => { try { await api.delete(`/api/attachments/${a.id}`); onChanged() } catch (e) { setErr((e as ApiError).text) } }}
                   className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
                 >
                   제거
@@ -1150,12 +1187,20 @@ function SidePanel({
   }, [issue.id])
 
   const epicTitle = epics.find((e) => e.id === issue.epicId)?.title
+  /**
+   * 에픽은 상태·상위 에픽·크기·스프린트·예정일을 갖지 않는다 — 상태는 하위에서
+   * 굴러 올라오고, 기간·진척은 에픽 화면이 정본이다. 여기 그리면 «—»나
+   * 자기 자신이 든 에픽 선택 같은 말이 안 되는 칸이 생긴다.
+   */
+  const isEpic = issue.level === 'epic'
 
   return (
     <aside className="w-72 flex-none overflow-y-auto border-l border-border bg-panel px-4 py-4">
-      <Field label="상태">
-        {status ? <StatusDot name={status.name} category={status.category} /> : <span className="text-ink-secondary">—</span>}
-      </Field>
+      {!isEpic && (
+        <Field label="상태">
+          {status ? <StatusDot name={status.name} category={status.category} /> : <span className="text-ink-secondary">—</span>}
+        </Field>
+      )}
 
       <Field label="담당">
         <div className="flex items-center gap-1.5">
@@ -1179,20 +1224,22 @@ function SidePanel({
         </div>
       </Field>
 
-      <Field label="상위 에픽">
-        <select
-          value={issue.epicId ?? ''}
-          onChange={(e) => void onPatch({ epicId: e.target.value || null })}
-          aria-label="상위 에픽"
-          className={selectCls}
-        >
-          <option value="">에픽 없음</option>
-          {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
-        </select>
-        {!epicTitle && (
-          <p className="m-0 mt-1 text-label text-ink-secondary">에픽이 없으면 AI가 볼 맥락의 경계가 없습니다.</p>
-        )}
-      </Field>
+      {!isEpic && (
+        <Field label="상위 에픽">
+          <select
+            value={issue.epicId ?? ''}
+            onChange={(e) => void onPatch({ epicId: e.target.value || null })}
+            aria-label="상위 에픽"
+            className={selectCls}
+          >
+            <option value="">에픽 없음</option>
+            {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+          </select>
+          {!epicTitle && (
+            <p className="m-0 mt-1 text-label text-ink-secondary">에픽이 없으면 AI가 볼 맥락의 경계가 없습니다.</p>
+          )}
+        </Field>
+      )}
 
       <Field label="우선순위">
         <select value={issue.priority} onChange={(e) => void onPatch({ priority: e.target.value })} aria-label="우선순위" className={selectCls}>
@@ -1200,6 +1247,7 @@ function SidePanel({
         </select>
       </Field>
 
+      {!isEpic && (
       <Field label="크기">
         <div className="flex items-center gap-1.5">
           <select
@@ -1233,18 +1281,21 @@ function SidePanel({
         </div>
         {estimateNote && <p className="m-0 mt-1 text-label text-warning">{estimateNote}</p>}
       </Field>
+      )}
 
-      <Field label="스프린트">
-        <select
-          value={issue.sprintId ?? ''}
-          onChange={(e) => void onPatch({ sprintId: e.target.value || null })}
-          aria-label="스프린트"
-          className={selectCls}
-        >
-          <option value="">스프린트 없음</option>
-          {sprints.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-      </Field>
+      {!isEpic && (
+        <Field label="스프린트">
+          <select
+            value={issue.sprintId ?? ''}
+            onChange={(e) => void onPatch({ sprintId: e.target.value || null })}
+            aria-label="스프린트"
+            className={selectCls}
+          >
+            <option value="">스프린트 없음</option>
+            {sprints.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </Field>
+      )}
 
       <Field label="라벨">
         <div className="flex flex-wrap gap-1">
@@ -1276,21 +1327,26 @@ function SidePanel({
         />
       </Field>
 
-      <Field label="시작 예정">
-        <input
-          type="date" value={issue.startsOn ?? ''}
-          onChange={(e) => void onPatch({ startsOn: e.target.value || null })}
-          aria-label="시작 예정" className={selectCls}
-        />
-      </Field>
+      {/* 에픽 기간은 에픽 화면의 시작·종료가 정본 — 이 칸은 이슈의 예정일이다 */}
+      {!isEpic && (
+        <>
+          <Field label="시작 예정">
+            <input
+              type="date" value={issue.startsOn ?? ''}
+              onChange={(e) => void onPatch({ startsOn: e.target.value || null })}
+              aria-label="시작 예정" className={selectCls}
+            />
+          </Field>
 
-      <Field label="종료 예정">
-        <input
-          type="date" value={issue.dueOn ?? ''}
-          onChange={(e) => void onPatch({ dueOn: e.target.value || null })}
-          aria-label="종료 예정" className={selectCls}
-        />
-      </Field>
+          <Field label="종료 예정">
+            <input
+              type="date" value={issue.dueOn ?? ''}
+              onChange={(e) => void onPatch({ dueOn: e.target.value || null })}
+              aria-label="종료 예정" className={selectCls}
+            />
+          </Field>
+        </>
+      )}
 
       {ai && (ai.runCount > 0 || ai.drafts.length > 0) && (
         <div className="mt-3 border-t border-line pt-3">
@@ -1332,7 +1388,7 @@ function IssueActions({ issue }: { issue: Issue }) {
             try {
               if (watching) { await api.delete(`/api/issues/${issue.id}/watch`); setWatching(false) }
               else { await api.post(`/api/issues/${issue.id}/watch`); setWatching(true) }
-            } catch (e) { setErr((e as ApiError).message) }
+            } catch (e) { setErr((e as ApiError).text) }
           }}
           aria-pressed={watching ?? false}
           className={cn('rounded-md border border-line px-2 py-1 text-label hover:bg-inset', watching ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary')}
@@ -1342,7 +1398,7 @@ function IssueActions({ issue }: { issue: Issue }) {
         <button
           onClick={async () => {
             try { const r = await api.post<{ count: number }>(`/api/issues/${issue.id}/vote`); setVotes(r.count) }
-            catch (e) { setErr((e as ApiError).message) }
+            catch (e) { setErr((e as ApiError).text) }
           }}
           className="rounded-md border border-line px-2 py-1 text-label text-ink-secondary hover:bg-inset"
         >
@@ -1353,7 +1409,7 @@ function IssueActions({ issue }: { issue: Issue }) {
             try {
               const c = await api.post<{ key: string }>(`/api/issues/${issue.id}/clone`, {})
               window.location.hash = `/issue?key=${c.key}`
-            } catch (e) { setErr((e as ApiError).message) }
+            } catch (e) { setErr((e as ApiError).text) }
           }}
           className="rounded-md border border-line px-2 py-1 text-label text-ink-secondary hover:bg-inset"
         >
@@ -1362,7 +1418,7 @@ function IssueActions({ issue }: { issue: Issue }) {
         <button
           onClick={async () => {
             try { await api.post(`/api/issues/${issue.id}/archive`, {}); window.location.hash = '/issues' }
-            catch (e) { setErr((e as ApiError).message) }
+            catch (e) { setErr((e as ApiError).text) }
           }}
           className="rounded-md border border-line px-2 py-1 text-label text-ink-secondary hover:bg-inset"
         >
@@ -1394,7 +1450,7 @@ function IssueActions({ issue }: { issue: Issue }) {
                 try {
                   await api.delete(`/api/issues/${issue.id}`, { subtaskAction: 'detach', confirmKey })
                   window.location.hash = '/issues'
-                } catch (e) { setErr((e as ApiError).message) }
+                } catch (e) { setErr((e as ApiError).text) }
               }}
               disabled={confirmKey !== 'DELETE'}
               className="rounded-md bg-danger px-2.5 py-1 text-label font-medium text-danger-fg disabled:opacity-60"

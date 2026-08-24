@@ -23,6 +23,7 @@ const MONTHS: Record<ViewMode, number> = { quarter: 3, half: 6, year: 12 }
 const MODE_LABEL: Record<ViewMode, string> = { quarter: '분기', half: '반기', year: '연' }
 
 interface Ground { id: string; kind: string; refId: string; quote: string }
+interface DodItem { id: string; text: string; checked: boolean }
 interface EpicBar {
   id: string; key: string; title: string; goal: string; scope: string
   startsOn: string | null; endsOn: string | null
@@ -31,6 +32,8 @@ interface EpicBar {
   deps: string[]
   releaseMarkers: Array<{ id: string; name: string; date: string }>
   version?: number
+  /** 과거에 문자열로 오염된 행이 있어 unknown — 쓰는 쪽에서 Array.isArray 로 거른다 */
+  dod?: unknown
 }
 interface DraftResult {
   runId: string
@@ -58,6 +61,9 @@ const DRAFT_REASON: Record<string, string> = {
   llm_empty: 'AI가 답을 내지 못했습니다. 다시 시도해 보세요.',
   llm_error: 'AI 호출이 실패했습니다. 관리자에게 문의하세요.',
 }
+
+/** 초안 칸 이름 — 서버 필드명(goal)을 그대로 내보내지 않는다 */
+const FIELD_LABEL: Record<string, string> = { goal: '목표', scope: '범위', dod: '완료 조건' }
 
 export function Epics() {
   const me = getMe()
@@ -406,12 +412,28 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [undoToken, setUndoToken] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** 어떤 AI 작업이 도는 중인지 — 30초쯤 걸리므로 버튼 라벨로 말한다 */
+  const [running, setRunning] = useState<'draft' | 'split' | null>(null)
+  const [dod, setDod] = useState<DodItem[]>(Array.isArray(epic.dod) ? (epic.dod as DodItem[]) : [])
   const [openGround, setOpenGround] = useState<string | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const [saveError, setSaveError] = useState<string | null>(null)
   const [title, setTitle] = useState(epic.title)
 
   useEffect(() => { setTitle(epic.title) }, [epic.title])
+  useEffect(() => { setDod(Array.isArray(epic.dod) ? (epic.dod as DodItem[]) : []) }, [epic.id, epic.dod])
+
+  /**
+   * 다른 에픽을 고르면 **전부 그 에픽 것으로 갈아끼운다.**
+   * 예전에는 제목만 바꿔서, 에픽을 옮겨도 목표·범위·초안이 이전 에픽 것 그대로 남았다.
+   */
+  useEffect(() => {
+    setGoal(epic.goal ?? ''); setScope(epic.scope ?? '')
+    setStartsOn(epic.startsOn ?? ''); setEndsOn(epic.endsOn ?? '')
+    setVersion(epic.version ?? 0)
+    setDraft(null); setSplit(null); setSaveError(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epic.id])
 
   useEffect(() => {
     api.get<{ ok: boolean; reason?: string }>(`/api/epics/${epic.id}/draft/eligibility`)
@@ -453,17 +475,17 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
     : null
 
   const runDraft = async () => {
-    setBusy(true)
+    setBusy(true); setRunning('draft')
     try {
       setDraft(await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, { fields: ['goal', 'scope', 'dod'] }))
       setSaveError(null)
     } catch (e) {
-      setSaveError(`AI로 채우지 못했습니다 — ${(e as ApiError).message}`)
-    } finally { setBusy(false) }
+      setSaveError(`AI로 채우지 못했습니다 — ${(e as ApiError).text}`)
+    } finally { setBusy(false); setRunning(null) }
   }
 
   const runSplit = async () => {
-    setBusy(true)
+    setBusy(true); setRunning('split')
     try {
       const res = await api.post<SplitResult>(`/api/epics/${epic.id}/split`, {})
       setSplit(res)
@@ -471,8 +493,40 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
       setSaveError(null)
     } catch (e) {
-      setSaveError(`이슈 후보를 만들지 못했습니다 — ${(e as ApiError).message}`)
-    } finally { setBusy(false) }
+      setSaveError(`이슈 후보를 만들지 못했습니다 — ${(e as ApiError).text}`)
+    } finally { setBusy(false); setRunning(null) }
+  }
+
+  /** 완료 조건 저장 — 화면 먼저 바꾸고 서버에 적는다 */
+  const saveDod = (next: DodItem[]) => {
+    setDod(next)
+    void patch({ dod: next })
+  }
+
+  /**
+   * 초안 «넣기» — **넣은 것이 화면에 보여야 한다.**
+   * 예전에는 서버에만 적어서, goal·scope 는 입력칸이 안 바뀌고 dod 는 문자열로
+   * 저장돼 보이는 곳조차 없었다(이슈 화면은 그 문자열에 크래시했다).
+   */
+  const applyDraft = (d: { field: string; text: string | null }) => {
+    if (d.text === null) return
+    if (d.field === 'dod') {
+      saveDod([...dod, { id: `dod-${Date.now()}`, text: d.text, checked: false }])
+    } else {
+      if (d.field === 'goal') setGoal(d.text)
+      if (d.field === 'scope') setScope(d.text)
+      void patch({ [d.field]: d.text })
+    }
+    dismissDraft(d.field)
+  }
+
+  /** 초안 한 칸을 지운다 — 마지막 칸이면 창도 닫는다 */
+  const dismissDraft = (field: string) => {
+    setDraft((cur) => {
+      if (!cur) return cur
+      const rest = cur.drafts.filter((x) => x.field !== field)
+      return rest.length === 0 ? null : { ...cur, drafts: rest }
+    })
   }
 
   const createPicked = async () => {
@@ -579,78 +633,152 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
               : '하위 이슈 없음'}
           </p>
 
+          {/* 완료 조건 — AI 초안 «넣기»가 착지하는 곳. 이 칸이 없으면 넣어도 안 보인다. */}
+          <div>
+            <p className="m-0 text-label text-ink-secondary">
+              완료 조건
+              {dod.length > 0 && (
+                <span className="ml-1.5 font-mono text-mono-sm">{dod.filter((d) => d.checked).length} / {dod.length}</span>
+              )}
+            </p>
+            {dod.length === 0
+              ? <p className="m-0 mt-0.5 text-body-sm text-ink-secondary">아직 없습니다.</p>
+              : (
+                <ul className="m-0 mt-0.5 list-none">
+                  {dod.map((d) => (
+                    <li key={d.id} className="flex items-center gap-2 py-0.5 text-body-sm">
+                      <input
+                        type="checkbox" checked={d.checked} disabled={offline} id={`ep-dod-${d.id}`}
+                        onChange={() => saveDod(dod.map((x) => (x.id === d.id ? { ...x, checked: !x.checked } : x)))}
+                      />
+                      <label htmlFor={`ep-dod-${d.id}`} className={cn('min-w-0 flex-1', d.checked && 'text-ink-secondary line-through')}>{d.text}</label>
+                      <button
+                        onClick={() => saveDod(dod.filter((x) => x.id !== d.id))} disabled={offline}
+                        aria-label={`«${d.text}» 지우기`}
+                        className="flex-none rounded p-0.5 text-ink-secondary hover:text-foreground disabled:opacity-50"
+                      >
+                        <Icon paths={icons.close} size={12} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void runDraft()} disabled={busy || !!aiReason}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50">
-              AI로 채우기
+              {running === 'draft' ? 'AI가 문서를 읽는 중…' : 'AI로 채우기'}
             </button>
             <button onClick={() => void runSplit()} disabled={busy || !!aiReason}
               className="rounded-md border border-border px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-50">
-              이슈로 쪼개기
+              {running === 'split' ? '후보를 만드는 중…' : '이슈로 쪼개기'}
             </button>
-            {aiReason && <span className="text-label text-ink-secondary">{aiReason}</span>}
+            {running && (
+              <span className="text-label text-ink-secondary" aria-live="polite">30초 안팎 걸립니다 — 끝나면 창이 뜹니다.</span>
+            )}
+            {!running && aiReason && <span className="text-label text-ink-secondary">{aiReason}</span>}
           </div>
         </div>
       </div>
 
-      {/* AI 초안 — 면 + 파선 + 배지 3중. 넣으면 이 흔적이 사라진다. */}
+      {/*
+        AI 초안 — 면 + 파선 + 배지 3중. 넣으면 이 흔적이 사라진다.
+        **모달로 띄운다.** 40vh 트레이 안에 그리면 스크롤 밑에 숨어서,
+        30초를 기다린 사용자에게는 «아무 일도 안 일어난 것»이 된다.
+      */}
       {draft && (
-        <div className="mt-3 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
-          <div className="mb-2 flex items-center gap-2">
-            <span className="rounded-sm border border-ai-line bg-ai-surface px-1.5 py-0.5 text-label font-medium text-ai">AI 초안 · 사람 확정 전</span>
-          </div>
-          <div className="flex flex-col gap-2">
-            {draft.drafts.map((d) => (
-              <div key={d.field} className="rounded-md border border-border bg-card px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-label text-ink-secondary">{d.field}</span>
-                  {d.grounds.length > 0 ? (
-                    d.grounds.map((g) => (
-                      <button key={g.id} onClick={() => setOpenGround(openGround === g.id ? null : g.id)}
-                        className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground">
-                        근거 · {g.refId}
-                      </button>
-                    ))
-                  ) : (
-                    <span className="rounded-sm border border-dashed border-border-strong px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary">
-                      근거 없음
-                    </span>
-                  )}
-                  <span className="flex-1" />
-                  {d.text !== null && (
-                    <>
-                      <button
-                        onClick={() => { void patch({ [d.field]: d.text }); setDraft({ ...draft, drafts: draft.drafts.filter((x) => x.field !== d.field) }) }}
-                        className="rounded-md border border-border px-2 py-0.5 text-label font-medium text-success hover:bg-success-surface">넣기</button>
-                      <button
-                        onClick={() => setDraft({ ...draft, drafts: draft.drafts.filter((x) => x.field !== d.field) })}
-                        className="rounded-md border border-border px-2 py-0.5 text-label font-medium text-danger hover:bg-danger-surface">버리기</button>
-                    </>
-                  )}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+          role="dialog" aria-modal="true" aria-label="AI 초안"
+          onClick={() => setDraft(null)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setDraft(null) }}
+        >
+          <div
+            className="flex max-h-[75vh] w-[600px] max-w-full flex-col overflow-hidden rounded-xl border border-dashed border-ai-line bg-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
+              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 초안 · 사람 확정 전</span>
+              <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">{epic.title}</span>
+              <button
+                onClick={() => setDraft(null)}
+                className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+              >
+                닫기
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+              {draft.drafts.map((d) => (
+                <div key={d.field} className="rounded-md border border-border bg-card px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-label text-ink-secondary">{FIELD_LABEL[d.field] ?? d.field}</span>
+                    {d.grounds.length > 0 ? (
+                      d.grounds.map((g) => (
+                        <button key={g.id} onClick={() => setOpenGround(openGround === g.id ? null : g.id)}
+                          className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground">
+                          근거 · {g.refId}
+                        </button>
+                      ))
+                    ) : (
+                      <span className="rounded-sm border border-dashed border-border-strong px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary">
+                        근거 없음
+                      </span>
+                    )}
+                    <span className="flex-1" />
+                    {d.text !== null && (
+                      <>
+                        <button
+                          onClick={() => applyDraft(d)}
+                          className="rounded-md border border-border px-2 py-0.5 text-label font-medium text-success hover:bg-success-surface">넣기</button>
+                        <button
+                          onClick={() => dismissDraft(d.field)}
+                          className="rounded-md border border-border px-2 py-0.5 text-label font-medium text-danger hover:bg-danger-surface">버리기</button>
+                      </>
+                    )}
+                  </div>
+                  {d.text !== null
+                    ? <p className="m-0 mt-1 text-body-sm text-foreground">{d.text}</p>
+                    : (
+                      <p className={cn('m-0 mt-1 text-body-sm', d.reason === 'no_grounds' ? 'text-ink-secondary' : 'text-warning')}>
+                        {DRAFT_REASON[d.reason ?? 'no_grounds'] ?? DRAFT_REASON.no_grounds}
+                      </p>
+                    )}
+                  {d.grounds.filter((g) => g.id === openGround).map((g) => (
+                    <p key={g.id} className="m-0 mt-2 rounded-md bg-panel px-2 py-1 text-body-sm text-ink-secondary">{g.quote}</p>
+                  ))}
                 </div>
-                {d.text !== null
-                  ? <p className="m-0 mt-1 text-body-sm text-foreground">{d.text}</p>
-                  : (
-                    <p className={cn('m-0 mt-1 text-body-sm', d.reason === 'no_grounds' ? 'text-ink-secondary' : 'text-warning')}>
-                      {DRAFT_REASON[d.reason ?? 'no_grounds'] ?? DRAFT_REASON.no_grounds}
-                    </p>
-                  )}
-                {d.grounds.filter((g) => g.id === openGround).map((g) => (
-                  <p key={g.id} className="m-0 mt-2 rounded-md bg-panel px-2 py-1 text-body-sm text-ink-secondary">{g.quote}</p>
-                ))}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* 쪼개기 후보 — 아직 만들어지지 않았다 */}
+      {/* 쪼개기 후보 — 아직 만들어지지 않았다. 초안과 같은 이유로 모달이다. */}
       {split && (
-        <div className="mt-3 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
-          <p className="m-0 mb-2 text-body-sm text-foreground">
-            <b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.
-          </p>
-          <div className="flex flex-col gap-1">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+          role="dialog" aria-modal="true" aria-label="이슈 후보"
+          onClick={() => setSplit(null)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setSplit(null) }}
+        >
+          <div
+            className="flex max-h-[75vh] w-[640px] max-w-full flex-col overflow-hidden rounded-xl border border-dashed border-ai-line bg-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
+              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
+              <p className="m-0 min-w-0 flex-1 truncate text-body-sm text-foreground">
+                <b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.
+              </p>
+              <button
+                onClick={() => setSplit(null)}
+                className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+              >
+                닫기
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
             {split.candidates.map((c, i) => (
               <div key={i} className="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
                 <input type="checkbox" checked={picked.has(i)} disabled={!!c.duplicateOf}
@@ -686,16 +814,23 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
                 </select>
               </div>
             ))}
+            </div>
+            <div className="flex flex-none justify-end border-t border-line px-3 py-2">
+              <button onClick={() => void createPicked()} disabled={picked.size === 0 || busy}
+                className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50">
+                {busy ? '만드는 중…' : `선택한 ${picked.size}건 만들기`}
+              </button>
+            </div>
           </div>
-          <button onClick={() => void createPicked()} disabled={picked.size === 0 || busy}
-            className="mt-2 rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50">
-            선택한 {picked.size}건 만들기
-          </button>
         </div>
       )}
 
+      {/* 10초 되돌리기 — 트레이 안이면 접혀서 못 본다. 화면에 고정해 띄운다. */}
       {undoToken && (
-        <div className="mt-2 flex items-center gap-2 rounded-md bg-inset px-3 py-2 text-body-sm text-foreground" aria-live="polite">
+        <div
+          className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
+          role="status" aria-live="polite"
+        >
           만들었습니다.
           <button onClick={() => void undo()} className="text-accent-strong underline">되돌리기</button>
         </div>

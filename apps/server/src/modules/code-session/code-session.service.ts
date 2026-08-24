@@ -106,6 +106,51 @@ export class CodeSessionService {
   }
 
   /** `POST /api/sessions/:id/close` — 세션 닫기 */
+  /**
+   * `GET /api/sessions/:id/progress` — 이어갈 것이 있는가.
+   *
+   * 세션을 넘어 일이 이어지는 유일한 장치다. 사람이 손으로 적는 메모와 다르게,
+   * 이건 **지난 세션이 스스로 남긴 것**이다.
+   */
+  async progress(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
+    try {
+      const f = await this.broker.read('progress.md')
+      return { path: 'progress.md', content: f.content, hasProgress: f.content.trim().length > 0 }
+    } catch {
+      return { path: 'progress.md', content: '', hasProgress: false }
+    }
+  }
+
+  /**
+   * 세션을 닫으면 진행 상황을 파일로 남긴다.
+   *
+   * 다음 세션이 이걸 읽고 「이전 세션에서 진행 중인 작업이 있습니다」라고 말한다.
+   * 남기지 못해도 닫는 일은 막지 않는다 — 메모 때문에 세션이 안 닫히면 곤란하다.
+   */
+  private async saveProgress(id: string): Promise<void> {
+    try {
+      const turns = await this.prisma.sessionTurn.findMany({
+        where: { sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, input: true },
+      })
+      if (turns.length === 0) return
+      const session = await this.prisma.workSession.findUnique({ where: { id } })
+      const lines = [
+        `# 진행 상황 — ${session?.title ?? '코딩 세션'}`,
+        '',
+        `마지막 갱신: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+        '',
+        '## 이 세션에서 요청한 것',
+        ...turns.map((t) => `${t.seq}. ${t.input.replace(/\n/g, ' ').slice(0, 200)}`),
+        '',
+        ...(session?.resumeNote ? ['## 이어가기 메모', session.resumeNote, ''] : []),
+      ]
+      await this.broker.write('progress.md', lines.join('\n'))
+    } catch { /* 브로커가 없으면 남기지 못한다 — 닫는 것을 막지는 않는다 */ }
+  }
+
   async close(id: string, userId: string) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
@@ -118,6 +163,9 @@ export class CodeSessionService {
     if (running > 0) {
       throw new UnprocessableEntityException({ code: 'processes_running', message: `${running}개의 실행 중인 프로세스가 있습니다. 먼저 중지하세요.` })
     }
+
+    // 닫기 전에 남긴다 — 닫고 나서는 브로커가 꺼져 쓸 수 없다
+    await this.saveProgress(id)
 
     return this.prisma.workSession.update({
       where: { id },
@@ -362,7 +410,21 @@ export class CodeSessionService {
     if (!artifact || artifact.kind !== 'edit') {
       throw new NotFoundException({ code: 'target_gone', message: '반영할 변경을 찾을 수 없습니다.' })
     }
-    const p = artifact.payload as { path: string; after: string; lines?: Array<{ kind: string; text: string; no?: number }> }
+    const p = artifact.payload as {
+      path: string; after: string; safetyBlock?: string
+      lines?: Array<{ kind: string; text: string; no?: number }>
+    }
+    // 자동 승인 면역은 **서버가 지킨다.** 화면 버튼만 막으면 API 로 그대로 뚫린다.
+    // 여기서는 사람이 눌렀다는 사실이 곧 승인이므로 통과시키되, 기록에 남긴다.
+    if (p.safetyBlock) {
+      await this.prisma.auditEvent.create({
+        data: {
+          id: ulid(), actorKind: 'human', actorId: userId,
+          action: 'coding.safety_override', targetKind: 'artifact', targetId: editId,
+          detail: { path: p.path, reason: p.safetyBlock } as any,
+        },
+      })
+    }
 
     // 「이 줄만 빼기」 — 제외된 추가 줄을 되돌린 내용을 만든다
     const excluded = new Set(excludeLines)
@@ -401,7 +463,16 @@ export class CodeSessionService {
     if (!artifact || artifact.kind !== 'command') {
       throw new NotFoundException({ code: 'target_gone', message: '실행할 명령을 찾을 수 없습니다.' })
     }
-    const p = artifact.payload as { command: string; args?: string[] }
+    const p = artifact.payload as { command: string; args?: string[]; safetyBlock?: string }
+    if (p.safetyBlock) {
+      await this.prisma.auditEvent.create({
+        data: {
+          id: ulid(), actorKind: 'human', actorId: userId,
+          action: 'coding.safety_override', targetKind: 'artifact', targetId: cmdId,
+          detail: { command: p.command, reason: p.safetyBlock } as any,
+        },
+      })
+    }
     const [head, ...rest] = p.command.split(/\s+/)
     const result = await this.broker.exec(head, p.args?.length ? p.args : rest)
 

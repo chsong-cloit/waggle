@@ -653,6 +653,11 @@ model SessionTurn {
   input     String
   runId     String?  @map("run_id")
   state     String   @default("running") // running | done | failed | cancelled
+  /// 이 턴에서 오간 메시지 전부(assistant·tool 포함).
+  /// **다음 턴이 이걸 읽어 대화를 잇는다** — 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
+  messages  Json?
+  /// 맥락 관리로 도구 결과를 플레이스홀더로 치환했는가(2단계).
+  cleared   Boolean  @default(false)
   createdAt DateTime @default(now()) @map("created_at")
 
   session WorkSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

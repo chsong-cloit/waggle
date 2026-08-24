@@ -641,12 +641,21 @@ export class IssueService {
     const issue = await this.prisma.issue.findUnique({ where: { id } })
     if (!issue || issue.archived) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
 
+    // 에픽 초안은 팀 문서를 근거로 하는 에픽 경로가 정본 — 이 경로는 형제 이슈
+    // 기반이라 에픽에서는 근거가 성립하지 않는다.
+    if (issue.level === 'epic') {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '에픽 초안은 에픽 화면의 «AI로 채우기»를 쓰세요.',
+        detail: '에픽 초안은 에픽 화면의 «AI로 채우기»를 쓰세요.',
+      })
+    }
+
     const runs = new RunService(this.prisma)
     if (!(await runs.checkAiAvailable())) {
       return { runId: null, drafts: fields.map((f) => ({ field: f, text: null, reason: 'ai_unavailable', grounds: [] })) }
     }
 
-    // 컨텍스트 — 에픽 goal·scope, 형제 이슈
     // 컨텍스트 — 에픽 goal·scope, 형제 이슈
     let context = `이슈 제목: ${issue.title}
 타입: ${issue.typeKey}`
@@ -657,11 +666,16 @@ export class IssueService {
 에픽 목표: ${epic.goal}
 에픽 범위: ${epic.scope}`
     }
-    const siblings = await this.prisma.issue.findMany({
-      where: { epicId: issue.epicId ?? undefined, id: { not: id }, archived: false },
-      take: 5,
-      select: { id: true, title: true, descript: true },
-    })
+    // 형제는 **같은 에픽 안**에서만 찾는다. epicId 가 없을 때 undefined 를 넣으면
+    // Prisma 가 조건을 통째로 지워 «아무 이슈 5개»가 형제 행세를 했다 — 그걸 근거로
+    // 만든 초안은 그럴듯한 헛소리다.
+    const siblings = issue.epicId
+      ? await this.prisma.issue.findMany({
+          where: { epicId: issue.epicId, id: { not: id }, archived: false },
+          take: 5,
+          select: { id: true, title: true, descript: true },
+        })
+      : []
     if (siblings.length > 0) {
       context += `
 형제 이슈:

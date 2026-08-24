@@ -301,6 +301,13 @@ JSON 만 출력하세요.
     const project = await this.prisma.project.findUnique({ where: { id: epic.projectId } })
     if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
+    // 새 이슈의 상태 — 직접 생성(POST /api/issues)과 같은 첫 상태를 받는다.
+    // 예전에는 안 넣어서, 쪼개기로 만든 이슈는 상태가 없어 보드에 못 올라갔다.
+    const firstStatus = await this.prisma.status.findFirst({
+      where: { projectId: project.id },
+      orderBy: { order: 'asc' },
+    })
+
     // 원자적 생성
     const created = await this.prisma.$transaction(async (tx) => {
       const results: Array<{ id: string; key: string; title: string }> = []
@@ -317,12 +324,14 @@ JSON 만 출력하세요.
             id,
             projectId: project.id,
             key,
-            typeKey: item.type,
+            // 모델이 엉뚱한 타입(subtask·epic 등)을 내도 standard 셋 밖은 받지 않는다
+            typeKey: ['story', 'task', 'bug'].includes(item.type) ? item.type : 'story',
             level: 'standard',
             title: item.title,
             reporterId: actorId,
             epicId,
-            dod: item.dod as any,
+            statusId: firstStatus?.id ?? null,
+            dod: (Array.isArray(item.dod) ? item.dod : []) as any,
             size: item.size,
           },
         })

@@ -30,8 +30,70 @@ interface ToolCall {
   function: { name: string; arguments: string }
 }
 
-/** 한 턴에서 허용하는 도구 왕복 — 무한 루프를 막는 최후 방어선. */
-const MAX_HOPS = 12
+/* ═══ 맥락 관리 3단계 ══════════════════════════════════════
+ * 이것이 없으면 **긴 세션 자체가 불가능하다.** 도구 결과는 금방 수만 자가 되고,
+ * 전량을 계속 실으면 몇 턴 만에 모델 창이 넘친다.
+ *   ① Budget Reduction  — 도구 출력을 잘라 싣는다
+ *   ② Tool Result Clearing — 오래된 도구 결과를 플레이스홀더로 치환
+ *   ③ Full Compaction   — 그보다 더 길어지면 앞부분을 접는다
+ */
+/** 도구 출력 1건의 상한. */
+const TOOL_OUTPUT_BUDGET = 30_000
+/** 이 턴 수를 넘으면 오래된 도구 결과를 플레이스홀더로 바꾼다. */
+const CLEAR_TOOL_THRESHOLD = 40
+/** 이 턴 수를 넘으면 앞부분을 접는다. */
+const COMPACT_THRESHOLD = 50
+/** 접고 나서 남기는 최근 턴 수. */
+const COMPACT_KEEP_RECENT = 5
+/** 모델에 싣는 직전 턴 수 — 도구 결과가 길어 대화 창을 넓게 잡지 않는다. */
+const HISTORY_WINDOW = 24
+
+/* ═══ 루프 가드 ════════════════════════════════════════════ */
+/** 한 번의 사용자 발언에 허용하는 도구 호출 수. */
+const MAX_TOOL_STEPS = 150
+/** 같은 도구를 같은 인자로 연속 호출 허용 횟수 — 넘으면 멈춘다. */
+const REPEAT_LIMIT = 3
+/** 모델 왕복 상한 — 도구 호출 상한과 별개의 최후 방어선. */
+const MAX_HOPS = 60
+
+/* ═══ SafetyCheck — 자동 승인으로 뚫리지 않는 것 ════════════
+ * 승인 게이트는 **우회 가능한 편의 장치가 아니다.** 자동 승인이 켜져 있어도
+ * 아래는 항상 사람이 누른다 — 되돌릴 수 없거나, 되돌릴 근거 자체를 지우는 일이다.
+ */
+/** 이 경로로의 쓰기는 항상 사람이 승인한다. */
+const PROTECTED_PATHS = [/^\.git\b/, /^\.claude\b/, /^\.hermes\b/, /^\.env\b/, /(^|\/)\.env($|\.)/]
+/** 이 명령은 항상 사람이 승인한다. */
+const DANGEROUS_COMMANDS: RegExp[] = [
+  /\brm\s+-rf\b/i,
+  /\bsudo\b/i,
+  /:\(\)\s*\{\s*:\|:\s*&\s*\}\s*;:/,          // fork bomb
+  /\bcurl\b[^|]*\|\s*(sh|bash|zsh)\b/i,
+  /\bwget\b[^|]*\|\s*(sh|bash|zsh)\b/i,
+  /\bdd\s+if=/i,
+  /\bmkfs\b/i,
+  /\bgit\s+push\b.*(--force|-f)\b/i,
+  /\bshutdown\b/i,
+  /\breboot\b/i,
+]
+
+/**
+ * 자동 승인을 **우회하지 못하는** 검사.
+ * @returns 위험하면 사유, 안전하면 null
+ */
+export function safetyCheck(tool: string, args: Record<string, unknown>): string | null {
+  if (tool === 'propose_edit') {
+    const path = String(args.path ?? '')
+    if (PROTECTED_PATHS.some((re) => re.test(path))) {
+      return `«${path}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`
+    }
+  }
+  if (tool === 'propose_command') {
+    const full = [String(args.command ?? ''), ...(Array.isArray(args.args) ? args.args.map(String) : [])].join(' ')
+    const hit = DANGEROUS_COMMANDS.find((re) => re.test(full))
+    if (hit) return `되돌릴 수 없거나 위험한 명령입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`
+  }
+  return null
+}
 
 const TOOLS = [
   {
@@ -63,6 +125,66 @@ const TOOLS = [
         type: 'object',
         properties: { query: { type: 'string', description: '찾을 문자열' } },
         required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'git_status',
+      description: '작업 폴더의 git 상태를 본다. **무엇을 이미 고쳤는지** 모르면 같은 일을 반복한다.',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'git_diff',
+      description: '아직 커밋하지 않은 변경을 본다. 내가 방금 제안해 반영된 것도 여기 보인다.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', description: '특정 파일만 볼 때' } },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'git_log',
+      description: '최근 커밋을 본다. 이 코드가 어떤 흐름으로 왔는지 볼 때 쓴다.',
+      parameters: {
+        type: 'object',
+        properties: { limit: { type: 'integer', description: '개수 (기본 10)' } },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'exit_plan_mode',
+      description:
+        '조사가 끝나 계획이 섰을 때 호출한다. 계획을 사람에게 보이고 승인을 받는다. ' +
+        '**자동 승인이 켜져 있어도 이것은 항상 사람이 누른다.**',
+      parameters: {
+        type: 'object',
+        properties: {
+          plan: {
+            type: 'array',
+            description: '무엇을 어떤 순서로 할지',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                files: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['text'],
+            },
+          },
+          verify: { type: 'array', items: { type: 'string' }, description: '무엇으로 확인할지 (예: pnpm typecheck)' },
+        },
+        required: ['plan'],
       },
     },
   },
@@ -113,6 +235,13 @@ const REVERSIBLE = [
   /^git\s+(status|diff|log|show|branch)\b/,
   /^(ls|cat|grep|rg|find|head|tail|wc)\b/,
 ]
+
+/** 계획 모드에서 부를 수 있는 것 — 읽는 도구와 «계획 끝» 신호뿐. */
+const PLAN_ALLOWED = new Set([
+  'list_files', 'read_file', 'search_code',
+  'git_status', 'git_diff', 'git_log',
+  'exit_plan_mode',
+])
 
 function isIrreversible(command: string, args: string[]): boolean {
   const full = [command, ...args].join(' ').trim()
@@ -166,11 +295,21 @@ export class AgentService {
         return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.')
       }
 
+      const project = await this.projectRules()
       const context = await this.buildContext(sessionId)
+      const system = this.systemPrompt(session.planMode, work.path, context, project)
+
+      // **지난 턴을 이어 붙인다.** 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
+      const history = await this.history(sessionId, turnId)
       const messages: Array<Record<string, unknown>> = [
-        { role: 'system', content: this.systemPrompt(session.planMode, work.path, context) },
+        { role: 'system', content: system },
+        ...history,
         { role: 'user', content: input },
       ]
+
+      let toolSteps = 0
+      let lastSignature = ''
+      let repeats = 0
 
       for (let hop = 0; hop < MAX_HOPS; hop++) {
         const reply = await this.callLlm(messages, session.planMode)
@@ -180,6 +319,7 @@ export class AgentService {
           // 도구를 더 부르지 않는다 = 말할 준비가 됐다는 뜻
           const text = String(reply.content ?? '').trim()
           if (text) {
+            messages.push({ role: 'assistant', content: text })
             await this.prisma.artifact.create({
               data: { id: ulid(), runId, kind: 'answer', payload: { text } as any },
             })
@@ -194,13 +334,44 @@ export class AgentService {
           let args: Record<string, unknown> = {}
           try { args = JSON.parse(call.function?.arguments || '{}') } catch { /* 인자가 깨졌으면 빈 것으로 */ }
 
+          // 같은 도구를 같은 인자로 되풀이하면 멈춘다 — 답을 못 찾고 도는 중이다
+          const signature = `${name}:${JSON.stringify(args)}`
+          repeats = signature === lastSignature ? repeats + 1 : 0
+          lastSignature = signature
+          if (repeats >= REPEAT_LIMIT) {
+            const id = await step('check', `같은 호출이 ${REPEAT_LIMIT + 1}번 반복되어 멈췄습니다 — ${name}`)
+            await finish(id, 'failed')
+            messages.push({
+              role: 'tool', tool_call_id: call.id, name,
+              content: JSON.stringify({ error: '같은 호출을 반복하고 있습니다. 다른 방법을 쓰거나 사람에게 물으세요.' }),
+            })
+            hop = MAX_HOPS
+            break
+          }
+
+          if (++toolSteps > MAX_TOOL_STEPS) {
+            const id = await step('check', `도구 호출 상한(${MAX_TOOL_STEPS})에 닿아 멈췄습니다`)
+            await finish(id, 'failed')
+            hop = MAX_HOPS
+            break
+          }
+
           const result = await this.runTool(runId, sessionId, name, args, step, finish)
-          messages.push({ role: 'tool', tool_call_id: call.id, name, content: JSON.stringify(result).slice(0, 8000) })
+          messages.push({
+            role: 'tool', tool_call_id: call.id, name,
+            // ① Budget Reduction — 도구 출력 1건의 상한
+            content: JSON.stringify(result).slice(0, TOOL_OUTPUT_BUDGET),
+          })
         }
       }
 
+      await this.prisma.sessionTurn.update({
+        where: { id: turnId },
+        // 지난 턴이 아니라 **이 턴에서 새로 오간 것만** 남긴다 — 히스토리를 겹쳐 저장하지 않는다
+        data: { state: 'done', messages: messages.slice(1 + history.length) as any },
+      })
       await this.prisma.run.update({ where: { id: runId }, data: { state: 'done', endedAt: new Date() } })
-      await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'done' } })
+      await this.compact(sessionId)
     } catch (e) {
       await fail(e instanceof BrokerUnavailable ? e.message : e instanceof Error ? e.message : '알 수 없는 오류')
     }
@@ -220,6 +391,9 @@ export class AgentService {
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
     finish: (id: string, state: string, detail?: unknown) => Promise<void>,
   ): Promise<unknown> {
+    // **자동 승인으로 뚫리지 않는 검사.** 제안 단계에서 표식을 달아,
+    // 승인 화면이 「이건 자동으로 넘어가지 않는다」를 말할 수 있게 한다.
+    const danger = safetyCheck(name, args)
     if (name === 'list_files') {
       const id = await step('step', '파일 목록 보기')
       try {
@@ -265,6 +439,36 @@ export class AgentService {
       }
     }
 
+    if (name === 'git_status' || name === 'git_diff' || name === 'git_log') {
+      const argv = name === 'git_status' ? ['status', '--short', '--branch']
+        : name === 'git_diff' ? ['diff', ...(args.path ? ['--', String(args.path)] : [])]
+        : ['log', '--oneline', `-${Math.min(50, Number(args.limit ?? 10))}`]
+      const id = await step('step', `git ${argv[0]}`)
+      try {
+        const r = await this.broker.exec('git', argv)
+        await finish(id, r.exitCode === 0 ? 'done' : 'failed', { exitCode: r.exitCode })
+        return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
+      } catch (e) {
+        await finish(id, 'failed', { error: String(e) })
+        return { error: String(e) }
+      }
+    }
+
+    if (name === 'exit_plan_mode') {
+      const plan = Array.isArray(args.plan) ? args.plan : []
+      const verify = Array.isArray(args.verify) ? args.verify.map(String) : []
+      const id = await step('ask', `계획 승인 요청 — ${plan.length}단계`)
+      await this.prisma.artifact.create({
+        data: { id: ulid(), runId, kind: 'plan', payload: { steps: plan, verify } as any },
+      })
+      await finish(id, 'done', { steps: plan.length })
+      // 계획 승인은 **자동 승인 면역**이다 — 여기서 스스로 풀지 않는다
+      return {
+        proposed: true,
+        note: '계획을 세워 두었습니다. 사람이 «이대로 진행»을 눌러야 계획 모드가 풀립니다. 지금은 더 진행하지 마세요.',
+      }
+    }
+
     if (name === 'propose_edit') {
       const path = String(args.path ?? '')
       const content = String(args.content ?? '')
@@ -278,7 +482,12 @@ export class AgentService {
       await this.prisma.artifact.create({
         data: {
           id: ulid(), runId, kind: 'edit',
-          payload: { path, why, before, after: content, lines: diffLines(before ?? '', content) } as any,
+          payload: {
+            path, why, before, after: content,
+            lines: diffLines(before ?? '', content),
+            // 보호 경로면 자동 승인이 켜져 있어도 사람이 눌러야 한다
+            ...(danger ? { safetyBlock: danger } : {}),
+          } as any,
         },
       })
       await finish(id, 'done', { path })
@@ -295,23 +504,28 @@ export class AgentService {
       await this.prisma.artifact.create({
         data: {
           id: ulid(), runId, kind: 'command',
-          payload: { command: [command, ...rawArgs].join(' '), args: rawArgs, why, irreversible } as any,
+          payload: {
+            command: [command, ...rawArgs].join(' '), args: rawArgs, why,
+            // 분류표로 본 비가역성 · SafetyCheck 로 본 위험 — 둘 중 하나만 걸려도 사람이 누른다
+            irreversible: irreversible || !!danger,
+            ...(danger ? { safetyBlock: danger } : {}),
+          } as any,
         },
       })
       await finish(id, 'done', { irreversible })
       return {
         proposed: true,
         irreversible,
-        note: irreversible
+        note: danger ?? (irreversible
           ? '되돌릴 수 없는 명령으로 분류했습니다. 자동 승인이 켜져 있어도 사람이 눌러야 합니다.'
-          : '사람이 «실행»을 눌러야 나갑니다.',
+          : '사람이 «실행»을 눌러야 나갑니다.'),
       }
     }
 
     return { error: `알 수 없는 도구: ${name}` }
   }
 
-  private systemPrompt(planMode: boolean, workdir: string, context: string): string {
+  private systemPrompt(planMode: boolean, workdir: string, context: string, rules = ''): string {
     return `당신은 팀의 코딩 세션에서 일하는 조수입니다. 작업 폴더는 ${workdir} 입니다.
 
 규칙:
@@ -320,8 +534,80 @@ export class AgentService {
 - 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. propose_edit · propose_command 로 **제안**만 하고, 사람이 승인합니다.
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
 
-세션에 실린 팀 맥락:
+${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}세션에 실린 팀 맥락:
 ${context || '(없음)'}`
+  }
+
+  /**
+   * 지난 턴들을 모델에 실을 메시지로 되살린다.
+   *
+   * **③ Full Compaction 이후의 것만** 싣고, 그중에서도 최근 `HISTORY_WINDOW` 턴만 쓴다.
+   * 도구 결과는 길어서, 대화 창을 넓게 잡으면 창이 아니라 벽이 된다.
+   */
+  private async history(sessionId: string, exceptTurnId: string): Promise<Array<Record<string, unknown>>> {
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, id: { not: exceptTurnId }, state: 'done' },
+      orderBy: { seq: 'desc' },
+      take: HISTORY_WINDOW,
+      select: { seq: true, input: true, messages: true, cleared: true },
+    })
+    const out: Array<Record<string, unknown>> = []
+    for (const t of turns.reverse()) {
+      out.push({ role: 'user', content: t.input })
+      const msgs = Array.isArray(t.messages) ? (t.messages as Array<Record<string, unknown>>) : []
+      for (const m of msgs) {
+        // ② Tool Result Clearing — 오래된 턴의 도구 결과는 자리만 남긴다.
+        // 「무엇을 했는지」는 남고 「무엇이 나왔는지」는 접힌다 — 모델이 되짚을 수는 있다.
+        if (t.cleared && m.role === 'tool') {
+          out.push({ ...m, content: JSON.stringify({ cleared: true, note: '오래된 도구 결과입니다. 필요하면 다시 부르세요.' }) })
+          continue
+        }
+        out.push(m)
+      }
+    }
+    return out
+  }
+
+  /**
+   * 맥락 정리 — 턴이 쌓이면 뒤쪽부터 접는다.
+   *
+   * 모델을 부르지 않는다. 요약을 모델에게 시키면 그 요약이 또 틀릴 수 있고,
+   * 무엇보다 **접는 일에 돈과 시간을 쓰게 된다.** 규칙만으로 접는다.
+   */
+  private async compact(sessionId: string): Promise<void> {
+    const total = await this.prisma.sessionTurn.count({ where: { sessionId } })
+    if (total <= CLEAR_TOOL_THRESHOLD) return
+
+    // ② 오래된 턴의 도구 결과를 접는다
+    const keepFull = total > COMPACT_THRESHOLD ? COMPACT_KEEP_RECENT : CLEAR_TOOL_THRESHOLD
+    const old = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, cleared: false },
+      orderBy: { seq: 'desc' },
+      skip: keepFull,
+      select: { id: true },
+    })
+    if (old.length > 0) {
+      await this.prisma.sessionTurn.updateMany({
+        where: { id: { in: old.map((t) => t.id) } },
+        data: { cleared: true },
+      })
+    }
+  }
+
+  /**
+   * 프로젝트가 스스로 밝힌 규칙 — `AGENTS.md` · `CLAUDE.md`.
+   *
+   * 이게 없으면 코딩 컨벤션·빌드 방법·하지 말아야 할 것을 **매 세션 사람이 말해야 한다.**
+   * 저장소가 이미 적어 둔 것을 읽지 않을 이유가 없다.
+   */
+  private async projectRules(): Promise<string> {
+    for (const name of ['AGENTS.md', 'CLAUDE.md', '.hermes.md']) {
+      try {
+        const f = await this.broker.read(name)
+        if (f.content.trim()) return `## ${name}\n${f.content.slice(0, 8000)}`
+      } catch { /* 없으면 다음 것 */ }
+    }
+    return ''
   }
 
   /** 세션에 적재된 컨텍스트를 한 덩이 문자열로 — 승인본만 흐른다. */
@@ -346,10 +632,12 @@ ${context || '(없음)'}`
     planMode: boolean,
   ): Promise<{ content?: string | null; tool_calls?: ToolCall[] }> {
     const config = loadConfig()
-    // 계획 모드에서는 **쓰기 도구를 유효 집합에서 뺀다** — 승인 거부가 아니라
-    // 호출 자체가 불가능해야 한다(시안 Code4).
+    // 계획 모드에서는 **읽기 도구와 exit_plan_mode 만** 유효 집합에 남는다 —
+    // 승인 거부가 아니라 호출 자체가 불가능해야 한다(시안 Code4).
+    // 블랙리스트가 아니라 화이트리스트인 이유: 도구를 새로 넣을 때 빠뜨리면
+    // 계획 모드에서 쓰기가 열린다. 빠뜨려서 안전한 쪽으로 기울여 둔다.
     const tools = planMode
-      ? TOOLS.filter((t) => !t.function.name.startsWith('propose_'))
+      ? TOOLS.filter((t) => PLAN_ALLOWED.has(t.function.name))
       : TOOLS
 
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {

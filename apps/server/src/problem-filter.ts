@@ -22,7 +22,17 @@ export class ProblemFilter implements ExceptionFilter {
       const resp = exception.getResponse()
       if (typeof resp === 'object' && resp !== null && 'code' in resp) {
         code = (resp as { code: ErrorCode }).code
+        /**
+         * `detail` 이 없으면 서버가 쓴 `message` 를 detail 로 올린다.
+         *
+         * `message` 는 아래에서 **코드별 카탈로그 문구로 덮인다.** 그래서 예전에는
+         * 「하위 이슈를 둘 수 없는 이슈입니다」처럼 서비스가 애써 쓴 사유가 통째로
+         * 사라지고 화면에는 「입력을 확인해 주세요」만 남았다 — 사용자는 무엇이
+         * 잘못됐는지 알 길이 없었다. 카탈로그 문구는 code 분기용으로 남기고,
+         * 구체적 사정은 detail 로 함께 보낸다.
+         */
         detail = (resp as { detail?: unknown }).detail
+          ?? (resp as { message?: unknown }).message
       } else if (typeof resp === 'string') {
         detail = resp
       } else {

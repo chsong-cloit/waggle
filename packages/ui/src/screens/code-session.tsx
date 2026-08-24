@@ -35,6 +35,7 @@ interface Exclusion { id: string; pattern: string; sessionId: string | null }
 interface Denied { id: string; path: string; reason: string; createdAt: string }
 interface Process { id: string; command: string; state: string; startedAt: string; stoppedAt: string | null }
 interface IndexStatus { state: string; symbolCount: number; fileCount: number; rootPath?: string }
+interface Progress { path: string; content: string; hasProgress: boolean }
 interface Context {
   docs: Array<{ id: string; kind: string }>
   issues: Array<{ id: string }>
@@ -284,18 +285,21 @@ function SessionView({
   const [index, setIndex] = useState<IndexStatus | null>(null)
   const [grants, setGrants] = useState<Grant[]>([])
   const [processes, setProcesses] = useState<Process[]>([])
+  const [progress, setProgress] = useState<Progress | null>(null)
+  const [resumeDismissed, setResumeDismissed] = useState(false)
   const [input, setInput] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const [s, t, c, i, g, p] = await Promise.allSettled([
+    const [s, t, c, i, g, p, pr] = await Promise.allSettled([
       api.get<Session>(`/api/sessions/${sessionId}`),
       api.get<Turn[]>(`/api/sessions/${sessionId}/turns`),
       api.get<Context>(`/api/sessions/${sessionId}/context`),
       api.get<IndexStatus>(`/api/sessions/${sessionId}/index`),
       api.get<Grant[]>(`/api/sessions/${sessionId}/grants`),
       api.get<Process[]>(`/api/sessions/${sessionId}/processes`),
+      api.get<Progress>(`/api/sessions/${sessionId}/progress`),
     ])
     if (s.status === 'fulfilled') setSession(s.value)
     if (t.status === 'fulfilled') setTurns(t.value)
@@ -303,6 +307,7 @@ function SessionView({
     if (i.status === 'fulfilled') setIndex(i.value)
     if (g.status === 'fulfilled') setGrants(g.value)
     if (p.status === 'fulfilled') setProcesses(p.value)
+    if (pr.status === 'fulfilled') setProgress(pr.value)
   }, [sessionId])
 
   useEffect(() => { void load() }, [load])
@@ -375,6 +380,32 @@ function SessionView({
           ? <AccessPane sessionId={sessionId} grants={grants} offline={offline} onChanged={() => void load()} />
           : (
             <>
+              {/* 이어가기 — 지난 세션이 스스로 남긴 것이 있을 때만.
+                  사람이 적은 메모가 아니라 «지난번에 어디까지 했는지»다. */}
+              {progress?.hasProgress && turns.length === 0 && !resumeDismissed && (
+                <div className="mx-4 mt-3 flex flex-none items-start gap-2.5 rounded-xl border border-accent-bar bg-accent-surface px-3 py-2.5">
+                  <Icon paths={icons.info} size={15} className="mt-0.5 flex-none text-accent" />
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 text-body-sm text-foreground">이전 세션에서 진행 중인 작업이 있습니다.</p>
+                    <p className="m-0 mt-0.5 line-clamp-2 text-label text-ink-secondary">
+                      {progress.content.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 2).join(' · ')}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => { setInput(`이전 진행 상황을 이어서 계속해 줘.\n\n${progress.content.slice(0, 2000)}`); setResumeDismissed(true) }}
+                    className="flex-none rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+                  >
+                    이어가기
+                  </button>
+                  <button
+                    onClick={() => setResumeDismissed(true)}
+                    className="flex-none rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
+                  >
+                    새로 시작
+                  </button>
+                </div>
+              )}
+
               <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
                 {turns.length === 0
                   ? (
@@ -384,7 +415,7 @@ function SessionView({
                   )
                   : (
                     <ul className="m-0 flex list-none flex-col gap-4">
-                      {[...turns].reverse().map((t) => <TurnBlock key={t.id} turn={t} onChanged={() => void load()} />)}
+                      {[...turns].reverse().map((t) => <TurnBlock key={t.id} turn={t} sessionId={sessionId} onChanged={() => void load()} />)}
                     </ul>
                   )}
               </div>
@@ -445,7 +476,7 @@ const TURN_STATE_LABEL: Record<string, string> = {
   running: '도는 중', done: '끝남', failed: '실패', cancelled: '취소됨',
 }
 
-function TurnBlock({ turn, onChanged }: { turn: Turn; onChanged: () => void }) {
+function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: string; onChanged: () => void }) {
   const [run, setRun] = useState<RunDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
@@ -505,7 +536,7 @@ function TurnBlock({ turn, onChanged }: { turn: Turn; onChanged: () => void }) {
               )}
 
               {run.artifacts.map((a) => (
-                <ArtifactBlock key={a.id} turnId={turn.id} artifact={a} onChanged={onChanged} onError={setErr} />
+                <ArtifactBlock key={a.id} turnId={turn.id} sessionId={sessionId} artifact={a} onChanged={onChanged} onError={setErr} />
               ))}
             </>
           )}
@@ -528,8 +559,8 @@ const STEP_STATE_LABEL: Record<string, string> = {
  * 되돌릴 수 없는 명령은 자동 승인이 켜져 있어도 사람이 누른다(시안 Code4~6).
  */
 function ArtifactBlock({
-  turnId, artifact, onChanged, onError,
-}: { turnId: string; artifact: RunArtifact; onChanged: () => void; onError: (m: string) => void }) {
+  turnId, sessionId, artifact, onChanged, onError,
+}: { turnId: string; sessionId?: string; artifact: RunArtifact; onChanged: () => void; onError: (m: string) => void }) {
   const p = artifact.payload as Record<string, any>
 
   const call = async (path: string, body?: unknown) => {
@@ -563,7 +594,15 @@ function ArtifactBlock({
         {!artifact.accepted && (
           <>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps })} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
+              <button
+                onClick={async () => {
+                  await call(`/api/turns/${turnId}/plan/approve`, { steps })
+                  // 계획을 승인했으면 계획 모드는 끝난다 — 사람이 토글을 또 찾아가지 않게
+                  if (sessionId) await api.patch(`/api/sessions/${sessionId}`, { planMode: false }).catch(() => undefined)
+                  onChanged()
+                }}
+                className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+              >
                 이대로 진행
               </button>
               <button onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps: steps.slice(0, -1) })} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
@@ -595,6 +634,12 @@ function ArtifactBlock({
             </span>
           )}
         </div>
+        {p.safetyBlock && (
+          <p className="m-0 mt-1.5 flex items-start gap-1.5 text-body-sm text-danger">
+            <Icon paths={icons.lock} size={13} className="mt-0.5 flex-none" />
+            {String(p.safetyBlock)}
+          </p>
+        )}
         <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm">
           {lines.map((l, i) => (
             <div
@@ -647,11 +692,18 @@ function ArtifactBlock({
           작업 폴더 — <span className="font-mono">{String(p.cwd ?? '—')}</span>
           {p.effect ? ` · 예상 영향 — ${String(p.effect)}` : ''}
         </p>
-        {irreversible && (
-          <p className="m-0 mt-1 text-body-sm text-danger">
-            자동 승인이 켜져 있어도 사람이 눌러야 합니다. 분류표에 없는 새 패턴은 보수적으로 비가역 취급합니다.
-          </p>
-        )}
+        {p.safetyBlock
+          ? (
+            <p className="m-0 mt-1 flex items-start gap-1.5 text-body-sm text-danger">
+              <Icon paths={icons.lock} size={13} className="mt-0.5 flex-none" />
+              {String(p.safetyBlock)}
+            </p>
+          )
+          : irreversible && (
+            <p className="m-0 mt-1 text-body-sm text-danger">
+              자동 승인이 켜져 있어도 사람이 눌러야 합니다. 분류표에 없는 새 패턴은 보수적으로 비가역 취급합니다.
+            </p>
+          )}
         {!artifact.accepted && (
           <div className="mt-3 flex gap-2">
             <button onClick={() => void call(`/api/turns/${turnId}/commands/${artifact.id}/approve`)} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">

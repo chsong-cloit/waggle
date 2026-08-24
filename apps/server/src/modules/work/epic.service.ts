@@ -119,6 +119,31 @@ export class EpicService {
       })
     }
 
+    /**
+     * dod 는 체크리스트 배열이어야 한다. 한때 화면이 AI 초안 **문자열**을 그대로
+     * 보냈고, 여기서 안 거르니 그대로 저장돼 이슈 화면이 백지로 죽었다.
+     * 문자열이 오면 항목 하나로 감싸 준다 — 데이터를 버리지 않되 모양은 지킨다.
+     */
+    let dod = body.dod
+    if (dod !== undefined && !Array.isArray(dod)) {
+      if (typeof dod === 'string' && (dod as string).trim()) {
+        dod = [{ id: ulid(), text: (dod as string).trim(), checked: false }]
+      } else {
+        throw new UnprocessableEntityException({
+          code: 'validation_failed',
+          message: '완료 조건은 체크리스트 배열이어야 합니다.',
+          detail: '완료 조건은 체크리스트 배열이어야 합니다.',
+        })
+      }
+    }
+    if (Array.isArray(dod) && dod.some((d) => !d || typeof d.text !== 'string' || typeof d.id !== 'string')) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '완료 조건 항목 형식이 올바르지 않습니다.',
+        detail: '완료 조건 항목 형식이 올바르지 않습니다.',
+      })
+    }
+
     const updated = await this.prisma.issue.update({
       where: { id },
       data: {
@@ -127,7 +152,7 @@ export class EpicService {
         ...(body.endsOn !== undefined ? { epicEndsOn: body.endsOn ? new Date(body.endsOn) : null } : {}),
         ...(body.goal !== undefined ? { goal: body.goal } : {}),
         ...(body.scope !== undefined ? { scope: body.scope } : {}),
-        ...(body.dod !== undefined ? { dod: body.dod } : {}),
+        ...(dod !== undefined ? { dod } : {}),
         version: { increment: 1 },
       },
     })
