@@ -186,7 +186,7 @@ export class DocService {
   }
 
   /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
-  async reject(id: string, rejecterRole: string, reason: string) {
+  async reject(id: string, rejecterId: string, rejecterRole: string, reason: string) {
     const doc = await this.prisma.doc.findUnique({ where: { id } })
     if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (doc.state !== 'review') throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 대기 상태만 반려할 수 있습니다.' })
@@ -195,11 +195,27 @@ export class DocService {
       throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 반려할 수 있습니다.' })
     }
 
-    return this.prisma.doc.update({
+    const updated = await this.prisma.doc.update({
       where: { id },
       data: { state: 'personal' },
       select: { id: true, state: true },
     })
+
+    // **사유를 남긴다.** 화면은 「사유가 이력에 남는다」고 약속한다(시안 Know5).
+    // 받아 놓고 버리면 그 약속이 거짓이 되고, 작성자는 왜 돌아왔는지 알 수 없다.
+    await this.prisma.auditEvent.create({
+      data: {
+        id: ulid(),
+        actorKind: 'human',
+        actorId: rejecterId,
+        action: 'doc.rejected',
+        targetKind: 'doc',
+        targetId: id,
+        detail: { reason } as any,
+      },
+    })
+
+    return updated
   }
 
   /** `GET /api/docs/:id/diff` — 수정본 vs 현재 스냅샷 대조 */
@@ -246,6 +262,45 @@ export class DocService {
       removedLines: changes.filter((c) => c.kind === 'removed').length,
       changes: changes.filter((c) => c.kind !== 'unchanged'),
     }
+  }
+
+  /**
+   * `GET /api/docs/:id/history` — 스냅샷과 반려를 **한 줄로 엮은** 이력.
+   *
+   * 승인만 보여 주면 「왜 아직 팀 문서가 아닌지」를 알 수 없다(시안 Know5).
+   */
+  async history(id: string) {
+    const [snaps, events] = await Promise.all([
+      this.prisma.docSnapshot.findMany({
+        where: { docId: id },
+        orderBy: { approvedAt: 'desc' },
+        select: { id: true, approvedBy: true, approvedAt: true },
+      }),
+      this.prisma.auditEvent.findMany({
+        where: { targetKind: 'doc', targetId: id },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, action: true, actorId: true, createdAt: true, detail: true },
+      }),
+    ])
+
+    const rows = [
+      ...snaps.map((s) => ({
+        at: s.approvedAt.toISOString(),
+        kind: 'approved' as const,
+        actorId: s.approvedBy,
+        snapshotId: s.id,
+        reason: null as string | null,
+      })),
+      ...events.filter((e) => e.action === 'doc.rejected').map((e) => ({
+        at: e.createdAt.toISOString(),
+        kind: 'rejected' as const,
+        actorId: e.actorId,
+        snapshotId: null,
+        reason: (e.detail as { reason?: string } | null)?.reason ?? null,
+      })),
+    ]
+    rows.sort((a, b) => (a.at < b.at ? 1 : -1))
+    return rows
   }
 
   /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
@@ -324,9 +379,45 @@ export class DocService {
   // ===== P8: 팀 문서 추가 =====
 
   /** `POST /api/docs/:id/attachments` — 문서 첨부 (본문으로 안 실림, 링크로만) */
-  async addAttachment(id: string, _userId: string, filename: string, mimeType: string, size: number) {
-    // DocAttachment 모델이 없으므로 — 링크만 반환 (실제 파일은 로컬 브로커)
-    return { docId: id, filename, mimeType, size, uploadedAt: new Date().toISOString() }
+  /**
+   * `POST /api/docs/:id/attachments` — 문서 첨부.
+   *
+   * 첨부는 **본문이 아니다**(시안 Know2). 내려받기·미리보기 대상일 뿐,
+   * 컨텍스트에 본문으로 실리지 않는다 — 승인한 적 없는 내용이 세션에 흘러들지 않게.
+   */
+  async addAttachment(id: string, userId: string, file: { filename: string; mimeType?: string; contentBase64: string }) {
+    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const data = Buffer.from(file.contentBase64 ?? '', 'base64')
+    if (data.length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '빈 파일은 올릴 수 없습니다.' })
+    }
+    if (data.length > 10 * 1024 * 1024) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '첨부는 한 건에 10MB 까지입니다.' })
+    }
+
+    const a = await this.prisma.attachment.create({
+      data: {
+        id: ulid(), docId: id,
+        filename: file.filename,
+        mimeType: file.mimeType || 'application/octet-stream',
+        bytes: data.length,
+        data,
+        uploaderId: userId,
+      },
+      select: { id: true, filename: true, mimeType: true, bytes: true, createdAt: true },
+    })
+    return a
+  }
+
+  /** `GET /api/docs/:id/attachments` */
+  async listAttachments(id: string) {
+    return this.prisma.attachment.findMany({
+      where: { docId: id },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, filename: true, mimeType: true, bytes: true, createdAt: true },
+    })
   }
 
   /** `DELETE /api/docs/:id/revision` — 수정본 버리기 (원본만 남음) */

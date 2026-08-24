@@ -1,369 +1,651 @@
-import { useEffect, useState, useCallback, type FormEvent } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
+import { Icon, icons } from '@/components/icon'
 
 /**
- * `knowledge` — 팀 문서(R-54 ~ R-62).
+ * `knowledge` — 팀 문서(R-40~R-47).
  *
- * 목록(팀/개인/검토 탭) · 작성 · 승격 · 변경 대조 · 반려 · 스냅샷 이력.
- * AI가 읽는 것은 승인 시점의 스냅샷이다. 문서가 바뀌어도 승인 전까지 근거는 바뀌지 않는다.
+ * **승인된 문서만 전원의 세션에 흐른다.** 편집 중인 본문은 AI 가 읽지 않는다.
+ * 그래서 이 화면의 중심은 「지금 무엇이 승인본인가」와 「수정본이 그것과 어떻게
+ * 다른가」다 — 문서 편집기가 아니라 **승인 창구**다.
+ *
+ * 첨부는 본문이 아니다(시안 Know2). 내려받기·미리보기 대상일 뿐 컨텍스트에
+ * 본문으로 실리지 않는다 — 승인한 적 없는 내용이 세션에 흘러들지 않게.
  */
+
+type DocState = 'personal' | 'review' | 'team'
 
 interface DocRow {
   id: string
   title: string
-  state: 'personal' | 'review' | 'team'
+  state: DocState
   epicId: string | null
-  body: string
+  authorId: string
+  version: number
+  currentSnapshotId: string | null
+  lastApprovedAt: string | null
   updatedAt: string
 }
 
-interface DocSnapshot {
-  id: string
-  approvedAt: string
-  approverName: string
+interface DocFull extends DocRow {
   body: string
+  approvedBody: string | null
+  approvedSections: Array<{ anchor: string; heading: string; order: number }>
+  approvedAt: string | null
 }
 
-interface EpicRow {
-  id: string
-  key: string
-  title: string
+interface DiffResult {
+  changed: boolean
+  message?: string
+  approvedAt?: string | null
+  addedLines?: number
+  removedLines?: number
+  changes?: Array<{ kind: 'added' | 'removed'; line: string; lineNo: number }>
 }
 
-type Tab = 'team' | 'review' | 'personal'
-
-const STATE_LABEL: Record<string, string> = {
-  personal: '개인',
-  review: '검토 중',
-  team: '팀',
+interface HistoryRow {
+  at: string
+  kind: 'approved' | 'rejected'
+  actorId: string | null
+  snapshotId: string | null
+  reason: string | null
 }
 
-export function Knowledge(): React.JSX.Element {
-  const [tab, setTab] = useState<Tab>('team')
+interface AttachmentRow { id: string; filename: string; mimeType: string; bytes: number; createdAt: string }
+interface Member { id: string; name: string }
+interface EpicRow { id: string; title: string }
+
+const STATE_LABEL: Record<DocState, string> = { personal: '개인 문서', review: '검토 중', team: '팀 문서' }
+
+/** 등급은 **색만으로 말하지 않는다** — 라벨이 항상 함께 간다. */
+function StateBadge({ state }: { state: DocState }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-label font-medium',
+        state === 'team' ? 'bg-doc-team-surface text-doc-team'
+        : state === 'review' ? 'bg-warning-surface text-warning'
+        : 'bg-inset text-ink-secondary',
+      )}
+    >
+      {state === 'team' && <Icon paths={icons.check} size={10} className="flex-none" />}
+      {STATE_LABEL[state]}
+    </span>
+  )
+}
+
+export function Knowledge() {
   const [docs, setDocs] = useState<DocRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [members, setMembers] = useState<Member[]>([])
   const [epics, setEpics] = useState<EpicRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [offline, setOffline] = useState(false)
+  const [creating, setCreating] = useState(false)
+
+  const me = getMe()
+  const canApprove = me?.user.role === 'lead' || me?.user.role === 'admin'
 
   const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+    setLoading(true); setFailed(null)
     try {
-      const all = await api.get<DocRow[]>('/api/docs')
-      setDocs(all)
+      setDocs(await api.get<DocRow[]>('/api/docs'))
+      setOffline(false)
     } catch (e) {
-      setError((e as ApiError).message)
+      const err = e as ApiError
+      setOffline(err.isOffline)
+      setFailed(err.message)
     } finally {
       setLoading(false)
     }
   }, [])
 
-  const loadEpics = useCallback(async () => {
-    try {
-      const data = await api.get<EpicRow[]>('/api/epics')
-      setEpics(data)
-    } catch { /* 저하 */ }
+  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void api.get<Member[]>('/api/members').then(setMembers).catch(() => undefined)
+    void api.get<EpicRow[]>('/api/epics').then(setEpics).catch(() => undefined)
   }, [])
 
-  useEffect(() => { void load(); void loadEpics() }, [load, loadEpics])
+  const counts = {
+    team: docs.filter((d) => d.state === 'team').length,
+    personal: docs.filter((d) => d.state === 'personal').length,
+    review: docs.filter((d) => d.state === 'review').length,
+  }
+  const [filter, setFilter] = useState<DocState | 'all'>('all')
+  const shown = filter === 'all' ? docs : docs.filter((d) => d.state === filter)
 
-  const filtered = docs.filter((d) => {
-    if (tab === 'team') return d.state === 'team'
-    if (tab === 'review') return d.state === 'review'
-    return d.state === 'personal'
-  })
-
-  const selected = docs.find((d) => d.id === selectedId) ?? null
+  if (openId) {
+    return (
+      <DocDetail
+        docId={openId}
+        canApprove={canApprove}
+        members={members}
+        epics={epics}
+        offline={offline}
+        onBack={() => { setOpenId(null); void load() }}
+      />
+    )
+  }
 
   return (
-    <div className="flex min-h-0 flex-1">
-      {/* 목록 사이드바 */}
-      <aside className="flex w-64 flex-none flex-col border-r border-border bg-panel">
-        <div className="flex items-center gap-1 px-2 py-2">
-          {(['team', 'review', 'personal'] as Tab[]).map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={cn(
-                'rounded-md px-2.5 py-1 text-sm transition-colors',
-                tab === t ? 'bg-inset text-foreground font-medium' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {STATE_LABEL[t]}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center justify-between px-3 py-1">
-          <span className="text-xs text-muted-foreground">{filtered.length}건</span>
-          <button
-            onClick={() => { setSelectedId(null); setEditing(true) }}
-            className="text-xs text-accent hover:text-accent-hover"
-          >
-            새 문서
-          </button>
-        </div>
-        <div className="flex-1 overflow-auto px-2">
-          {loading && <p className="py-4 text-center text-xs text-muted-foreground">불러오는 중…</p>}
-          {error && <p className="py-4 px-2 text-xs text-danger">{error}</p>}
-          {filtered.map((d) => (
-            <button
-              key={d.id}
-              onClick={() => { setSelectedId(d.id); setEditing(false) }}
-              className={cn(
-                'w-full rounded-md px-2 py-2 text-left transition-colors',
-                selectedId === d.id ? 'bg-inset' : 'hover:bg-inset/50',
-              )}
-            >
-              <div className="flex items-center gap-2">
-                <StateBadge state={d.state} />
-                <span className="truncate text-sm text-foreground">{d.title}</span>
-              </div>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {new Date(d.updatedAt).toLocaleDateString('ko-KR')}
-              </p>
-            </button>
-          ))}
-          {!loading && filtered.length === 0 && (
-            <p className="py-4 text-center text-xs text-muted-foreground">문서가 없습니다.</p>
-          )}
-        </div>
-      </aside>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
+        <h1 className="m-0 text-heading text-foreground">팀 문서</h1>
+        <span className="text-body-sm text-ink-secondary">승인된 문서만 전원의 세션에 흐릅니다.</span>
+        <div className="flex-1" />
+        <button
+          onClick={() => setCreating(true)}
+          disabled={offline}
+          className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+        >
+          새 문서
+        </button>
+      </header>
 
-      {/* 본문 */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {editing ? (
-          <DocEditor
-            doc={selected}
-            epics={epics}
-            onSaved={() => { setEditing(false); void load() }}
-            onCancel={() => setEditing(false)}
-          />
-        ) : selected ? (
-          <DocViewer doc={selected} onEdit={() => setEditing(true)} onChanged={load} />
-        ) : (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            문서를 선택하거나 새 문서를 만드세요.
+      {offline && (
+        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={14} className="flex-none" />
+          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
+        </p>
+      )}
+
+      <div className="flex flex-none gap-2 border-b border-line px-4 py-2">
+        {([
+          ['all', `전체 ${docs.length}`],
+          ['team', `팀 문서 ${counts.team}`],
+          ['personal', `개인 문서 ${counts.personal}`],
+          ['review', `검토 중 ${counts.review}`],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setFilter(id as DocState | 'all')}
+            aria-pressed={filter === id}
+            className={cn(
+              'rounded-md border px-2.5 py-1 text-label',
+              filter === id ? 'border-line-strong bg-inset font-semibold text-foreground' : 'border-line bg-panel text-ink-secondary hover:bg-inset',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        {loading && docs.length === 0 && <p className="m-0 px-4 py-6 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
+        {failed && !offline && (
+          <div className="px-4 py-6">
+            <p className="m-0 text-body-sm text-danger">{failed}</p>
+            <button onClick={() => void load()} className="mt-2 rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">다시 시도</button>
           </div>
         )}
+        {!loading && !failed && shown.length === 0 && (
+          <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+            <p className="m-0 text-body text-foreground">
+              {docs.length === 0 ? '아직 문서가 없습니다.' : '이 상태의 문서가 없습니다.'}
+            </p>
+            {docs.length === 0 && (
+              <p className="m-0 text-body-sm text-ink-secondary">
+                문서를 올리고 승인하면 그 내용이 팀 전체의 AI 세션에 흐릅니다.
+              </p>
+            )}
+          </div>
+        )}
+
+        {shown.length > 0 && (
+          <table className="w-full border-collapse text-body-sm">
+            <thead>
+              <tr className="border-b border-line text-left">
+                {['제목', '상태', '소속 에픽', '마지막 승인', '작성'].map((h) => (
+                  <th key={h} className="px-4 py-2 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((d) => (
+                <tr key={d.id} className="border-b border-line">
+                  <td className="px-4 py-1.5">
+                    <button onClick={() => setOpenId(d.id)} className="text-left text-foreground hover:underline">
+                      {d.title}
+                    </button>
+                  </td>
+                  <td className="px-4 py-1.5"><StateBadge state={d.state} /></td>
+                  <td className="px-4 py-1.5 text-ink-secondary">
+                    {d.epicId ? epics.find((e) => e.id === d.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
+                  </td>
+                  <td className="px-4 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                    {d.lastApprovedAt ? new Date(d.lastApprovedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '—'}
+                  </td>
+                  <td className="px-4 py-1.5 text-ink-secondary">{members.find((m) => m.id === d.authorId)?.name ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {creating && (
+        <NewDoc
+          epics={epics}
+          onCancel={() => setCreating(false)}
+          onCreated={(id) => { setCreating(false); setOpenId(id) }}
+        />
+      )}
+    </div>
+  )
+}
+
+function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: () => void; onCreated: (id: string) => void }) {
+  const [title, setTitle] = useState('')
+  const [epicId, setEpicId] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 문서">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">새 문서</h2>
+        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+        <label className="mt-3 block text-label text-ink-secondary">제목</label>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <label className="mt-2 block text-label text-ink-secondary">소속 에픽</label>
+        <select value={epicId} onChange={(e) => setEpicId(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+          <option value="">전체 공통</option>
+          {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+        </select>
+        <p className="m-0 mt-1 text-label text-ink-secondary">에픽에 매면 그 에픽의 세션에서만 흐릅니다.</p>
+        <div className="mt-3 flex justify-end gap-2">
+          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+          <button
+            onClick={async () => {
+              if (!title.trim()) { setErr('제목을 적어야 합니다.'); return }
+              try {
+                const d = await api.post<{ id: string }>('/api/docs', { title: title.trim(), epicId: epicId || undefined })
+                onCreated(d.id)
+              } catch (e) { setErr((e as ApiError).message) }
+            }}
+            disabled={!title.trim()}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            만들기
+          </button>
+        </div>
       </div>
     </div>
   )
 }
 
-function StateBadge({ state }: { state: string }) {
-  const cls: Record<string, string> = {
-    team: 'border-doc-team/30 bg-doc-team-surface text-doc-team',
-    review: 'border-accent/30 bg-accent-surface text-accent',
-    personal: 'border-border bg-inset text-muted-foreground',
-  }
-  return (
-    <span className={cn('rounded border px-1.5 py-0.5 text-xs font-medium', cls[state] ?? cls.personal)}>
-      {STATE_LABEL[state] ?? state}
-    </span>
-  )
-}
+// ─────────────────────────── 문서 한 장 ───────────────────────────
 
-function DocEditor({ doc, epics, onSaved, onCancel }: {
-  doc: DocRow | null
+type View = 'edit' | 'diff' | 'history'
+
+function DocDetail({
+  docId, canApprove, members, epics, offline, onBack,
+}: {
+  docId: string
+  canApprove: boolean
+  members: Member[]
   epics: EpicRow[]
-  onSaved: () => void
-  onCancel: () => void
+  offline: boolean
+  onBack: () => void
 }) {
-  const [title, setTitle] = useState(doc?.title ?? '')
-  const [body, setBody] = useState(doc?.body ?? '')
-  const [epicId, setEpicId] = useState(doc?.epicId ?? '')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [doc, setDoc] = useState<DocFull | null>(null)
+  const [body, setBody] = useState('')
+  const [view, setView] = useState<View>('edit')
+  const [diff, setDiff] = useState<DiffResult | null>(null)
+  const [history, setHistory] = useState<HistoryRow[]>([])
+  const [attachments, setAttachments] = useState<AttachmentRow[]>([])
+  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  const [rejecting, setRejecting] = useState(false)
+  const [reason, setReason] = useState('')
 
-  const onSave = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!title.trim()) return
-    setSaving(true)
-    setError(null)
+  const load = useCallback(async () => {
     try {
-      if (doc) {
-        await api.patch(`/api/docs/${doc.id}`, { title, body, epicId: epicId || null })
-      } else {
-        await api.post('/api/docs', { title, body, projectId: getMe()?.projectId, epicId: epicId || null })
-      }
-      onSaved()
+      const d = await api.get<DocFull>(`/api/docs/${docId}`)
+      setDoc(d)
+      setBody(d.body)
+      const [h, a] = await Promise.allSettled([
+        api.get<HistoryRow[]>(`/api/docs/${docId}/history`),
+        api.get<AttachmentRow[]>(`/api/docs/${docId}/attachments`),
+      ])
+      if (h.status === 'fulfilled') setHistory(h.value)
+      if (a.status === 'fulfilled') setAttachments(a.value)
     } catch (e) {
-      setError((e as ApiError).message)
-    } finally {
-      setSaving(false)
+      setNote({ tone: 'bad', text: (e as ApiError).message })
+    }
+  }, [docId])
+
+  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (view !== 'diff') return
+    void api.get<DiffResult>(`/api/docs/${docId}/diff`).then(setDiff).catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message }))
+  }, [view, docId])
+
+  if (!doc) return <p className="m-0 p-4 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
+
+  const dirty = body !== doc.body
+  const author = members.find((m) => m.id === doc.authorId)?.name ?? '—'
+
+  const save = async () => {
+    try {
+      await api.patch(`/api/docs/${docId}`, { content: body, version: doc.version })
+      setNote({ tone: 'ok', text: '저장했습니다.' })
+      await load()
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).message })
+    }
+  }
+
+  const act = async (path: string, payload?: unknown, ok?: string) => {
+    try {
+      await api.post(`/api/docs/${docId}/${path}`, payload)
+      setNote(ok ? { tone: 'ok', text: ok } : null)
+      setRejecting(false); setReason('')
+      await load()
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).message })
     }
   }
 
   return (
-    <form onSubmit={onSave} className="flex min-h-0 flex-1 flex-col p-4">
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-3">
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder="문서 제목"
-          className="rounded-md border border-border bg-card px-3 py-2 text-lg font-medium text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
-        />
-        <select
-          value={epicId}
-          onChange={(e) => setEpicId(e.target.value)}
-          className="rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
-        >
-          <option value="">소속 에픽 없음</option>
-          {epics.map((ep) => (
-            <option key={ep.id} value={ep.id}>{ep.key} — {ep.title}</option>
-          ))}
-        </select>
-        <textarea
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder="마크다운으로 작성하세요."
-          className="min-h-0 flex-1 resize-none rounded-md border border-border bg-card px-3 py-2 font-mono text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
-        />
-        {error && <p className="text-sm text-danger">{error}</p>}
-        <div className="flex gap-2">
-          <button type="submit" disabled={saving} className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">
-            {saving ? '저장 중…' : '저장'}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+        <button onClick={onBack} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+          ← 팀 문서
+        </button>
+        <h1 className="m-0 text-heading text-foreground">{doc.title}</h1>
+        <StateBadge state={doc.state} />
+        <div className="flex-1" />
+
+        {doc.state === 'personal' && (
+          <button
+            onClick={() => void act('promote', {}, '검토를 요청했습니다.')}
+            disabled={offline}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            팀에 올리기
           </button>
-          <button type="button" onClick={onCancel} className="rounded-md border border-border px-4 py-2 text-sm text-muted-foreground hover:text-foreground">
-            취소
-          </button>
+        )}
+        {doc.state === 'review' && canApprove && (
+          <>
+            <button onClick={() => setRejecting(true)} disabled={offline} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
+              반려
+            </button>
+            <button
+              onClick={() => void act('approve', {}, '승인했습니다. 전원의 세션에 편입됩니다.')}
+              disabled={offline}
+              className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            >
+              승인
+            </button>
+          </>
+        )}
+        {doc.state === 'review' && !canApprove && (
+          <span className="text-body-sm text-ink-secondary">팀장이 검토 중입니다.</span>
+        )}
+      </header>
+
+      {note && (
+        <p className={cn(
+          'm-0 flex-none border-b border-line px-4 py-2 text-body-sm',
+          note.tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
+        )}>
+          {note.text}
+        </p>
+      )}
+
+      {/* 올리기 전에 무엇이 일어나는지 먼저 말한다 — 누른 뒤에 알게 하지 않는다 */}
+      {doc.state === 'review' && canApprove && (
+        <div className="flex-none border-b border-line bg-panel px-4 py-2">
+          <p className="m-0 text-body-sm text-ink-secondary">승인하면</p>
+          <ul className="m-0 mt-1 list-none text-body-sm text-foreground">
+            <li>· 이 시점의 내용이 <strong className="font-semibold">스냅샷</strong>으로 굳습니다</li>
+            <li>· 전원의 세션에 즉시 편입됩니다</li>
+            <li>· 작성자에게 알림이 갑니다</li>
+          </ul>
         </div>
+      )}
+
+      <nav className="flex flex-none gap-1 border-b border-border px-4" aria-label="문서 보기">
+        {([['edit', '본문'], ['diff', '승인본과 대조'], ['history', '스냅샷 이력']] as const).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setView(id)}
+            aria-current={view === id ? 'page' : undefined}
+            className={cn(
+              'border-b-2 px-3 py-2 text-body-sm',
+              view === id ? 'border-b-accent-bar font-semibold text-foreground' : 'border-b-transparent text-ink-secondary hover:text-foreground',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="flex min-h-0 flex-1">
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          {view === 'edit' && (
+            <>
+              <textarea
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                rows={20}
+                aria-label="본문"
+                disabled={offline}
+                className="w-full rounded-md border border-line bg-canvas px-3 py-2 font-mono text-mono-sm text-foreground"
+              />
+              <div className="mt-2 flex items-center gap-2">
+                <button onClick={() => void save()} disabled={!dirty || offline} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
+                  저장
+                </button>
+                {doc.currentSnapshotId && dirty && (
+                  <button
+                    onClick={async () => {
+                      try { await api.delete(`/api/docs/${docId}/revision`); await load() }
+                      catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                    }}
+                    className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
+                  >
+                    수정본 버리기
+                  </button>
+                )}
+                {dirty && <span className="text-body-sm text-warning">저장하지 않은 변경이 있습니다.</span>}
+              </div>
+            </>
+          )}
+
+          {view === 'diff' && (
+            <DiffView diff={diff} approvedAt={doc.approvedAt} />
+          )}
+
+          {view === 'history' && (
+            <HistoryView rows={history} members={members} />
+          )}
+        </div>
+
+        <aside className="w-64 flex-none overflow-y-auto border-l border-border bg-panel p-4">
+          <Row label="상태"><StateBadge state={doc.state} /></Row>
+          <Row label="소속 에픽">
+            <span className="text-body-sm text-foreground">
+              {doc.epicId ? epics.find((e) => e.id === doc.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
+            </span>
+          </Row>
+          <Row label="작성"><span className="text-body-sm text-foreground">{author}</span></Row>
+          <Row label="마지막 승인">
+            <span className="font-mono text-mono-sm text-ink-secondary">
+              {doc.approvedAt ? new Date(doc.approvedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '아직 없음'}
+            </span>
+          </Row>
+
+          <div className="mt-3 border-t border-line pt-3">
+            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">첨부</p>
+            {attachments.length === 0
+              ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">첨부가 없습니다.</p>
+              : (
+                <ul className="m-0 mt-1 list-none">
+                  {attachments.map((a) => (
+                    <li key={a.id} className="flex items-center gap-2 py-1 text-body-sm">
+                      <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 truncate text-foreground no-underline hover:underline">
+                        {a.filename}
+                      </a>
+                      <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            <label className="mt-2 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary">
+              <input
+                type="file"
+                className="sr-only"
+                disabled={offline}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0]
+                  if (!f) return
+                  try {
+                    const bytes = new Uint8Array(await f.arrayBuffer())
+                    let binary = ''
+                    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+                    await api.post(`/api/docs/${docId}/attachments`, { filename: f.name, mimeType: f.type || undefined, contentBase64: btoa(binary) })
+                    await load()
+                  } catch (err) { setNote({ tone: 'bad', text: (err as ApiError).message }) }
+                }}
+              />
+              파일 첨부
+            </label>
+            <p className="m-0 mt-1 text-label text-ink-secondary">
+              본문이 아니라 내려받기·미리보기 대상입니다 — 컨텍스트에 본문으로 실리지 않습니다.
+            </p>
+          </div>
+        </aside>
       </div>
-    </form>
+
+      {rejecting && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="반려">
+          <div className="w-full max-w-md rounded-xl border border-line bg-panel p-4">
+            <h2 className="m-0 text-body font-semibold text-foreground">반려</h2>
+            <label className="mt-3 block text-label text-ink-secondary" htmlFor="wg-reject">사유 (필수)</label>
+            <textarea
+              id="wg-reject"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={3}
+              autoFocus
+              className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
+            />
+            <p className="m-0 mt-1 text-label text-ink-secondary">
+              상태가 «개인 문서»로 돌아가고 사유가 이력에 남습니다.
+            </p>
+            <div className="mt-3 flex justify-end gap-2">
+              <button onClick={() => { setRejecting(false); setReason('') }} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+              <button
+                onClick={() => void act('reject', { reason: reason.trim() }, '반려했습니다.')}
+                disabled={!reason.trim()}
+                className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+              >
+                반려
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
-function DocViewer({ doc, onEdit, onChanged }: {
-  doc: DocRow
-  onEdit: () => void
-  onChanged: () => void
-}) {
-  const [snapshots, setSnapshots] = useState<DocSnapshot[]>([])
-  const [showSnapshots, setShowSnapshots] = useState(false)
-  const [promoting, setPromoting] = useState(false)
-  const [rejectReason, setRejectReason] = useState('')
-  const [showReject, setShowReject] = useState(false)
-
-  const loadSnapshots = useCallback(async () => {
-    try {
-      const data = await api.get<DocSnapshot[]>(`/api/docs/${doc.id}/snapshots`)
-      setSnapshots(data)
-    } catch { /* 저하 */ }
-  }, [doc.id])
-
-  useEffect(() => {
-    if (showSnapshots) void loadSnapshots()
-  }, [showSnapshots, loadSnapshots])
-
-  const onPromote = async () => {
-    setPromoting(true)
-    try {
-      await api.post(`/api/docs/${doc.id}/promote`)
-      void onChanged()
-    } catch { /* 저하 */ } finally { setPromoting(false) }
-  }
-
-  const onApprove = async () => {
-    try {
-      await api.post(`/api/docs/${doc.id}/approve`)
-      void onChanged()
-    } catch { /* 저하 */ }
-  }
-
-  const onReject = async () => {
-    if (!rejectReason.trim()) return
-    try {
-      await api.post(`/api/docs/${doc.id}/reject`, { reason: rejectReason })
-      setShowReject(false)
-      setRejectReason('')
-      void onChanged()
-    } catch { /* 저하 */ }
-  }
-
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      <div className="mx-auto w-full max-w-3xl space-y-4 p-6">
-        <div className="flex items-center gap-2">
-          <StateBadge state={doc.state} />
-          <h1 className="flex-1 text-xl font-semibold text-foreground">{doc.title}</h1>
-          <button onClick={onEdit} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">편집</button>
-        </div>
-
-        {/* 승인된 문서만 안내 */}
-        <p className="rounded-lg border border-border bg-inset px-3 py-2 text-xs text-muted-foreground">
-          승인된 문서만 전원의 세션에 흐릅니다.
-        </p>
-
-        {/* 본문 */}
-        <div className="rounded-lg border border-border bg-card p-4">
-          <pre className="whitespace-pre-wrap text-sm text-foreground">{doc.body}</pre>
-        </div>
-
-        {/* 상태별 액션 */}
-        {doc.state === 'personal' && (
-          <button
-            onClick={onPromote}
-            disabled={promoting}
-            className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50"
-          >
-            {promoting ? '요청 중…' : '팀에 올리기'}
-          </button>
-        )}
-
-        {doc.state === 'review' && (
-          <div className="flex gap-2">
-            <button onClick={onApprove} className="rounded-md bg-success px-4 py-2 text-sm font-medium text-white">승인</button>
-            <button onClick={() => setShowReject(true)} className="rounded-md border border-danger px-4 py-2 text-sm text-danger">반려</button>
-          </div>
-        )}
-
-        {showReject && (
-          <div className="rounded-lg border border-border bg-card p-3">
-            <p className="mb-2 text-sm font-medium text-foreground">반려 사유 (필수)</p>
-            <textarea
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              className="mb-2 w-full rounded-md border border-border bg-inset px-3 py-2 text-sm focus:border-accent focus:outline-none"
-              rows={2}
-            />
-            <div className="flex gap-2">
-              <button onClick={onReject} disabled={!rejectReason.trim()} className="rounded-md bg-danger px-3 py-1.5 text-sm text-white disabled:opacity-50">반려 확정</button>
-              <button onClick={() => setShowReject(false)} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground">취소</button>
-            </div>
-          </div>
-        )}
-
-        {/* 스냅샷 이력 */}
-        <div>
-          <button
-            onClick={() => setShowSnapshots((v) => !v)}
-            className="text-sm text-accent hover:text-accent-hover"
-          >
-            {showSnapshots ? '▼' : '▶'} 스냅샷 이력
-          </button>
-          {showSnapshots && (
-            <div className="mt-2 space-y-2">
-              {snapshots.length === 0 ? (
-                <p className="text-sm text-muted-foreground">스냅샷이 없습니다.</p>
-              ) : (
-                snapshots.map((s) => (
-                  <div key={s.id} className="rounded-lg border border-border bg-card px-3 py-2">
-                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <span>{new Date(s.approvedAt).toLocaleString('ko-KR')}</span>
-                      <span>·</span>
-                      <span>{s.approverName}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+    <div className="flex items-start gap-2 py-1.5">
+      <span className="w-20 flex-none pt-0.5 text-label text-ink-secondary">{label}</span>
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
+  )
+}
+
+/** 대조는 **줄 단위로 무엇이 늘고 줄었는지**만 말한다. 색과 부호를 함께 쓴다. */
+function DiffView({ diff, approvedAt }: { diff: DiffResult | null; approvedAt: string | null }) {
+  if (!diff) return <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
+  if (!approvedAt) {
+    return (
+      <p className="m-0 text-body-sm text-ink-secondary">
+        아직 승인본이 없습니다. 처음 승인되면 그 시점의 내용이 스냅샷으로 굳고, 이후 이 화면이 그것과의 차이를 보여 줍니다.
+      </p>
+    )
+  }
+  if (!diff.changed) {
+    return <p className="m-0 text-body-sm text-ink-secondary">{diff.message ?? '승인본과 같습니다.'}</p>
+  }
+  return (
+    <>
+      <p className="m-0 text-body-sm text-ink-secondary">
+        이전 승인본 · {approvedAt ? new Date(approvedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '—'}
+        {' · '}
+        <span className="text-diff-add-line">+{diff.addedLines ?? 0}</span>{' '}
+        <span className="text-diff-del-line">−{diff.removedLines ?? 0}</span>
+      </p>
+      <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface p-3 font-mono text-mono-sm">
+        {(diff.changes ?? []).map((c, i) => (
+          <div
+            key={i}
+            className={cn(
+              'flex gap-2 border-l-2 pl-2',
+              c.kind === 'added' ? 'border-l-diff-add-line bg-diff-add-surface text-diff-add-line' : 'border-l-diff-del-line bg-diff-del-surface text-diff-del-line',
+            )}
+          >
+            <span aria-hidden="true">{c.kind === 'added' ? '+' : '−'}</span>
+            <span className="whitespace-pre-wrap">{c.line || ' '}</span>
+          </div>
+        ))}
+      </pre>
+    </>
+  )
+}
+
+/** 승인만 보여 주면 「왜 아직 팀 문서가 아닌지」를 알 수 없다 — 반려도 같은 줄에 놓는다. */
+function HistoryView({ rows, members }: { rows: HistoryRow[]; members: Member[] }) {
+  const [openReason, setOpenReason] = useState<string | null>(null)
+  if (rows.length === 0) return <p className="m-0 text-body-sm text-ink-secondary">아직 이력이 없습니다.</p>
+  return (
+    <>
+      <table className="w-full border-collapse text-body-sm">
+        <thead>
+          <tr className="border-b border-line text-left">
+            {['시각', '행위', '주체', '보기'].map((h) => (
+              <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-b border-line">
+              <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                {new Date(r.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              </td>
+              <td className="px-2 py-1.5 text-foreground">
+                {r.kind === 'approved' ? '승인 — 스냅샷 발행' : `반려 — 사유 ${r.reason ? '있음' : '없음'}`}
+              </td>
+              <td className="px-2 py-1.5 text-ink-secondary">{members.find((m) => m.id === r.actorId)?.name ?? '—'}</td>
+              <td className="px-2 py-1.5">
+                {r.kind === 'rejected' && r.reason && (
+                  <button onClick={() => setOpenReason(r.reason)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+                    사유 보기
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {openReason !== null && (
+        <div className="mt-3 rounded-lg border border-line bg-inset p-3">
+          <div className="flex items-center gap-2">
+            <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">반려 사유</span>
+            <div className="flex-1" />
+            <button onClick={() => setOpenReason(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+          </div>
+          <p className="m-0 mt-1 whitespace-pre-wrap text-body-sm text-foreground">{openReason}</p>
+        </div>
+      )}
+    </>
   )
 }

@@ -60,7 +60,7 @@ export class DocController {
   async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason: string }) {
     const userId = (req as any).userId as string
     const user = await this.docs.getUserRole(userId)
-    return this.docs.reject(id, user?.role ?? 'member', body.reason)
+    return this.docs.reject(id, userId, user?.role ?? 'member', body.reason)
   }
 
   /** `GET /api/docs/:id/diff` — 수정본 대조 */
@@ -84,8 +84,22 @@ export class DocController {
   // ===== P8: 팀 문서 추가 =====
 
   @Post('docs/:id/attachments')
-  async docAttachment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { filename: string; mimeType: string; size: number }) {
-    return this.docs.addAttachment(id, (req as any).userId as string, body.filename, body.mimeType, body.size)
+  async docAttachment(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: { filename: string; mimeType?: string; contentBase64: string },
+  ) {
+    return this.docs.addAttachment(id, (req as any).userId as string, body)
+  }
+
+  @Get('docs/:id/attachments')
+  async listDocAttachments(@Param('id') id: string) {
+    return this.docs.listAttachments(id)
+  }
+
+  @Get('docs/:id/history')
+  async docHistory(@Param('id') id: string) {
+    return this.docs.history(id)
   }
 
   @Delete('docs/:id/revision')
