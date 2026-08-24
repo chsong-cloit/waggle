@@ -3,6 +3,7 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { canBeChildOf, TYPE_LEVEL, type IssueType } from '@waggle/contracts'
 import { RunService } from '../llm/run.service.js'
+import { TransitionService } from './transition.service.js'
 
 /**
  * 이슈 서비스 — `issues` · `issue` · `board` 화면(R-22~R-28).
@@ -15,7 +16,10 @@ import { RunService } from '../llm/run.service.js'
  */
 @Injectable()
 export class IssueService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly transitions: TransitionService,
+  ) {}
 
   /** `POST /api/issues` — 이슈 생성 */
   async create(projectId: string, actorId: string, body: {
@@ -174,7 +178,9 @@ export class IssueService {
       where.level = { not: 'epic' }
     }
 
-    const [items, total] = await Promise.all([
+    // grandTotal — «전체 24건 중 4건»의 앞 숫자. 조건이 걸러낸 건지
+    // 애초에 없는 건지를 화면이 구별할 수 있어야 한다(시안 Issues5).
+    const [items, total, grandTotal] = await Promise.all([
       this.prisma.issue.findMany({
         where: where as any,
         orderBy: body.orderBy ? { [body.orderBy]: 'asc' } : { createdAt: 'desc' },
@@ -182,11 +188,13 @@ export class IssueService {
         ...(body.cursor ? { skip: 1, cursor: { id: body.cursor } } : {}),
       }),
       this.prisma.issue.count({ where: where as any }),
+      this.prisma.issue.count({ where: { projectId, archived: false, level: { not: 'epic' } } }),
     ])
 
     return {
       items: items.map((i) => this.toDto(i)),
       total,
+      grandTotal,
       nextCursor: items.length === limit ? items[items.length - 1].id : null,
     }
   }
@@ -395,16 +403,53 @@ export class IssueService {
   }
 
   /** `POST /api/issues/bulk-update` — 벌크 편집 (부분 성공) */
+  /**
+   * `POST /api/issues/bulk-update` — 고른 것들에 한 번에 같은 변경.
+   *
+   * **한 건이 막혀도 나머지는 간다.** 대신 막힌 건은 «왜»를 사람 말로 돌려준다 —
+   * 「성공 2 · 제외 1」만 보여 주고 이유를 감추면 고칠 수가 없다(시안 Issues4).
+   * 상태 변경은 전이 검증을 **우회하지 않는다**. 일괄이라는 이유로 규칙이 느슨해지면
+   * 규칙을 피하는 방법이 생긴다.
+   */
   async bulkUpdate(ids: string[], patch: Record<string, unknown>, actorId: string) {
     const succeeded: string[] = []
-    const skipped: Array<{ id: string; reason: string }> = []
+    const skipped: Array<{ id: string; key: string; reason: string }> = []
 
     for (const id of ids) {
       try {
         const issue = await this.prisma.issue.findUnique({ where: { id } })
         if (!issue || issue.archived) {
-          skipped.push({ id, reason: 'target_gone' })
+          skipped.push({ id, key: '', reason: '대상이 사라졌습니다.' })
           continue
+        }
+
+        // 삭제는 값 변경과 섞이지 않는다 — 되돌릴 수 없는 것을 곁다리로 처리하지 않는다
+        if (patch.deleted === true) {
+          // 하위가 살아 있는 이슈는 일괄로 지우지 않는다 — 딸린 것을 어떻게 할지는
+          // 한 건씩 물어야 하는 결정이다(개별 삭제는 detach·delete 를 고르게 한다).
+          const live = await this.prisma.issue.count({ where: { parentId: id, archived: false } })
+          if (live > 0) {
+            skipped.push({ id, key: issue.key, reason: `하위 이슈 ${live}건이 남아 있습니다. 한 건씩 지워야 합니다.` })
+            continue
+          }
+          await this.prisma.issue.update({ where: { id }, data: { archived: true, version: { increment: 1 } } })
+          await this.prisma.activity.create({
+            data: { id: ulid(), issueId: id, actorKind: 'human', actorId, field: 'archived', after: true as any },
+          })
+          succeeded.push(id)
+          continue
+        }
+
+        // 상태는 전이 서비스를 경유한다(검증·후처리 포함)
+        if (typeof patch.statusId === 'string' && patch.statusId !== issue.statusId) {
+          try {
+            await this.transitions.transition(id, { to: patch.statusId, version: issue.version }, actorId)
+          } catch (e: any) {
+            const failed = e?.response?.detail?.failed as Array<{ message: string }> | undefined
+            const why = failed?.length ? failed.map((f) => f.message).join(' · ') : (e?.response?.message ?? '상태를 바꿀 수 없습니다.')
+            skipped.push({ id, key: issue.key, reason: `${why} (전이 검증)` })
+            continue
+          }
         }
 
         const data: Record<string, unknown> = { version: { increment: 1 } }
@@ -414,10 +459,15 @@ export class IssueService {
           else if (k === 'size') data.size = v
           else if (k === 'assigneeId') data.assigneeId = v
           else if (k === 'sprintId') data.sprintId = v
+          else if (k === 'epicId') data.epicId = v
           else if (k === 'labels') data.labels = v
+          else if (k === 'dueOn') data.dueOn = v === null ? null : new Date(v as string)
         }
 
-        await this.prisma.issue.update({ where: { id }, data: data as any })
+        // 상태만 바꾼 경우 — 전이가 이미 반영했으니 빈 업데이트를 또 치지 않는다
+        if (Object.keys(data).length > 1) {
+          await this.prisma.issue.update({ where: { id }, data: data as any })
+        }
         succeeded.push(id)
 
         await this.prisma.activity.create({
@@ -431,7 +481,7 @@ export class IssueService {
           },
         })
       } catch {
-        skipped.push({ id, reason: 'unexpected_error' })
+        skipped.push({ id, key: '', reason: '알 수 없는 이유로 처리하지 못했습니다.' })
       }
     }
 

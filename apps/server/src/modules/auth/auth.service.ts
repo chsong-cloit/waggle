@@ -5,6 +5,7 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import type { User, Landing } from '@waggle/contracts'
+import { currentProjectId } from '../../current-project.js'
 
 /**
  * v2 인증 — 서버 발급 계정 + 세션 토큰.
@@ -125,7 +126,6 @@ export class AuthService {
     if (!user || !user.active) return null as never
 
     const team = await this.prisma.team.findFirst()
-    const project = await this.prisma.project.findFirst()
 
     // AI 연결 여부 — LLM 단일 포트에 헬스 체크(A-3)
     const aiConnected = await this.checkAiConnected()
@@ -145,7 +145,7 @@ export class AuthService {
       team: team ? { id: team.id, name: team.name } : { id: '', name: '' },
       aiConnected,
       permissions,
-      projectId: project?.id ?? '',
+      projectId: await currentProjectId(this.prisma),
     }
   }
 
@@ -188,6 +188,15 @@ export class AuthService {
   // ===== P7: 내 설정 =====
 
   /** `PATCH /api/me/profile` — 프로필 수정 */
+  /** `GET /api/members` — 팀 사람 목록. 비활성도 남긴다(과거 담당을 지우지 않는다). */
+  async members(): Promise<Array<{ id: string; name: string; loginId: string; role: string; active: boolean }>> {
+    const users = await this.prisma.user.findMany({
+      select: { id: true, name: true, loginId: true, role: true, active: true },
+      orderBy: [{ active: 'desc' }, { name: 'asc' }],
+    })
+    return users
+  }
+
   async updateProfile(userId: string, body: { name?: string; email?: string }) {
     const data: any = {}
     if (body.name !== undefined) data.name = body.name

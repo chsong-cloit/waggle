@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
+import type { QueryNode } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { IssueService } from './issue.service.js'
 import { TransitionService } from './transition.service.js'
@@ -9,6 +10,7 @@ import { IssueExtensionService } from './issue-extension.service.js'
 import { QueryService } from './query.service.js'
 import { SavedFilterService } from './saved-filter.service.js'
 import { SprintService } from './sprint.service.js'
+import { currentProjectId } from '../../current-project.js'
 
 /**
  * 이슈 컨트롤러 — `issues` · `issue` · `board` 화면.
@@ -28,9 +30,8 @@ export class IssueController {
     private readonly prisma: PrismaService,
   ) {}
 
-  private async projectId(): Promise<string> {
-    const project = await this.prisma.project.findFirst()
-    return project?.id ?? ''
+  private projectId(): Promise<string> {
+    return currentProjectId(this.prisma)
   }
 
   private actorId(req: FastifyRequest): string {
@@ -53,16 +54,29 @@ export class IssueController {
     return this.issues.getOne(await this.projectId(), keyOrId)
   }
 
+  /**
+   * `POST /api/issues/query` — 조건으로 이슈를 찾는다.
+   *
+   * 화면은 **조건 AST(`q`)**를 보낸다. Prisma 조건을 클라이언트가 짜서 보내면
+   * 질의 언어가 곧 데이터베이스 스키마가 되고, 스키마를 못 고치게 된다.
+   */
   @HttpCode(200)
   @Post('issues/query')
-  async query(@Body() body: any) {
-    return this.issues.query(await this.projectId(), body)
+  async query(
+    @Req() req: FastifyRequest,
+    @Body() body: { q?: QueryNode; text?: string; orderBy?: string; cursor?: string; limit?: number },
+  ) {
+    const projectId = await this.projectId()
+    const node = body.q ?? (body.text ? this.queries.parse(body.text).node : null)
+    const { where, notices } = await this.queries.compile(projectId, this.actorId(req), node ?? null)
+    const page = await this.issues.query(projectId, { where, orderBy: body.orderBy, cursor: body.cursor, limit: body.limit })
+    return { ...page, notices }
   }
 
   @HttpCode(200)
   @Post('issues/query/parse')
-  async parseQuery(@Body() body: { text?: string; where?: Record<string, unknown> }) {
-    return { where: body.where ?? {}, text: body.text ?? "", errors: [] }
+  async parseQuery(@Body() body: { text?: string }) {
+    return this.queries.parse(body.text ?? '')
   }
 
   @HttpCode(200)
@@ -316,8 +330,9 @@ export class IssueController {
   }
 
   @Post('issues/export')
-  async exportCsv(@Req() req: FastifyRequest, @Body() body: { where?: any; columns?: string[] }) {
-    return this.queries.exportCsv(body.where ?? {}, body.columns ?? [], (req as any).userId as string)
+  async exportCsv(@Req() req: FastifyRequest, @Body() body: { q?: QueryNode; columns?: string[] }) {
+    const { where } = await this.queries.compile(await this.projectId(), this.actorId(req), body.q ?? null)
+    return this.queries.exportCsv(where, body.columns ?? [], this.actorId(req))
   }
 
 

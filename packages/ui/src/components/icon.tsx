@@ -84,6 +84,7 @@ export const icons = {
   code: ['m9 8-4 4 4 4', 'm15 8 4 4-4 4'],
   index: ['M4 5h16', 'M4 12h16', 'M4 19h10'],
   bundle: ['M4 8 12 4l8 4-8 4z', 'm4 12 8 4 8-4', 'm4 16 8 4 8-4'],
+  close: ['m6 6 12 12', 'm18 6-12 12'],
 } as const satisfies Record<string, IconPaths>
 
 export type IconName = keyof typeof icons

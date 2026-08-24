@@ -2,6 +2,7 @@ import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req
 import type { FastifyRequest } from 'fastify'
 import { EpicService } from './epic.service.js'
 import { PrismaService } from '../../prisma.service.js'
+import { currentProjectId } from '../../current-project.js'
 
 /**
  * 에픽 컨트롤러 — `epics` 화면(R-12 · R-13 · R-14).
@@ -18,17 +19,14 @@ export class EpicController {
   /** `GET /api/epics?from=&to=` — 시간축 로드 */
   @Get()
   async list(@Query('from') from?: string, @Query('to') to?: string) {
-    // 단일 팀·단일 프로젝트 구조 — 첫 프로젝트를 사용한다(A-18)
-    const project = await this.prisma.project.findFirst()
-    const projectId = project?.id ?? ''
+    const projectId = await currentProjectId(this.prisma)
     return this.epics.list(projectId, from, to)
   }
 
   /** `POST /api/epics` — 새 에픽 */
   @Post()
   async create(@Req() req: FastifyRequest, @Body() body: { title: string }) {
-    const project = await this.prisma.project.findFirst()
-    const projectId = project?.id ?? ''
+    const projectId = await currentProjectId(this.prisma)
     const actorId = (req as any).userId as string
     return this.epics.create(projectId, actorId, body.title)
   }

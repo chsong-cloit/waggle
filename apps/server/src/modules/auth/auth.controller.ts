@@ -68,6 +68,18 @@ export class MeController {
   async updateHomeLayout(@Req() req: FastifyRequest, @Body() body: { widgets: Array<{ id: string; order: number }> }) {
     return this.auth.updateHomeLayout((req as any).userId as string, body.widgets)
   }
+
+  /**
+   * `GET /api/members` — 팀 사람 목록.
+   *
+   * 담당·보고자는 화면 어디서나 **이름**으로 뜬다. id 를 그대로 보여 주는 화면은 없다.
+   * 쓴 적 없는 사람을 목록에서 지우면 과거 이슈의 담당이 «누구»인지 말할 수 없으므로,
+   * 비활성 계정도 목록에 남기고 `active` 로 구별한다.
+   */
+  @Get('members')
+  async members() {
+    return this.auth.members()
+  }
 }
 
 function extractToken(req: FastifyRequest): string | null {
