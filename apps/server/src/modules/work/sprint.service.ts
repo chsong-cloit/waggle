@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common'
+import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 
@@ -331,15 +331,95 @@ export class SprintService {
   }
 
   /** `POST /api/backlog/reorder` — 백로그 순서 (드래그·메뉴 공통) */
+  /**
+   * `POST /api/backlog/reorder` — 사람이 정한 순서.
+   *
+   * **순위는 우선순위가 아니다.** 예전 구현은 순서 번호를 `priority` 에 적어
+   * 「높음」을 `"3"` 으로 덮어썼다 — 백로그를 정렬하면 우선순위가 사라졌다.
+   */
   async reorderBacklog(items: Array<{ id: string; order: number }>) {
-    // 일괄 업데이트 — order 필드가 없으므로 priority로 대체
-    for (const item of items) {
-      await this.prisma.issue.update({
-        where: { id: item.id },
-        data: { priority: String(item.order) },
+    if (!Array.isArray(items) || items.length === 0) return { reordered: 0 }
+
+    // 한 건이라도 사라졌으면 **전부 되돌린다.** 절반만 매겨진 순서는
+    // 사용자가 본 순서와도, 이전 순서와도 다르다.
+    await this.prisma.$transaction(
+      items.map((item) => this.prisma.issue.update({ where: { id: item.id }, data: { rank: item.order } })),
+    )
+    return { reordered: items.length }
+  }
+
+  /** `GET /api/sprints/:id/issues` — 이 스프린트에 담긴 것. 순위 순. */
+  async issues(sprintId: string) {
+    const rows = await this.prisma.issue.findMany({
+      where: { sprintId, archived: false, level: { not: 'epic' } },
+      orderBy: [{ rank: 'asc' }, { key: 'asc' }],
+      select: {
+        id: true, key: true, title: true, typeKey: true, statusId: true,
+        assigneeId: true, epicId: true, size: true, priority: true, rank: true, version: true,
+      },
+    })
+    return rows
+  }
+
+  /** `GET /api/backlog` — 스프린트에 담기지 않은 것. 순위 순. */
+  async backlog(projectId: string) {
+    const rows = await this.prisma.issue.findMany({
+      where: { projectId, sprintId: null, archived: false, level: { not: 'epic' } },
+      orderBy: [{ rank: 'asc' }, { key: 'asc' }],
+      select: {
+        id: true, key: true, title: true, typeKey: true, statusId: true,
+        assigneeId: true, epicId: true, size: true, priority: true, rank: true, version: true,
+      },
+    })
+    return rows
+  }
+
+  /** `PATCH /api/sprints/:id` — 이름·목표·기간. */
+  async update(sprintId: string, body: { name?: string; goal?: string; startsOn?: string; endsOn?: string }) {
+    const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
+    if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const startsOn = body.startsOn ? new Date(body.startsOn) : sprint.startsOn
+    const endsOn = body.endsOn ? new Date(body.endsOn) : sprint.endsOn
+    if (endsOn < startsOn) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '종료일이 시작일보다 앞설 수 없습니다.',
+        detail: '종료일이 시작일보다 앞설 수 없습니다.',
       })
     }
-    return { reordered: items.length }
+    return this.prisma.sprint.update({
+      where: { id: sprintId },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.goal !== undefined ? { goal: body.goal } : {}),
+        startsOn, endsOn,
+        version: { increment: 1 },
+      },
+      select: { id: true, name: true, goal: true, state: true, version: true },
+    })
+  }
+
+  /**
+   * `DELETE /api/sprints/:id` — 스프린트 지우기.
+   *
+   * 담긴 이슈는 **지우지 않고 백로그로 돌려보낸다.** 스프린트를 지웠다고
+   * 그 안의 일이 없어지는 것은 아니다. 진행 중인 스프린트는 지울 수 없다 —
+   * 지금 굴러가는 판을 소리 없이 없애지 않는다.
+   */
+  async remove(sprintId: string) {
+    const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
+    if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (sprint.state === 'active') {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '진행 중인 스프린트는 지울 수 없습니다. 먼저 닫으세요.',
+        detail: '진행 중인 스프린트는 지울 수 없습니다. 먼저 닫으세요.',
+      })
+    }
+    const moved = await this.prisma.issue.updateMany({ where: { sprintId }, data: { sprintId: null } })
+    await this.prisma.sprint.delete({ where: { id: sprintId } })
+    return { id: sprintId, movedToBacklog: moved.count }
   }
 
 }

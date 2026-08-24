@@ -96,7 +96,7 @@ export function Entry() {
   const tone = notice ? TONE[notice.tone] : null
 
   return (
-    <div className="flex h-full items-center justify-center bg-canvas">
+    <div className="drag-region flex h-full items-center justify-center bg-canvas">
       <div className="flex w-95 flex-col items-center">
         <div className="w-full overflow-hidden rounded-lg border border-border bg-card">
           {/*
@@ -132,7 +132,7 @@ export function Entry() {
             )}
           </div>
 
-          <form onSubmit={onSubmit} className="flex flex-col gap-4 p-4">
+          <form onSubmit={onSubmit} className="no-drag flex flex-col gap-4 p-4">
             <h1 className="m-0 text-heading-sm text-foreground">로그인</h1>
 
             <div>

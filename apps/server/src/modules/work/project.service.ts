@@ -140,6 +140,7 @@ export class ProjectService {
         throw new UnprocessableEntityException({
           code: 'validation_failed',
           message: `이 타입을 쓰는 이슈가 ${used}건 있습니다. 먼저 타입을 옮겨야 끌 수 있습니다.`,
+          detail: `이 타입을 쓰는 이슈가 ${used}건 있습니다. 먼저 타입을 옮겨야 끌 수 있습니다.`,
         })
       }
     }
@@ -183,6 +184,7 @@ export class ProjectService {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
         message: `이 컴포넌트를 쓰는 이슈가 ${used}건 있습니다. 먼저 떼어 내야 지울 수 있습니다.`,
+        detail: `이 컴포넌트를 쓰는 이슈가 ${used}건 있습니다. 먼저 떼어 내야 지울 수 있습니다.`,
       })
     }
     await this.prisma.component.delete({ where: { id: componentId } })

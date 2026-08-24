@@ -177,17 +177,27 @@ export class RunService {
           { role: 'user' as const, content: prompt },
         ],
         temperature: 0.3,
-        max_tokens: 2000,
+        max_tokens: config.LLM_MAX_TOKENS,
       }),
       signal: AbortSignal.timeout(config.LLM_TIMEOUT_MS),
     })
 
     if (!res.ok) {
-      throw new Error(`LLM 호출 실패: ${res.status}`)
+      // 무엇이 틀렸는지 남긴다 — 404 는 대개 «모델 이름이 그 서버에 없다»는 뜻이고,
+      // 그 사실을 삼키면 화면에는 「근거 없음」으로만 보인다.
+      const body = await res.text().catch(() => '')
+      throw new Error(`LLM 호출 실패 ${res.status} (model=${config.LLM_MODEL_TEXT}) ${body.slice(0, 200)}`)
     }
 
     const data = await res.json() as any
-    return data.choices?.[0]?.message?.content ?? ''
+    const choice = data.choices?.[0]
+    const text = choice?.message?.content ?? ''
+    // 추론형 모델은 생각에 예산을 다 쓰면 본문 없이 끝난다. 빈 문자열로 뭉개면
+    // «근거가 없다»와 구별되지 않으므로, 잘렸다는 사실을 그대로 올린다.
+    if (!text && choice?.finish_reason === 'length') {
+      throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 잘렸습니다. LLM_MAX_TOKENS 를 올리세요.`)
+    }
+    return text
   }
 
   // ===== P6: 런 추가 =====

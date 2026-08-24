@@ -421,6 +421,8 @@ export class IssueService {
   async bulkUpdate(ids: string[], patch: Record<string, unknown>, actorId: string) {
     const succeeded: string[] = []
     const skipped: Array<{ id: string; key: string; reason: string }> = []
+    /** 옮겨 갈 곳의 마지막 순위. 첫 건에서 한 번만 읽고 이어 붙인다. */
+    let nextRank: number | null = null
 
     for (const id of ids) {
       try {
@@ -469,6 +471,22 @@ export class IssueService {
           else if (k === 'epicId') data.epicId = v
           else if (k === 'labels') data.labels = v
           else if (k === 'dueOn') data.dueOn = v === null ? null : new Date(v as string)
+        }
+
+        // 옮겨 온 것은 **맨 뒤에 붙인다.** 순위를 그대로 두면 남이 정해 둔 순서
+        // 한가운데로 끼어들고, 새로 만든 것은 모두 0 이라 맨 위에 쌓인다.
+        if (patch.sprintId !== undefined && patch.sprintId !== issue.sprintId) {
+          if (nextRank === null) {
+            const last = await this.prisma.issue.findFirst({
+              where: patch.sprintId
+                ? { sprintId: patch.sprintId as string, archived: false }
+                : { projectId: issue.projectId, sprintId: null, archived: false },
+              orderBy: { rank: 'desc' },
+              select: { rank: true },
+            })
+            nextRank = (last?.rank ?? 0) + 1
+          }
+          data.rank = nextRank++
         }
 
         // 상태만 바꾼 경우 — 전이가 이미 반영했으니 빈 업데이트를 또 치지 않는다

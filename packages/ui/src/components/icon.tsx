@@ -60,6 +60,8 @@ export const icons = {
 
   // ── 공용 ──
   board: ['M3 4h18v16H3z', 'M9 4v16', 'M15 4v16'],
+  // 백로그 — 쌓아 둔 더미에서 위 칸으로 올린다
+  backlog: ['M4 5h16v5H4z', 'M4 14h16v5H4z', 'M12 11.5v1'],
   detail: ['M5 3h9l5 5v13H5z', 'M14 3v5h5'],
   docs: ['M4 4h10l4 4v12H4z', 'M8 12h7', 'M8 16h7'],
   workspace: ['M4 5h16v11H4z', 'M8 20h8', 'M12 16v4'],
@@ -81,6 +83,8 @@ export const icons = {
   check: ['m4 12 5 5L20 6'],
   decompose: ['M12 3v5', 'M5 21v-5a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v5'],
   chevronRight: ['m9 5 7 7-7 7'],
+  // 행 메뉴 — 점 셋. 라벨(aria-label)이 늘 함께 간다.
+  more: ['M12 5h.01', 'M12 12h.01', 'M12 19h.01'],
   code: ['m9 8-4 4 4 4', 'm15 8 4 4-4 4'],
   index: ['M4 5h16', 'M4 12h16', 'M4 19h10'],
   bundle: ['M4 8 12 4l8 4-8 4z', 'm4 12 8 4 8-4', 'm4 16 8 4 8-4'],

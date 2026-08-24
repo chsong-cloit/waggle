@@ -218,6 +218,9 @@ model Issue {
   parentId    String?   @map("parent_id")
   sprintId    String?   @map("sprint_id")
   priority    String    @default("normal")
+  /// 백로그·스프린트 안에서의 사람이 정한 순서. 우선순위와 **다른 축**이다 —
+  /// 예전에는 순서를 priority 에 적어 우선순위를 파괴했다.
+  rank        Int       @default(0)
   size        Int?
   labels      String[]  @default([])
   /// 둘 다 있으면 캘린더에 기간 막대, 종료만 있으면 마감 점
@@ -248,6 +251,8 @@ model Issue {
   @@index([projectId, statusId])
   @@index([projectId, epicId])
   @@index([projectId, sprintId])
+  /// 백로그·스프린트를 순위 순으로 읽는 길
+  @@index([projectId, rank])
   @@index([assigneeId])
   @@index([dueOn])
   @@map("issue")

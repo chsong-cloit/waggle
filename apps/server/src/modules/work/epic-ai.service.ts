@@ -96,10 +96,18 @@ export class EpicAiService {
         const text = typeof parsed?.text === 'string' ? parsed.text.trim() : ''
         const cites = resolveCites(parsed?.cites, sections)
 
-        // 본문이 없거나, 모델이 근거를 대지 못했거나, 댄 번호가 전부 지어낸 것이면
-        // 만들지 않는다(R-87). 형식을 어긴 응답도 여기로 떨어진다 — 인용을 못 하는
-        // 응답과 인용할 게 없는 응답을 구분해 봐야 사용자에게는 똑같이 «근거 없음»이다.
-        if (!text || cites.length === 0) {
+        // 근거를 못 댔으면 만들지 않는다(R-87). 다만 **왜 못 댔는지는 구분한다** —
+        // 「문서에 쓸 근거가 없다」와 「AI가 형식을 어겼다」는 고치는 방법이 다르다.
+        // 둘 다 «근거 없음»으로 뭉개면 사용자는 문서를 아무리 올려도 안 되는 이유를 모른다.
+        if (!parsed) {
+          drafts.push({ field, text: null, reason: 'llm_format', grounds: [] })
+          continue
+        }
+        if (!text) {
+          drafts.push({ field, text: null, reason: 'llm_empty', grounds: [] })
+          continue
+        }
+        if (cites.length === 0) {
           drafts.push({ field, text: null, reason: 'no_grounds', grounds: [] })
           continue
         }
@@ -113,7 +121,8 @@ export class EpicAiService {
 
         drafts.push({ field, text, grounds: saved.grounds })
       } catch {
-        drafts.push({ field, text: null, reason: 'no_grounds', grounds: [] })
+        // 호출 자체가 실패한 것 — 근거가 없는 것과 다르다
+        drafts.push({ field, text: null, reason: 'llm_error', grounds: [] })
       }
     }
 

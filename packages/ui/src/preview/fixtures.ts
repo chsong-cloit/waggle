@@ -148,9 +148,44 @@ export const transitions = [
 ]
 
 export const sprints = [
-  { id: 'sp-24', name: '스프린트 24', state: 'active', startsOn: '2026-08-12', endsOn: '2026-08-26' },
-  { id: 'sp-23', name: '스프린트 23', state: 'closed', startsOn: '2026-07-29', endsOn: '2026-08-11' },
+  { id: 'sp-24', name: '스프린트 24', goal: '세션이 근거를 말하게 한다', state: 'active', startsOn: '2026-08-12', endsOn: '2026-08-26', version: 3 },
+  // 계획 중인 스프린트가 있어야 «시작 · 고치기 · 지우기»가 프리뷰에서 보인다
+  { id: 'sp-25', name: '스프린트 25', goal: '설정에서 만든 규칙이 판에 그대로 걸린다', state: 'planned', startsOn: '2026-08-27', endsOn: '2026-09-09', version: 1 },
+  { id: 'sp-23', name: '스프린트 23', goal: '', state: 'closed', startsOn: '2026-07-29', endsOn: '2026-08-11', version: 9 },
 ]
+
+export const members = [
+  { id: 'u-1', name: '홍길동', active: true },
+  { id: 'u-2', name: '김서연', active: true },
+  { id: 'u-3', name: '박도현', active: false },
+]
+
+/**
+ * 백로그·스프린트 담긴 것 — `GET /api/backlog` · `GET /api/sprints/:id/issues`.
+ * 서버와 같은 모양(`typeKey` · `rank`)이다. 프리뷰가 다른 모양을 주면 화면이 갈라진다.
+ */
+export const backlogRows = [
+  { id: 'b-1', key: 'WGL-151', title: '인덱스 설계', typeKey: 'task', statusId: 'st-1', assigneeId: 'u-2', epicId: 'ep-1', size: 8, priority: 'high', rank: 1, version: 1 },
+  { id: 'b-2', key: 'WGL-155', title: '캐시 정리 주기', typeKey: 'task', statusId: 'st-1', assigneeId: null, epicId: 'ep-1', size: 3, priority: 'normal', rank: 2, version: 1 },
+  { id: 'b-3', key: 'WGL-160', title: '담당 없는 완료 후속', typeKey: 'bug', statusId: 'st-1', assigneeId: null, epicId: 'ep-2', size: null, priority: 'low', rank: 3, version: 2 },
+  { id: 'b-4', key: 'WGL-162', title: '리포트 축 정리', typeKey: 'story', statusId: 'st-1', assigneeId: 'u-1', epicId: 'ep-3', size: 5, priority: 'normal', rank: 4, version: 1 },
+]
+
+export const sprintIssues: Record<string, typeof backlogRows> = {
+  'sp-24': [
+    { id: 'i-1', key: 'WGL-118', title: '세션 컨텍스트 패널 근거 인용 표시', typeKey: 'task', statusId: 'st-2', assigneeId: 'u-1', epicId: 'ep-1', size: 5, priority: 'high', rank: 1, version: 3 },
+    { id: 'i-2', key: 'WGL-121', title: '승인 대기 인라인 처리 연결', typeKey: 'bug', statusId: 'st-1', assigneeId: 'u-1', epicId: 'ep-1', size: 3, priority: 'highest', rank: 2, version: 1 },
+    { id: 'i-4', key: 'WGL-097', title: '문서 승격 이력 스냅샷 비교', typeKey: 'task', statusId: 'st-4', assigneeId: 'u-2', epicId: 'ep-3', size: 5, priority: 'normal', rank: 3, version: 2 },
+  ],
+  'sp-25': [
+    { id: 'i-3', key: 'WGL-104', title: '워크플로 편집기 고립 상태 경고', typeKey: 'task', statusId: 'st-1', assigneeId: 'u-1', epicId: 'ep-2', size: 8, priority: 'normal', rank: 1, version: 5 },
+  ],
+}
+
+export const capacity: Record<string, unknown> = {
+  'sp-24': { sprintId: 'sp-24', totalSize: 13, issueCount: 3, counted: 3, pastThroughput: [{ sprint: '스프린트 23', count: 17 }, { sprint: '스프린트 22', count: 15 }], avgThroughput: 16 },
+  'sp-25': { sprintId: 'sp-25', totalSize: 8, issueCount: 1, counted: 1, pastThroughput: [{ sprint: '스프린트 23', count: 17 }], avgThroughput: 17 },
+}
 
 export const statuses = [
   { id: 'st-1', name: '할 일', category: 'todo', order: 0 },
@@ -160,8 +195,16 @@ export const statuses = [
 ]
 
 export const board = {
-  // `진행 중`만 WIP 상한을 걸어 초과 표시까지 보이게 한다(상한 미설정 = 0).
-  columns: statuses.map((s) => ({ id: s.id, name: s.name, category: s.category, wip: s.id === 'st-2' ? 1 : 0 })),
+  // 서버가 주는 이름 그대로 — `count` · `limit`. 예전 프리뷰는 `wip` 이라 적어
+  // 열 머리가 «할 일 undefined / undefined» 로 떴다.
+  // `진행 중`만 상한을 걸어 초과 표시까지 보이게 한다(상한 없음 = null).
+  columns: statuses.map((s) => ({
+    id: s.id,
+    name: s.name,
+    category: s.category,
+    count: { 'st-1': 2, 'st-2': 2, 'st-3': 1, 'st-4': 2 }[s.id] ?? 0,
+    limit: s.id === 'st-2' ? 1 : null,
+  })),
   swimlanes: [
     {
       lane: '세션 신뢰도',

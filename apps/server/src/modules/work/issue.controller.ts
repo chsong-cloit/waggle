@@ -353,6 +353,26 @@ export class IssueController {
 
   // ===== P8: 스프린트 추가 =====
 
+  @Get('backlog')
+  async backlog() {
+    return this.sprints.backlog(await this.projectId())
+  }
+
+  @Get('sprints/:id/issues')
+  async sprintIssues(@Param('id') id: string) {
+    return this.sprints.issues(id)
+  }
+
+  @Patch('sprints/:id')
+  async patchSprint(@Param('id') id: string, @Body() body: { name?: string; goal?: string; startsOn?: string; endsOn?: string }) {
+    return this.sprints.update(id, body)
+  }
+
+  @Delete('sprints/:id')
+  async removeSprint(@Param('id') id: string) {
+    return this.sprints.remove(id)
+  }
+
   @Get('sprints/:id/incomplete')
   async sprintIncomplete(@Param('id') id: string) {
     return this.sprints.incomplete(id)

@@ -34,6 +34,7 @@ export class EpicController {
   /** `PATCH /api/epics/:id` — 기간·상세 편집 */
   @Patch(':id')
   async patch(@Param('id') id: string, @Body() body: {
+    title?: string
     startsOn?: string
     endsOn?: string
     goal?: string

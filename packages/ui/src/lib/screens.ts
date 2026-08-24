@@ -13,6 +13,7 @@ export type ScreenId =
   | 'issues'
   | 'issue'
   | 'board'
+  | 'backlog'
   | 'code-session'
   | 'craft-session'
   | 'knowledge'
@@ -58,6 +59,9 @@ export const SCREENS: readonly ScreenDef[] = [
   { id: 'epics', label: '에픽', group: 'work', kbd: 'e' },
   { id: 'issues', label: '이슈', group: 'work', kbd: 'i' },
   { id: 'board', label: '보드', group: 'work', kbd: 'b' },
+  // 백로그는 보드와 **다른 일**이다. 보드는 지금 도는 것을 보는 곳이고,
+  // 백로그는 다음에 무엇을 담을지 정하는 곳이다 — 한 화면에 겹치면 둘 다 좁아진다.
+  { id: 'backlog', label: '백로그', group: 'work', kbd: 'l' },
   { id: 'flow', label: '리포트', group: 'work', kbd: 'f' },
   { id: 'releases', label: '릴리스', group: 'work', kbd: 'v' },
   // 지식

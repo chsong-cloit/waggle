@@ -499,6 +499,7 @@ export class CodeSessionService {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
         message: '기본 제외는 지울 수 없습니다. 비밀이 세션으로 흘러들지 않게 하는 최소선입니다.',
+        detail: '기본 제외는 지울 수 없습니다. 비밀이 세션으로 흘러들지 않게 하는 최소선입니다.',
       })
     }
     return this.prisma.grantExclusion.delete({ where: { id } })

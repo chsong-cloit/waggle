@@ -69,7 +69,6 @@ export function Board() {
   const [overrideFor, setOverrideFor] = useState<Deny | null>(null)
   const [dragging, setDragging] = useState<Card | null>(null)
   const [over, setOver] = useState<string | null>(null)
-  const [planning, setPlanning] = useState(false)
   const [closing, setClosing] = useState(false)
 
   const meId = getMe()?.user.id ?? null
@@ -159,21 +158,18 @@ export function Board() {
 
   if (loading && !data) return <p className="m-0 p-4 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
 
-  // 진행 중인 스프린트가 없으면 판이 아니라 **계획**을 연다 — 빈 열 넉 장은 아무 말도 하지 않는다
-  if (!sprintId && !planning) {
+  // 진행 중인 스프린트가 없으면 판이 아니라 **백로그**로 보낸다 — 빈 열 넉 장은
+  // 아무 말도 하지 않는다. 계획은 저기 한 곳에서만 한다(두 벌로 두면 한쪽만 고쳐진다).
+  if (!sprintId) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
         <p className="m-0 text-body text-foreground">진행 중인 스프린트가 없습니다.</p>
-        <p className="m-0 text-body-sm text-ink-secondary">담을 것을 고르고 시작하면 판이 열립니다.</p>
-        <button onClick={() => setPlanning(true)} className="rounded-lg bg-accent px-4 py-2 text-body-sm font-medium text-accent-fg hover:bg-accent-hover">
-          스프린트 계획
-        </button>
+        <p className="m-0 text-body-sm text-ink-secondary">백로그에서 담을 것을 고르고 시작하면 판이 열립니다.</p>
+        <a href="#/backlog" className="rounded-lg bg-accent px-4 py-2 text-body-sm font-medium text-accent-fg no-underline hover:bg-accent-hover">
+          백로그로
+        </a>
       </div>
     )
-  }
-
-  if (planning) {
-    return <Planning sprints={sprints} onDone={(sid) => { setPlanning(false); if (sid) setSprintId(sid); void api.get<Sprint[]>('/api/sprints').then(setSprints) }} />
   }
 
   return (
@@ -192,9 +188,9 @@ export function Board() {
             {SWIMLANE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </label>
-        <button onClick={() => setPlanning(true)} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
-          계획
-        </button>
+        <a href="#/backlog" className="rounded-md border border-line px-2.5 py-1 text-label text-foreground no-underline hover:bg-inset">
+          백로그
+        </a>
         {data?.sprint?.state === 'active' && (
           <button onClick={() => setClosing(true)} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
             스프린트 닫기
@@ -535,258 +531,6 @@ function OverrideDialog({ deny, onCancel, onConfirm }: { deny: Deny; onCancel: (
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
             예외로 옮기기
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ───────────────────────── 스프린트 계획 ─────────────────────────
-
-interface BacklogRow { id: string; key: string; title: string; size: number | null; epicId: string | null }
-
-/**
- * 시안 Board6 — 백로그에서 골라 스프린트로 보낸다.
- * **담을 양을 AI가 조언하지 않는다.** 지난 처리량과 이번에 담긴 양을 나란히 놓을 뿐이다.
- */
-function Planning({ sprints, onDone }: { sprints: Sprint[]; onDone: (sprintId?: string) => void }) {
-  const [backlog, setBacklog] = useState<BacklogRow[]>([])
-  const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [target, setTarget] = useState<string>(sprints.find((s) => s.state === 'planned')?.id ?? '')
-  const [inSprint, setInSprint] = useState<BacklogRow[]>([])
-  const [cap, setCap] = useState<{ totalSize: number; issueCount: number; counted: number; pastThroughput: Array<{ sprint: string; count: number }> } | null>(null)
-  const [epics, setEpics] = useState<Array<{ id: string; title: string }>>([])
-  const [err, setErr] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
-
-  const loadBacklog = useCallback(async () => {
-    const r = await api.post<{ items: BacklogRow[] }>('/api/issues/query', {
-      q: { kind: 'group', join: 'and', nodes: [{ kind: 'cond', field: 'sprint', op: 'is empty', values: [] }] },
-      limit: 200,
-    })
-    setBacklog(r.items)
-  }, [])
-
-  const loadTarget = useCallback(async (sid: string) => {
-    if (!sid) { setInSprint([]); setCap(null); return }
-    const [items, c] = await Promise.allSettled([
-      api.post<{ items: BacklogRow[] }>('/api/issues/query', {
-        q: { kind: 'group', join: 'and', nodes: [{ kind: 'cond', field: 'sprint', op: '=', values: [sprints.find((s) => s.id === sid)?.name ?? ''] }] },
-        limit: 200,
-      }),
-      api.get<{ totalSize: number; issueCount: number; counted: number; pastThroughput: Array<{ sprint: string; count: number }> }>(`/api/sprints/${sid}/capacity`),
-    ])
-    if (items.status === 'fulfilled') setInSprint(items.value.items)
-    if (c.status === 'fulfilled') setCap(c.value)
-  }, [sprints])
-
-  useEffect(() => {
-    void loadBacklog()
-    void api.get<Array<{ id: string; title: string }>>('/api/epics').then(setEpics).catch(() => undefined)
-  }, [loadBacklog])
-  useEffect(() => { void loadTarget(target) }, [loadTarget, target])
-
-  const send = async () => {
-    if (!target || picked.size === 0) return
-    try {
-      const r = await api.post<{ succeeded: string[]; skipped: Array<{ key: string; reason: string }> }>(
-        '/api/issues/bulk-update', { ids: [...picked], patch: { sprintId: target } },
-      )
-      if (r.skipped.length > 0) setErr(r.skipped.map((s) => `${s.key} — ${s.reason}`).join(' / '))
-      else setErr(null)
-      setPicked(new Set())
-      await loadBacklog()
-      await loadTarget(target)
-    } catch (e) {
-      setErr((e as ApiError).message)
-    }
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">스프린트 계획</h1>
-        <div className="flex-1" />
-        <button onClick={() => onDone()} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
-          판으로
-        </button>
-      </header>
-
-      {err && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{err}</p>}
-
-      <div className="flex min-h-0 flex-1">
-        <section className="flex min-h-0 flex-1 flex-col border-r border-border">
-          <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">백로그</h2>
-            <span className="font-mono text-mono-sm text-ink-secondary">{backlog.length}</span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-auto">
-            {backlog.length === 0
-              ? <p className="m-0 px-4 py-6 text-body-sm text-ink-secondary">백로그가 비었습니다.</p>
-              : (
-                <table className="w-full border-collapse text-body-sm">
-                  <thead>
-                    <tr className="border-b border-line text-left">
-                      <th className="w-8 px-4 py-1.5" />
-                      {['키', '제목', '크기', '에픽'].map((h) => (
-                        <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {backlog.map((b) => (
-                      <tr key={b.id} className="border-b border-line">
-                        <td className="px-4 py-1.5">
-                          <input
-                            type="checkbox"
-                            checked={picked.has(b.id)}
-                            onChange={() => setPicked((prev) => {
-                              const n = new Set(prev)
-                              if (n.has(b.id)) n.delete(b.id)
-                              else n.add(b.id)
-                              return n
-                            })}
-                            aria-label={`${b.key} 고르기`}
-                          />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <a href={`#/issue?key=${b.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{b.key}</a>
-                        </td>
-                        <td className="px-2 py-1.5 text-foreground">{b.title}</td>
-                        <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{b.size ?? '—'}</td>
-                        <td className="px-2 py-1.5 text-ink-secondary">{epics.find((e) => e.id === b.epicId)?.title ?? '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-          </div>
-          <div className="flex flex-none items-center gap-2 border-t border-line px-4 py-2">
-            <button
-              onClick={() => void send()}
-              disabled={picked.size === 0 || !target}
-              className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-            >
-              스프린트로 보내기 ({picked.size}건)
-            </button>
-            <span className="text-body-sm text-ink-secondary">드래그 말고도 경로가 있습니다.</span>
-          </div>
-        </section>
-
-        <section className="flex min-h-0 w-96 flex-none flex-col">
-          <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2">
-            <select
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-              aria-label="담을 스프린트"
-              className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
-            >
-              <option value="">스프린트를 고르세요</option>
-              {sprints.filter((s) => s.state !== 'closed').map((s) => (
-                <option key={s.id} value={s.id}>{s.name}{s.state === 'active' ? ' (진행 중)' : ''}</option>
-              ))}
-            </select>
-            <button onClick={() => setCreating(true)} className="rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset">
-              새로
-            </button>
-            <span className="font-mono text-mono-sm text-ink-secondary">담긴 {inSprint.length}건</span>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
-            {inSprint.length === 0
-              ? <p className="m-0 text-body-sm text-ink-secondary">아직 담긴 것이 없습니다.</p>
-              : (
-                <ul className="m-0 list-none">
-                  {inSprint.map((i) => (
-                    <li key={i.id} className="flex items-center gap-2 border-b border-line py-1.5 text-body-sm">
-                      <a href={`#/issue?key=${i.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{i.key}</a>
-                      <span className="flex-1 truncate text-foreground">{i.title}</span>
-                      <span className="font-mono text-mono-sm text-ink-secondary">{i.size ?? '—'}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-          </div>
-
-          {cap && (
-            <div className="flex-none border-t border-line px-4 py-3">
-              <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">담긴 양</p>
-              <div className="mt-2 flex items-end gap-3">
-                <Bar label="이번" value={cap.totalSize} />
-                {cap.pastThroughput.map((p) => <Bar key={p.sprint} label={p.sprint} value={p.count} muted />)}
-              </div>
-              <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-                {cap.counted < cap.issueCount && `크기 미입력 ${cap.issueCount - cap.counted}건. `}
-                숫자를 나란히 놓을 뿐, 담을 양을 조언하지 않습니다.
-              </p>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {creating && (
-        <NewSprint onCancel={() => setCreating(false)} onCreated={(s) => { setCreating(false); setTarget(s.id); onDone(undefined) }} />
-      )}
-    </div>
-  )
-}
-
-function Bar({ label, value, muted }: { label: string; value: number; muted?: boolean }) {
-  return (
-    <div className="flex flex-col items-center gap-1">
-      <span className="font-mono text-mono-sm text-ink-secondary">{value}</span>
-      <span
-        className={cn('w-8 rounded-sm', muted ? 'bg-line-strong' : 'bg-bar-doing')}
-        style={{ height: Math.max(4, Math.min(48, value * 2)) }}
-        aria-hidden="true"
-      />
-      <span className="max-w-16 truncate text-label text-ink-secondary">{label}</span>
-    </div>
-  )
-}
-
-function NewSprint({ onCancel, onCreated }: { onCancel: () => void; onCreated: (s: Sprint) => void }) {
-  const [name, setName] = useState('')
-  const [goal, setGoal] = useState('')
-  const [startsOn, setStartsOn] = useState(new Date().toISOString().slice(0, 10))
-  const [endsOn, setEndsOn] = useState(new Date(Date.now() + 13 * 86_400_000).toISOString().slice(0, 10))
-  const [err, setErr] = useState<string | null>(null)
-
-  return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 스프린트">
-      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
-        <h2 className="m-0 text-body font-semibold text-foreground">새 스프린트</h2>
-        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
-        <label className="mt-3 block text-label text-ink-secondary">이름</label>
-        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
-        <label className="mt-2 block text-label text-ink-secondary">목표</label>
-        <input value={goal} onChange={(e) => setGoal(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
-        <div className="mt-2 flex gap-2">
-          <div className="flex-1">
-            <label className="block text-label text-ink-secondary">시작</label>
-            <input type="date" value={startsOn} onChange={(e) => setStartsOn(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
-          </div>
-          <div className="flex-1">
-            <label className="block text-label text-ink-secondary">종료</label>
-            <input type="date" value={endsOn} onChange={(e) => setEndsOn(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
-          </div>
-        </div>
-        <div className="mt-3 flex justify-end gap-2">
-          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
-          <button
-            onClick={async () => {
-              if (!name.trim()) { setErr('스프린트 이름을 적어야 합니다.'); return }
-              if (endsOn < startsOn) { setErr('종료일이 시작일보다 앞설 수 없습니다.'); return }
-              try {
-                const s = await api.post<Sprint>('/api/sprints', { name: name.trim(), goal, startsOn, endsOn })
-                onCreated(s)
-              } catch (e) { setErr((e as ApiError).message) }
-            }}
-            disabled={!name.trim()}
-            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-          >
-            만들기
           </button>
         </div>
       </div>

@@ -46,6 +46,19 @@ interface SplitResult {
 
 const DAY = 86_400_000
 
+/**
+ * AI 초안이 비어 돌아온 **이유**.
+ *
+ * 「근거 없음」 하나로 뭉개면 문서를 아무리 올려도 안 되는 이유를 알 수 없다 —
+ * 문서가 없는 것과 모델이 답을 못 낸 것은 고치는 방법이 다르다.
+ */
+const DRAFT_REASON: Record<string, string> = {
+  no_grounds: '근거 없음 — 승인된 팀 문서에 이 내용을 뒷받침할 절이 없습니다.',
+  llm_format: 'AI가 형식을 지키지 않아 초안을 쓰지 않았습니다. 다시 시도해 보세요.',
+  llm_empty: 'AI가 답을 내지 못했습니다. 다시 시도해 보세요.',
+  llm_error: 'AI 호출이 실패했습니다. 관리자에게 문의하세요.',
+}
+
 export function Epics() {
   const me = getMe()
   const [epics, setEpics] = useState<EpicBar[] | null>(null)
@@ -324,18 +337,42 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
   const [undoToken, setUndoToken] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [openGround, setOpenGround] = useState<string | null>(null)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [title, setTitle] = useState(epic.title)
+
+  useEffect(() => { setTitle(epic.title) }, [epic.title])
 
   useEffect(() => {
     api.get<{ ok: boolean; reason?: string }>(`/api/epics/${epic.id}/draft/eligibility`)
       .then(setEligible).catch(() => setEligible(null))
   }, [epic.id])
 
+  /**
+   * 칸을 떠나면 저장한다 — 저장 버튼을 따로 두지 않는 대신 **저장됐다고 말한다.**
+   * 아무 신호가 없으면 사용자는 저장된 줄 모르고, 실패하면 더더욱 모른다.
+   * 예전에는 실패를 통째로 삼켰다(`catch { }`) — 조용히 사라지는 편집이었다.
+   */
   const patch = async (p: Record<string, unknown>) => {
+    setSaveState('saving')
     try {
       const res = await api.patch<{ version: number }>(`/api/epics/${epic.id}`, { ...p, version })
       setVersion(res.version)
+      setSaveState('saved')
+      setSaveError(null)
       onChanged()
-    } catch { /* 저하 — 보류함이 받는다 */ }
+      window.setTimeout(() => setSaveState((cur) => (cur === 'saved' ? 'idle' : cur)), 2000)
+    } catch (e) {
+      const err = e as ApiError
+      setSaveState('failed')
+      setSaveError(
+        err.code === 'conflict'
+          ? '다른 사람이 먼저 고쳤습니다. 새로고침해 최신 내용을 받으세요.'
+          : err.isOffline
+            ? '오프라인 — 저장하지 못했습니다. 연결되면 다시 시도하세요.'
+            : err.message,
+      )
+    }
   }
 
   // AI 를 켤 수 없는 사유는 «비활성 + 사유» 로 함께 말한다. 회색 버튼만 남기지 않는다.
@@ -386,9 +423,31 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
   return (
     <div className="max-h-[40vh] flex-none overflow-y-auto border-t border-border bg-panel p-4">
       <div className="mb-3 flex items-center gap-2">
-        <h2 className="m-0 text-heading-sm text-foreground">{epic.title}</h2>
-        <span className="font-mono text-mono-sm text-ink-secondary">{epic.key}</span>
+        {/* 제목도 여기서 고친다 — 만들 때 한 번 적고 끝나는 값이 아니다 */}
+        <input
+          value={title}
+          disabled={offline}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => { if (title.trim() && title !== epic.title) void patch({ title: title.trim() }) }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+            if (e.key === 'Escape') { setTitle(epic.title); (e.target as HTMLInputElement).blur() }
+          }}
+          aria-label="에픽 제목"
+          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-heading-sm text-foreground hover:border-border focus:border-accent focus:bg-inset focus:outline-none disabled:opacity-50"
+        />
+        <span className="flex-none font-mono text-mono-sm text-ink-secondary">{epic.key}</span>
+        <span className="flex-none text-label text-ink-secondary" aria-live="polite">
+          {saveState === 'saving' ? '저장 중' : saveState === 'saved' ? '저장했습니다' : ''}
+        </span>
       </div>
+
+      {saveError && (
+        <p className="m-0 mb-2 flex items-center gap-2 rounded-md border border-border bg-danger-surface px-3 py-1.5 text-body-sm text-danger">
+          <Icon paths={icons.warning} size={14} className="flex-none" />
+          {saveError}
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-4">
         <div className="flex flex-col gap-2">
@@ -484,7 +543,11 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
                 </div>
                 {d.text !== null
                   ? <p className="m-0 mt-1 text-body-sm text-foreground">{d.text}</p>
-                  : <p className="m-0 mt-1 text-body-sm text-ink-secondary">근거 없음</p>}
+                  : (
+                    <p className={cn('m-0 mt-1 text-body-sm', d.reason === 'no_grounds' ? 'text-ink-secondary' : 'text-warning')}>
+                      {DRAFT_REASON[d.reason ?? 'no_grounds'] ?? DRAFT_REASON.no_grounds}
+                    </p>
+                  )}
                 {d.grounds.filter((g) => g.id === openGround).map((g) => (
                   <p key={g.id} className="m-0 mt-2 rounded-md bg-panel px-2 py-1 text-body-sm text-ink-secondary">{g.quote}</p>
                 ))}

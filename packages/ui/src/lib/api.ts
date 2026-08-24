@@ -40,6 +40,17 @@ export class ApiError extends Error {
   get isOffline(): boolean {
     return this.status === 0
   }
+
+  /**
+   * 사람에게 보여 줄 문장.
+   *
+   * `message` 는 **코드별 카탈로그 문구**라 「입력을 확인해 주세요」처럼 뭉뚱그려진다.
+   * 서버가 구체적 사정을 `detail` 문자열로 보냈으면 그쪽이 더 쓸모 있다 —
+   * 「진행 중인 스프린트는 지울 수 없습니다」가 「입력을 확인해 주세요」보다 낫다.
+   */
+  get text(): string {
+    return typeof this.detail === 'string' && this.detail.trim() ? this.detail : this.message
+  }
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {

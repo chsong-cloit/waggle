@@ -78,10 +78,11 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5273,http://localhost:5274}
       # A-3: vLLM 단일 포트. 용도별 모델 2종(코드 짓기 / 글 만들기).
       LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
-      LLM_MODEL_CODE: ${LLM_MODEL_CODE:-waggle-code}
-      LLM_MODEL_TEXT: ${LLM_MODEL_TEXT:-waggle-text}
+      LLM_MODEL_CODE: ${LLM_MODEL_CODE:-${LLM_MODEL:-waggle-code}}
+      LLM_MODEL_TEXT: ${LLM_MODEL_TEXT:-${LLM_MODEL:-waggle-text}}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     ports:
       - '${API_PORT:-3000}:3000'
@@ -106,10 +107,11 @@ services:
       DATABASE_URL: ${DATABASE_URL_APP:-postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public}
       SESSION_SECRET: ${SESSION_SECRET:-waggle_dev_session_secret_at_least_32_chars_long}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
-      LLM_MODEL_CODE: ${LLM_MODEL_CODE:-waggle-code}
-      LLM_MODEL_TEXT: ${LLM_MODEL_TEXT:-waggle-text}
+      LLM_MODEL_CODE: ${LLM_MODEL_CODE:-${LLM_MODEL:-waggle-code}}
+      LLM_MODEL_TEXT: ${LLM_MODEL_TEXT:-${LLM_MODEL:-waggle-text}}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     networks: [default, sandbox-net]
     extra_hosts:

@@ -34,6 +34,14 @@ const schema = z.object({
   LLM_MODEL_TEXT: z.string().min(1).default('waggle-text'),
   LLM_API_KEY: z.string().default(''),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(60_000),
+  /**
+   * 한 번의 호출에 허용하는 출력 토큰.
+   *
+   * 추론형 모델은 **답을 내기 전에 토큰을 쓴다** — 사소한 프롬프트에도 500토큰 넘게
+   * 생각한 뒤 본문을 낸다. 상한이 빠듯하면 `finish_reason: length` 로 잘려
+   * 본문이 빈 채로 돌아오고, 화면에는 「근거 없음」으로 보인다.
+   */
+  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(8_000),
 
   /**
    * A-15: 일반 세션 코드 실행은 일회용 격리 컨테이너에서 한다.

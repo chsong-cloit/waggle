@@ -84,8 +84,62 @@ function synthesizeArgs(schema, hint, source = '') {
   return build(schema, null) ?? { note: hint }
 }
 
+/**
+ * 프롬프트가 **형식을 지정했으면 그 형식을 지킨다.**
+ *
+ * 제품 프롬프트는 대부분 `형식: {"text":"...","cites":[1,2]}` 처럼 모양을 못박는다.
+ * 스텁이 그걸 무시하고 `[stub] …` 문자열만 돌려주면, 파싱에 실패한 응답이 전부
+ * «근거 없음»으로 떨어져 **AI 기능 전체가 개발 환경에서 죽은 것처럼 보인다.**
+ * 실제로 그랬다 — 에픽 「AI로 채우기」가 늘 근거 없음이었다.
+ *
+ * 배선을 검증하는 것이 스텁의 목적이므로, 모양은 반드시 맞춰야 한다.
+ */
+function shapeFromPrompt(text) {
+  const m = /(?:출력\s*)?형식\s*[:：]\s*(\{[\s\S]*?\}|\[[\s\S]*?\])/.exec(text)
+  if (!m) return null
+  try {
+    return JSON.parse(m[1])
+  } catch {
+    return null
+  }
+}
+
+/** 컨텍스트에 실제로 실린 절 번호 — `[1] 문서 §절` 형태. */
+function citableSections(text) {
+  return [...String(text).matchAll(/^\[(\d+)\]\s/gm)].map((x) => Number(x[1]))
+}
+
+/**
+ * 형식 견본을 실제 값으로 채운다.
+ *
+ * `cites` 같은 근거 번호는 **컨텍스트에 있는 번호만** 쓴다. 지어낸 번호는 서버가
+ * 걸러 내므로(resolveCites), 스텁이 아무 번호나 대면 결국 근거 없음이 된다.
+ */
+function fillShape(shape, prompt, cites) {
+  if (Array.isArray(shape)) {
+    return shape.map((el) => fillShape(el, prompt, cites))
+  }
+  if (shape && typeof shape === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(shape)) {
+      if (/cite|ground|근거/i.test(k)) {
+        out[k] = cites.length ? cites.slice(0, 2) : []
+        continue
+      }
+      out[k] = fillShape(v, prompt, cites)
+    }
+    return out
+  }
+  if (typeof shape === 'number') return 1
+  if (typeof shape === 'boolean') return true
+  const clean = String(prompt).replace(/\[\[[^\]]+\]\]/g, '').trim()
+  return `[stub] ${clean.slice(0, 160)}`
+}
+
 /** 결정적 답변 — 입력을 요약해 되돌려 준다. 모델 품질이 아니라 배선을 검증하는 것이 목적이다. */
 function answer(text) {
+  const shape = shapeFromPrompt(text)
+  if (shape) return JSON.stringify(fillShape(shape, text, citableSections(text)))
   const clean = String(text).replace(/\[\[[^\]]+\]\]/g, '').trim()
   return `[stub] ${clean.slice(0, 300)}`
 }

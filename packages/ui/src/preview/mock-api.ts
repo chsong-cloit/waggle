@@ -27,7 +27,10 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
 
   ['POST', /^\/api\/issues\/query\/parse$/, () => ({ where: {}, errors: [] })],
   ['POST', /^\/api\/issues\/query$/, () => f.issuesQuery],
-  ['POST', /^\/api\/issues\/bulk-update$/, () => ({ updated: 2, undoToken: 'undo-1' })],
+  ['POST', /^\/api\/issues\/bulk-update$/, (_m, body) => ({
+    succeeded: (JSON.parse(String(body ?? '{}')).ids ?? []) as string[],
+    skipped: [],
+  })],
   ['POST', /^\/api\/issues\/bulk\/undo$/, () => ({ reverted: 2 })],
   ['GET', /^\/api\/issues\/[^/]+\/comments$/, () => f.comments],
   ['GET', /^\/api\/issues\/[^/]+\/activity$/, () => f.activity],
@@ -37,7 +40,17 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['PATCH', /^\/api\/issues\/[^/]+$/, () => ({ version: 4 })],
   ['GET', /^\/api\/issues\/[^/]+$/, () => f.issueDetail],
 
+  ['GET', /^\/api\/members$/, () => f.members],
+
   ['GET', /^\/api\/sprints$/, () => f.sprints],
+  ['POST', /^\/api\/sprints$/, () => ({ id: 'sp-new', name: '새 스프린트', goal: '', state: 'planned', startsOn: '2026-09-10', endsOn: '2026-09-23', version: 1 })],
+  ['GET', /^\/api\/sprints\/([^/]+)\/issues$/, (m) => f.sprintIssues[m[1]] ?? []],
+  ['GET', /^\/api\/sprints\/([^/]+)\/capacity$/, (m) => f.capacity[m[1]] ?? { totalSize: 0, issueCount: 0, counted: 0, pastThroughput: [], avgThroughput: 0 }],
+  ['POST', /^\/api\/sprints\/[^/]+\/start$/, () => ({ ok: true })],
+  ['PATCH', /^\/api\/sprints\/([^/]+)$/, (m) => ({ id: m[1], version: 2 })],
+  ['DELETE', /^\/api\/sprints\/([^/]+)$/, (m) => ({ id: m[1], movedToBacklog: 1 })],
+  ['GET', /^\/api\/backlog$/, () => f.backlogRows],
+  ['POST', /^\/api\/backlog\/reorder$/, (_m, body) => ({ reordered: JSON.parse(String(body ?? '{}')).items?.length ?? 0 })],
   ['GET', /^\/api\/board$/, () => f.board],
   ['GET', /^\/api\/calendar$/, () => f.calendar],
   ['POST', /^\/api\/calendar\/events$/, () => f.calendar[0]],

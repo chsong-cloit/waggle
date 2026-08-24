@@ -83,6 +83,7 @@ export class EpicService {
 
   /** `PATCH /api/epics/:id` — 기간·상세 편집 (낙관적 잠금) */
   async patch(id: string, body: {
+    title?: string
     startsOn?: string
     endsOn?: string
     goal?: string
@@ -102,9 +103,18 @@ export class EpicService {
       })
     }
 
+    if (body.title !== undefined && !body.title.trim()) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '에픽 제목은 비울 수 없습니다.',
+        detail: '에픽 제목은 비울 수 없습니다.',
+      })
+    }
+
     const updated = await this.prisma.issue.update({
       where: { id },
       data: {
+        ...(body.title !== undefined ? { title: body.title.trim() } : {}),
         ...(body.startsOn !== undefined ? { epicStartsOn: body.startsOn ? new Date(body.startsOn) : null } : {}),
         ...(body.endsOn !== undefined ? { epicEndsOn: body.endsOn ? new Date(body.endsOn) : null } : {}),
         ...(body.goal !== undefined ? { goal: body.goal } : {}),
@@ -239,18 +249,27 @@ export class EpicService {
       select: { id: true, size: true, statusId: true },
     })
 
+    // 하위가 없어도 **같은 모양**을 돌려준다.
+    // 예전에는 여기서 별도 객체를 만들어 `version`·`dod` 가 빠졌고, 그 에픽은
+    // 화면에서 편집이 통째로 막혔다(버전 없이 보낸 저장은 늘 충돌로 튕긴다).
+    const base = {
+      id: epic.id,
+      key: epic.key,
+      title: epic.title,
+      goal: epic.goal,
+      scope: epic.scope,
+      dod: epic.dod,
+      version: epic.version,
+      startsOn: epic.epicStartsOn ? epic.epicStartsOn.toISOString().slice(0, 10) : null,
+      endsOn: epic.epicEndsOn ? epic.epicEndsOn.toISOString().slice(0, 10) : null,
+      deps,
+    }
+
     if (children.length === 0) {
       return {
-        id: epic.id,
-        key: epic.key,
-        title: epic.title,
-        goal: epic.goal,
-        scope: epic.scope,
-        startsOn: epic.epicStartsOn ? epic.epicStartsOn.toISOString().slice(0, 10) : null,
-        endsOn: epic.epicEndsOn ? epic.epicEndsOn.toISOString().slice(0, 10) : null,
+        ...base,
         progress: null, // 하위 0건은 «없음» — 0%로 안 그려진다
         delay: false,
-        deps,
         releaseMarkers: [],
       }
     }
@@ -306,19 +325,9 @@ export class EpicService {
       })))
     }
 
-    return {
-      id: epic.id,
-      key: epic.key,
-      title: epic.title,
-      goal: epic.goal,
-      scope: epic.scope,
-      startsOn: epic.epicStartsOn ? epic.epicStartsOn.toISOString().slice(0, 10) : null,
-      endsOn: epic.epicEndsOn ? epic.epicEndsOn.toISOString().slice(0, 10) : null,
-      progress,
-      delay,
-      deps,
-      releaseMarkers,
-    }
+    // **버전을 함께 준다.** 없으면 화면이 낙관적 잠금을 걸 수 없어
+    // 어떤 편집이든 «다른 사람이 먼저 고쳤습니다» 로 튕긴다.
+    return { ...base, progress, delay, releaseMarkers }
   }
 
   /** 다음 이슈 키 생성 — WGL-142 */

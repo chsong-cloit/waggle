@@ -44,14 +44,22 @@ export async function bootstrap(): Promise<void> {
     return
   }
 
+  // **토큰을 먼저 상태에 얹는다.**
+  // `api` 는 `state.token` 을 읽어 헤더를 붙인다 — 지역 변수에만 담고 `/api/me` 를
+  // 부르면 인증 헤더 없이 나가 401 을 받고, 멀쩡한 토큰을 스스로 지운다.
+  // 그래서 새로고침할 때마다 로그아웃됐다(기획서 §5 「세션 유효 시 깜빡이지 않는다」 위반).
+  state = { ...state, token }
+
   try {
     const me = await api.get<MeResponse>('/api/me')
     meData = me
     emit({ user: me.user, token, loading: false, error: null })
   } catch (e) {
-    sessionStorage.removeItem('waggle-token')
     const err = e as ApiError
-    emit({ user: null, token: null, loading: false, error: err })
+    // 연결이 안 될 때는 토큰을 버리지 않는다 — 서버가 잠깐 죽었다고
+    // 다시 로그인시키면, 돌아왔을 때 사용자는 이유를 모른 채 쫓겨나 있다.
+    if (!err.isOffline) sessionStorage.removeItem('waggle-token')
+    emit({ user: null, token: err.isOffline ? token : null, loading: false, error: err })
   }
 }
 

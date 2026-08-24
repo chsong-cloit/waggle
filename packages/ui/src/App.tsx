@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { desktop } from '@waggle/contracts/desktop'
 import {
   SCREENS, SCREEN_BY_KBD, GROUP_LABEL, GROUP_ORDER,
   type ScreenId, type ScreenGroup,
@@ -13,6 +14,7 @@ import { Epics } from '@/screens/epics'
 import { Issues } from '@/screens/issues'
 import { IssueDetail } from '@/screens/issue'
 import { Board } from '@/screens/board'
+import { Backlog } from '@/screens/backlog'
 import { CodeSession } from '@/screens/code-session'
 import { CraftSession } from '@/screens/craft-session'
 import { Knowledge } from '@/screens/knowledge'
@@ -41,6 +43,7 @@ const SCREEN_COMPONENTS: Record<ScreenId, () => ReactNode> = {
   issues: Issues,
   issue: () => <IssueDetail issueKey={new URLSearchParams(window.location.hash.split('?')[1] || '').get('key') || ''} />,
   board: Board,
+  backlog: Backlog,
   'code-session': CodeSession,
   'craft-session': CraftSession,
   knowledge: Knowledge,
@@ -54,6 +57,23 @@ const SCREEN_COMPONENTS: Record<ScreenId, () => ReactNode> = {
 }
 
 const RAIL_KEY = 'waggle.rail.expanded'
+
+/**
+ * macOS 데스크탑 창은 제목 표시줄 없이 뜬다(`titleBarStyle: 'hiddenInset'`).
+ * 닫기·최소화 버튼이 **본문 위에 겹쳐** 놓이므로 화면이 그 자리를 비워야 하고,
+ * 제목 표시줄이 없으니 창을 끌 곳도 화면이 직접 정해 줘야 한다.
+ * 둘 다 안 하면 창을 닫을 수도 옮길 수도 없다.
+ */
+const isMacDesktop = desktop()?.platform === 'darwin'
+
+/** 신호등 버튼이 차지하는 높이. 그 아래부터 레일 내용이 시작된다. */
+const TRAFFIC_LIGHT_INSET = 'pt-8'
+
+/**
+ * 레일을 접으면 폭이 56px 이라 신호등(창 왼쪽에서 ~78px)이 레일을 넘어
+ * 상단 바까지 걸친다. 그때만 상단 바 내용을 오른쪽으로 밀어 겹침을 없앤다.
+ */
+const TRAFFIC_LIGHT_CLEARANCE = 'pl-10'
 
 function useRailExpanded(): [boolean, () => void] {
   const [expanded, setExpanded] = useState<boolean>(() => {
@@ -135,7 +155,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
   // 문구는 entry.md §5·§7 이 정한 것을 그대로 쓴다.
   if (auth.loading) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 bg-canvas text-ink-secondary">
+      <div className="drag-region flex h-full items-center justify-center gap-2 bg-canvas text-ink-secondary">
         <span className="animate-w-spin size-3 flex-none rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
         <span className="text-body">세션을 확인하고 있습니다</span>
       </div>
@@ -169,7 +189,8 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
         {/* 접기·펴기 버튼은 «같은 자리»에 있다. 위에서 접었는데 아래에서 펴게 하면 다시 찾아야 한다. */}
         <div
           className={cn(
-            'flex px-2 py-3',
+            'drag-region flex px-2 pb-3',
+            isMacDesktop ? TRAFFIC_LIGHT_INSET : 'pt-3',
             expanded ? 'items-center gap-2 pl-3' : 'flex-col items-center gap-2',
           )}
         >
@@ -181,7 +202,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
             aria-label={expanded ? '메뉴 접기' : '메뉴 펴기'}
             aria-expanded={expanded}
             className={cn(
-              'rounded-md p-1 text-ink-secondary hover:bg-inset hover:text-foreground',
+              'no-drag rounded-md p-1 text-ink-secondary hover:bg-inset hover:text-foreground',
               expanded && 'ml-auto',
             )}
           >
@@ -226,7 +247,12 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+        <header
+          className={cn(
+            'drag-region flex h-12 flex-none items-center gap-2 border-b border-border bg-panel pr-4',
+            isMacDesktop && !expanded ? TRAFFIC_LIGHT_CLEARANCE : 'pl-4',
+          )}
+        >
           {/*
             상단은 «팀»까지만 말한다. 화면 이름은 각 표면이 본문 제목으로 말하고(시안 계약),
             레일의 활성 항목이 위치를 표시한다 — 셋이 같은 말을 세 번 하지 않는다.
@@ -240,7 +266,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
             실행·대기·보내지 못한 변경 배지는 T-15(inbox) · T-16(SSE) · T-1B(보류함)이
             값을 주기 전까지 그리지 않는다 — 서버가 주지 않는 수치를 지어내지 않는다.
           */}
-          <span className="flex items-center gap-2 rounded-full bg-inset py-1 pl-1 pr-3">
+          <span className="no-drag flex items-center gap-2 rounded-full bg-inset py-1 pl-1 pr-3">
             <span
               className="flex size-5 flex-none items-center justify-center rounded-full bg-accent text-[0.625rem] font-semibold text-accent-fg"
               aria-hidden="true"
@@ -251,7 +277,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
           </span>
           <button
             onClick={() => void logout()}
-            className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+            className="no-drag rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
           >
             로그아웃
           </button>
