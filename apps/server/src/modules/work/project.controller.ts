@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Put, Post, Body, Param } from '@nestjs/common'
+import { Controller, Get, Patch, Put, Post, Delete, Body, Param } from '@nestjs/common'
 import { ProjectService } from './project.service.js'
 import { StatusService } from './status.service.js'
 import { WorkflowService } from './workflow.service.js'
@@ -91,6 +91,26 @@ export class ProjectController {
   }
 
   /** `GET /api/projects/:id/screens/:typeId` — 화면 배치 조회 */
+  @Post('projects/:id/issue-types')
+  async createIssueType(@Param('id') id: string, @Body() body: { key: string; name: string; level?: string; icon?: string }) {
+    return this.projectSvc.createIssueType(id, body)
+  }
+
+  @Patch('projects/:id/issue-types/:typeId')
+  async patchIssueType(@Param('typeId') typeId: string, @Body() body: { name?: string; icon?: string; active?: boolean; level?: string }) {
+    return this.projectSvc.patchIssueType(typeId, body)
+  }
+
+  @Patch('projects/:id/components/:componentId')
+  async patchComponent(@Param('componentId') componentId: string, @Body() body: { name?: string; descript?: string; defaultAssignee?: string | null }) {
+    return this.projectSvc.patchComponent(componentId, body)
+  }
+
+  @Delete('projects/:id/components/:componentId')
+  async removeComponent(@Param('componentId') componentId: string) {
+    return this.projectSvc.removeComponent(componentId)
+  }
+
   @Get('projects/:id/screens/:typeId')
   async getScreen(@Param('id') id: string, @Param('typeId') typeId: string) {
     return this.projectSvc.getScreen(id, typeId)

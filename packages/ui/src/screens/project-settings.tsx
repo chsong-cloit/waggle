@@ -4,27 +4,42 @@ import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import type { StatusCategory } from '@waggle/contracts'
+import { WorkflowEditor } from '@/screens/workflow-editor'
+import {
+  TypesTab, FieldsTab, ScreensTab, BoardTab,
+  PermissionsTab, NotificationsTab, AutomationTab, ComponentsTab,
+} from '@/screens/settings-tabs'
 
 /**
- * `project-settings` — 프로젝트 설정 (T-1A · R-7 · R-83).
+ * `project-settings` — 프로젝트 설정 (T-1A · R-7 · R-83). 시안 Set1~Set12.
  *
- * **1순위에는 탭이 «일반»·«상태» 둘뿐이다.** 나머지는 렌더되지 않으며
- * «준비 중» 같은 자리표시도 두지 않는다 — 없는 것은 없는 것이다.
+ * **이 프로젝트가 어떻게 굴러가는지의 정의**다. 여기서 정한 것이 보드의 열이 되고,
+ * 전이의 규칙이 되고, 누구에게 알림이 가는지가 된다 — 다른 화면들이 이 탭들의 결과다.
  *
  * 설정 화면은 **fail-closed** 다. 서버가 끊기면 편집을 잠근다.
  * 잘못 저장된 정책이 조용히 적용되는 것보다 못 바꾸는 편이 안전하다.
  *
  * 그리지 않는 것 (서버가 주지 않는다 — DESIGN-BACKEND-XREF):
- *   · «되돌리기» — 부를 라우트가 없다
- *   · 삭제 시 «이동 대상» 드롭다운 — 저장 페이로드에 `moveTo` 가 없다. 경고까지만 한다
+ *   · 상태 삭제 시 «이동 대상» 드롭다운 — 저장 페이로드에 `moveTo` 가 없다. 경고까지만 한다
  *   · 키 접두사 편집 — `PATCH /projects/:id` 가 `key` 를 받지 않는다. 생성 시에만 정해진다
  */
 
-type Tab = 'general' | 'statuses'
+type Tab =
+  | 'general' | 'statuses' | 'workflow' | 'types' | 'fields'
+  | 'screens' | 'board' | 'permissions' | 'notifications' | 'automation' | 'components'
 
 const TAB: Array<{ id: Tab; label: string; desc: string }> = [
   { id: 'general', label: '일반', desc: '프로젝트의 이름과 이슈 키 형식을 정합니다.' },
   { id: 'statuses', label: '상태', desc: '이슈가 놓일 자리를 정합니다. 여기서 정한 것이 보드의 열이 됩니다.' },
+  { id: 'workflow', label: '워크플로', desc: '전이 규칙과 각 전이의 조건·검증·후처리를 정합니다.' },
+  { id: 'types', label: '이슈 타입', desc: '타입을 추가해도 계층은 3단 그대로입니다.' },
+  { id: 'fields', label: '필드', desc: '팀이 직접 정의하는 필드입니다.' },
+  { id: 'screens', label: '화면 배치', desc: '이슈 타입마다 어떤 필드를 어느 순서로 보일지 정합니다.' },
+  { id: 'board', label: '보드', desc: '보드의 구성을 정합니다. 바꾸면 보드에 즉시 반영됩니다.' },
+  { id: 'permissions', label: '권한', desc: '역할마다 어떤 행위가 허용되는지 정합니다. 승인 파이프라인의 선행 평가자입니다.' },
+  { id: 'notifications', label: '알림', desc: '어떤 이벤트가 누구에게 가는지 정합니다. 별도 발송 채널을 만들지 않습니다.' },
+  { id: 'automation', label: '자동화', desc: '규칙이 일으키는 행위도 승인 파이프라인을 그대로 지납니다.' },
+  { id: 'components', label: '컴포넌트', desc: '프로젝트 내부 구획입니다. 질의·자동화 조건으로 쓸 수 있습니다.' },
 ]
 
 const CATEGORY: Array<{ id: StatusCategory; label: string }> = [
@@ -68,14 +83,48 @@ export function ProjectSettings() {
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-4">
           <div>
-            <h1 className="m-0 text-heading text-foreground">{TAB.find((t) => t.id === tab)!.label}</h1>
+            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">
+              프로젝트 설정 · 이 프로젝트가 어떻게 굴러가는지의 정의
+            </p>
+            <h1 className="m-0 mt-1 text-heading text-foreground">{TAB.find((t) => t.id === tab)!.label}</h1>
             <p className="m-0 mt-1 text-body-sm text-ink-secondary">{TAB.find((t) => t.id === tab)!.desc}</p>
           </div>
-          {tab === 'general' ? <GeneralTab projectId={me.projectId} /> : <StatusesTab projectId={me.projectId} />}
+          <TabBody tab={tab} projectId={me.projectId} />
         </div>
       </div>
     </div>
   )
+}
+
+/**
+ * 탭 본문.
+ *
+ * 탭마다 자기 데이터를 자기가 읽는다 — 한 탭이 실패해도 나머지 탭은 열린다.
+ * 설정이 통째로 안 열리면 잘못 저장된 정책을 고칠 길이 없어진다.
+ */
+function TabBody({ tab, projectId }: { tab: Tab; projectId: string }) {
+  const [locked, setLocked] = useState(false)
+
+  // 오프라인이면 전 탭이 함께 잠긴다(fail-closed). 확인은 가벼운 호출 하나로 한다.
+  useEffect(() => {
+    void api.get(`/api/projects/${projectId}`)
+      .then(() => setLocked(false))
+      .catch((e) => setLocked((e as ApiError).isOffline))
+  }, [projectId, tab])
+
+  switch (tab) {
+    case 'general': return <GeneralTab projectId={projectId} />
+    case 'statuses': return <StatusesTab projectId={projectId} />
+    case 'workflow': return <WorkflowEditor projectId={projectId} />
+    case 'types': return <TypesTab projectId={projectId} locked={locked} />
+    case 'fields': return <FieldsTab projectId={projectId} locked={locked} />
+    case 'screens': return <ScreensTab projectId={projectId} locked={locked} />
+    case 'board': return <BoardTab projectId={projectId} locked={locked} />
+    case 'permissions': return <PermissionsTab projectId={projectId} locked={locked} />
+    case 'notifications': return <NotificationsTab projectId={projectId} locked={locked} />
+    case 'automation': return <AutomationTab projectId={projectId} locked={locked} />
+    case 'components': return <ComponentsTab projectId={projectId} locked={locked} />
+  }
 }
 
 /** 서버가 끊겼을 때 — 편집을 잠그고 왜인지 말한다. */

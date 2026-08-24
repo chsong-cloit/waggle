@@ -125,15 +125,24 @@ export class OperationService {
     const rule = await this.prisma.rule.findUnique({ where: { id: ruleId } })
     if (!rule) throw new NotFoundException({ code: 'target_gone', message: '규칙을 찾을 수 없습니다.' })
 
-    // 시험 실행 — 실제로 실행하지 않고 영향만 계산
+    // 시험 실행 — **실제로 바꾸지 않는다.** 영향만 계산한다.
+    // 건수만 주면 「7건」이 무엇인지 알 수 없어 켜기가 무섭다. 어느 이슈인지 보여 준다.
     const trigger = rule.trigger as any
-    const affectedCount = await this.prisma.issue.count({
-      where: { projectId: rule.projectId, archived: false, ...(trigger.filter ?? {}) },
-    })
+    const where = { projectId: rule.projectId, archived: false, ...(trigger.filter ?? {}) }
+    const [affectedCount, sample] = await Promise.all([
+      this.prisma.issue.count({ where: where as any }),
+      this.prisma.issue.findMany({
+        where: where as any,
+        select: { id: true, key: true, title: true },
+        orderBy: { key: 'asc' },
+        take: 5,
+      }),
+    ])
 
     return {
       dryRun: true,
       affectedCount,
+      sample,
       trigger: rule.trigger,
       actions: rule.actions,
     }

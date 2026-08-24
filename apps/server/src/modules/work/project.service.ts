@@ -97,6 +97,98 @@ export class ProjectService {
     })
   }
 
+  /**
+   * `POST /api/projects/:id/issue-types` — 타입 추가.
+   * **레벨은 3단 그대로다**(GLOSSARY §1-1). 타입이 늘어도 계층은 늘지 않는다.
+   */
+  async createIssueType(projectId: string, body: { key: string; name: string; level?: string; icon?: string }) {
+    if (body.level && body.level !== 'standard' && body.level !== 'subtask') {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '레벨은 standard 또는 subtask 만 됩니다. 타입을 늘려도 계층은 3단 그대로입니다.',
+      })
+    }
+    try {
+      return await this.prisma.issueTypeDef.create({
+        data: {
+          id: ulid(), projectId,
+          key: body.key, name: body.name,
+          level: body.level ?? 'standard',
+          icon: body.icon ?? '',
+          builtin: false,
+        },
+      })
+    } catch (e: any) {
+      if (e?.code === 'P2002') {
+        throw new ConflictException({ code: 'conflict', message: '같은 키의 타입이 이미 있습니다.' })
+      }
+      throw e
+    }
+  }
+
+  /**
+   * `PATCH /api/projects/:id/issue-types/:typeId` — 이름·아이콘·사용 여부.
+   * **쓰이고 있는 타입은 끄지 못한다.** 끄면 그 이슈들이 무슨 타입인지 말할 수 없다.
+   */
+  async patchIssueType(typeId: string, body: { name?: string; icon?: string; active?: boolean; level?: string }) {
+    const def = await this.prisma.issueTypeDef.findUnique({ where: { id: typeId } })
+    if (!def) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    if (body.active === false) {
+      const used = await this.prisma.issue.count({ where: { projectId: def.projectId, typeKey: def.key, archived: false } })
+      if (used > 0) {
+        throw new UnprocessableEntityException({
+          code: 'validation_failed',
+          message: `이 타입을 쓰는 이슈가 ${used}건 있습니다. 먼저 타입을 옮겨야 끌 수 있습니다.`,
+        })
+      }
+    }
+    if (body.level && def.builtin) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '기본 타입의 레벨은 바꿀 수 없습니다.' })
+    }
+
+    return this.prisma.issueTypeDef.update({
+      where: { id: typeId },
+      data: {
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.icon !== undefined ? { icon: body.icon } : {}),
+        ...(body.active !== undefined ? { active: body.active } : {}),
+        ...(body.level !== undefined ? { level: body.level } : {}),
+      },
+    })
+  }
+
+  /** `PATCH /api/projects/:id/components/:componentId` */
+  async patchComponent(componentId: string, body: { name?: string; descript?: string; defaultAssignee?: string | null }) {
+    try {
+      return await this.prisma.component.update({
+        where: { id: componentId },
+        data: body,
+        select: { id: true, name: true, descript: true, defaultAssignee: true },
+      })
+    } catch (e: any) {
+      if (e?.code === 'P2002') throw new ConflictException({ code: 'conflict', message: '같은 이름의 컴포넌트가 이미 있습니다.' })
+      if (e?.code === 'P2025') throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+      throw e
+    }
+  }
+
+  /**
+   * `DELETE /api/projects/:id/components/:componentId`
+   * 붙어 있는 이슈가 있으면 지우지 않는다 — 이슈의 «어느 구획인지»가 조용히 사라진다.
+   */
+  async removeComponent(componentId: string) {
+    const used = await this.prisma.issueComponent.count({ where: { componentId } })
+    if (used > 0) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: `이 컴포넌트를 쓰는 이슈가 ${used}건 있습니다. 먼저 떼어 내야 지울 수 있습니다.`,
+      })
+    }
+    await this.prisma.component.delete({ where: { id: componentId } })
+    return { id: componentId }
+  }
+
   /** `GET /api/projects/:id/screens/:typeId` — 화면 배치 조회 */
   async getScreen(projectId: string, typeId: string) {
     const layout = await this.prisma.screenLayout.findUnique({

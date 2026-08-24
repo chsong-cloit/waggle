@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PRIORITY_LABEL, josa } from '@waggle/contracts'
+import { PRIORITY_LABEL, TYPE_LABEL, josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -176,7 +176,6 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const status = statuses.find((s) => s.id === issue.statusId)
   const doneIds = statuses.filter((s) => s.category === 'done').map((s) => s.id)
   const doneChildren = issue.children.filter((c) => c.statusId && doneIds.includes(c.statusId)).length
-  const isBug = issue.type === 'bug'
 
   const TABS: Array<{ id: TabId; label: string; count?: number }> = [
     { id: 'body', label: '본문' },
@@ -259,7 +258,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
 
           <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
             {tab === 'body' && (
-              <BodyTab issue={issue} isBug={isBug} onPatch={patch} />
+              <BodyTab issue={issue} onPatch={patch} />
             )}
             {tab === 'children' && (
               <ChildrenTab
@@ -319,7 +318,7 @@ function TitleField({ value, onSave }: { value: string; onSave: (v: string) => v
 
 // ─────────────────────────── 본문 탭 ───────────────────────────
 
-function BodyTab({ issue, isBug, onPatch }: { issue: Issue; isBug: boolean; onPatch: (b: Record<string, unknown>) => Promise<void> }) {
+function BodyTab({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<string, unknown>) => Promise<void> }) {
   const [desc, setDesc] = useState(issue.description)
   const [aiBusy, setAiBusy] = useState(false)
   const [aiNote, setAiNote] = useState<string | null>(null)
@@ -345,13 +344,10 @@ function BodyTab({ issue, isBug, onPatch }: { issue: Issue; isBug: boolean; onPa
 
   return (
     <div className="flex flex-col gap-6">
-      {isBug && (
-        <>
-          {/* 버그 전용 칸 — 타입이 버그일 때만 그린다. 없는 칸을 회색으로 남기지 않는다(A-13.1) */}
-          <BugField issue={issue} field="repro" label="재현 절차" placeholder={'1. …\n2. …\n3. …'} />
-          <BugField issue={issue} field="environment" label="환경" placeholder="데스크탑 앱 0.3.1 · macOS 15" />
-        </>
-      )}
+      {/* 팀이 정의한 필드 — **이 타입에 적용되는 것만** 그린다(A-13.1).
+          필드 이름을 화면이 알고 있으면(«재현 절차»·«환경») 팀이 필드를 하나 늘릴 때마다
+          화면을 고쳐야 한다. 정의를 그대로 읽어 그린다. */}
+      <CustomFields issue={issue} />
 
       <section>
         <div className="flex items-center gap-2">
@@ -381,40 +377,106 @@ function BodyTab({ issue, isBug, onPatch }: { issue: Issue; isBug: boolean; onPa
   )
 }
 
+interface FieldDef {
+  id: string
+  name: string
+  kind: string
+  options: string[]
+  required: boolean
+  appliesTo: string[]
+}
+interface FieldValue { fieldId: string; value: unknown }
+
 /**
- * 버그 전용 칸은 `customFields` 에 산다 — 타입마다 스키마를 따로 만들면
- * 타입을 하나 늘릴 때 고칠 곳이 늘어난다(GLOSSARY §1-1 과 같은 이유).
+ * 팀이 정의한 필드 — `프로젝트 설정 › 필드`가 정한 것을 그대로 그린다.
+ *
+ * `appliesTo` 가 비어 있으면 전체 타입에 붙는 필드다. 이 이슈 타입에 해당하지 않는
+ * 필드는 **그리지 않는다** — 회색으로 남기면 «있는데 못 쓴다»고 말하게 된다.
  */
-function BugField({
-  issue, field, label, placeholder,
-}: { issue: Issue; field: string; label: string; placeholder: string }) {
-  const [value, setValue] = useState('')
-  const [loaded, setLoaded] = useState(false)
+function CustomFields({ issue }: { issue: Issue }) {
+  const [defs, setDefs] = useState<FieldDef[]>([])
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [err, setErr] = useState<string | null>(null)
+
   useEffect(() => {
-    void api.get<Record<string, unknown>>(`/api/issues/${issue.id}/custom-fields`)
-      .then((cf) => { setValue(String(cf?.[field] ?? '')); setLoaded(true) })
-      .catch(() => setLoaded(true))
-  }, [issue.id, field])
+    const projectId = getMe()?.projectId
+    void (async () => {
+      const [d, v] = await Promise.allSettled([
+        projectId ? api.get<FieldDef[]>(`/api/projects/${projectId}/custom-fields`) : Promise.reject(new Error('no project')),
+        api.get<Array<FieldValue & { field: { name: string; kind: string } }>>(`/api/issues/${issue.id}/custom-fields`),
+      ])
+      if (d.status === 'fulfilled') setDefs(d.value)
+      if (v.status === 'fulfilled') {
+        setValues(Object.fromEntries(v.value.map((x) => [x.fieldId, x.value == null ? '' : String(x.value)])))
+      }
+    })()
+  }, [issue.id])
+
+  const mine = defs.filter((d) => d.appliesTo.length === 0 || d.appliesTo.includes(issue.type))
+  if (mine.length === 0) return null
+
+  const save = async (def: FieldDef, value: string) => {
+    try {
+      await api.patch(`/api/issues/${issue.id}/custom-fields`, { fieldId: def.id, value })
+      setErr(null)
+    } catch (e) {
+      setErr(`${def.name}${josa(def.name, '을/를')} 저장하지 못했습니다. ${(e as ApiError).message}`)
+    }
+  }
 
   return (
-    <section>
-      <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{label}</h2>
-        <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">버그 전용</span>
-        <span className="h-px flex-1 bg-line" />
-      </div>
-      <textarea
-        value={value}
-        disabled={!loaded}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={() => void api.patch(`/api/issues/${issue.id}/custom-fields`, { [field]: value }).catch(() => undefined)}
-        rows={field === 'repro' ? 4 : 2}
-        placeholder={placeholder}
-        aria-label={label}
-        className="mt-2 w-full rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground"
-      />
-    </section>
+    <>
+      {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
+      {mine.map((def) => (
+        <section key={def.id} id={`field-${def.id}`}>
+          <div className="flex items-center gap-2">
+            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{def.name}</h2>
+            {def.required && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">필수</span>}
+            {def.appliesTo.length > 0 && def.appliesTo.length < 4 && (
+              <span className="text-label text-ink-secondary">
+                {def.appliesTo.map((t) => TYPE_LABEL[t] ?? t).join(' · ')} 전용
+              </span>
+            )}
+            <span className="h-px flex-1 bg-line" />
+          </div>
+          <FieldInput
+            def={def}
+            value={values[def.id] ?? ''}
+            onChange={(v) => setValues((p) => ({ ...p, [def.id]: v }))}
+            onCommit={(v) => void save(def, v)}
+          />
+        </section>
+      ))}
+    </>
   )
+}
+
+const fieldCls = 'mt-2 w-full rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground'
+
+function FieldInput({
+  def, value, onChange, onCommit,
+}: { def: FieldDef; value: string; onChange: (v: string) => void; onCommit: (v: string) => void }) {
+  if (def.kind === 'textarea') {
+    return <textarea value={value} onChange={(e) => onChange(e.target.value)} onBlur={() => onCommit(value)} rows={4} aria-label={def.name} className={fieldCls} />
+  }
+  if (def.kind === 'select') {
+    return (
+      <select value={value} onChange={(e) => { onChange(e.target.value); onCommit(e.target.value) }} aria-label={def.name} className={fieldCls}>
+        <option value="">고르지 않음</option>
+        {def.options.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+    )
+  }
+  if (def.kind === 'checkbox') {
+    return (
+      <label className="mt-2 flex items-center gap-2 text-body-sm text-foreground">
+        <input type="checkbox" checked={value === 'true'} onChange={(e) => { onChange(String(e.target.checked)); onCommit(String(e.target.checked)) }} />
+        {def.name}
+      </label>
+    )
+  }
+  const type = def.kind === 'number' ? 'number' : def.kind === 'date' ? 'date' : def.kind === 'url' ? 'url' : 'text'
+  return <input type={type} value={value} onChange={(e) => onChange(e.target.value)} onBlur={() => onCommit(value)} aria-label={def.name} className={fieldCls} />
 }
 
 /** 완료 조건 — 전이 검증 `dod_checked` 가 보는 바로 그 목록이다. */
