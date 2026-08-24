@@ -113,6 +113,23 @@ export class SkillService {
     })
   }
 
+  /**
+   * `DELETE /api/skills/:id/publish` — 배포 내리기.
+   *
+   * 내려도 **이미 돈 실행은 그대로 남는다** — 실행 이력이 가리키는 스킬 버전은
+   * 사라지지 않는다. 내리는 것은 «앞으로 못 쓴다»이지 «없던 일»이 아니다.
+   */
+  async unpublish(id: string, userRole: string) {
+    if (userRole !== 'admin') throw new ForbiddenException({ code: 'forbidden', message: '관리자만 내릴 수 있습니다.' })
+    const skill = await this.prisma.skill.findUnique({ where: { id } })
+    if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
+    return this.prisma.skill.update({
+      where: { id },
+      data: { published: false },
+      select: { id: true, name: true, published: true },
+    })
+  }
+
   /** 사용자 역할 조회 */
   async getUserRole(userId: string) {
     return this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } })

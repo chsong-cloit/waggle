@@ -222,6 +222,14 @@
   --color-drop-surface: var(--w-drop-surface);
   --color-drop-line: var(--w-drop-line);
   --color-scrim: var(--w-scrim);
+
+  /* 차트 계열색·축. 토큰은 있었는데 매핑이 없어 `bg-series-1` 이 아무것도 칠하지
+     않았다 — 정의만 있고 닿을 수 없는 토큰은 없는 것과 같다. */
+  --color-series-1: var(--w-series-1);
+  --color-series-2: var(--w-series-2);
+  --color-series-3: var(--w-series-3);
+  --color-chart-grid: var(--w-chart-grid);
+  --color-chart-axis: var(--w-chart-axis);
   --color-accent: var(--w-accent);
   --color-accent-fg: var(--w-accent-foreground);
   --color-accent-strong: var(--w-accent-strong);

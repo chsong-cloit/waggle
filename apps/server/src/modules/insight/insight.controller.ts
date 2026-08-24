@@ -50,6 +50,11 @@ export class InsightController {
     return this.reports.createRelease(id, body)
   }
 
+  @Get('releases/:id/issues')
+  async listReleaseIssues(@Param('id') id: string) {
+    return this.reports.listReleaseIssues(id)
+  }
+
   @Post('releases/:id/issues/:issueId')
   async assignIssue(@Param('id') id: string, @Param('issueId') issueId: string) {
     return this.reports.assignIssue(id, issueId)

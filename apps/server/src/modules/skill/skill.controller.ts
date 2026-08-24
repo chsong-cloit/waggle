@@ -44,6 +44,12 @@ export class SkillController {
     return this.skills.publish(id, userId, user?.role ?? 'member')
   }
 
+  @Delete(':id/publish')
+  async unpublish(@Req() req: FastifyRequest, @Param('id') id: string) {
+    const user = await this.skills.getUserRole((req as any).userId as string)
+    return this.skills.unpublish(id, user?.role ?? 'member')
+  }
+
   @Delete(':id')
   async remove(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.skills.remove(id, (req as any).userId as string)

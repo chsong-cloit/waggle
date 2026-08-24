@@ -1,202 +1,298 @@
-import { useEffect, useState, useCallback, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { Icon, icons } from '@/components/icon'
 
 /**
- * `calendar` — 캘린더(R-111 · R-113 · R-101).
+ * `calendar` — 캘린더(R-111 · R-78). 시안 Cal1~3.
  *
- * 자체 캘린더 단독. 스프린트 시작·종료·계획·회고·릴리스 예정일 자동 등록.
- * 월/주 뷰 · 팀 행사 등록 · 일정에 이슈·에픽 걸기 · 내 이슈 마감 레이어.
+ * **한 겹이 아니다.** 팀 일정과 내 이슈 기간은 다른 종류의 것이고, 레이어로 껐다
+ * 켤 수 있다. 회사 일정 같은 바깥 겹은 없다 — 여기 있는 것은 이 팀이 만든 것뿐이다.
+ *
+ * 일정에 이슈를 걸면 **그 이슈의 상세에 «관련 일정»으로 상호 표시된다**(시안 Cal2).
+ * 한쪽에서만 보이면 다른 쪽에서 왜 이 날짜가 잡혔는지 알 수 없다.
  */
 
-interface CalendarEvent {
+interface CalItem {
   id: string
+  kind?: string
   title: string
-  startsAt: string
+  subtitle?: string
+  startsAt: string | null
   endsAt: string | null
-  allDay: boolean
-  generatedBy: string | null
+  source?: string
 }
 
-interface SprintRow {
-  id: string
-  name: string
-  startsOn: string
-  endsOn: string
+type Layer = 'event' | 'sprint' | 'issue'
+
+const LAYER_LABEL: Record<Layer, string> = { event: '팀 일정', sprint: '스프린트', issue: '내 이슈 기간' }
+
+const DAY_NAMES = ['월', '화', '수', '목', '금', '토', '일']
+
+function ymd(d: Date): string { return d.toISOString().slice(0, 10) }
+function startOfMonthGrid(base: Date): Date {
+  const first = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), 1))
+  const shift = (first.getUTCDay() + 6) % 7 // 월요일 시작
+  return new Date(first.getTime() - shift * 86_400_000)
 }
 
-export function Calendar(): React.JSX.Element {
-  const [events, setEvents] = useState<CalendarEvent[]>([])
-  const [sprints, setSprints] = useState<SprintRow[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [showCreate, setShowCreate] = useState(false)
-  const [newTitle, setNewTitle] = useState('')
-  const [newDate, setNewDate] = useState('')
+export function Calendar() {
+  const [base, setBase] = useState(() => new Date())
+  const [mode, setMode] = useState<'month' | 'week'>('month')
+  const [items, setItems] = useState<CalItem[]>([])
+  const [layers, setLayers] = useState<Set<Layer>>(new Set(['event', 'sprint', 'issue']))
+  const [failed, setFailed] = useState<string | null>(null)
+  const [offline, setOffline] = useState(false)
+  const [creating, setCreating] = useState<string | null>(null)
 
-  // 현재 달
-  const today = new Date()
-  const [year, setYear] = useState(today.getFullYear())
-  const [month, setMonth] = useState(today.getMonth())
+  const days = useMemo(() => {
+    if (mode === 'week') {
+      const shift = (base.getUTCDay() + 6) % 7
+      const start = new Date(base.getTime() - shift * 86_400_000)
+      return Array.from({ length: 7 }, (_, i) => new Date(start.getTime() + i * 86_400_000))
+    }
+    const start = startOfMonthGrid(base)
+    return Array.from({ length: 42 }, (_, i) => new Date(start.getTime() + i * 86_400_000))
+  }, [base, mode])
 
   const load = useCallback(async () => {
-    setError(null)
-    const from = new Date(year, month, 1).toISOString()
-    const to = new Date(year, month + 1, 0, 23, 59, 59).toISOString()
+    const from = ymd(days[0])
+    const to = ymd(days[days.length - 1])
     try {
-      const [ev, sp] = await Promise.all([
-        api.get<CalendarEvent[]>(`/api/calendar?from=${from}&to=${to}`),
-        api.get<SprintRow[]>('/api/sprints').catch(() => []),
-      ])
-      setEvents(ev)
-      setSprints(sp)
+      setItems(await api.get<CalItem[]>(`/api/calendar?from=${from}&to=${to}`))
+      setOffline(false); setFailed(null)
     } catch (e) {
-      setError((e as ApiError).message)
+      const err = e as ApiError
+      setOffline(err.isOffline); setFailed(err.message)
     }
-  }, [year, month])
+  }, [days])
 
   useEffect(() => { void load() }, [load])
 
-  const onCreate = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!newTitle.trim() || !newDate) return
-    try {
-      await api.post('/api/calendar/events', { title: newTitle, startsAt: newDate + 'T00:00:00Z' })
-      setNewTitle('')
-      setNewDate('')
-      setShowCreate(false)
-      void load()
-    } catch (e) {
-      setError((e as ApiError).message)
-    }
+  const layerOf = (i: CalItem): Layer =>
+    i.kind === 'sprint' ? 'sprint' : i.kind === 'issue' ? 'issue' : 'event'
+
+  const onDay = (d: Date): CalItem[] => {
+    const key = ymd(d)
+    return items.filter((i) => {
+      if (!layers.has(layerOf(i))) return false
+      const s = i.startsAt ? ymd(new Date(i.startsAt)) : null
+      const e = i.endsAt ? ymd(new Date(i.endsAt)) : s
+      if (!s) return false
+      return key >= s && key <= (e ?? s)
+    })
   }
 
-  // 달력 생성
-  const firstDay = new Date(year, month, 1)
-  const lastDay = new Date(year, month + 1, 0)
-  const startWeekday = firstDay.getDay()
-  const daysInMonth = lastDay.getDate()
-  const weeks: Array<Array<number | null>> = []
-  let currentDay = 1
-  for (let w = 0; w < 6; w++) {
-    const week: Array<number | null> = []
-    for (let d = 0; d < 7; d++) {
-      if (w === 0 && d < startWeekday) {
-        week.push(null)
-      } else if (currentDay > daysInMonth) {
-        week.push(null)
-      } else {
-        week.push(currentDay)
-        currentDay++
-      }
-    }
-    if (week.some((d) => d !== null)) weeks.push(week)
-  }
+  const title = mode === 'month'
+    ? `${base.getUTCFullYear()}년 ${base.getUTCMonth() + 1}월`
+    : `${base.getUTCFullYear()}년 ${base.getUTCMonth() + 1}월 ${base.getUTCDate()}일 주`
 
-  // 이벤트를 날짜별로 매핑
-  const eventsByDay = new Map<number, CalendarEvent[]>()
-  events.forEach((ev) => {
-    const d = new Date(ev.startsAt)
-    if (d.getFullYear() === year && d.getMonth() === month) {
-      const day = d.getDate()
-      if (!eventsByDay.has(day)) eventsByDay.set(day, [])
-      eventsByDay.get(day)!.push(ev)
-    }
-  })
-
-  // 스프린트를 날짜별로 매핑 (시작·종료)
-  const sprintMarkers = new Map<number, SprintRow[]>()
-  sprints.forEach((sp) => {
-    const start = new Date(sp.startsOn)
-    const end = new Date(sp.endsOn)
-    if (start.getFullYear() === year && start.getMonth() === month) {
-      const day = start.getDate()
-      if (!sprintMarkers.has(day)) sprintMarkers.set(day, [])
-      sprintMarkers.get(day)!.push({ ...sp, name: sp.name + ' ▸시작' })
-    }
-    if (end.getFullYear() === year && end.getMonth() === month) {
-      const day = end.getDate()
-      if (!sprintMarkers.has(day)) sprintMarkers.set(day, [])
-      sprintMarkers.get(day)!.push({ ...sp, name: sp.name + ' ▸종료' })
-    }
-  })
-
-  const monthName = `${year}년 ${month + 1}월`
-  const prevMonth = () => { if (month === 0) { setYear(year - 1); setMonth(11) } else setMonth(month - 1) }
-  const nextMonth = () => { if (month === 11) { setYear(year + 1); setMonth(0) } else setMonth(month + 1) }
+  const shift = (n: number) => setBase((b) => new Date(b.getTime() + n * (mode === 'month' ? 30 : 7) * 86_400_000))
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      <div className="mx-auto w-full max-w-4xl space-y-4 p-6">
-        <div className="flex items-center gap-2">
-          <h2 className="m-0 text-heading-sm text-foreground">{monthName}</h2>
-          <div className="flex gap-1">
-            <button onClick={prevMonth} className="rounded-md border border-border px-2 py-1 text-sm text-muted-foreground hover:text-foreground">‹</button>
-            <button onClick={nextMonth} className="rounded-md border border-border px-2 py-1 text-sm text-muted-foreground hover:text-foreground">›</button>
-          </div>
-          <div className="flex-1" />
-          <button onClick={() => setShowCreate(true)} className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground">일정 등록</button>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
+        <h1 className="m-0 text-heading text-foreground">캘린더</h1>
+        <div className="flex items-center gap-1">
+          <button onClick={() => shift(-1)} aria-label="이전" className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">←</button>
+          <span className="min-w-32 text-center text-body-sm text-foreground">{title}</span>
+          <button onClick={() => shift(1)} aria-label="다음" className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">→</button>
+          <button onClick={() => setBase(new Date())} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">오늘</button>
         </div>
-
-        {error && <p className="rounded-lg border border-danger/30 bg-danger-surface px-3 py-2 text-sm text-danger">{error}</p>}
-
-        {showCreate && (
-          <form onSubmit={onCreate} className="flex gap-2 rounded-lg border border-border bg-card p-3">
-            <input
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="일정 제목"
-              className="flex-1 rounded-md border border-border bg-inset px-3 py-1.5 text-sm focus:border-accent focus:outline-none"
-            />
-            <input
-              type="date"
-              value={newDate}
-              onChange={(e) => setNewDate(e.target.value)}
-              className="rounded-md border border-border bg-inset px-3 py-1.5 text-sm focus:border-accent focus:outline-none"
-            />
-            <button type="submit" className="rounded-md bg-accent px-3 py-1.5 text-sm text-accent-foreground">추가</button>
-            <button type="button" onClick={() => setShowCreate(false)} className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground">취소</button>
-          </form>
-        )}
-
-        {/* 월 달력 */}
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          {/* 요일 헤더 */}
-          <div className="grid grid-cols-7 border-b border-border bg-inset">
-            {['일', '월', '화', '수', '목', '금', '토'].map((d, i) => (
-              <div key={d} className={cn('px-2 py-1.5 text-center text-xs font-medium', i === 0 ? 'text-danger' : 'text-muted-foreground')}>{d}</div>
-            ))}
-          </div>
-          {/* 날짜 */}
-          {weeks.map((week, wi) => (
-            <div key={wi} className="grid grid-cols-7 border-b border-border last:border-0">
-              {week.map((day, di) => {
-                const dayEvents = day ? eventsByDay.get(day) ?? [] : []
-                const daySprints = day ? sprintMarkers.get(day) ?? [] : []
-                const isToday = day === today.getDate() && month === today.getMonth() && year === today.getFullYear()
-                return (
-                  <div key={di} className={cn('min-h-20 border-r border-border last:border-0 p-1', di === 0 && 'bg-danger-surface/30')}>
-                    {day && (
-                      <>
-                        <div className={cn('mb-1 text-xs', isToday ? 'font-bold text-accent' : 'text-muted-foreground')}>{day}</div>
-                        <div className="space-y-0.5">
-                          {daySprints.map((sp) => (
-                            <div key={sp.id} className="truncate rounded bg-running-surface px-1 py-0.5 text-xs text-running">{sp.name}</div>
-                          ))}
-                          {dayEvents.map((ev) => (
-                            <div key={ev.id} className="truncate rounded bg-accent-surface px-1 py-0.5 text-xs text-accent" title={ev.title}>{ev.title}</div>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+        <div className="flex gap-1" role="group" aria-label="보기 단위">
+          {([['month', '월'], ['week', '주']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              onClick={() => setMode(id)}
+              aria-pressed={mode === id}
+              className={cn('rounded-md px-2.5 py-1 text-label', mode === id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset')}
+            >
+              {label}
+            </button>
           ))}
         </div>
+        <div className="flex-1" />
+        <span className="text-label text-ink-secondary">레이어</span>
+        {(Object.keys(LAYER_LABEL) as Layer[]).map((l) => (
+          <label key={l} className="flex items-center gap-1.5 text-label text-foreground">
+            <input
+              type="checkbox"
+              checked={layers.has(l)}
+              onChange={() => setLayers((p) => {
+                const n = new Set(p)
+                if (n.has(l)) n.delete(l)
+                else n.add(l)
+                return n
+              })}
+            />
+            {LAYER_LABEL[l]}
+          </label>
+        ))}
+        <button
+          onClick={() => setCreating(ymd(new Date()))}
+          disabled={offline}
+          className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+        >
+          새 일정
+        </button>
+      </header>
 
-        {/* 안내 */}
-        <p className="text-xs text-muted-foreground">스프린트 시작·종료·계획·회고·릴리스 예정일이 자동으로 등록됩니다. 사람이 옮겨 적지 않습니다.</p>
+      {offline && (
+        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={14} className="flex-none" />
+          오프라인 — 마지막으로 받은 내용입니다.
+        </p>
+      )}
+      {failed && !offline && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{failed}</p>}
+
+      <div className="min-h-0 flex-1 overflow-auto p-4">
+        <div className="grid grid-cols-7 gap-px rounded-lg border border-line bg-line">
+          {DAY_NAMES.map((d) => (
+            <div key={d} className="bg-panel px-2 py-1 text-center text-label font-semibold text-ink-secondary">{d}</div>
+          ))}
+          {days.map((d) => {
+            const inMonth = mode === 'week' || d.getUTCMonth() === base.getUTCMonth()
+            const isToday = ymd(d) === ymd(new Date())
+            const list = onDay(d)
+            return (
+              <div
+                key={ymd(d)}
+                className={cn('min-h-24 bg-canvas p-1.5', !inMonth && 'opacity-50')}
+              >
+                <div className="flex items-center gap-1">
+                  <span className={cn('font-mono text-mono-sm', isToday ? 'rounded-sm bg-accent px-1 font-semibold text-accent-fg' : 'text-ink-secondary')}>
+                    {d.getUTCDate()}
+                  </span>
+                  <div className="flex-1" />
+                  <button
+                    onClick={() => setCreating(ymd(d))}
+                    aria-label={`${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일에 일정 추가`}
+                    className="rounded px-1 text-label text-ink-secondary opacity-0 hover:bg-inset hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+                  >
+                    +
+                  </button>
+                </div>
+                <ul className="m-0 mt-1 list-none">
+                  {list.slice(0, 4).map((i) => <DayItem key={`${i.id}-${ymd(d)}`} item={i} layer={layerOf(i)} day={ymd(d)} />)}
+                  {list.length > 4 && (
+                    <li className="px-1 text-label text-ink-secondary">+{list.length - 4}건</li>
+                  )}
+                </ul>
+              </div>
+            )
+          })}
+        </div>
+
+        <p className="m-0 mt-3 text-body-sm text-ink-secondary">
+          이슈 기간은 이슈가 정한 시작·종료에서 옵니다 — 여기서 끌어 옮기지 않습니다.
+          기간을 바꾸려면 이슈에서 바꿉니다.
+        </p>
+      </div>
+
+      {creating && (
+        <NewEvent
+          date={creating}
+          onCancel={() => setCreating(null)}
+          onCreated={() => { setCreating(null); void load() }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** 겹마다 **형태가 다르다** — 색만으로 갈라 놓으면 흑백·색각 이상에서 사라진다. */
+function DayItem({ item, layer, day }: { item: CalItem; layer: Layer; day: string }) {
+  const start = item.startsAt ? ymd(new Date(item.startsAt)) : null
+  const end = item.endsAt ? ymd(new Date(item.endsAt)) : start
+  const isStart = day === start
+  const isEnd = day === end
+  const spans = start !== end
+
+  const time = item.startsAt && layer === 'event'
+    ? new Date(item.startsAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+    : null
+
+  const label = spans
+    ? isStart ? `${item.title} · 시작` : isEnd ? `${item.title} 종료` : `${item.title} (계속)`
+    : item.title
+
+  const href = layer === 'issue' ? `#/issue?key=${item.title}` : layer === 'sprint' ? '#/board' : undefined
+  const body = (
+    <span className="flex items-center gap-1 truncate">
+      <span
+        className={cn(
+          'size-1.5 flex-none',
+          layer === 'sprint' ? 'rounded-full bg-series-3'
+          : layer === 'issue' ? 'rounded-sm bg-series-2'
+          : 'rotate-45 bg-accent-bar',
+        )}
+        aria-hidden="true"
+      />
+      {time && <span className="flex-none font-mono text-mono-sm text-ink-secondary">{time}</span>}
+      <span className="truncate">{label}</span>
+    </span>
+  )
+
+  return (
+    <li className="px-0.5 py-0.5 text-label text-foreground">
+      {href
+        ? <a href={href} className="block truncate text-foreground no-underline hover:underline">{body}</a>
+        : body}
+    </li>
+  )
+}
+
+function NewEvent({ date, onCancel, onCreated }: { date: string; onCancel: () => void; onCreated: () => void }) {
+  const [title, setTitle] = useState('')
+  const [day, setDay] = useState(date)
+  const [time, setTime] = useState('10:00')
+  const [issueKey, setIssueKey] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 일정">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">새 일정</h2>
+        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+        <label className="mt-3 block text-label text-ink-secondary">제목</label>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus placeholder="배포 리허설" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <div className="mt-2 flex gap-2">
+          <label className="flex-1">
+            <span className="block text-label text-ink-secondary">날짜</span>
+            <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground" />
+          </label>
+          <label className="flex-1">
+            <span className="block text-label text-ink-secondary">시각</span>
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground" />
+          </label>
+        </div>
+        <label className="mt-2 block text-label text-ink-secondary">관련 이슈 (키)</label>
+        <input value={issueKey} onChange={(e) => setIssueKey(e.target.value)} placeholder="WGL-142" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
+        <p className="m-0 mt-1 text-label text-ink-secondary">건 이슈의 상세에 «관련 일정»으로 상호 표시됩니다.</p>
+        <div className="mt-3 flex justify-end gap-2">
+          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+          <button
+            onClick={async () => {
+              if (!title.trim()) { setErr('일정 제목을 적어야 합니다.'); return }
+              try {
+                const ev = await api.post<{ id: string }>('/api/calendar/events', {
+                  title: title.trim(),
+                  startsAt: `${day}T${time}:00.000Z`,
+                })
+                if (issueKey.trim()) {
+                  const issue = await api.get<{ id: string }>(`/api/issues/${issueKey.trim()}`).catch(() => null)
+                  if (!issue) { setErr(`«${issueKey.trim()}» 이슈를 찾지 못해 일정만 만들었습니다.`); onCreated(); return }
+                  await api.post(`/api/calendar/events/${ev.id}/links`, { issueId: issue.id })
+                }
+                onCreated()
+              } catch (e) { setErr((e as ApiError).message) }
+            }}
+            disabled={!title.trim()}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            만들기
+          </button>
+        </div>
       </div>
     </div>
   )

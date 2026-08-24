@@ -1,253 +1,422 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { SectionHeading } from '@/components/primitives'
 import { getMe } from '@/lib/auth'
+import { Icon, icons } from '@/components/icon'
 
 /**
- * `releases` — 내보내기(R-71 · R-72 · R-130 · R-133).
+ * `releases` — 릴리스(R-110~R-116). 시안 Rel1~3.
  *
- * 이번에 끝난 이슈로 목록 구성 · 설명 초안(완료 이슈 근거) · 사람이 고쳐 확정 · 지난 내보내기 이력.
+ * **무엇을 언제 내보냈나.** 릴리스는 이슈의 묶음이고, 설명 초안의 문장마다
+ * 어느 이슈에서 왔는지 근거가 붙는다 — 근거 없는 문장은 만들지 않는다.
+ *
+ * 담긴 이슈가 없으면 초안 생성이 **비활성**이다. 근거가 없으면 지어낼 수밖에 없다.
  */
 
-interface ReleaseRow {
+interface Release {
   id: string
   name: string
-  state: 'planned' | 'in_progress' | 'released'
+  state: string
+  dueOn: string | null
   releasedAt: string | null
-  description: string
-  issueCount: number
+  notes: string
+  version: number
 }
+interface IssueRow { id: string; key: string; title: string; statusId: string | null; dueOn: string | null }
+interface StatusRow { id: string; name: string; category: string }
 
-interface IssueRow {
-  id: string
-  key: string
-  title: string
-  statusCategory: string
-  alreadyInRelease: string | null
-}
+const STATE_LABEL: Record<string, string> = { planned: '계획', active: '진행', released: '릴리스됨' }
 
-export function Releases(): React.JSX.Element {
-  const me = getMe()
-  const pid = me?.projectId ?? ''
-  const [releases, setReleases] = useState<ReleaseRow[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [showCreate, setShowCreate] = useState(false)
-  const [newName, setNewName] = useState('')
+export function Releases() {
+  const [releases, setReleases] = useState<Release[]>([])
+  const [statuses, setStatuses] = useState<StatusRow[]>([])
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [offline, setOffline] = useState(false)
+  const [creating, setCreating] = useState(false)
+
+  const projectId = getMe()?.projectId ?? ''
 
   const load = useCallback(async () => {
-    setLoading(true)
-    setError(null)
     try {
-      const data = await api.get<ReleaseRow[]>(`/api/projects/${pid}/releases`)
-      setReleases(data)
-      if (data.length > 0 && !selectedId) setSelectedId(data[0].id)
+      const list = await api.get<Release[]>(`/api/projects/${projectId}/releases`)
+      setReleases(list)
+      setOpenId((cur) => cur ?? list[0]?.id ?? null)
+      setOffline(false); setFailed(null)
     } catch (e) {
-      setError((e as ApiError).message)
-    } finally {
-      setLoading(false)
+      const err = e as ApiError
+      setOffline(err.isOffline); setFailed(err.message)
     }
-  }, [pid, selectedId])
+  }, [projectId])
 
   useEffect(() => { void load() }, [load])
-
-  const onCreate = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newName.trim()) return
-    try {
-      const r = await api.post<{ id: string }>(`/api/projects/${pid}/releases`, { name: newName })
-      setNewName('')
-      setShowCreate(false)
-      setSelectedId(r.id)
-      void load()
-    } catch (e) {
-      setError((e as ApiError).message)
-    }
-  }
-
-  const selected = releases.find((r) => r.id === selectedId) ?? null
+  useEffect(() => {
+    if (!projectId) return
+    void api.get<StatusRow[]>(`/api/projects/${projectId}/statuses`).then(setStatuses).catch(() => undefined)
+  }, [projectId])
 
   return (
     <div className="flex min-h-0 flex-1">
-      {/* 목록 */}
-      <aside className="flex w-56 flex-none flex-col border-r border-border bg-panel">
-        <div className="flex items-center justify-between px-3 py-2">
-          <span className="text-sm font-medium text-foreground">릴리스</span>
-          <button onClick={() => setShowCreate(true)} className="text-xs text-accent hover:text-accent-hover">새 릴리스</button>
+      <nav aria-label="릴리스" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
+        <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
+          <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">릴리스</span>
+          <div className="flex-1" />
+          <button onClick={() => setCreating(true)} disabled={offline} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60">
+            새 릴리스
+          </button>
         </div>
-        {showCreate && (
-          <form onSubmit={onCreate} className="px-2 py-2">
-            <input
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="버전명"
-              className="mb-2 w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm focus:border-accent focus:outline-none"
-            />
-            <div className="flex gap-1">
-              <button type="submit" className="rounded bg-accent px-2 py-1 text-xs text-accent-foreground">추가</button>
-              <button type="button" onClick={() => setShowCreate(false)} className="rounded border border-border px-2 py-1 text-xs text-muted-foreground">취소</button>
-            </div>
-          </form>
-        )}
-        <div className="flex-1 overflow-auto px-2">
-          {loading && <p className="py-4 text-center text-xs text-muted-foreground">불러오는 중…</p>}
-          {error && <p className="py-4 px-2 text-xs text-danger">{error}</p>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          {releases.length === 0 && (
+            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">아직 릴리스가 없습니다.</p>
+          )}
           {releases.map((r) => (
             <button
               key={r.id}
-              onClick={() => setSelectedId(r.id)}
+              onClick={() => setOpenId(r.id)}
+              aria-current={openId === r.id ? 'page' : undefined}
               className={cn(
-                'w-full rounded-md px-2 py-2 text-left transition-colors',
-                selectedId === r.id ? 'bg-inset' : 'hover:bg-inset/50',
+                'block w-full rounded-md px-2 py-1.5 text-left',
+                openId === r.id ? 'bg-inset text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
               )}
             >
-              <span className="block truncate text-sm text-foreground">{r.name}</span>
-              <div className="flex items-center gap-2">
-                <ReleaseStateBadge state={r.state} />
-                <span className="text-xs text-muted-foreground">{r.issueCount}건</span>
-              </div>
+              <span className={cn('block text-body-sm', openId === r.id && 'font-semibold')}>{r.name}</span>
+              <span className="block font-mono text-mono-sm text-ink-secondary">
+                {STATE_LABEL[r.state] ?? r.state}
+                {r.releasedAt ? ` · ${new Date(r.releasedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : r.dueOn ? ` · ${r.dueOn.slice(5).replace('-', '/')} 예정` : ''}
+              </span>
             </button>
           ))}
-          {!loading && releases.length === 0 && (
-            <p className="py-4 text-center text-xs text-muted-foreground">릴리스가 없습니다.</p>
-          )}
         </div>
-      </aside>
+      </nav>
 
-      {/* 상세 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-auto">
-        {selected ? (
-          <ReleaseDetail release={selected} pid={pid} onChanged={load} />
-        ) : (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-            릴리스를 선택하거나 새 릴리스를 만드세요.
+      {!openId
+        ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
+            <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '릴리스를 고르거나 새로 만드세요.'}</p>
+            <p className="m-0 text-body-sm text-ink-secondary">무엇을 언제 내보냈는지가 여기 남습니다.</p>
           </div>
-        )}
+        )
+        : <ReleaseDetail key={openId} release={releases.find((r) => r.id === openId)!} statuses={statuses} offline={offline} onChanged={() => void load()} />}
+
+      {creating && (
+        <NewRelease
+          projectId={projectId}
+          onCancel={() => setCreating(false)}
+          onCreated={(id) => { setCreating(false); setOpenId(id); void load() }}
+        />
+      )}
+    </div>
+  )
+}
+
+function NewRelease({ projectId, onCancel, onCreated }: { projectId: string; onCancel: () => void; onCreated: (id: string) => void }) {
+  const [name, setName] = useState('')
+  const [dueOn, setDueOn] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 릴리스">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">새 릴리스</h2>
+        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+        <label className="mt-3 block text-label text-ink-secondary">이름</label>
+        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="v0.3" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <label className="mt-2 block text-label text-ink-secondary">예정일</label>
+        <input type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground" />
+        <div className="mt-3 flex justify-end gap-2">
+          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+          <button
+            onClick={async () => {
+              if (!name.trim()) { setErr('릴리스 이름을 적어야 합니다.'); return }
+              try {
+                const r = await api.post<{ id: string }>(`/api/projects/${projectId}/releases`, { name: name.trim(), dueOn: dueOn || undefined })
+                onCreated(r.id)
+              } catch (e) { setErr((e as ApiError).message) }
+            }}
+            disabled={!name.trim()}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            만들기
+          </button>
+        </div>
       </div>
     </div>
   )
 }
 
-function ReleaseStateBadge({ state }: { state: string }) {
-  const cls: Record<string, string> = {
-    planned: 'border-border bg-inset text-muted-foreground',
-    in_progress: 'border-running/30 bg-running-surface text-running',
-    released: 'border-success/30 bg-success-surface text-success',
-  }
-  const label: Record<string, string> = { planned: '계획', in_progress: '진행', released: '릴리스됨' }
-  return <span className={cn('rounded border px-1.5 py-0.5 text-xs', cls[state] ?? cls.planned)}>{label[state] ?? state}</span>
-}
-
-function ReleaseDetail({ release, pid, onChanged }: {
-  release: ReleaseRow
-  pid: string
-  onChanged: () => void
-}) {
+function ReleaseDetail({
+  release, statuses, offline, onChanged,
+}: { release: Release; statuses: StatusRow[]; offline: boolean; onChanged: () => void }) {
   const [issues, setIssues] = useState<IssueRow[]>([])
-  const [description, setDescription] = useState(release.description)
-  const [drafting, setDrafting] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [draft, setDraft] = useState<{ draft: string; issueCount: number } | null>(null)
+  const [notes, setNotes] = useState(release.notes ?? '')
+  const [err, setErr] = useState<string | null>(null)
 
-  const loadIssues = useCallback(async () => {
+  const doneIds = new Set(statuses.filter((s) => s.category === 'done').map((s) => s.id))
+
+  const load = useCallback(async () => {
     try {
-      const data = await api.get<IssueRow[]>(`/api/projects/${pid}/releases/${release.id}/candidates`)
-      setIssues(data)
-    } catch { /* 저하 */ }
-  }, [pid, release.id])
+      const r = await api.post<{ items: IssueRow[] }>('/api/issues/query', { limit: 200 })
+      // 릴리스에 담긴 이슈 — 서버가 fixVersion 으로 잇는다
+      const inRelease = await api.get<IssueRow[]>(`/api/releases/${release.id}/issues`).catch(() => null)
+      setIssues(inRelease ?? r.items.filter(() => false))
+    } catch (e) {
+      setErr((e as ApiError).message)
+    }
+  }, [release.id])
 
-  useEffect(() => { void loadIssues() }, [loadIssues])
-  useEffect(() => { setDescription(release.description) }, [release.description])
+  useEffect(() => { void load() }, [load])
+  useEffect(() => { setNotes(release.notes ?? ''); setDraft(null) }, [release.id, release.notes])
 
-  const onDraft = async () => {
-    setDrafting(true)
-    try {
-      const r = await api.post<{ text: string }>(`/api/projects/${pid}/releases/${release.id}/notes-draft`)
-      setDescription(r.text)
-    } catch { /* 저하 */ } finally { setDrafting(false) }
-  }
-
-  const onSaveNotes = async () => {
-    setSaving(true)
-    try {
-      await api.patch(`/api/projects/${pid}/releases/${release.id}`, { description })
-    } catch { /* 저하 */ } finally { setSaving(false) }
-  }
-
-  const onRelease = async () => {
-    try {
-      await api.post(`/api/projects/${pid}/releases/${release.id}/release`)
-      void onChanged()
-    } catch { /* 저하 */ }
-  }
+  const open = issues.filter((i) => !i.statusId || !doneIds.has(i.statusId))
+  const released = release.state === 'released'
 
   return (
-    <div className="overflow-auto p-6">
-      <div className="mx-auto max-w-2xl space-y-4">
-        <div className="flex items-center gap-2">
-          <h1 className="flex-1 text-xl font-semibold text-foreground">{release.name}</h1>
-          <ReleaseStateBadge state={release.state} />
-        </div>
-
-        {/* 완료 이슈 후보 */}
-        <div>
-          <SectionHeading>완료 이슈 ({issues.length}건)</SectionHeading>
-          <p className="text-xs text-muted-foreground">완료 이슈가 후보로 제시됩니다. 다른 릴리스에 이미 담긴 것은 중복 표시됩니다.</p>
-          <div className="mt-2 space-y-1">
-            {issues.length === 0 ? (
-              <p className="text-sm text-muted-foreground">담을 수 있는 이슈가 없습니다.</p>
-            ) : (
-              issues.map((issue) => (
-                <div key={issue.id} className="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5">
-                  <span className="font-mono text-xs text-muted-foreground">{issue.key}</span>
-                  <span className="flex-1 text-sm text-foreground">{issue.title}</span>
-                  {issue.alreadyInRelease && (
-                    <span className="rounded border border-warning/30 bg-warning-surface px-1.5 py-0.5 text-xs text-warning">
-                      {issue.alreadyInRelease}에 있음
-                    </span>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* 설명 초안 */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <SectionHeading>설명</SectionHeading>
-            <button
-              onClick={onDraft}
-              disabled={drafting}
-              className="rounded-md border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
-            >
-              {drafting ? '초안 생성 중…' : '설명 초안'}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+        <h1 className="m-0 text-heading text-foreground">{release.name}</h1>
+        <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{STATE_LABEL[release.state] ?? release.state}</span>
+        {release.dueOn && !released && (
+          <span className="font-mono text-mono-sm text-ink-secondary">예정 {release.dueOn.slice(5).replace('-', '/')}</span>
+        )}
+        <div className="flex-1" />
+        {!released && (
+          <>
+            <button onClick={() => setPicking(true)} disabled={offline} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
+              이슈 담기
             </button>
+            <button
+              onClick={async () => {
+                try { setDraft(await api.post<{ draft: string; issueCount: number }>(`/api/releases/${release.id}/notes-draft`, {})) }
+                catch (e) { setErr((e as ApiError).message) }
+              }}
+              disabled={offline || issues.length === 0}
+              title={issues.length === 0 ? '담긴 이슈가 없으면 근거가 없어 초안을 만들 수 없습니다.' : undefined}
+              className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+            >
+              설명 초안
+            </button>
+            <button
+              onClick={async () => {
+                try { await api.post(`/api/releases/${release.id}/release`, { notes }); onChanged() }
+                catch (e) { setErr((e as ApiError).message) }
+              }}
+              disabled={offline}
+              className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            >
+              릴리스
+            </button>
+          </>
+        )}
+      </header>
+
+      {err && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{err}</p>}
+
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+        {open.length > 0 && !released && (
+          <p className="m-0 mb-3 flex items-center gap-2 rounded-md border border-line bg-warning-surface px-3 py-2 text-body-sm text-warning">
+            <Icon paths={icons.warning} size={14} className="flex-none" />
+            미완료 {open.length}건이 남아 있습니다. «릴리스»로 바꾸면 이 건들을 어디로 보낼지 묻습니다.
+          </p>
+        )}
+
+        {draft && (
+          <section className="mb-4 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+            <div className="flex items-center gap-2">
+              <span className="text-body-sm font-semibold text-foreground">설명 초안</span>
+              <span className="text-label text-ink-secondary">이슈 {draft.issueCount}건에서</span>
+              <div className="flex-1" />
+              <button
+                onClick={() => { setNotes(draft.draft); setDraft(null) }}
+                className="rounded-md bg-accent px-2.5 py-0.5 text-label font-medium text-accent-fg hover:bg-accent-hover"
+              >
+                확정
+              </button>
+              <button onClick={() => setDraft(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+            </div>
+            <pre className="m-0 mt-2 whitespace-pre-wrap font-mono text-mono-sm text-foreground">{draft.draft || '담긴 완료 이슈가 없습니다.'}</pre>
+            <p className="m-0 mt-2 text-label text-ink-secondary">
+              각 줄에 어느 이슈에서 왔는지 키가 붙습니다 — 근거 없는 문장은 만들지 않습니다.
+            </p>
+          </section>
+        )}
+
+        <section>
+          <div className="flex items-center gap-2">
+            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">담긴 이슈</h2>
+            <span className="font-mono text-mono-sm text-ink-secondary">{issues.length}</span>
+            <span className="h-px flex-1 bg-line" />
+          </div>
+          {issues.length === 0
+            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 담긴 이슈가 없습니다.</p>
+            : (
+              <table className="mt-2 w-full border-collapse text-body-sm">
+                <thead>
+                  <tr className="border-b border-line text-left">
+                    {['키', '제목', '상태', '작업'].map((h) => (
+                      <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {issues.map((i) => {
+                    const st = statuses.find((s) => s.id === i.statusId)
+                    return (
+                      <tr key={i.id} className="border-b border-line">
+                        <td className="px-2 py-1.5">
+                          <a href={`#/issue?key=${i.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{i.key}</a>
+                        </td>
+                        <td className="px-2 py-1.5 text-foreground">{i.title}</td>
+                        <td className="px-2 py-1.5 text-ink-secondary">{st?.name ?? '—'}</td>
+                        <td className="px-2 py-1.5">
+                          {!released && (
+                            <button
+                              onClick={async () => {
+                                try { await api.delete(`/api/releases/${release.id}/issues/${i.id}`); await load() }
+                                catch (e) { setErr((e as ApiError).message) }
+                              }}
+                              className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                            >
+                              빼기
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+        </section>
+
+        <section className="mt-5">
+          <div className="flex items-center gap-2">
+            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">릴리스 설명</h2>
+            <span className="h-px flex-1 bg-line" />
           </div>
           <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="릴리스 노트를 작성하거나 초안을 생성하세요."
-            rows={5}
-            className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-accent focus:outline-none"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            onBlur={async () => {
+              if (notes === release.notes) return
+              try { await api.patch(`/api/releases/${release.id}`, { notes, version: release.version }); onChanged() }
+              catch (e) { setErr((e as ApiError).message) }
+            }}
+            rows={6}
+            disabled={released || offline}
+            aria-label="릴리스 설명"
+            className="mt-2 w-full rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
           />
-          <div className="flex gap-2">
-            <button onClick={onSaveNotes} disabled={saving} className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-50">
-              {saving ? '저장 중…' : '저장'}
-            </button>
-            {release.state !== 'released' && (
-              <button onClick={onRelease} className="rounded-md border border-success px-3 py-1.5 text-sm text-success">
-                릴리스 확정
-              </button>
+        </section>
+      </div>
+
+      {picking && (
+        <IssuePicker
+          releaseId={release.id}
+          already={new Set(issues.map((i) => i.id))}
+          statuses={statuses}
+          onCancel={() => setPicking(false)}
+          onDone={() => { setPicking(false); void load() }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** 시안 Rel2 — 조건으로 좁혀 고른다. 이미 다른 릴리스에 담긴 것은 비고에 적는다. */
+function IssuePicker({
+  releaseId, already, statuses, onCancel, onDone,
+}: {
+  releaseId: string
+  already: Set<string>
+  statuses: StatusRow[]
+  onCancel: () => void
+  onDone: () => void
+}) {
+  const [rows, setRows] = useState<IssueRow[]>([])
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [onlyDone, setOnlyDone] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const q = onlyDone
+      ? { kind: 'group', join: 'and', nodes: [{ kind: 'cond', field: 'status.category', op: '=', values: ['완료'] }] }
+      : undefined
+    void api.post<{ items: IssueRow[] }>('/api/issues/query', { q, limit: 200 })
+      .then((r) => setRows(r.items.filter((i) => !already.has(i.id))))
+      .catch((e) => setErr((e as ApiError).message))
+  }, [onlyDone, already])
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="이슈 담기">
+      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl border border-line bg-panel p-4">
+        <div className="flex items-center gap-2">
+          <h2 className="m-0 text-body font-semibold text-foreground">이슈 담기</h2>
+          <label className="flex items-center gap-1.5 text-label text-ink-secondary">
+            <input type="checkbox" checked={onlyDone} onChange={(e) => setOnlyDone(e.target.checked)} />
+            완료만
+          </label>
+          <div className="flex-1" />
+          <span className="font-mono text-mono-sm text-ink-secondary">{rows.length}건 중 {picked.size}건</span>
+        </div>
+        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+
+        <div className="mt-2 min-h-0 flex-1 overflow-auto">
+          {rows.length === 0
+            ? <p className="m-0 py-6 text-center text-body-sm text-ink-secondary">담을 수 있는 이슈가 없습니다.</p>
+            : (
+              <table className="w-full border-collapse text-body-sm">
+                <thead>
+                  <tr className="border-b border-line text-left">
+                    <th className="w-8 px-2 py-1.5" />
+                    {['키', '제목', '상태'].map((h) => (
+                      <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((i) => (
+                    <tr key={i.id} className="border-b border-line">
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="checkbox"
+                          checked={picked.has(i.id)}
+                          onChange={() => setPicked((p) => {
+                            const n = new Set(p)
+                            if (n.has(i.id)) n.delete(i.id)
+                            else n.add(i.id)
+                            return n
+                          })}
+                          aria-label={`${i.key} 고르기`}
+                        />
+                      </td>
+                      <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{i.key}</td>
+                      <td className="px-2 py-1.5 text-foreground">{i.title}</td>
+                      <td className="px-2 py-1.5 text-ink-secondary">{statuses.find((s) => s.id === i.statusId)?.name ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
-          </div>
         </div>
 
-        {/* 릴리스 정보 */}
-        {release.releasedAt && (
-          <p className="text-xs text-muted-foreground">릴리스 일시: {new Date(release.releasedAt).toLocaleString('ko-KR')}</p>
-        )}
+        <div className="mt-3 flex justify-end gap-2">
+          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+          <button
+            onClick={async () => {
+              setBusy(true)
+              try {
+                for (const id of picked) await api.post(`/api/releases/${releaseId}/issues/${id}`, {})
+                onDone()
+              } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
+            }}
+            disabled={picked.size === 0 || busy}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            {busy ? '담는 중' : `선택한 ${picked.size}건 담기`}
+          </button>
+        </div>
       </div>
     </div>
   )

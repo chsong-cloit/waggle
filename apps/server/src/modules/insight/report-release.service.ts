@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { josa } from '@waggle/contracts'
 
 /**
  * 리포트·릴리스 서비스 — T-A1~T-A5(R-66~R-72).
@@ -91,6 +92,18 @@ export class ReportReleaseService {
   }
 
   /** `POST /api/releases/:id/issues/:issueId` — 릴리스에 이슈 배정 */
+  /** `GET /api/releases/:id/issues` — 담긴 이슈. 없으면 화면이 릴리스를 그릴 수 없다. */
+  async listReleaseIssues(releaseId: string) {
+    const rows = await this.prisma.issueVersion.findMany({
+      where: { versionId: releaseId },
+      select: { issue: { select: { id: true, key: true, title: true, statusId: true, dueOn: true } } },
+    })
+    return rows.map((r) => ({
+      ...r.issue,
+      dueOn: r.issue.dueOn ? r.issue.dueOn.toISOString().slice(0, 10) : null,
+    }))
+  }
+
   async assignIssue(releaseId: string, issueId: string) {
     // 기존 배정이 있으면 삭제 후 새로 생성
     await this.prisma.issueVersion.deleteMany({ where: { issueId } }).catch(() => {})
@@ -170,23 +183,99 @@ export class ReportReleaseService {
     return events
   }
 
-  /** `POST /api/reports/retro-draft` — 회고 초안 (사실만) */
+  /**
+   * `POST /api/reports/retro-draft` — 회고 초안.
+   *
+   * **평가·해석은 쓰지 않는다**(시안 Flow3). 「속도가 느렸다」가 아니라
+   * 「8일차에 이슈 5건이 추가되었다」까지다. 판단은 사람이 회고에서 한다.
+   *
+   * 문장마다 근거가 붙는다 — 근거 없는 문장은 만들지 않는다.
+   */
   async retroDraft(_projectId: string, sprintId: string, _userId: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '스프린트를 찾을 수 없습니다.' })
 
-    const issues = await this.prisma.issue.findMany({
-      where: { sprintId, archived: false },
-      select: { id: true, key: true, title: true, statusId: true, createdAt: true },
+    const [issues, doneStatuses] = await Promise.all([
+      this.prisma.issue.findMany({
+        where: { sprintId, archived: false },
+        select: { id: true, key: true, title: true, statusId: true, size: true, createdAt: true },
+      }),
+      this.prisma.status.findMany({ where: { projectId: sprint.projectId, category: 'done' }, select: { id: true } }),
+    ])
+    const doneIds = new Set(doneStatuses.map((s) => s.id))
+    // «완료»는 상태가 있다는 뜻이 아니라 **완료 범주**라는 뜻이다.
+    // 예전에는 statusId 가 있기만 하면 완료로 셌다 — 회고가 틀린 숫자를 말했다.
+    const done = issues.filter((i) => i.statusId && doneIds.has(i.statusId))
+
+    const ids = issues.map((i) => i.id)
+    const [reverted, overrides, added] = await Promise.all([
+      ids.length ? this.prisma.activity.findMany({
+        where: { issueId: { in: ids }, field: 'status' },
+        select: { issueId: true, before: true, after: true, createdAt: true },
+      }) : Promise.resolve([]),
+      ids.length ? this.prisma.auditEvent.findMany({
+        where: { targetKind: 'issue', targetId: { in: ids }, action: 'doc.rejected' },
+        select: { targetId: true },
+      }) : Promise.resolve([]),
+      Promise.resolve(issues.filter((i) => i.createdAt > sprint.startsOn)),
+    ])
+    void overrides
+
+    const overridden = ids.length
+      ? await this.prisma.activity.findMany({
+          where: { issueId: { in: ids }, field: 'transition_override' },
+          select: { issueId: true, after: true },
+        })
+      : []
+
+    // 되돌아감 — 완료 범주에서 완료가 아닌 범주로 간 전이
+    const backwards = reverted.filter((a) =>
+      typeof a.before === 'string' && typeof a.after === 'string'
+      && doneIds.has(a.before) && !doneIds.has(a.after))
+
+    const keyOf = new Map(issues.map((i) => [i.id, i.key]))
+    const facts: Array<{ text: string; ground: string }> = []
+
+    facts.push({
+      text: `담긴 이슈 ${issues.length}건 중 ${done.length}건이 완료되었다.`,
+      ground: '스프린트 집계',
     })
+    const plannedSize = issues.reduce((n, i) => n + (i.size ?? 0), 0)
+    const doneSize = done.reduce((n, i) => n + (i.size ?? 0), 0)
+    if (plannedSize > 0) {
+      facts.push({ text: `담긴 크기 ${plannedSize} 중 ${doneSize}이 완료되었다.`, ground: '스프린트 집계' })
+    }
+    if (added.length > 0) {
+      facts.push({ text: `스프린트 시작 뒤에 이슈 ${added.length}건이 추가되었다.`, ground: '활동 이력' })
+    }
+    // 같은 이슈가 여러 번 되돌아갔어도 사실은 한 줄이면 된다 — 횟수를 함께 말한다
+    const backCount = new Map<string, number>()
+    for (const b of backwards) {
+      const k = keyOf.get(b.issueId ?? '') ?? ''
+      if (k) backCount.set(k, (backCount.get(k) ?? 0) + 1)
+    }
+    for (const [key, n] of backCount) {
+      facts.push({
+        text: `${key}${josa(key, '이/가')} 완료에서 되돌아갔다${n > 1 ? ` (${n}번)` : ''}.`,
+        ground: key,
+      })
+    }
+    if (overridden.length > 0) {
+      const reasons = overridden
+        .map((o) => (o.after as { reason?: string } | null)?.reason)
+        .filter((r): r is string => !!r)
+      facts.push({
+        text: `예외 완료가 ${overridden.length}건 있었다.${reasons.length ? ` 사유 — ${reasons.join(' / ')}` : ''}`,
+        ground: overridden.map((o) => keyOf.get(o.issueId ?? '') ?? '').filter(Boolean).join(' · ') || '활동 이력',
+      })
+    }
 
-    // 사실만 — 평가·해석 없음
-    const facts: string[] = []
-    facts.push(`스프린트 기간: ${sprint.startsOn} ~ ${sprint.endsOn}`)
-    facts.push(`총 이슈 ${issues.length}건`)
-    facts.push(`완료 ${issues.filter((i) => i.statusId).length}건`)
-
-    return { sprintId, facts, message: '사실 기반 초안입니다. 평가·해석은 직접 작성하세요.' }
+    return {
+      sprintId,
+      sprintName: sprint.name,
+      facts,
+      note: '평가·해석은 쓰지 않습니다. 판단은 회고에서 사람이 합니다.',
+    }
   }
 
   /** `POST /api/reports/:kind/export` — 지표 내보내기 (CSV) */
@@ -269,15 +358,66 @@ export class ReportReleaseService {
 
   // ===== 내부 =====
 
+  /**
+   * 남은 양 추이.
+   *
+   * **점 하나가 하루다.** 예전에는 0일차 한 점만 돌려줬다 — 「추이」라는 이름이
+   * 붙은 채로 추이가 없었다. 활동 이력의 상태 전이를 되짚어 날마다 계산한다.
+   *
+   * 기준은 **크기**다. 크기가 없는 이슈는 1로 세고 몇 건인지 함께 돌려준다 —
+   * 조용히 0으로 세면 남은 양이 실제보다 적게 보인다.
+   */
   private async burndown(projectId: string, sprintId?: string) {
     const where: any = { projectId, archived: false }
     if (sprintId) where.sprintId = sprintId
-    const issues = await this.prisma.issue.findMany({ where, select: { statusId: true, size: true, createdAt: true } })
-    const doneStatuses = await this.prisma.status.findMany({ where: { projectId, category: 'done' }, select: { id: true } })
+
+    const [issues, doneStatuses, sprint] = await Promise.all([
+      this.prisma.issue.findMany({ where, select: { id: true, key: true, statusId: true, size: true, createdAt: true } }),
+      this.prisma.status.findMany({ where: { projectId, category: 'done' }, select: { id: true } }),
+      sprintId ? this.prisma.sprint.findUnique({ where: { id: sprintId } }) : Promise.resolve(null),
+    ])
     const doneIds = new Set(doneStatuses.map((s) => s.id))
-    const total = issues.length
-    const done = issues.filter((i) => doneIds.has(i.statusId ?? '')).length
-    return { kind: 'burndown', total, done, remaining: total - done, points: [{ day: 0, remaining: total }] }
+    const weightOf = (i: { size: number | null }) => i.size ?? 1
+    const unsized = issues.filter((i) => i.size === null).length
+
+    const total = issues.reduce((n, i) => n + weightOf(i), 0)
+    const doneNow = issues.filter((i) => i.statusId && doneIds.has(i.statusId))
+    const doneWeight = doneNow.reduce((n, i) => n + weightOf(i), 0)
+
+    if (!sprint || issues.length === 0) {
+      return { kind: 'burndown', total, done: doneWeight, remaining: total - doneWeight, unsized, points: [] }
+    }
+
+    // 날마다: 그날까지 담긴 양 − 그날까지 완료된 양
+    const transitions = await this.prisma.activity.findMany({
+      where: { issueId: { in: issues.map((i) => i.id) }, field: 'status' },
+      select: { issueId: true, before: true, after: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    const weight = new Map(issues.map((i) => [i.id, weightOf(i)]))
+
+    const start = sprint.startsOn
+    const end = sprint.endsOn < new Date() ? sprint.endsOn : new Date()
+    const points: Array<{ day: number; date: string; scope: number; remaining: number }> = []
+    const doneAt = new Map<string, Date>()
+    for (const t of transitions) {
+      if (!t.issueId) continue
+      const after = typeof t.after === 'string' ? t.after : ''
+      if (doneIds.has(after)) doneAt.set(t.issueId, t.createdAt)
+      else doneAt.delete(t.issueId) // 되돌아가면 다시 남은 양으로 돌아온다
+    }
+
+    for (let d = 0; ; d++) {
+      const at = new Date(start.getTime() + d * 86_400_000)
+      if (at > end) break
+      const scope = issues.filter((i) => i.createdAt <= at).reduce((n, i) => n + (weight.get(i.id) ?? 1), 0)
+      const finished = issues
+        .filter((i) => { const t = doneAt.get(i.id); return t && t <= at })
+        .reduce((n, i) => n + (weight.get(i.id) ?? 1), 0)
+      points.push({ day: d + 1, date: at.toISOString().slice(0, 10), scope, remaining: scope - finished })
+    }
+
+    return { kind: 'burndown', total, done: doneWeight, remaining: total - doneWeight, unsized, points }
   }
 
   private async throughput(projectId: string, sprintId?: string) {
@@ -352,11 +492,45 @@ export class ReportReleaseService {
     return { kind: 'control', average: 0, p50: 0, p90: 0, points: [] }
   }
 
+  /**
+   * 에픽 리포트. 진척은 **하위 이슈로 센다**.
+   * 하위가 없으면 0% 가 아니라 «하위 이슈 없음»이다 — 0% 는 «시작 안 함»이라는
+   * 뜻이고, 하위가 없는 것은 «잴 수 없음»이라는 뜻이다.
+   */
   private async epicProgress(projectId: string, epicId?: string) {
-    const where: any = { projectId, level: 'epic' }
+    const where: any = { projectId, level: 'epic', archived: false }
     if (epicId) where.id = epicId
-    const epics = await this.prisma.issue.findMany({ where, select: { id: true, key: true, title: true } })
-    return { kind: 'epic', epics }
+    const [epics, doneStatuses] = await Promise.all([
+      this.prisma.issue.findMany({ where, select: { id: true, key: true, title: true, epicEndsOn: true } }),
+      this.prisma.status.findMany({ where: { projectId, category: 'done' }, select: { id: true } }),
+    ])
+    const doneIds = new Set(doneStatuses.map((s) => s.id))
+    const children = epics.length
+      ? await this.prisma.issue.findMany({
+          where: { projectId, epicId: { in: epics.map((e) => e.id) }, archived: false, level: { not: 'epic' } },
+          select: { epicId: true, statusId: true, size: true },
+        })
+      : []
+
+    const today = new Date()
+    return {
+      kind: 'epic',
+      epics: epics.map((e) => {
+        const mine = children.filter((c) => c.epicId === e.id)
+        const done = mine.filter((c) => c.statusId && doneIds.has(c.statusId))
+        const total = mine.reduce((n, c) => n + (c.size ?? 1), 0)
+        const doneW = done.reduce((n, c) => n + (c.size ?? 1), 0)
+        return {
+          id: e.id,
+          key: e.key,
+          title: e.title,
+          // 하위가 없으면 null — 화면이 «하위 이슈 없음»으로 읽는다
+          progress: mine.length === 0 ? null : { done: doneW, total, percent: Math.round((doneW / total) * 100) },
+          remaining: mine.length === 0 ? null : total - doneW,
+          late: !!e.epicEndsOn && e.epicEndsOn < today && doneW < total,
+        }
+      }),
+    }
   }
 
   private async versionBurndown(projectId: string) {
