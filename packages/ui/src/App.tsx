@@ -166,16 +166,23 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
           expanded ? 'w-44' : 'w-14',
         )}
       >
-        <div className={cn('flex items-center gap-2 px-2 py-3', expanded ? 'pl-3' : 'justify-center')}>
+        {/* 접기·펴기 버튼은 «같은 자리»에 있다. 위에서 접었는데 아래에서 펴게 하면 다시 찾아야 한다. */}
+        <div
+          className={cn(
+            'flex px-2 py-3',
+            expanded ? 'items-center gap-2 pl-3' : 'flex-col items-center gap-2',
+          )}
+        >
           <span className="size-5 flex-none rounded-sm bg-accent" aria-hidden="true" />
           {expanded && <span className="text-body font-semibold tracking-[0.04em]">Waggle</span>}
           <button
             onClick={toggleRail}
             title={expanded ? '메뉴 접기 ([)' : '메뉴 펴기 ([)'}
+            aria-label={expanded ? '메뉴 접기' : '메뉴 펴기'}
             aria-expanded={expanded}
             className={cn(
               'rounded-md p-1 text-ink-secondary hover:bg-inset hover:text-foreground',
-              expanded ? 'ml-auto' : 'hidden',
+              expanded && 'ml-auto',
             )}
           >
             <Icon paths={icons.chevronRight} size={14} className={expanded ? 'rotate-180' : ''} />
@@ -212,18 +219,6 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
             </div>
           ))}
         </div>
-
-        {/* 접혔을 때의 펴기 버튼 — 접힌 상태에서도 되돌아갈 길이 보여야 한다 */}
-        {!expanded && (
-          <button
-            onClick={toggleRail}
-            title="메뉴 펴기 ([)"
-            aria-expanded={false}
-            className="mx-auto mb-2 rounded-md p-1.5 text-ink-secondary hover:bg-inset hover:text-foreground"
-          >
-            <Icon paths={icons.chevronRight} size={14} />
-          </button>
-        )}
 
         <div className={cn('border-t border-border px-2 py-2 text-label text-ink-secondary', !expanded && 'text-center')}>
           {expanded ? `${auth.user.name} · ${me?.user.role === 'admin' ? '관리자' : me?.user.role === 'lead' ? '팀장' : '팀원'}` : auth.user.name.slice(0, 1)}
