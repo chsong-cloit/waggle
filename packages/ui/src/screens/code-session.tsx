@@ -343,7 +343,9 @@ function SessionView({
    */
   useEffect(() => {
     if (!running) return
-    const t = setInterval(() => void load(), 2000)
+    // 실행 상태는 각 턴 블록이 따라간다. 여기서는 «새 턴이 생겼는지»만 보면 되므로
+    // 간격을 넓게 잡는다 — 한 번에 여덟 곳을 부르는 호출이다.
+    const t = setInterval(() => void load(), 4000)
     return () => clearInterval(t)
   }, [running, load])
 
@@ -548,9 +550,41 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
   const [run, setRun] = useState<RunDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
+  /**
+   * 이 턴의 실행 상태를 **끝날 때까지 따라간다.**
+   *
+   * 전에는 `[turn.runId]` 로 한 번만 가져왔다. 실행이 진행돼도 다시 가져오지
+   * 않으니 단계가 늘어나는 것도, 답이 나온 것도 화면에 안 나타났다 —
+   * **화면을 떠났다 돌아와야** 다시 마운트되면서 그제야 보였다.
+   *
+   * 위에서 세션 전체를 새로 받아도 소용없었다. `turn.runId` 는 그대로라
+   * 이 효과가 다시 돌 이유가 없었기 때문이다. 실행을 좇는 일은 이 블록의 몫이다.
+   */
   useEffect(() => {
     if (!turn.runId) return
-    void api.get<RunDetail>(`/api/runs/${turn.runId}`).then(setRun).catch(() => setRun(null))
+    let alive = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const tick = async () => {
+      if (!alive) return
+      try {
+        const r = await api.get<RunDetail>(`/api/runs/${turn.runId}`)
+        if (!alive) return
+        setRun(r)
+        if (r.state === 'done' || r.state === 'failed' || r.state === 'cancelled') {
+          onChanged() // 끝났으면 오른쪽 레일(복원 지점·실행 중)도 새로 받는다
+          return
+        }
+      } catch {
+        if (alive) setRun(null)
+      }
+      timer = setTimeout(tick, 1500)
+    }
+    void tick()
+
+    return () => { alive = false; if (timer) clearTimeout(timer) }
+    // onChanged 는 렌더마다 새 함수라 의존성에 넣으면 매번 다시 돈다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turn.runId])
 
   return (

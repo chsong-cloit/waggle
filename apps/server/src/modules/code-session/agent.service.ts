@@ -20,6 +20,7 @@ import {
   decide, deniedPathPatterns, deniedPathsNote, isDeniedPath, parseRules,
 } from './permissions.js'
 import { normalizeCommand } from './command.js'
+import { samePath } from './paths.js'
 import { REVERSIBLE } from './verify.js'
 import { isEmpty, merge, observe, render } from './observations.js'
 import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
@@ -447,7 +448,22 @@ export class AgentService {
         )
       }
       if (!(await this.broker.available())) {
-        return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.')
+        return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 실행됩니다.')
+      }
+
+      // **승인한 폴더와 실제로 여는 폴더가 같은지 확인한다.**
+      //
+      // 브로커는 시작할 때 폴더 하나를 잡고 그것만 내준다. 승인 기록과 대조하지
+      // 않으면, 사람은 자기 저장소를 승인해 두고 **엉뚱한 폴더의 내용을 설명받는다.**
+      // 실제로 그런 일이 있었다 — 승인 화면이 장식이 된다.
+      const served = await this.broker.workdir()
+      if (served && !samePath(served, work.path)) {
+        return await fail(
+          `승인된 폴더와 실제로 열린 폴더가 다릅니다.\n` +
+          `  승인: ${work.path}\n` +
+          `  열림: ${served}\n` +
+          '데스크탑 앱에서 승인한 폴더를 다시 여세요.',
+        )
       }
 
       const project = await this.projectRules()
@@ -1099,6 +1115,14 @@ ${index?.state === 'ready' && index.symbolCount > 0
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
 ${denied}
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
+
+답을 쓰는 방식:
+- **한 문장에 한 가지만.** 절을 «—»나 «,»로 길게 잇지 마세요. 읽는 사람이 숨이 찹니다.
+- 결론을 **먼저** 말하고, 근거를 뒤에 붙입니다.
+- 세 가지 이상을 나열할 때는 문장으로 잇지 말고 목록으로 씁니다.
+- 파일을 짚을 때는 \`경로:줄번호\`. 「~인 것 같습니다」 대신 읽은 것을 근거로 말합니다.
+- 아는 것과 모르는 것을 가릅니다. 확인하지 않은 것은 확인하지 않았다고 씁니다.
+- 문장을 늘려 자세해 보이게 하지 마세요. **짧게 쓰되 빠뜨리지 않는 것**이 목표입니다.
 
 ${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}${
   style ? `이 팀이 원하는 답의 모양 — **말투와 형식은 이걸 따른다**(사실을 바꾸라는 뜻은 아니다):\n${style}\n\n` : ''

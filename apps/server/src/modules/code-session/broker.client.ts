@@ -67,6 +67,22 @@ export class BrokerClient {
     return this.call('/write', { path, content })
   }
 
+  /**
+   * 브로커가 **실제로 열어 둔 폴더.**
+   *
+   * 승인 화면이 보여 주는 경로와 이게 다를 수 있다 — 브로커는 시작할 때 폴더
+   * 하나를 잡고 그것만 내준다. 확인하지 않으면 사람은 자기 저장소를 승인해 두고
+   * 엉뚱한 폴더의 내용을 설명받는다.
+   */
+  async workdir(): Promise<string | null> {
+    try {
+      const r = await this.call<{ status: string; workdir?: string }>('/health')
+      return r.workdir ?? null
+    } catch {
+      return null
+    }
+  }
+
   /** @param cwd 작업 폴더 기준 상대 경로. 워크트리 안에서 돌릴 때 쓴다. */
   exec(command: string, args: string[], cwd?: string): Promise<BrokerExec> {
     return this.call('/exec', { command, args, ...(cwd ? { cwd } : {}) })
