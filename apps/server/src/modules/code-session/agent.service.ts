@@ -20,6 +20,7 @@ import {
   decide, deniedPathPatterns, deniedPathsNote, isDeniedPath, parseRules,
 } from './permissions.js'
 import { normalizeCommand } from './command.js'
+import { REVERSIBLE } from './verify.js'
 import { isEmpty, merge, observe, render } from './observations.js'
 import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
 
@@ -358,13 +359,6 @@ const TOOLS = [
  * **분류표에 없는 새 패턴은 보수적으로 비가역 취급한다**(시안 Code6) —
  * 모르는 것을 안전하다고 가정하면 언젠가 되돌릴 수 없는 일이 조용히 벌어진다.
  */
-const REVERSIBLE = [
-  /^(pnpm|npm|yarn|bun)\s+(run\s+)?(test|lint|typecheck|build|check)/,
-  /^(tsc|eslint|prettier|vitest|jest)\b/,
-  /^git\s+(status|diff|log|show|branch)\b/,
-  /^(ls|cat|grep|rg|find|head|tail|wc)\b/,
-]
-
 /** 계획 모드에서 부를 수 있는 것 — 읽는 도구와 «계획 끝» 신호뿐. */
 const PLAN_ALLOWED = new Set([
   'list_files', 'read_file', 'search_code', 'repo_map',
