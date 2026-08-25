@@ -67,8 +67,9 @@ export class BrokerClient {
     return this.call('/write', { path, content })
   }
 
-  exec(command: string, args: string[]): Promise<BrokerExec> {
-    return this.call('/exec', { command, args })
+  /** @param cwd 작업 폴더 기준 상대 경로. 워크트리 안에서 돌릴 때 쓴다. */
+  exec(command: string, args: string[], cwd?: string): Promise<BrokerExec> {
+    return this.call('/exec', { command, args, ...(cwd ? { cwd } : {}) })
   }
 
   search(query: string): Promise<{ matches: string[] }> {

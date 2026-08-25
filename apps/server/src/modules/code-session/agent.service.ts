@@ -15,6 +15,8 @@ import {
   roughTokens,
 } from './context.js'
 import { applyEdits, diffLines } from './patch.js'
+import { EMPTY_RULES, type RuleSet, type Verdict, decide, parseRules } from './permissions.js'
+import { normalizeCommand } from './command.js'
 
 /**
  * 코딩 세션 에이전트 루프 — 턴 하나가 실제로 «도는» 곳.
@@ -56,45 +58,6 @@ const MAX_TOOL_STEPS = 150
 const REPEAT_LIMIT = 3
 /** 모델 왕복 상한 — 도구 호출 상한과 별개의 최후 방어선. */
 const MAX_HOPS = 60
-
-/* ═══ SafetyCheck — 자동 승인으로 뚫리지 않는 것 ════════════
- * 승인 게이트는 **우회 가능한 편의 장치가 아니다.** 자동 승인이 켜져 있어도
- * 아래는 항상 사람이 누른다 — 되돌릴 수 없거나, 되돌릴 근거 자체를 지우는 일이다.
- */
-/** 이 경로로의 쓰기는 항상 사람이 승인한다. */
-const PROTECTED_PATHS = [/^\.git\b/, /^\.claude\b/, /^\.hermes\b/, /^\.env\b/, /(^|\/)\.env($|\.)/]
-/** 이 명령은 항상 사람이 승인한다. */
-const DANGEROUS_COMMANDS: RegExp[] = [
-  /\brm\s+-rf\b/i,
-  /\bsudo\b/i,
-  /:\(\)\s*\{\s*:\|:\s*&\s*\}\s*;:/,          // fork bomb
-  /\bcurl\b[^|]*\|\s*(sh|bash|zsh)\b/i,
-  /\bwget\b[^|]*\|\s*(sh|bash|zsh)\b/i,
-  /\bdd\s+if=/i,
-  /\bmkfs\b/i,
-  /\bgit\s+push\b.*(--force|-f)\b/i,
-  /\bshutdown\b/i,
-  /\breboot\b/i,
-]
-
-/**
- * 자동 승인을 **우회하지 못하는** 검사.
- * @returns 위험하면 사유, 안전하면 null
- */
-export function safetyCheck(tool: string, args: Record<string, unknown>): string | null {
-  if (tool === 'propose_edit' || tool === 'edit_file') {
-    const path = String(args.path ?? '')
-    if (PROTECTED_PATHS.some((re) => re.test(path))) {
-      return `«${path}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`
-    }
-  }
-  if (tool === 'propose_command') {
-    const full = [String(args.command ?? ''), ...(Array.isArray(args.args) ? args.args.map(String) : [])].join(' ')
-    const hit = DANGEROUS_COMMANDS.find((re) => re.test(full))
-    if (hit) return `되돌릴 수 없거나 위험한 명령입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`
-  }
-  return null
-}
 
 const TOOLS = [
   {
@@ -442,6 +405,14 @@ export class AgentService {
       }
 
       const project = await this.projectRules()
+      // 프로젝트가 적어 둔 권한 규칙 — 없으면 코드에 박힌 것만 돈다
+      const { rules, error: rulesError } = await this.permissionRules()
+      if (rulesError) {
+        // **조용히 무시하지 않는다.** 규칙이 안 먹는 줄 모르면 사람은 막혔다고 믿고 일한다.
+        await this.prisma.artifact.create({
+          data: { id: ulid(), runId, kind: 'note', payload: { text: `권한 규칙: ${rulesError}` } as any },
+        })
+      }
       const context = await this.buildContext(sessionId)
       // **색인이 있다는 걸 모델이 알아야 쓴다.** 도구 목록에 있다고 쓰는 게 아니라,
       // 「지금 그게 쓸모 있는 상태인가」를 알아야 파일을 하나씩 여는 대신 부른다.
@@ -557,7 +528,9 @@ export class AgentService {
 
           const result = name.startsWith('mcp_')
             ? await this.runMcpTool(servers, mcpTools, name, args, step, finish)
-            : await this.runTool(runId, sessionId, wt, name, args, step, finish)
+            : await this.runTool(runId, sessionId, wt, name, args, step, finish, rules, {
+                turnId, autoApprove: session.autoApprove,
+              })
           messages.push({
             role: 'tool', tool_call_id: call.id, name,
             // ① Budget Reduction — 도구 출력 1건의 상한
@@ -594,10 +567,21 @@ export class AgentService {
     args: Record<string, unknown>,
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
     finish: (id: string, state: string, detail?: unknown) => Promise<void>,
+    rules: RuleSet = EMPTY_RULES,
+    gate: { turnId: string; autoApprove: boolean } = { turnId: '', autoApprove: false },
   ): Promise<unknown> {
-    // **자동 승인으로 뚫리지 않는 검사.** 제안 단계에서 표식을 달아,
-    // 승인 화면이 「이건 자동으로 넘어가지 않는다」를 말할 수 있게 한다.
-    const danger = safetyCheck(name, args)
+    // **권한 규칙.** 프로젝트가 적어 둔 것 + 코드에 박힌 것. 막는 쪽이 언제나 이긴다.
+    const verdict: Verdict = decide(name, args, rules)
+
+    // 막힌 것은 **제안조차 세우지 않는다** — 사람이 실수로 누를 자리를 안 만든다
+    if (verdict.decision === 'deny') {
+      const id = await step('check', `막힘 — ${name}`, { rule: verdict.rule })
+      await finish(id, 'failed', { reason: verdict.reason })
+      return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
+    }
+
+    // 「사람이 확인해야 한다」는 표식 — 자동 승인이 켜져 있어도 지나가지 않는다
+    const danger = verdict.decision === 'ask' ? verdict.reason : null
 
     /**
      * 워크트리가 켜져 있으면 그 안으로 경로를 옮긴다. 도구는 이 사실을 몰라도 된다.
@@ -698,10 +682,13 @@ export class AgentService {
           allowed: '타입 검사 · 테스트 · 린트 · 빌드 · 읽기 전용 git',
         }
       }
-      const [head, ...rest] = cmd.split(/\s+/)
+      // 따옴표를 존중해 가른다 — 단순 split 은 `-m "두 낱말"` 을 두 인자로 쪼갠다
+      const { command: head, args: rest } = normalizeCommand(cmd, [])
       const id = await step('check', `검증 — ${cmd}`)
       try {
-        const r = await this.broker.exec(head, wt.path ? ['-C', wt.path, ...rest] : rest)
+        // **워크트리에서는 그 폴더 안에서 돈다.** 전에는 모든 명령 앞에 `-C <경로>` 를
+        // 끼워 넣었는데, 그건 git 전용 플래그라 `tsc -C 경로 --noEmit` 같은 게 됐다.
+        const r = await this.broker.exec(head, rest, wt.path ?? undefined)
         const ok = r.exitCode === 0
         await finish(id, ok ? 'done' : 'failed', {
           command: cmd, exitCode: r.exitCode, durationMs: r.durationMs,
@@ -827,23 +814,14 @@ export class AgentService {
         }
       }
 
-      await this.prisma.artifact.create({
-        data: {
-          id: ulid(), runId, kind: 'edit',
-          payload: {
-            path: at(path), why, before, after: result.content,
-            lines: diffLines(before, result.content),
-            // 부분 편집으로 만들어졌다는 표시 — 화면이 「몇 곳을 고쳤는지」를 말할 수 있다
-            hunks: result.applied,
-            ...(danger ? { safetyBlock: danger } : {}),
-          } as any,
-        },
-      })
-      await finish(id, 'done', { path, hunks: result.applied })
-      return {
-        proposed: true, hunks: result.applied,
-        note: '사람이 «반영»을 눌러야 적용됩니다. 파일은 아직 바뀌지 않았습니다.',
-      }
+      const applied = await this.maybeApply(
+        { runId, sessionId, path: at(path), why, before, after: result.content, hunks: result.applied, danger },
+        verdict, gate,
+      )
+      await finish(id, 'done', { path, hunks: result.applied, applied: applied.applied })
+      return applied.applied
+        ? { applied: true, hunks: result.applied, note: applied.note }
+        : { proposed: true, hunks: result.applied, note: applied.note }
     }
 
     if (name === 'propose_edit') {
@@ -856,39 +834,79 @@ export class AgentService {
       let before: string | null = null
       try { before = (await this.broker.read(at(path))).content } catch { before = null }
 
-      await this.prisma.artifact.create({
-        data: {
-          id: ulid(), runId, kind: 'edit',
-          payload: {
-            path: at(path), why, before, after: content,
-            lines: diffLines(before ?? '', content),
-            // 보호 경로면 자동 승인이 켜져 있어도 사람이 눌러야 한다
-            ...(danger ? { safetyBlock: danger } : {}),
-          } as any,
-        },
-      })
-      await finish(id, 'done', { path })
-      return { proposed: true, note: '사람이 «반영»을 눌러야 적용됩니다. 파일은 아직 바뀌지 않았습니다.' }
+      const done = await this.maybeApply(
+        { runId, sessionId, path: at(path), why, before, after: content, danger },
+        verdict, gate,
+      )
+      await finish(id, 'done', { path, applied: done.applied })
+      return done.applied ? { applied: true, note: done.note } : { proposed: true, note: done.note }
     }
 
     if (name === 'propose_command') {
-      const command = String(args.command ?? '')
-      const rawArgs = Array.isArray(args.args) ? args.args.map(String) : []
+      // 모델이 한 줄로 줬으면 낱말로 가른다 — 안 그러면 «npm run test» 라는 이름의
+      // 실행파일을 찾다가 ENOENT 로 죽고, 그 빈 결과를 모델이 성공으로 읽는다
+      const norm = normalizeCommand(String(args.command ?? ''), Array.isArray(args.args) ? args.args.map(String) : [])
+      const command = norm.command
+      const rawArgs = norm.args
       const why = String(args.why ?? '')
       const irreversible = isIrreversible(command, rawArgs)
       const id = await step('check', `명령 제안 — ${[command, ...rawArgs].join(' ')}`, { why, irreversible })
 
+      // **명령은 자동 승인으로 지나가지 않는다.** 세션의 자동 승인은 「파일 쓰기」에만
+      // 걸린다(화면 문구가 그렇게 적혀 있다). 명령을 지나가게 하려면 팀이 규칙에
+      // 그 명령을 콕 집어 적어야 한다 — 그건 파일에 남고 리뷰된다.
+      //
+      // 규칙은 `irreversible` 추측보다 앞선다. 그 목록은 «아마 되돌릴 수 있다»는
+      // 어림이고, 규칙은 팀이 그 명령을 보고 적은 판단이다. 어림이 판단을 이기면
+      // 규칙을 적을 이유가 없어진다. 다만 **코드에 박힌 위험(`danger`)은 못 넘는다** —
+      // 넘을 수 있으면 그건 안전장치가 아니다.
+      // 셸 연산자가 있으면 낱말로 갈라도 뜻이 보존되지 않는다. `npm test && rm -rf /`
+      // 는 규칙 `Bash(npm test*)` 에 걸리지만 뒤쪽은 그 규칙이 본 적 없는 명령이다.
+      const pass = verdict.decision === 'allow' && !danger && !norm.shellSyntax
+      const artifactId = ulid()
       await this.prisma.artifact.create({
         data: {
-          id: ulid(), runId, kind: 'command',
+          id: artifactId, runId, kind: 'command', accepted: pass,
           payload: {
             command: [command, ...rawArgs].join(' '), args: rawArgs, why,
-            // 분류표로 본 비가역성 · SafetyCheck 로 본 위험 — 둘 중 하나만 걸려도 사람이 누른다
+            // 분류표로 본 비가역성 · 권한 규칙으로 본 위험 — 둘 중 하나만 걸려도 사람이 누른다
             irreversible: irreversible || !!danger,
             ...(danger ? { safetyBlock: danger } : {}),
+            ...(pass ? { autoRanBy: verdict.rule } : {}),
           } as any,
         },
       })
+
+      if (pass) {
+        try {
+          const out = await this.broker.exec(command, rawArgs)
+          await this.prisma.artifact.update({
+            where: { id: artifactId },
+            data: { payload: {
+              command: [command, ...rawArgs].join(' '), args: rawArgs, why,
+              irreversible, autoRanBy: verdict.rule,
+              exitCode: out.exitCode, stdout: String(out.stdout ?? '').slice(0, 8000), stderr: String(out.stderr ?? '').slice(0, 4000),
+            } as any },
+          })
+          const ok = out.exitCode === 0
+          await finish(id, ok ? 'done' : 'failed', { irreversible, ran: true, exitCode: out.exitCode })
+          return {
+            ran: true, ok, exitCode: out.exitCode,
+            stdout: String(out.stdout ?? '').slice(0, 8000),
+            stderr: String(out.stderr ?? '').slice(0, 4000),
+            // **실패는 소리를 내야 한다.** 빈 출력에 조용한 결과를 돌려주면 모델은
+            // 「돌았고 아무 문제 없었다」로 읽고 지어낸 결과를 말한다.
+            note: ok
+              ? `프로젝트 규칙 \`${verdict.rule}\` 로 바로 실행했습니다.`
+              : `**실행은 됐지만 종료 코드가 ${out.exitCode} 입니다.** 출력만 보고 성공했다고 말하지 마세요.`,
+          }
+        } catch (e) {
+          await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
+          await finish(id, 'failed', { error: String(e) })
+          return { error: e instanceof Error ? e.message : String(e) }
+        }
+      }
+
       await finish(id, 'done', { irreversible })
       return {
         proposed: true,
@@ -1074,6 +1092,88 @@ ${context || '(없음)'}`
    * 이게 없으면 코딩 컨벤션·빌드 방법·하지 말아야 할 것을 **매 세션 사람이 말해야 한다.**
    * 저장소가 이미 적어 둔 것을 읽지 않을 이유가 없다.
    */
+  /**
+   * 제안을 세우고, **지나가도 되는 것이면 바로 반영한다.**
+   *
+   * 세 가지가 정한다 — 프로젝트 규칙(`allow`), 세션의 자동 승인, 그리고 «사람이
+   * 확인해야 한다»는 표식. 표식이 있으면 앞의 둘이 무엇이든 사람이 누른다.
+   *
+   * ## 반영해도 기록은 남는다
+   *
+   * 자동으로 지나갔다고 산출물을 안 만들면, 나중에 「이게 왜 이렇게 됐지」에 답할
+   * 수 없다. 산출물은 늘 만들고 `accepted` 로 표시한다. 체크포인트도 똑같이 남겨
+   * 되돌릴 자리를 준다 — 자동으로 간 것일수록 되돌릴 길이 있어야 한다.
+   */
+  private async maybeApply(
+    edit: {
+      runId: string; sessionId: string; path: string; why: string
+      before: string | null; after: string; hunks?: number; danger: string | null
+    },
+    verdict: Verdict,
+    gate: { turnId: string; autoApprove: boolean },
+  ): Promise<{ applied: boolean; note: string }> {
+    // 사람이 확인해야 하는 것은 무엇으로도 지나가지 않는다
+    const mustAsk = !!edit.danger
+    const pass = !mustAsk && (verdict.decision === 'allow' || gate.autoApprove)
+
+    const artifactId = ulid()
+    await this.prisma.artifact.create({
+      data: {
+        id: artifactId, runId: edit.runId, kind: 'edit', accepted: pass,
+        payload: {
+          path: edit.path, why: edit.why, before: edit.before, after: edit.after,
+          lines: diffLines(edit.before ?? '', edit.after),
+          ...(edit.hunks !== undefined ? { hunks: edit.hunks } : {}),
+          ...(edit.danger ? { safetyBlock: edit.danger } : {}),
+          ...(pass ? { autoAppliedBy: verdict.decision === 'allow' ? verdict.rule : '세션 자동 승인' } : {}),
+        } as any,
+      },
+    })
+
+    if (!pass) {
+      return {
+        applied: false,
+        note: mustAsk
+          ? `${edit.danger} 사람이 «반영»을 눌러야 적용됩니다.`
+          : '사람이 «반영»을 눌러야 적용됩니다. 파일은 아직 바뀌지 않았습니다.',
+      }
+    }
+
+    try {
+      const written = await this.broker.write(edit.path, edit.after)
+      if (gate.turnId) {
+        await this.prisma.checkpoint.create({
+          data: {
+            id: ulid(), sessionId: edit.sessionId, turnId: gate.turnId,
+            files: [{ path: edit.path, before: written.before }] as any,
+          },
+        })
+      }
+      return { applied: true, note: '파일에 반영했습니다. «돌아갈 자리»에서 되돌릴 수 있습니다.' }
+    } catch (e) {
+      // 쓰다 실패하면 승인 대기로 되돌린다 — 반영됐다고 말해 놓고 안 된 상태가 제일 나쁘다
+      await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
+      return { applied: false, note: `쓰지 못했습니다 — ${e instanceof Error ? e.message : '알 수 없는 오류'}` }
+    }
+  }
+
+  /**
+   * `.waggle/permissions.json` — 팀이 커밋해 두는 권한 규칙.
+   *
+   * 저장소에 두는 이유는 하나다 — **규칙이 사람마다 다르면 규칙이 아니다.**
+   * 각자 설정에 넣어 두면 「나는 되는데 너는 안 되네」가 되고, 그러면 아무도
+   * 규칙을 신뢰하지 않는다. 코드와 같이 리뷰되고 같이 바뀌어야 한다.
+   */
+  private async permissionRules(): Promise<{ rules: RuleSet; error: string | null }> {
+    try {
+      const f = await this.broker.read('.waggle/permissions.json')
+      if (!f.content.trim()) return { rules: EMPTY_RULES, error: null }
+      return parseRules(f.content)
+    } catch {
+      return { rules: EMPTY_RULES, error: null } // 파일이 없는 건 정상이다
+    }
+  }
+
   private async projectRules(): Promise<string> {
     for (const name of ['AGENTS.md', 'CLAUDE.md', '.hermes.md']) {
       try {

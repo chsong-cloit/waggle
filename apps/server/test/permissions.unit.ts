@@ -1,0 +1,83 @@
+/**
+ * 권한 규칙 — **막는 쪽이 언제나 이기는가**가 요점이다.
+ *
+ * 규칙이 겹칠 때 무엇이 이기는지 헷갈리면 규칙 자체를 못 믿는다. 그리고
+ * 코드에 박힌 안전장치를 파일로 풀 수 있으면 그건 안전장치가 아니다.
+ */
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import { EMPTY_RULES, decide, parseRules, subjectOf } from '../src/modules/code-session/permissions.ts'
+
+const R = (o: Partial<{ deny: string[]; ask: string[]; allow: string[] }>) => ({ ...EMPTY_RULES, ...o })
+
+test('규칙이 없으면 기본 흐름 그대로다', () => {
+  assert.equal(decide('edit_file', { path: 'src/a.ts' }, EMPTY_RULES).decision, 'default')
+})
+
+test('막는 규칙은 제안조차 못 세우게 한다', () => {
+  const v = decide('edit_file', { path: 'src/generated/api.ts' }, R({ deny: ['Edit(src/generated/**)'] }))
+  assert.equal(v.decision, 'deny')
+  assert.match(v.reason ?? '', /src\/generated/)
+  assert.equal(v.rule, 'Edit(src/generated/**)')
+})
+
+test('막는 쪽이 허용을 이긴다 — 순서와 무관하게', () => {
+  const v = decide('propose_command', { command: 'npm', args: ['run', 'deploy'] },
+    R({ allow: ['Bash(npm run *)'], deny: ['Bash(* deploy*)'] }))
+  assert.equal(v.decision, 'deny')
+})
+
+test('코드에 박힌 것은 파일로 풀 수 없다', () => {
+  // 팀이 허용한다고 적어도 .env 쓰기는 사람이 누른다
+  const v = decide('edit_file', { path: '.env' }, R({ allow: ['Edit(*)', 'Edit(.env)'] }))
+  assert.equal(v.decision, 'ask')
+  assert.equal(v.builtin, true, '박힌 규칙임을 밝힌다')
+
+  const c = decide('propose_command', { command: 'rm', args: ['-rf', 'build'] }, R({ allow: ['Bash(*)'] }))
+  assert.equal(c.decision, 'ask')
+  assert.equal(c.builtin, true)
+})
+
+test('허용 규칙은 반복되는 안전한 명령을 지나가게 한다', () => {
+  const v = decide('propose_command', { command: 'npm', args: ['run', 'test'] }, R({ allow: ['Bash(npm run test*)'] }))
+  assert.equal(v.decision, 'allow')
+})
+
+test('물어보기는 허용을 이긴다', () => {
+  const v = decide('edit_file', { path: 'src/migrations/001.sql' },
+    R({ allow: ['Edit(src/**)'], ask: ['Edit(src/migrations/**)'] }))
+  assert.equal(v.decision, 'ask')
+})
+
+test('무늬 — * 는 한 칸, ** 는 여러 칸', () => {
+  assert.equal(decide('edit_file', { path: 'src/a.ts' }, R({ deny: ['Edit(src/*)'] })).decision, 'deny')
+  assert.equal(decide('edit_file', { path: 'src/deep/a.ts' }, R({ deny: ['Edit(src/*)'] })).decision, 'default',
+    '* 는 / 를 넘지 않는다')
+  assert.equal(decide('edit_file', { path: 'src/deep/a.ts' }, R({ deny: ['Edit(src/**)'] })).decision, 'deny')
+})
+
+test('./ 로 시작해도 같은 경로로 본다', () => {
+  assert.equal(decide('edit_file', { path: './src/a.ts' }, R({ deny: ['Edit(src/a.ts)'] })).decision, 'deny')
+})
+
+test('규칙이 겨누는 대상 — 경로냐 명령 한 줄이냐', () => {
+  assert.equal(subjectOf('edit_file', { path: './a.ts' }), 'a.ts')
+  assert.equal(subjectOf('propose_command', { command: 'npm', args: ['run', 'lint'] }), 'npm run lint')
+})
+
+test('깨진 규칙 파일로 세션이 멎지 않는다', () => {
+  const bad = parseRules('{ 이건 JSON 이 아니다 }')
+  assert.deepEqual(bad.rules, EMPTY_RULES)
+  assert.match(bad.error ?? '', /읽지 못했습니다/)
+})
+
+test('모양이 틀린 규칙만 버리고 나머지는 산다', () => {
+  const r = parseRules('{"deny":["Edit(.env)","이건 규칙이 아님"],"allow":["Bash(npm run test)"]}')
+  assert.deepEqual(r.rules.deny, ['Edit(.env)'])
+  assert.deepEqual(r.rules.allow, ['Bash(npm run test)'])
+  assert.match(r.error ?? '', /1개/)
+})
+
+test('규칙이 없는 도구는 판단하지 않는다', () => {
+  assert.equal(decide('write_todos', { items: [] }, R({ deny: ['Edit(*)'] })).decision, 'default')
+})

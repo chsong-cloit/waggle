@@ -146,13 +146,17 @@ export function startLocalBroker(workdir: string, apiKey: string): Promise<strin
       }
 
       if (path === '/exec' && req.method === 'POST') {
-        const { command, args } = (await readBody(req)) as { command?: string; args?: string[] }
+        const { command, args, cwd } = (await readBody(req)) as { command?: string; args?: string[]; cwd?: string }
         if (!brokerWorkdir) return json(res, 400, { error: 'workdir가 없습니다' })
         if (typeof command !== 'string' || !command) return json(res, 400, { error: '실행할 명령이 없습니다' })
+        // **어느 폴더에서 도는지도 승인 범위 안이어야 한다.** 워크트리에서 검증을
+        // 돌리려면 그 폴더로 들어가야 하는데, 임의 경로를 받으면 승인 밖으로 나간다.
+        const runDir = cwd ? safePath(brokerWorkdir, cwd) : brokerWorkdir
+        if (!runDir) return json(res, 400, { error: '작업공간 밖의 폴더입니다' })
         const result = await new Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number }>((done) => {
           const started = Date.now()
           const child = spawn(command, Array.isArray(args) ? args.map(String) : [], {
-            cwd: brokerWorkdir!,
+            cwd: runDir,
             stdio: ['ignore', 'pipe', 'pipe'],
             timeout: 120_000,
           })

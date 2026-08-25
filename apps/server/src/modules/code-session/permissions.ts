@@ -1,0 +1,213 @@
+/**
+ * 권한 규칙 — **팀이 자기 규칙을 적어 둘 수 있게.**
+ *
+ * 전에는 위험 목록이 코드에 박혀 있었다(`rm -rf`, `.env` …). 그건 어디서나 위험한
+ * 것들이라 박아 두는 게 맞다. 그런데 팀마다 다른 것들이 있다 — 「마이그레이션
+ * 폴더는 늘 사람이 본다」, 「`npm run test` 는 매번 묻지 마라」. 그걸 적을 자리가
+ * 없으면 사람은 **자동 승인을 통째로 켜거나 통째로 끄는 수밖에** 없다.
+ * 둘 다 나쁜 선택이다.
+ *
+ * ## 규칙 모양
+ *
+ * `도구(무늬)` — 예: `Bash(npm run test *)` · `Edit(src/migrations/**)` · `Read(.env)`
+ *
+ * 세 갈래로 나눈다.
+ *   · `deny`  — 아예 못 한다. 제안조차 세우지 않는다.
+ *   · `ask`   — 자동 승인이 켜져 있어도 사람이 누른다.
+ *   · `allow` — 물어보지 않고 지나간다.
+ *
+ * ## 왜 deny 가 언제나 이기는가
+ *
+ * 규칙이 겹칠 때 무엇이 이기는지 헷갈리면 규칙 자체를 못 믿는다. **막는 쪽이
+ * 언제나 이긴다** — 한 줄만 읽어도 무엇이 안 되는지 알 수 있어야 한다.
+ * 그리고 코드에 박힌 것(`rm -rf`·`.env`)은 파일로 **풀 수 없다.** 풀 수 있으면
+ * 그건 안전장치가 아니라 기본값이다.
+ */
+
+export type Decision = 'deny' | 'ask' | 'allow' | 'default'
+
+export interface RuleSet {
+  deny: string[]
+  ask: string[]
+  allow: string[]
+}
+
+export interface Verdict {
+  decision: Decision
+  /** 사람에게 보여 줄 사유. 어느 규칙에 걸렸는지까지 말한다. */
+  reason: string | null
+  /** 걸린 규칙 원문 — 화면이 「이 줄 때문입니다」라고 짚을 수 있게. */
+  rule: string | null
+  /** 코드에 박힌 규칙인가 — 파일로 풀 수 없다는 뜻이다. */
+  builtin: boolean
+}
+
+/* ═══ 코드에 박힌 것 ════════════════════════════════════════
+ * 어디서나 위험하거나, 되돌릴 근거 자체를 지우는 일이다. 파일로 풀 수 없다.
+ */
+
+/** 이 경로로의 쓰기는 항상 사람이 확인한다. */
+export const BUILTIN_ASK_PATHS = [
+  /^\.git\b/, /^\.claude\b/, /^\.hermes\b/, /^\.waggle\b/,
+  /^\.env\b/, /(^|\/)\.env($|\.)/,
+]
+
+/** 이 명령은 항상 사람이 확인한다. */
+export const BUILTIN_ASK_COMMANDS: RegExp[] = [
+  /\brm\s+-rf\b/i,
+  /\bsudo\b/i,
+  /:\(\)\s*\{\s*:\|:\s*&\s*\}\s*;:/,          // fork bomb
+  /\bcurl\b[^|]*\|\s*(sh|bash|zsh)\b/i,
+  /\bwget\b[^|]*\|\s*(sh|bash|zsh)\b/i,
+  /\bdd\s+if=/i,
+  /\bmkfs\b/i,
+  /\bgit\s+push\b.*(--force|-f)\b/i,
+  /\bshutdown\b/i,
+  /\breboot\b/i,
+]
+
+/** 우리 도구 이름을 규칙에 쓰는 짧은 이름으로. */
+const TOOL_ALIAS: Record<string, string> = {
+  edit_file: 'Edit',
+  propose_edit: 'Edit',
+  propose_command: 'Bash',
+  run_verify: 'Bash',
+  read_file: 'Read',
+  search_code: 'Read',
+  list_files: 'Read',
+}
+
+/**
+ * 무늬를 정규식으로.
+ *
+ * `**` 는 «/ 를 넘어서», `*` 는 «/ 안에서», `?` 는 한 글자. 나머지는 글자 그대로다.
+ * 명령에는 `/` 경계가 뜻이 없으므로 `*` 하나로 다 받는다.
+ */
+function toRegExp(pattern: string, kind: 'path' | 'command'): RegExp {
+  let out = ''
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i]
+    if (c === '*') {
+      if (kind === 'command') { out += '.*'; continue }
+      if (pattern[i + 1] === '*') { out += '.*'; i++; continue }
+      out += '[^/]*'
+      continue
+    }
+    if (c === '?') { out += '.'; continue }
+    out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  return new RegExp(`^${out}$`, kind === 'command' ? 'i' : '')
+}
+
+/** `Bash(npm run test *)` → `{ tool: 'Bash', pattern: 'npm run test *' }` */
+function parseRule(rule: string): { tool: string; pattern: string } | null {
+  const m = /^([A-Za-z_]+)\(([\s\S]*)\)$/.exec(rule.trim())
+  if (!m) return null
+  return { tool: m[1], pattern: m[2].trim() }
+}
+
+/** 규칙 하나가 이 호출에 걸리는가. */
+function hits(rule: string, alias: string, subject: string): boolean {
+  const parsed = parseRule(rule)
+  if (!parsed) return false // 깨진 규칙은 조용히 무시한다 — 하나 때문에 전부 멎으면 안 된다
+  if (parsed.tool !== alias) return false
+  if (parsed.pattern === '' || parsed.pattern === '*') return true
+  const kind = alias === 'Bash' ? 'command' : 'path'
+  const norm = kind === 'path' ? subject.replace(/^\.\//, '') : subject
+  return toRegExp(parsed.pattern, kind).test(norm)
+}
+
+/** 이 도구 호출에서 «무엇에 대한» 판단인지 — 경로 또는 명령 한 줄. */
+export function subjectOf(tool: string, args: Record<string, unknown>): string {
+  if (tool === 'propose_command' || tool === 'run_verify') {
+    return [String(args.command ?? ''), ...(Array.isArray(args.args) ? args.args.map(String) : [])].join(' ').trim()
+  }
+  return String(args.path ?? '').replace(/^\.\//, '')
+}
+
+/**
+ * 이 호출을 어떻게 할 것인가.
+ *
+ * 순서가 곧 뜻이다 — **막는 것 · 박힌 것 · 물어보는 것 · 지나가는 것.**
+ * 앞에서 걸리면 뒤는 보지 않는다.
+ */
+export function decide(tool: string, args: Record<string, unknown>, rules: RuleSet): Verdict {
+  const alias = TOOL_ALIAS[tool]
+  if (!alias) return { decision: 'default', reason: null, rule: null, builtin: false }
+  const subject = subjectOf(tool, args)
+
+  // ① 막는 것 — 아무것도 이걸 못 이긴다
+  const denied = rules.deny.find((r) => hits(r, alias, subject))
+  if (denied) {
+    return {
+      decision: 'deny',
+      reason: `«${subject}» 는 프로젝트 규칙 \`${denied}\` 로 막혀 있습니다.`,
+      rule: denied,
+      builtin: false,
+    }
+  }
+
+  // ② 코드에 박힌 것 — 파일로 풀 수 없다
+  if (alias === 'Edit' && BUILTIN_ASK_PATHS.some((re) => re.test(subject))) {
+    return {
+      decision: 'ask',
+      reason: `«${subject}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`,
+      rule: null,
+      builtin: true,
+    }
+  }
+  if (alias === 'Bash' && BUILTIN_ASK_COMMANDS.some((re) => re.test(subject))) {
+    return {
+      decision: 'ask',
+      reason: '되돌릴 수 없거나 위험한 명령입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.',
+      rule: null,
+      builtin: true,
+    }
+  }
+
+  // ③ 팀이 「이건 늘 봐야 한다」고 적어 둔 것
+  const asked = rules.ask.find((r) => hits(r, alias, subject))
+  if (asked) {
+    return {
+      decision: 'ask',
+      reason: `프로젝트 규칙 \`${asked}\` 에 따라 사람이 확인합니다.`,
+      rule: asked,
+      builtin: false,
+    }
+  }
+
+  // ④ 팀이 「이건 묻지 마라」고 적어 둔 것
+  const allowed = rules.allow.find((r) => hits(r, alias, subject))
+  if (allowed) {
+    return { decision: 'allow', reason: `프로젝트 규칙 \`${allowed}\``, rule: allowed, builtin: false }
+  }
+
+  return { decision: 'default', reason: null, rule: null, builtin: false }
+}
+
+export const EMPTY_RULES: RuleSet = { deny: [], ask: [], allow: [] }
+
+/**
+ * 파일에서 규칙을 읽는다 — **깨진 파일 하나로 세션이 멎지 않게.**
+ *
+ * 사람이 손으로 적는 파일이라 쉼표 하나 틀릴 수 있다. 그때 세션이 안 열리면
+ * 규칙 파일을 두는 것 자체가 위험해진다. 못 읽으면 규칙이 없는 셈 치고, 대신
+ * 왜 못 읽었는지 말해 준다.
+ */
+export function parseRules(text: string): { rules: RuleSet; error: string | null } {
+  try {
+    const raw = JSON.parse(text) as Partial<RuleSet>
+    const pick = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && parseRule(x) !== null) : []
+    const rules = { deny: pick(raw.deny), ask: pick(raw.ask), allow: pick(raw.allow) }
+
+    const total = [raw.deny, raw.ask, raw.allow].reduce((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)
+    const kept = rules.deny.length + rules.ask.length + rules.allow.length
+    return {
+      rules,
+      error: kept < total ? `규칙 ${total - kept}개가 «도구(무늬)» 모양이 아니라 무시됐습니다.` : null,
+    }
+  } catch (e) {
+    return { rules: EMPTY_RULES, error: `규칙 파일을 읽지 못했습니다 — ${e instanceof Error ? e.message : '형식 오류'}` }
+  }
+}
