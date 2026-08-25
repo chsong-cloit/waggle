@@ -41,7 +41,14 @@ const schema = z.object({
    * 생각한 뒤 본문을 낸다. 상한이 빠듯하면 `finish_reason: length` 로 잘려
    * 본문이 빈 채로 돌아오고, 화면에는 「근거 없음」으로 보인다.
    */
-  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(8_000),
+  /**
+   * 한 번의 응답에 허용하는 출력 토큰.
+   *
+   * **추론 모델은 답을 내기 전에 생각에 토큰을 쓴다.** 8,000 으로는 어려운 물음에서
+   * 생각만으로 상한에 닿아 빈손으로 끝났다. 창이 327k 인데 출력만 8k 로 조이는 건
+   * 균형이 안 맞는다.
+   */
+  LLM_MAX_TOKENS: z.coerce.number().int().positive().default(16_000),
   /**
    * 모델의 맥락 창 크기. **0이면 모델에게 직접 물어본다** (`/v1/models` 의 `max_model_len`).
    * 물어보는 쪽이 기본인 이유: 여기에 숫자를 박아 두면 모델을 바꿨을 때 조용히 틀리고,

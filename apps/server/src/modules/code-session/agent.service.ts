@@ -1569,6 +1569,8 @@ ${context || '(없음)'}`
   private async callLlmWith(
     messages: Array<Record<string, unknown>>,
     tools: typeof TOOLS,
+    /** 이미 «짧게 하라»고 이른 뒤인가 — 두 번은 안 이른다. */
+    retry = false,
   ): Promise<LlmReply> {
     const config = loadConfig()
 
@@ -1594,8 +1596,26 @@ ${context || '(없음)'}`
     }
     const data = (await res.json()) as any
     const choice = data.choices?.[0]
+
+    // **잘렸다고 턴을 통째로 버리지 않는다.**
+    //
+    // 추론 모델은 답을 내기 전에 생각에 토큰을 쓴다. 어려운 물음에서는 그 생각만으로
+    // 출력 상한에 닿아, 내용도 도구 호출도 없이 끝난다. 전에는 여기서 던져 **단계
+    // 세 개만 남기고 턴이 죽었다** — 사람이 보기엔 그냥 멈춘 것이다.
+    //
+    // 한 번은 짧게 하라고 이르고 다시 물어본다. 그래도 잘리면 그때 말한다.
     if (!choice?.message?.content && !choice?.message?.tool_calls?.length && choice?.finish_reason === 'length') {
-      throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 잘렸습니다.`)
+      if (retry) throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 두 번 잘렸습니다. 요청을 더 작게 나눠 주세요.`)
+      return this.callLlmWith(
+        [...messages, {
+          role: 'user',
+          content:
+            '[직전 응답이 길이 상한에서 잘렸습니다] 생각을 짧게 하고, ' +
+            '지금 당장 필요한 **도구 호출 하나만** 하거나 결론만 한 문단으로 말하세요.',
+        }],
+        tools,
+        true,
+      )
     }
     // **창이 얼마나 찼는지는 모델만 정확히 안다.** 글자 수로 추정하면 한국어·코드·JSON
     // 이 섞일 때 몇 배씩 틀린다. 서버가 세지 않았을 때만 대략치로 물러선다.
