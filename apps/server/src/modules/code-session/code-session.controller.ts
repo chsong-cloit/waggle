@@ -77,6 +77,12 @@ export class CodeSessionController {
     return this.sessions.checkpoint(id, body.turnId, (req as any).userId as string)
   }
 
+  @Get('sessions/:id/repo-map')
+  async repoMap(@Req() req: FastifyRequest, @Param('id') id: string, @Query('mentioned') mentioned?: string) {
+    void req
+    return this.index.repoMap(id, mentioned ? mentioned.split(',').filter(Boolean) : [])
+  }
+
   @Get('sessions/:id/checkpoints')
   async checkpoints(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.sessions.checkpoints(id, (req as any).userId as string)

@@ -875,6 +875,8 @@ function RightRail({
   const [note, setNote] = useState(session.resumeNote)
   const savedNote = useRef(session.resumeNote)
   const [revertNote, setRevertNote] = useState<string | null>(null)
+  const [indexing, setIndexing] = useState(false)
+  const [indexNote, setIndexNote] = useState<string | null>(null)
   useEffect(() => { setNote(session.resumeNote); savedNote.current = session.resumeNote }, [session.resumeNote])
 
   const work = grants.find((g) => g.tier === 'work')
@@ -907,22 +909,45 @@ function RightRail({
         <p className="m-0 mt-1 text-body-sm text-foreground">
           {INDEX_STATE_LABEL[index?.state ?? 'none'] ?? index?.state}
           {index && index.symbolCount > 0 && (
-            <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">심볼 {index.symbolCount.toLocaleString('ko-KR')}</span>
+            <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">
+              파일 {index.fileCount.toLocaleString('ko-KR')} · 심볼 {index.symbolCount.toLocaleString('ko-KR')}
+            </span>
           )}
         </p>
         {index?.state !== 'ready' && (
           <p className="m-0 mt-1 text-label text-ink-secondary">
-            색인이 끝나기 전에도 <strong className="font-semibold text-foreground">문자열 검색으로 먼저 동작</strong>합니다.
-            심볼·참조 질의는 색인 후 열립니다.
+            색인이 없어도 <strong className="font-semibold text-foreground">문자열 검색으로 먼저 동작</strong>합니다.
+            심볼·참조 질의와 저장소 뼈대는 색인 후 열립니다.
           </p>
         )}
         <button
-          onClick={async () => { await api.post(`/api/sessions/${session.id}/index/rebuild`, {}).catch(() => undefined); onChanged() }}
-          disabled={offline}
+          onClick={async () => {
+            setIndexing(true)
+            setIndexNote(null)
+            try {
+              // **실패를 삼키지 않는다.** 전에는 `.catch(() => undefined)` 로 조용히
+              // 넘겨서, 색인이 안 되는 이유를 사람이 영영 알 수 없었다.
+              const r = await api.post<{ state: string; symbolCount: number; fileCount: number; error?: string; truncated?: boolean }>(
+                `/api/sessions/${session.id}/index/rebuild`, {},
+              )
+              setIndexNote(
+                r.state === 'ready'
+                  ? `파일 ${r.fileCount}개에서 심볼 ${r.symbolCount}개를 찾았습니다.${r.truncated ? ' (파일이 많아 일부만 색인했습니다)' : ''}`
+                  : `색인하지 못했습니다 — ${r.error ?? '알 수 없는 이유'}`,
+              )
+            } catch (e) {
+              setIndexNote((e as ApiError).text ?? '색인하지 못했습니다.')
+            } finally {
+              setIndexing(false)
+              onChanged()
+            }
+          }}
+          disabled={offline || indexing}
           className="mt-1.5 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
         >
-          다시 색인
+          {indexing ? '색인 중…' : '다시 색인'}
         </button>
+        {indexNote && <p className="m-0 mt-1 text-label text-foreground">{indexNote}</p>}
       </section>
 
       <section className="mt-3 border-t border-line pt-3">

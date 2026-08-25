@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { BrokerClient, BrokerUnavailable } from './broker.client.js'
 import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
+import { CodeIndexService } from './code-index.service.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
@@ -100,7 +101,9 @@ const TOOLS = [
     type: 'function' as const,
     function: {
       name: 'list_files',
-      description: '승인된 작업 폴더의 파일 목록을 얻는다. 어디에 무엇이 있는지 먼저 볼 때 쓴다.',
+      description:
+        '승인된 작업 폴더의 파일 목록을 얻는다. 특정 파일이 있는지 확인할 때 쓴다. ' +
+        '**구조를 파악하려는 거라면 repo_map 이 낫다** — 목록은 무엇이 중요한지 말해 주지 않는다.',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },
@@ -125,6 +128,27 @@ const TOOLS = [
         type: 'object',
         properties: { query: { type: 'string', description: '찾을 문자열' } },
         required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'repo_map',
+      description:
+        '저장소의 **뼈대**를 한 번에 본다 — 구조적으로 중심인 파일과 그 안의 주요 심볼, ' +
+        '각 심볼이 몇 곳에서 쓰이는지까지. 「이 코드베이스가 어떻게 생겼나」 같은 물음에는 ' +
+        '파일을 하나씩 열거나 조사를 나누지 말고 **이걸 먼저 부른다** — 한 번이면 끝난다. ' +
+        '많이 불리는 것이 먼저 나온다. 여기 없는 것은 search_code 로 찾는다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          about: {
+            type: 'string',
+            description: '관심 있는 파일명이나 심볼 이름이 있으면 쉼표로. 그 주변이 먼저 나온다.',
+          },
+        },
+        required: [],
       },
     },
   },
@@ -346,7 +370,7 @@ const REVERSIBLE = [
 
 /** 계획 모드에서 부를 수 있는 것 — 읽는 도구와 «계획 끝» 신호뿐. */
 const PLAN_ALLOWED = new Set([
-  'list_files', 'read_file', 'search_code',
+  'list_files', 'read_file', 'search_code', 'repo_map',
   'git_status', 'git_diff', 'git_log',
   // 조사와 할 일 정리는 계획을 세우는 일 자체다 — 막으면 계획을 세울 수 없다
   'probe', 'write_todos',
@@ -364,6 +388,7 @@ export class AgentService {
     private readonly prisma: PrismaService,
     private readonly broker: BrokerClient,
     private readonly mcp: McpClient,
+    private readonly index: CodeIndexService,
   ) {}
 
   /** 설정에 적힌 MCP 서버 — 깨진 JSON 때문에 세션이 안 열리지는 않게. */
@@ -418,7 +443,12 @@ export class AgentService {
 
       const project = await this.projectRules()
       const context = await this.buildContext(sessionId)
-      const system = this.systemPrompt(session.planMode, work.path, context, project)
+      // **색인이 있다는 걸 모델이 알아야 쓴다.** 도구 목록에 있다고 쓰는 게 아니라,
+      // 「지금 그게 쓸모 있는 상태인가」를 알아야 파일을 하나씩 여는 대신 부른다.
+      const indexed = await this.prisma.codeIndex.findUnique({
+        where: { sessionId }, select: { state: true, symbolCount: true, fileCount: true },
+      })
+      const system = this.systemPrompt(session.planMode, work.path, context, project, indexed)
 
       // **지난 턴을 이어 붙인다.** 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
       const history = await this.history(sessionId, turnId)
@@ -706,6 +736,14 @@ export class AgentService {
       return { answers }
     }
 
+    if (name === 'repo_map') {
+      const about = String(args.about ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+      const id = await step('step', '저장소 뼈대 보기', { about })
+      const map = await this.index.repoMap(sessionId, about)
+      await finish(id, 'done', { files: map.files.length, ready: map.ready })
+      return map
+    }
+
     if (name === 'git_status' || name === 'git_diff' || name === 'git_log') {
       const argv = name === 'git_status' ? ['status', '--short', '--branch']
         : name === 'git_diff' ? ['diff', ...(args.path ? ['--', String(args.path)] : [])]
@@ -839,12 +877,23 @@ export class AgentService {
     return { error: `알 수 없는 도구: ${name}` }
   }
 
-  private systemPrompt(planMode: boolean, workdir: string, context: string, rules = ''): string {
+  private systemPrompt(
+    planMode: boolean,
+    workdir: string,
+    context: string,
+    rules = '',
+    index?: { state: string; symbolCount: number; fileCount: number } | null,
+  ): string {
     return `당신은 팀의 코딩 세션에서 일하는 조수입니다. 작업 폴더는 ${workdir} 입니다.
 
 규칙:
 - 고치겠다고 말하기 전에 **반드시 관련 파일을 읽으세요.** 읽지 않고 짐작하지 않습니다.
-- 어디를 봐야 할지 모르면 search_code 로 먼저 찾으세요.
+${index?.state === 'ready' && index.symbolCount > 0
+  ? `- **이 저장소는 이미 색인되어 있습니다** (파일 ${index.fileCount}개 · 심볼 ${index.symbolCount}개).\n` +
+    '  어디부터 볼지 모르겠으면 **repo_map 을 먼저 부르세요** — 구조적으로 중심인 파일과\n' +
+    '  그 안의 주요 심볼이 한 번에 옵니다. 파일을 하나씩 열어 보는 것보다 훨씬 빠릅니다.\n' +
+    '  특정 이름을 찾는 거라면 search_code 가 낫습니다.'
+  : '- 어디를 봐야 할지 모르면 search_code 로 먼저 찾으세요. (색인이 아직 없습니다.)'}
 - 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. **제안**만 하고, 사람이 승인합니다.
 - 파일을 고칠 때는 **edit_file 을 먼저 생각하세요.** 고칠 자리의 원문과 바꿀 내용만 보내면 됩니다.
   파일 전체를 다시 쓰는 propose_edit 은 새 파일을 만들거나 거의 전부를 바꿀 때만 쓰세요 —

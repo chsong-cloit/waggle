@@ -13,7 +13,7 @@
  *  - 경로는 workdir 기준으로 정규화 후 루트 밖이면 거부(탈출 차단).
  *  - API 키 헤더로 서버만 호출 가능.
  */
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, resolve, relative, dirname } from 'node:path'
@@ -87,6 +87,21 @@ export function startLocalBroker(workdir: string, apiKey: string): Promise<strin
     brokerServer?.close()
 
     const server = createServer(async (req, res) => {
+      // **요청 하나가 브로커를 죽이면 안 된다.**
+      //
+      // 이 핸들러는 async 라, 안에서 던져진 오류는 처리되지 않은 거부가 되어
+      // 프로세스를 통째로 내린다. 실제로 색인기가 디렉터리를 읽으려다 EISDIR 로
+      // 브로커를 죽인 적이 있다 — 그 뒤로 세션 전체가 「폴더 승인 안 됨」이 됐다.
+      // 한 요청의 실패는 그 요청의 실패로 끝나야 한다.
+      try {
+        await handle(req, res)
+      } catch (e) {
+        if (!res.headersSent) json(res, 500, { error: e instanceof Error ? e.message : '알 수 없는 오류' })
+        else res.end()
+      }
+    })
+
+    const handle = async (req: IncomingMessage, res: ServerResponse) => {
       const url = new URL(req.url ?? '/', `http://127.0.0.1:${BROKER_PORT}`)
       const path = url.pathname
 
@@ -113,6 +128,7 @@ export function startLocalBroker(workdir: string, apiKey: string): Promise<strin
         if (!abs) return json(res, 400, { error: '작업공간 밖의 경로입니다' })
         if (!existsSync(abs)) return json(res, 404, { error: '파일이 없습니다' })
         const info = await stat(abs)
+        if (info.isDirectory()) return json(res, 400, { error: '폴더입니다. 파일 경로를 주세요.' })
         if (info.size > 512 * 1024) return json(res, 413, { error: '파일이 너무 큽니다' })
         return json(res, 200, { path: rel, content: await readFile(abs, 'utf8'), bytes: info.size })
       }
@@ -176,7 +192,7 @@ export function startLocalBroker(workdir: string, apiKey: string): Promise<strin
       }
 
       return json(res, 404, { error: 'not found' })
-    })
+    }
 
     server.on('error', (e) => reject(e))
 
