@@ -211,3 +211,45 @@ export function parseRules(text: string): { rules: RuleSet; error: string | null
     return { rules: EMPTY_RULES, error: `규칙 파일을 읽지 못했습니다 — ${e instanceof Error ? e.message : '형식 오류'}` }
   }
 }
+
+
+/* ═══ 막은 경로를 «다른 길»로 못 건드리게 ══════════════════
+ *
+ * 실제로 이런 일이 있었다. `deny: ["Edit(generated/**)"]` 로 막아 뒀는데,
+ * 모델이 `edit_file` 에서 막히자 **`node -e "require('fs').writeFileSync(...)"`**
+ * 로 같은 파일을 썼다. 그 명령은 `allow: ["Bash(node -e *)"]` 에 걸려 **승인도
+ * 없이 그대로 돌았다.**
+ *
+ * 규칙이 도구마다 따로 걸려 있어서 생긴 구멍이다. 「이 경로는 건드리지 마라」는
+ * 도구가 아니라 **경로에 대한 말**인데, 도구별로 적으면 안 적은 도구가 다 뚫린다.
+ *
+ * 완벽히 막을 수는 없다 — 자식 프로세스가 파일을 쓰는 걸 우리가 가로챌 방법이
+ * 없다. 그래서 두 갈래로 간다.
+ *   ① 모델에게 **경로가 막혔다고** 말한다. 도구가 막힌 게 아니라.
+ *   ② 승인 없이 도는 명령 앞뒤로 그 경로들을 **재어 본다.** 바뀌었으면 되돌리고
+ *      시끄럽게 알린다. 「막혔다」고 해 놓고 안 막히는 것보다는 낫다.
+ */
+
+/** deny 규칙 중 경로를 겨누는 것들의 무늬. */
+export function deniedPathPatterns(rules: RuleSet): string[] {
+  return rules.deny
+    .map((r) => parseRule(r))
+    .filter((p): p is { tool: string; pattern: string } => !!p && p.tool !== 'Bash')
+    .map((p) => p.pattern)
+}
+
+/** 이 경로가 막힌 무늬에 걸리는가. */
+export function isDeniedPath(path: string, patterns: string[]): boolean {
+  const norm = path.replace(/^\.\//, '')
+  return patterns.some((p) => p === '*' || p === '' || toRegExp(p, 'path').test(norm))
+}
+
+/** 모델에게 「이 경로는 무엇으로도 건드리지 마라」고 말할 한 줄. */
+export function deniedPathsNote(rules: RuleSet): string {
+  const pats = deniedPathPatterns(rules)
+  if (pats.length === 0) return ''
+  return (
+    `- **다음 경로는 어떤 방법으로도 바꾸지 마세요** — ${pats.map((p) => `\`${p}\``).join(' · ')}\n` +
+    '  편집 도구가 막혔다고 해서 명령으로 우회하면 안 됩니다. 막힌 것은 도구가 아니라 **경로**입니다.'
+  )
+}

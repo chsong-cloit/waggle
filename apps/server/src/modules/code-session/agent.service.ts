@@ -15,7 +15,10 @@ import {
   roughTokens,
 } from './context.js'
 import { applyEdits, diffLines } from './patch.js'
-import { EMPTY_RULES, type RuleSet, type Verdict, decide, parseRules } from './permissions.js'
+import {
+  EMPTY_RULES, type RuleSet, type Verdict,
+  decide, deniedPathPatterns, deniedPathsNote, isDeniedPath, parseRules,
+} from './permissions.js'
 import { normalizeCommand } from './command.js'
 import { isEmpty, merge, observe, render } from './observations.js'
 import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
@@ -463,7 +466,8 @@ export class AgentService {
         where: { sessionId }, select: { state: true, symbolCount: true, fileCount: true },
       })
       const style = await this.outputStyle()
-      const system = this.systemPrompt(session.planMode, work.path, context, project, indexed, style)
+      const denied = deniedPathsNote(rules)
+      const system = this.systemPrompt(session.planMode, work.path, context, project, indexed, style, denied)
 
       // **지난 턴을 이어 붙인다.** 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
       const history = await this.history(sessionId, turnId)
@@ -995,8 +999,38 @@ export class AgentService {
       })
 
       if (pass) {
+        // **막은 경로를 명령으로 우회하지 못하게.**
+        //
+        // 실제로 `deny: Edit(generated/**)` 를 `node -e "fs.writeFileSync(...)"` 로
+        // 뚫은 일이 있었다. 그 명령은 allow 규칙에 걸려 승인도 없이 돌았다.
+        // 자식 프로세스의 쓰기를 가로챌 방법은 없으니, **앞뒤로 재고 되돌린다.**
+        const guarded = await this.snapshotDenied(rules)
+        if (!guarded.ok) {
+          // 지킬 수 없는 약속은 하지 않는다 — 사람에게 넘긴다
+          await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
+          await finish(id, 'done', { irreversible, guard: 'unavailable' })
+          return {
+            proposed: true,
+            note: '막힌 경로가 많아 이 명령이 그걸 건드리는지 확인할 수 없습니다. 사람이 «실행»을 눌러야 나갑니다.',
+          }
+        }
         try {
           const out = await this.broker.exec(command, rawArgs)
+          const violated = await this.restoreDenied(guarded)
+          if (violated.length > 0) {
+            await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
+            await this.prisma.artifact.create({
+              data: { id: ulid(), runId, kind: 'note', payload: {
+                text: `명령이 막힌 경로를 고쳤습니다 — ${violated.join(', ')}. 되돌렸습니다.`,
+              } as any },
+            })
+            await finish(id, 'failed', { violated })
+            return {
+              blocked: true, violated,
+              note: `이 명령이 막힌 경로(${violated.join(', ')})를 고쳤습니다. **되돌렸습니다.** ` +
+                '막힌 것은 도구가 아니라 경로입니다 — 명령으로 우회하지 마세요.',
+            }
+          }
           await this.prisma.artifact.update({
             where: { id: artifactId },
             data: { payload: {
@@ -1044,6 +1078,7 @@ export class AgentService {
     rules = '',
     index?: { state: string; symbolCount: number; fileCount: number } | null,
     style = '',
+    denied = '',
   ): string {
     return `당신은 팀의 코딩 세션에서 일하는 조수입니다. 작업 폴더는 ${workdir} 입니다.
 
@@ -1060,6 +1095,7 @@ ${index?.state === 'ready' && index.symbolCount > 0
   파일 전체를 다시 쓰는 propose_edit 은 새 파일을 만들거나 거의 전부를 바꿀 때만 쓰세요 —
   긴 파일을 통째로 옮겨 적으면 도중에 빠뜨리기 쉽고, 그렇게 빠뜨린 줄은 삭제로 반영됩니다.
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
+${denied}
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
 
 ${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}${
@@ -1305,6 +1341,53 @@ ${context || '(없음)'}`
       } catch { /* 없으면 다음 것 */ }
     }
     return ''
+  }
+
+  /** 승인 없이 도는 명령이 감당할 수 있는 «지켜볼 파일» 수. */
+  private static readonly GUARD_CAP = 200
+
+  /**
+   * 막힌 경로의 지금 내용을 떠 둔다 — 명령이 건드렸는지 재기 위해.
+   *
+   * 지켜볼 파일이 너무 많으면 **떠 두지 않고 빈 것을 돌려준다.** 부르는 쪽이
+   * 그때는 자동 실행을 포기하고 사람에게 넘긴다 — 지킬 수 없는 약속을 하느니
+   * 「이건 사람이 봐야 한다」고 말하는 게 낫다.
+   */
+  private async snapshotDenied(rules: RuleSet): Promise<{ files: Map<string, string>; ok: boolean }> {
+    const pats = deniedPathPatterns(rules)
+    if (pats.length === 0) return { files: new Map(), ok: true }
+    try {
+      const tree = await this.broker.tree()
+      const targets = tree.tree
+        .filter((t) => t.kind !== 'dir' && isDeniedPath(t.path, pats))
+        .map((t) => t.path)
+      if (targets.length > AgentService.GUARD_CAP) return { files: new Map(), ok: false }
+
+      const files = new Map<string, string>()
+      for (const path of targets) {
+        try { files.set(path, (await this.broker.read(path)).content) } catch { /* 못 읽으면 못 지킨다 */ }
+      }
+      return { files, ok: true }
+    } catch {
+      return { files: new Map(), ok: false }
+    }
+  }
+
+  /** 떠 둔 것과 다르면 되돌리고, 어느 파일이었는지 돌려준다. */
+  private async restoreDenied(snap: { files: Map<string, string>; ok: boolean }): Promise<string[]> {
+    const violated: string[] = []
+    for (const [path, before] of snap.files) {
+      try {
+        const now = (await this.broker.read(path)).content
+        if (now === before) continue
+        await this.broker.write(path, before)
+        violated.push(path)
+      } catch {
+        // 파일이 사라졌으면 그것도 위반이다 — 되살릴 수는 있다
+        try { await this.broker.write(path, before); violated.push(path) } catch { violated.push(path) }
+      }
+    }
+    return violated
   }
 
   /**

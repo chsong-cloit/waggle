@@ -81,3 +81,31 @@ test('모양이 틀린 규칙만 버리고 나머지는 산다', () => {
 test('규칙이 없는 도구는 판단하지 않는다', () => {
   assert.equal(decide('write_todos', { items: [] }, R({ deny: ['Edit(*)'] })).decision, 'default')
 })
+
+/* ═══ 막은 «경로» 는 도구를 가리지 않는다 ═══ */
+import { deniedPathPatterns, deniedPathsNote, isDeniedPath } from '../src/modules/code-session/permissions.ts'
+
+test('deny 규칙에서 경로 무늬만 뽑는다 — Bash 무늬는 경로가 아니다', () => {
+  const pats = deniedPathPatterns(R({ deny: ['Edit(generated/**)', 'Read(.env)', 'Bash(rm *)'] }))
+  assert.deepEqual(pats, ['generated/**', '.env'])
+})
+
+test('막힌 경로 판정 — 명령이 건드렸는지 잴 때 쓴다', () => {
+  const pats = ['generated/**', 'dist/*.js']
+  assert.equal(isDeniedPath('generated/api.ts', pats), true)
+  assert.equal(isDeniedPath('./generated/deep/x.ts', pats), true)
+  assert.equal(isDeniedPath('src/api.ts', pats), false)
+  assert.equal(isDeniedPath('dist/main.js', pats), true)
+  assert.equal(isDeniedPath('dist/deep/main.js', pats), false, '* 는 / 를 안 넘는다')
+})
+
+test('모델에게 «도구가 아니라 경로가 막혔다»고 말한다', () => {
+  const note = deniedPathsNote(R({ deny: ['Edit(generated/**)'] }))
+  assert.match(note, /generated/)
+  assert.match(note, /명령으로 우회/)
+  assert.match(note, /경로/)
+})
+
+test('막은 경로가 없으면 아무 말도 안 한다', () => {
+  assert.equal(deniedPathsNote(EMPTY_RULES), '')
+})
