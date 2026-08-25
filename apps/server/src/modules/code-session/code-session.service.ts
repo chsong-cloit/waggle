@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common'
+import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, BadRequestException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
@@ -351,29 +351,174 @@ export class CodeSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 체크포인트를 만들 수 있습니다.' })
 
-    return this.prisma.checkpoint.create({
-      data: {
-        id: ulid(),
-        sessionId: id,
-        turnId,
-        files: [],
-      },
+    // **빈 체크포인트는 만들지 않는다.**
+    //
+    // 전에는 `files: []` 를 저장했다. 사람은 「여기로 돌아올 수 있다」고 믿고 눌렀는데
+    // 돌아올 내용이 아무것도 없었다. 지금은 **이 세션이 건드린 파일들의 지금 내용**을
+    // 담는다 — 되돌리기가 무엇을 되돌리는지 말할 수 있는 범위가 딱 그만큼이다.
+    const paths = await this.sessionTouchedPaths(id)
+    const files: Array<{ path: string; before: string | null }> = []
+    const missed: string[] = []
+    if (paths.length > 0 && (await this.broker.available())) {
+      for (const path of paths) {
+        try {
+          files.push({ path, before: (await this.broker.read(path)).content })
+        } catch {
+          missed.push(path)
+        }
+      }
+    }
+
+    const cp = await this.prisma.checkpoint.create({
+      data: { id: ulid(), sessionId: id, turnId, files: files as any },
       select: { id: true, turnId: true, createdAt: true },
     })
+    return {
+      ...cp,
+      files: files.map((f) => f.path),
+      missed,
+      note: files.length === 0
+        ? '아직 이 세션이 반영한 파일이 없어 되돌릴 내용이 담기지 않았습니다.'
+        : `${files.length}개 파일의 지금 내용을 담았습니다.`,
+    }
+  }
+
+  /** 이 세션이 **실제로 반영한** 파일들 — 되돌리기가 책임지는 범위다. */
+  private async sessionTouchedPaths(sessionId: string): Promise<string[]> {
+    const turns = await this.prisma.sessionTurn.findMany({ where: { sessionId }, select: { id: true } })
+    if (turns.length === 0) return []
+    const runs = await this.prisma.run.findMany({
+      where: { originKind: 'session_turn', originId: { in: turns.map((t) => t.id) } },
+      select: { id: true },
+    })
+    if (runs.length === 0) return []
+    const edits = await this.prisma.artifact.findMany({
+      where: { runId: { in: runs.map((r) => r.id) }, kind: 'edit', accepted: true },
+      select: { payload: true },
+    })
+    const seen = new Set<string>()
+    for (const e of edits) {
+      const path = (e.payload as { path?: string })?.path
+      if (path) seen.add(path)
+    }
+    return [...seen]
   }
 
   /** `POST /api/sessions/:id/checkpoints/:cpId/revert` — 되돌리기 */
+  /**
+   * `GET /api/sessions/:id/checkpoints` — 돌아갈 수 있는 자리들.
+   *
+   * 목록이 없으면 되돌리기는 있으나 마나다. 사람이 어떤 자리가 있는지 볼 수
+   * 없으면 되돌릴 자리를 고를 수도 없다.
+   */
+  async checkpoints(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 볼 수 있습니다.' })
+
+    const rows = await this.prisma.checkpoint.findMany({
+      where: { sessionId: id },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, turnId: true, files: true, revertedAt: true, createdAt: true },
+    })
+    return rows.map((r) => {
+      const files = (Array.isArray(r.files) ? r.files : []) as Array<{ path: string }>
+      return {
+        id: r.id, turnId: r.turnId, revertedAt: r.revertedAt, createdAt: r.createdAt,
+        files: files.map((f) => f.path),
+        // 되돌릴 내용이 있는가 — 없으면 화면이 버튼을 열어 두면 안 된다
+        restorable: files.length > 0,
+      }
+    })
+  }
+
   async revertCheckpoint(id: string, cpId: string, userId: string) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 되돌릴 수 있습니다.' })
+    return this.doRevert(cpId)
+  }
 
-    // 부작용은 되돌아가지 않는다 — 고지
-    return this.prisma.checkpoint.update({
-      where: { id: cpId },
-      data: { revertedAt: new Date() },
-      select: { id: true, revertedAt: true },
-    })
+  /**
+   * 체크포인트로 **실제로 되돌린다** — 파일을 그때 내용으로 다시 쓴다.
+   *
+   * 전에는 `revertedAt` 시각만 찍고 파일은 그대로 뒀다. 화면은 되돌아갔다고
+   * 말하는데 디스크는 그대로였다 — **조용히 거짓말하는 쪽이 못 하는 쪽보다 나쁘다.**
+   *
+   * ## 되돌리기도 되돌릴 수 있어야 한다
+   *
+   * 되돌리기 직전 상태를 새 체크포인트로 남긴다. 잘못 되돌렸을 때 돌아올 자리가
+   * 없으면, 되돌리기 버튼은 누르기 무서운 버튼이 된다.
+   *
+   * ## 명령이 만든 변화는 되돌아가지 않는다
+   *
+   * 우리가 기록하는 건 **우리가 쓴 파일**뿐이다. 승인된 명령이 바꾼 것, 빌드가
+   * 만든 산출물은 여기 없다. 그래서 그 사실을 결과에 담아 화면이 말하게 한다 —
+   * 「전부 원래대로」라고 믿게 두면 안 된다.
+   */
+  private async doRevert(cpId: string) {
+    const cp = await this.prisma.checkpoint.findUnique({ where: { id: cpId } })
+    if (!cp) throw new NotFoundException({ code: 'target_gone', message: '체크포인트를 찾을 수 없습니다.' })
+
+    const files = (Array.isArray(cp.files) ? cp.files : []) as Array<{ path: string; before: string | null }>
+    if (files.length === 0) {
+      throw new BadRequestException({
+        code: 'validation_failed',
+        message: '입력을 확인해 주세요.',
+        detail: '이 체크포인트에는 되돌릴 파일 내용이 없습니다. 파일을 반영한 뒤 생긴 체크포인트만 되돌릴 수 있습니다.',
+      })
+    }
+    if (!(await this.broker.available())) {
+      throw new BadRequestException({
+        code: 'validation_failed',
+        message: '입력을 확인해 주세요.',
+        detail: '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.',
+      })
+    }
+
+    const restored: Array<{ path: string; unchanged: boolean }> = []
+    const failed: Array<{ path: string; error: string }> = []
+    const undo: Array<{ path: string; before: string | null }> = []
+
+    for (const f of files) {
+      // 삭제로 되돌리는 건 지원하지 않는다 — 파일을 지우는 건 복구가 아니라 파괴다
+      if (f.before === null) {
+        failed.push({ path: f.path, error: '이 파일은 새로 만들어진 것이라 되돌리면 지워야 합니다. 직접 지워 주세요.' })
+        continue
+      }
+      try {
+        const w = await this.broker.write(f.path, f.before)
+        undo.push({ path: f.path, before: w.before })
+        restored.push({ path: f.path, unchanged: w.before === f.before })
+      } catch (e) {
+        failed.push({ path: f.path, error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+
+    // 되돌리기 직전 상태를 남긴다 — 되돌리기도 되돌릴 수 있어야 한다
+    let undoId: string | null = null
+    if (undo.length > 0) {
+      undoId = ulid()
+      await this.prisma.checkpoint.create({
+        data: { id: undoId, sessionId: cp.sessionId, turnId: cp.turnId, files: undo as any },
+      })
+    }
+
+    if (restored.length > 0) {
+      await this.prisma.checkpoint.update({ where: { id: cpId }, data: { revertedAt: new Date() } })
+    }
+
+    return {
+      id: cpId,
+      revertedAt: restored.length > 0 ? new Date() : null,
+      restored: restored.map((r) => r.path),
+      /** 이미 그 내용이던 파일 — 되돌릴 게 없었다는 뜻이다. */
+      alreadyMatched: restored.filter((r) => r.unchanged).map((r) => r.path),
+      failed,
+      /** 이 되돌리기를 다시 되돌릴 체크포인트. */
+      undoCheckpointId: undoId,
+      note: '승인된 명령이 바꾼 것과 빌드 산출물은 되돌아가지 않습니다 — 반영된 파일만 복구합니다.',
+    }
   }
 
   /** `POST /api/sessions/:id/processes` — 장기 프로세스 시작 (T-6F) */
@@ -650,7 +795,7 @@ export class CodeSessionService {
     if (!cp) throw new NotFoundException({ code: 'target_gone', message: '체크포인트를 찾을 수 없습니다.' })
     if (cp.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 되돌릴 수 있습니다.' })
 
-    return this.prisma.checkpoint.update({ where: { id: cpId }, data: { revertedAt: new Date() }, select: { id: true, revertedAt: true } })
+    return this.doRevert(cpId)
   }
 
   /** `GET /api/grants/exclusions` — 제외 경로 목록 */

@@ -77,6 +77,11 @@ export class CodeSessionController {
     return this.sessions.checkpoint(id, body.turnId, (req as any).userId as string)
   }
 
+  @Get('sessions/:id/checkpoints')
+  async checkpoints(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.checkpoints(id, (req as any).userId as string)
+  }
+
   @Post('sessions/:id/checkpoints/:cpId/revert')
   async revert(@Req() req: FastifyRequest, @Param('id') id: string, @Param('cpId') cpId: string) {
     return this.sessions.revertCheckpoint(id, cpId, (req as any).userId as string)

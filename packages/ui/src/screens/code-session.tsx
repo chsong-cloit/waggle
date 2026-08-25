@@ -37,6 +37,14 @@ interface Exclusion { id: string; pattern: string; sessionId: string | null }
 interface Denied { id: string; path: string; reason: string; createdAt: string }
 interface Process { id: string; command: string; state: string; startedAt: string; stoppedAt: string | null }
 interface IndexStatus { state: string; symbolCount: number; fileCount: number; rootPath?: string }
+interface Checkpoint {
+  id: string
+  turnId: string
+  files: string[]
+  restorable: boolean
+  revertedAt: string | null
+  createdAt: string
+}
 interface Progress { path: string; content: string; hasProgress: boolean }
 interface Context {
   docs: Array<{ id: string; kind: string }>
@@ -285,6 +293,7 @@ function SessionView({
   const [turns, setTurns] = useState<Turn[]>([])
   const [context, setContext] = useState<Context | null>(null)
   const [index, setIndex] = useState<IndexStatus | null>(null)
+  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
   const [grants, setGrants] = useState<Grant[]>([])
   const [processes, setProcesses] = useState<Process[]>([])
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -294,11 +303,12 @@ function SessionView({
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const [s, t, c, i, g, p, pr] = await Promise.allSettled([
+    const [s, t, c, i, cp, g, p, pr] = await Promise.allSettled([
       api.get<Session>(`/api/sessions/${sessionId}`),
       api.get<Turn[]>(`/api/sessions/${sessionId}/turns`),
       api.get<Context>(`/api/sessions/${sessionId}/context`),
       api.get<IndexStatus>(`/api/sessions/${sessionId}/index`),
+      api.get<Checkpoint[]>(`/api/sessions/${sessionId}/checkpoints`),
       api.get<Grant[]>(`/api/sessions/${sessionId}/grants`),
       api.get<Process[]>(`/api/sessions/${sessionId}/processes`),
       api.get<Progress>(`/api/sessions/${sessionId}/progress`),
@@ -307,6 +317,7 @@ function SessionView({
     if (t.status === 'fulfilled') setTurns(t.value)
     if (c.status === 'fulfilled') setContext(c.value)
     if (i.status === 'fulfilled') setIndex(i.value)
+    if (cp.status === 'fulfilled') setCheckpoints(cp.value)
     if (g.status === 'fulfilled') setGrants(g.value)
     if (p.status === 'fulfilled') setProcesses(p.value)
     if (pr.status === 'fulfilled') setProgress(pr.value)
@@ -486,6 +497,7 @@ function SessionView({
         broker={broker}
         context={context}
         index={index}
+        checkpoints={checkpoints}
         grants={grants}
         processes={processes}
         offline={offline}
@@ -592,6 +604,24 @@ function ArtifactBlock({
   const call = async (path: string, body?: unknown) => {
     try { await api.post(path, body ?? {}); onChanged() }
     catch (e) { onError((e as ApiError).message) }
+  }
+
+  // **모델이 최종적으로 한 말.** 이게 화면에서 제일 중요한데, 전에는 렌더러가 없어
+  // 맨 아래 «알 수 없는 종류» 로 떨어져 `{"text": "..."}` 라는 JSON 덩어리로 보였다.
+  if (artifact.kind === 'answer') {
+    const text = String(p.text ?? '').trim()
+    if (!text) return null
+    return (
+      <section className="mt-2 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">답</span>
+          {artifact.grounds.length > 0 && (
+            <span className="text-label text-ink-secondary">근거 {artifact.grounds.length}건</span>
+          )}
+        </div>
+        <p className="m-0 mt-1.5 whitespace-pre-wrap text-body-sm leading-relaxed text-foreground">{text}</p>
+      </section>
+    )
   }
 
   if (artifact.kind === 'plan') {
@@ -829,12 +859,13 @@ function ArtifactBlock({
 // ────────────────────────── 오른쪽 레일 ──────────────────────────
 
 function RightRail({
-  session, broker, context, index, grants, processes, offline, onPatch, onChanged,
+  session, broker, context, index, checkpoints, grants, processes, offline, onPatch, onChanged,
 }: {
   session: Session
   broker: { on: boolean; reason: string | null }
   context: Context | null
   index: IndexStatus | null
+  checkpoints: Checkpoint[]
   grants: Grant[]
   processes: Process[]
   offline: boolean
@@ -843,6 +874,7 @@ function RightRail({
 }) {
   const [note, setNote] = useState(session.resumeNote)
   const savedNote = useRef(session.resumeNote)
+  const [revertNote, setRevertNote] = useState<string | null>(null)
   useEffect(() => { setNote(session.resumeNote); savedNote.current = session.resumeNote }, [session.resumeNote])
 
   const work = grants.find((g) => g.tier === 'work')
@@ -953,6 +985,51 @@ function RightRail({
         <p className="m-0 mt-1 text-label text-ink-secondary">
           끝나지 않는 명령은 턴을 붙잡지 않습니다.
         </p>
+      </section>
+
+      <section className="mt-3 border-t border-line pt-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">돌아갈 자리</p>
+        {checkpoints.length === 0 ? (
+          <p className="m-0 mt-1 text-label text-ink-secondary">
+            아직 없습니다. 변경을 <strong className="font-semibold text-foreground">반영</strong>하면 그 직전 내용이 자동으로 남습니다.
+          </p>
+        ) : (
+          <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
+            {checkpoints.slice(0, 6).map((cp) => (
+              <li key={cp.id} className="flex items-start justify-between gap-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-body-sm text-foreground">{cp.files.join(', ') || '담긴 파일 없음'}</span>
+                  <span className="block text-label text-ink-secondary">
+                    {new Date(cp.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    {cp.revertedAt ? ' · 되돌림' : ''}
+                  </span>
+                </span>
+                <button
+                  onClick={async () => {
+                    const r = await api
+                      .post<{ restored: string[]; failed: Array<{ path: string; error: string }> }>(
+                        `/api/sessions/${session.id}/checkpoints/${cp.id}/revert`, {},
+                      )
+                      .catch((e) => { setRevertNote(e?.text ?? '되돌리지 못했습니다.'); return null })
+                    if (!r) return
+                    setRevertNote(
+                      r.failed.length > 0
+                        ? `${r.restored.length}개 복구 · ${r.failed.length}개 실패 — ${r.failed[0].error}`
+                        : `${r.restored.join(', ')} 를 이 시점으로 되돌렸습니다. 명령이 바꾼 것은 되돌아가지 않습니다.`,
+                    )
+                    onChanged()
+                  }}
+                  disabled={offline || !cp.restorable}
+                  title={cp.restorable ? '이 시점 내용으로 파일을 되돌립니다' : '담긴 내용이 없어 되돌릴 수 없습니다'}
+                  className="shrink-0 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-50"
+                >
+                  되돌리기
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {revertNote && <p className="m-0 mt-1.5 text-label text-foreground">{revertNote}</p>}
       </section>
 
       <section className="mt-3 border-t border-line pt-3">

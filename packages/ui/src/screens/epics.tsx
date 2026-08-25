@@ -454,7 +454,9 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
   const [startsOn, setStartsOn] = useState(epic.startsOn ?? '')
   const [endsOn, setEndsOn] = useState(epic.endsOn ?? '')
   const [version, setVersion] = useState(epic.version ?? 0)
-  const [eligible, setEligible] = useState<{ ok: boolean; reason?: string } | null>(null)
+  const [eligible, setEligible] = useState<{ ok: boolean; reason?: string; needsInstruction?: boolean } | null>(null)
+  /** 사용자가 적어 주는 자연어 — 팀 문서가 없어도 이 말이 근거가 된다 */
+  const [instruction, setInstruction] = useState('')
   const [draft, setDraft] = useState<DraftResult | null>(null)
   const [split, setSplit] = useState<SplitResult | null>(null)
   const [picked, setPicked] = useState<Set<number>>(new Set())
@@ -515,17 +517,27 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
     }
   }
 
-  // AI 를 켤 수 없는 사유는 «비활성 + 사유» 로 함께 말한다. 회색 버튼만 남기지 않는다.
+  /**
+   * AI 를 켤 수 없는 사유는 «비활성 + 사유» 로 함께 말한다. 회색 버튼만 남기지 않는다.
+   *
+   * **팀 문서 0건은 더 이상 «못 한다»가 아니다.** 사용자가 원하는 내용을 적어 주면
+   * 그 문장이 근거가 된다 — 그래서 막는 대신 «적어 달라»고 한다.
+   */
+  const needsInstruction = !!eligible?.needsInstruction
+  const said = instruction.trim()
   const aiReason = offline ? '오프라인 — 마지막으로 받은 내용입니다.'
     : !aiConnected ? 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.'
-    : eligible && !eligible.ok && eligible.reason === 'no_team_docs' ? '이 팀에 아직 공유된 문서가 없습니다.'
+    : needsInstruction && !said ? '이 팀에 공유된 문서가 없습니다 — 무엇을 하려는지 적어 주세요.'
     : eligible && !eligible.ok ? '지금은 AI를 켤 수 없습니다.'
     : null
 
   const runDraft = async () => {
     setBusy(true); setRunning('draft')
     try {
-      setDraft(await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, { fields: ['goal', 'scope', 'dod'] }))
+      setDraft(await api.post<DraftResult>(`/api/epics/${epic.id}/draft`, {
+        fields: ['goal', 'scope', 'dod'],
+        ...(said ? { instruction: said } : {}),
+      }))
       setSaveError(null)
     } catch (e) {
       setSaveError(`AI로 채우지 못했습니다 — ${(e as ApiError).text}`)
@@ -535,7 +547,7 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
   const runSplit = async () => {
     setBusy(true); setRunning('split')
     try {
-      const res = await api.post<SplitResult>(`/api/epics/${epic.id}/split`, {})
+      const res = await api.post<SplitResult>(`/api/epics/${epic.id}/split`, said ? { instruction: said } : {})
       setSplit(res)
       // 중복은 자동으로 체크 해제된다
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
@@ -801,10 +813,30 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
               )}
           </div>
 
+          {/*
+            **AI 에게 시킬 말.** 팀 문서만 근거로 삼으면 새 에픽은 채울 수가 없다 —
+            읽을 게 없으니 「이 에픽의 목표를 정의한다」 같은 동어반복이 나온다.
+            무엇을 하려는지는 이 에픽을 세운 사람이 알고 있고, 그 문장이 곧 근거다.
+          */}
+          <div>
+            <label htmlFor={`ins-${epic.id}`} className="text-label text-ink-secondary">
+              AI에게 시킬 말 {needsInstruction && <span className="text-warning">· 문서가 없어 이 칸이 필요합니다</span>}
+            </label>
+            <textarea
+              id={`ins-${epic.id}`}
+              rows={2}
+              value={instruction}
+              disabled={offline}
+              onChange={(e) => setInstruction(e.target.value)}
+              placeholder="예) 검색이 3초 걸려서 이탈이 큽니다. 색인을 바꿔 0.5초로 줄이려 합니다."
+              className={cn(field, 'resize-y', needsInstruction && !said && 'border-warning')}
+            />
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void runDraft()} disabled={busy || !!aiReason}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50">
-              {running === 'draft' ? 'AI가 문서를 읽는 중…' : 'AI로 채우기'}
+              {running === 'draft' ? 'AI가 읽는 중…' : 'AI로 채우기'}
             </button>
             <button onClick={() => void runSplit()} disabled={busy || !!aiReason}
               className="rounded-md border border-border px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-50">
@@ -853,7 +885,8 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
                       d.grounds.map((g) => (
                         <button key={g.id} onClick={() => setOpenGround(openGround === g.id ? null : g.id)}
                           className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground">
-                          근거 · {g.refId}
+                          {/* 사용자 입력은 되짚을 문서가 없다 — ULID 를 보여 줘 봐야 읽을 수 없다 */}
+                          {g.kind === 'user_input' ? '근거 · 내가 적은 내용' : `근거 · ${g.refId}`}
                         </button>
                       ))
                     ) : (

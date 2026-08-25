@@ -70,6 +70,7 @@ export function Board() {
   const [dragging, setDragging] = useState<Card | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [closing, setClosing] = useState(false)
+  const [planning, setPlanning] = useState(false)
 
   const meId = getMe()?.user.id ?? null
 
@@ -191,6 +192,13 @@ export function Board() {
         <a href="#/backlog" className="rounded-md border border-line px-2.5 py-1 text-label text-foreground no-underline hover:bg-inset">
           백로그
         </a>
+        {/* 스프린트 계획은 문서보다 말로 먼저 정해진다 — 그 말을 그대로 받아 스토리로 쪼갠다 */}
+        <button
+          onClick={() => setPlanning(true)}
+          className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+        >
+          AI로 스토리 짜기
+        </button>
         {data?.sprint?.state === 'active' && (
           <button onClick={() => setClosing(true)} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
             스프린트 닫기
@@ -363,6 +371,273 @@ export function Board() {
             })
           }}
         />
+      )}
+
+      {planning && sprintId && (
+        <PlanSprint
+          sprintId={sprintId}
+          sprintName={active?.name ?? ''}
+          members={members}
+          onCancel={() => setPlanning(false)}
+          onCommitted={() => { setPlanning(false); void load(sprintId) }}
+        />
+      )}
+    </div>
+  )
+}
+
+// ────────────────────── AI로 스토리 짜기 ──────────────────────
+
+interface PlanCandidate {
+  title: string
+  description: string
+  dod: Array<{ id: string; text: string; checked: boolean }>
+  size: number | null
+  type: string
+  assigneeId: string | null
+  assigneeName: string | null
+  epicId: string | null
+  duplicateOf?: string
+}
+
+/**
+ * 스프린트 스토리 짜기 — **말한 대로 쪼개고, 사람이 승인한 것만 만든다.**
+ *
+ * 계획은 회의에서 말로 정해진다. 그걸 옮겨 적는 사람이 여기 앉아 있으므로 «누가 뭘
+ * 할지»를 자연어 그대로 받는다. 나온 후보는 **아직 이슈가 아니다** — 제목·담당·크기를
+ * 고칠 수 있고, 고른 것만 만들어진다(R-87).
+ */
+function PlanSprint({
+  sprintId, sprintName, members, onCancel, onCommitted,
+}: {
+  sprintId: string
+  sprintName: string
+  members: Member[]
+  onCancel: () => void
+  onCommitted: () => void
+}) {
+  const [instruction, setInstruction] = useState('')
+  const [candidates, setCandidates] = useState<PlanCandidate[] | null>(null)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [undoToken, setUndoToken] = useState<string | null>(null)
+
+  const said = instruction.trim()
+
+  const run = async () => {
+    if (!said || busy) return
+    setBusy(true); setErr(null)
+    try {
+      const res = await api.post<{ runId: string; candidates: PlanCandidate[] }>(
+        `/api/sprints/${sprintId}/plan`, { instruction: said },
+      )
+      setCandidates(res.candidates)
+      // 이미 있는 것과 제목이 같은 후보는 꺼 둔다 — 같은 일을 두 번 만들지 않는다
+      setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
+      if (res.candidates.length === 0) setErr('쪼갤 거리를 찾지 못했습니다. 무엇을 할지 조금 더 구체적으로 적어 보세요.')
+    } catch (e) {
+      setErr((e as ApiError).text)
+    } finally { setBusy(false) }
+  }
+
+  const commit = async () => {
+    if (!candidates || picked.size === 0 || busy) return
+    setBusy(true); setErr(null)
+    try {
+      const items = candidates.filter((_, i) => picked.has(i))
+      const res = await api.post<{ items: unknown[]; undoToken: string }>(
+        `/api/sprints/${sprintId}/plan/commit`, { items },
+      )
+      setUndoToken(res.undoToken)
+      setCandidates(null)
+      onCommitted()
+      window.setTimeout(() => setUndoToken(null), 10_000)
+    } catch (e) {
+      setErr((e as ApiError).text)
+    } finally { setBusy(false) }
+  }
+
+  const edit = (i: number, patch: Partial<PlanCandidate>) => {
+    if (!candidates) return
+    const next = [...candidates]
+    next[i] = { ...next[i], ...patch }
+    setCandidates(next)
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      role="dialog" aria-modal="true" aria-label="AI로 스토리 짜기"
+      onClick={onCancel}
+    >
+      <div
+        className="flex max-h-[85vh] w-[860px] max-w-full flex-col overflow-hidden rounded-xl border border-border-strong bg-panel"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2.5">
+          <h2 className="m-0 text-body font-semibold text-foreground">AI로 스토리 짜기</h2>
+          <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">{sprintName}</span>
+          <button
+            onClick={onCancel}
+            className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            닫기
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <label htmlFor="plan-ins" className="text-label text-ink-secondary">
+            이번 스프린트에 누가 무엇을 할지 적어 주세요
+          </label>
+          <textarea
+            id="plan-ins"
+            autoFocus
+            rows={3}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            placeholder="예) 이번 스프린트는 결제를 붙인다. 보라가 카드 결제 연동하고, 준이 결제 실패 화면이랑 재시도 처리. 정산 리포트는 다음으로 미룬다."
+            className="mt-1 w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground focus:border-accent focus:outline-none"
+          />
+
+          {err && (
+            <p className="m-0 mt-2 flex items-center gap-2 rounded-md border border-border bg-danger-surface px-3 py-1.5 text-body-sm text-danger">
+              <Icon paths={icons.warning} size={14} className="flex-none" />
+              {err}
+            </p>
+          )}
+
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              onClick={() => void run()}
+              disabled={!said || busy}
+              className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+            >
+              {busy && !candidates ? 'AI가 쪼개는 중…' : candidates ? '다시 짜기' : '스토리로 쪼개기'}
+            </button>
+            {busy && !candidates && (
+              <span className="text-label text-ink-secondary" aria-live="polite">30초 안팎 걸립니다.</span>
+            )}
+          </div>
+
+          {/* 후보 — 아직 만들어지지 않았다. 파선 + 배지로 «확정 전»임을 남긴다. */}
+          {candidates && candidates.length > 0 && (
+            <div className="mt-3 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+              <p className="m-0 mb-2 flex items-center gap-2 text-body-sm text-foreground">
+                <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
+                <b>{candidates.length}건</b> — 아직 만들어지지 않았습니다. 고칠 수 있습니다.
+              </p>
+              <div className="flex flex-col gap-2">
+                {candidates.map((c, i) => (
+                  <div key={i} className="rounded-md border border-border bg-card px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox" checked={picked.has(i)}
+                        aria-label={`${c.title} 선택`}
+                        onChange={(e) => {
+                          const n = new Set(picked)
+                          if (e.target.checked) n.add(i); else n.delete(i)
+                          setPicked(n)
+                        }}
+                        className="size-4 flex-none accent-[var(--w-accent)]"
+                      />
+                      <input
+                        value={c.title}
+                        onChange={(e) => edit(i, { title: e.target.value })}
+                        aria-label={`후보 ${i + 1} 제목`}
+                        className="min-w-0 flex-1 rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none"
+                      />
+                      {c.duplicateOf && (
+                        <span className="flex flex-none items-center gap-1 rounded-sm border border-warning bg-warning-surface px-1.5 py-0.5 text-label text-warning">
+                          <Icon paths={icons.warning} size={12} />이미 있음 · {c.duplicateOf}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-6">
+                      <select
+                        value={c.assigneeId ?? ''}
+                        onChange={(e) => edit(i, { assigneeId: e.target.value || null })}
+                        aria-label={`후보 ${i + 1} 담당`}
+                        className="rounded-md border border-border bg-inset px-1.5 py-1 text-label text-foreground"
+                      >
+                        <option value="">담당 없음</option>
+                        {members.filter((m) => m.active).map((m) => (
+                          <option key={m.id} value={m.id}>{m.name}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={c.size ?? ''}
+                        onChange={(e) => edit(i, { size: e.target.value ? Number(e.target.value) : null })}
+                        aria-label={`후보 ${i + 1} 크기`}
+                        className="rounded-md border border-border bg-inset px-1.5 py-1 text-label text-foreground"
+                      >
+                        <option value="">크기 미입력</option>
+                        {[1, 2, 3, 5, 8, 13].map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                      <select
+                        value={c.type}
+                        onChange={(e) => edit(i, { type: e.target.value })}
+                        aria-label={`후보 ${i + 1} 타입`}
+                        className="rounded-md border border-border bg-inset px-1.5 py-1 text-label text-foreground"
+                      >
+                        <option value="story">스토리</option>
+                        <option value="task">태스크</option>
+                        <option value="bug">버그</option>
+                      </select>
+                      {c.dod.length > 0 && (
+                        <span className="text-label text-ink-secondary">완료 조건 {c.dod.length}건</span>
+                      )}
+                    </div>
+
+                    {c.description && (
+                      <p className="m-0 mt-1 pl-6 text-body-sm text-ink-secondary">{c.description}</p>
+                    )}
+                    {c.dod.length > 0 && (
+                      <ul className="m-0 mt-1 list-none pl-6">
+                        {c.dod.map((d) => (
+                          <li key={d.id} className="text-label text-ink-secondary">· {d.text}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {candidates && candidates.length > 0 && (
+          <div className="flex flex-none items-center justify-end gap-2 border-t border-line px-4 py-2.5">
+            <span className="mr-auto text-label text-ink-secondary">고른 것만 이 스프린트에 담깁니다.</span>
+            <button
+              onClick={() => void commit()}
+              disabled={picked.size === 0 || busy}
+              className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50"
+            >
+              {busy ? '만드는 중…' : `선택한 ${picked.size}건 만들기`}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {undoToken && (
+        <div
+          className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
+          role="status" aria-live="polite"
+          onClick={(e) => e.stopPropagation()}
+        >
+          담았습니다.
+          <button
+            onClick={async () => {
+              try { await api.post('/api/sprints/plan/undo', { undoToken }); setUndoToken(null); onCommitted() }
+              catch (e) { setErr((e as ApiError).text) }
+            }}
+            className="text-accent-strong underline"
+          >
+            되돌리기
+          </button>
+        </div>
       )}
     </div>
   )

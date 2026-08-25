@@ -11,11 +11,13 @@ import { IssueExtensionService } from './issue-extension.service.js'
 import { QueryService } from './query.service.js'
 import { SavedFilterService } from './saved-filter.service.js'
 import { SprintService } from './sprint.service.js'
+import { SprintAiService } from './sprint-ai.service.js'
 import { WorkflowService } from './workflow.service.js'
 import { BoardAdvancedService } from './board-advanced.service.js'
 import { ProjectController } from './project.controller.js'
 import { EpicController } from './epic.controller.js'
 import { EpicAiController } from './epic-ai.controller.js'
+import { SprintAiController } from './sprint-ai.controller.js'
 import { IssueController } from './issue.controller.js'
 import { BoardAdvancedController } from './board-advanced.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
@@ -31,14 +33,17 @@ import { InboxModule } from '../inbox/inbox.module.js'
  */
 @Module({
   imports: [LlmModule, InboxModule],
-  controllers: [ProjectController, EpicController, EpicAiController, IssueController, BoardAdvancedController],
+  controllers: [
+    ProjectController, EpicController, EpicAiController,
+    SprintAiController, IssueController, BoardAdvancedController,
+  ],
   providers: [
     ProjectService, StatusService,
     EpicService, EpicAiService,
     IssueService, TransitionService,
     CommentService, AttachmentService,
     IssueExtensionService, QueryService,
-    SavedFilterService, SprintService,
+    SavedFilterService, SprintService, SprintAiService,
     WorkflowService, BoardAdvancedService,
   ],
   exports: [
