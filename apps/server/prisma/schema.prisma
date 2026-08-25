@@ -716,6 +716,8 @@ model GrantExclusion {
   pattern   String
   builtin   Boolean @default(false)
 
+  /// 같은 무늬를 두 번 넣지 못하게 — 실제로 `/etc/*` 가 네 줄 쌓여 있었다.
+  /// 부분 인덱스라 Prisma 스키마로는 표현되지 않는다(마이그레이션 SQL 에 있다).
   @@map("grant_exclusion")
 }
 

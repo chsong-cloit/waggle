@@ -340,7 +340,8 @@ export class CodeSessionService {
         sessionId: id,
         path: normalizedPath,
         mode: body.mode,
-        tier: body.tier ?? 'work',
+        // 권한과 등급은 하나다 — 쓰기면 고칠 폴더, 읽기면 참고
+        tier: body.tier ?? (body.mode === 'read' ? 'reference' : 'work'),
         grantedBy: userId,
       },
       select: { id: true, path: true, mode: true, tier: true },
@@ -936,12 +937,24 @@ export class CodeSessionService {
     })
   }
 
-  /** `POST /api/grants/exclusions` — 제외 경로 추가 */
+  /**
+   * `POST /api/grants/exclusions` — 읽지 않을 경로 추가.
+   *
+   * **같은 무늬를 두 번 넣지 않는다.** 검사가 없어서 실제로 `/etc/*` 가 네 줄
+   * 쌓여 있었다. 목록은 한 번 어지러워지면 아무도 안 읽게 되고, 안 읽는 목록은
+   * 있으나 마나다.
+   */
   async addExclusion(sessionId: string | null, pattern: string, _userId: string) {
-    if (!pattern.trim()) {
-      throw new UnprocessableEntityException({ code: 'validation_failed', message: '제외할 경로나 패턴을 적어야 합니다.' })
+    const clean = pattern.trim()
+    if (!clean) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '읽지 않을 경로나 무늬를 적어야 합니다.' })
     }
-    return this.prisma.grantExclusion.create({ data: { id: ulid(), sessionId, pattern: pattern.trim(), builtin: false } })
+    // 전역 기본은 세션 목록에도 나오므로 둘 다 본다
+    const dup = await this.prisma.grantExclusion.findFirst({
+      where: { pattern: clean, OR: [{ sessionId }, { sessionId: null }] },
+    })
+    if (dup) return { ...dup, alreadyThere: true }
+    return this.prisma.grantExclusion.create({ data: { id: ulid(), sessionId, pattern: clean, builtin: false } })
   }
 
   /** `DELETE /api/grants/exclusions` — 제외 경로 제거. **기본 제외는 지울 수 없다.** */
@@ -959,16 +972,32 @@ export class CodeSessionService {
   }
 
   /** `PATCH /api/grants/:id` — 승인 철회·권한 변경 */
+  /**
+   * 승인 권한 바꾸기.
+   *
+   * **`mode` 와 `tier` 는 늘 같이 움직인다.** 전에는 `mode` 만 바꿔서, 읽기로
+   * 승인한 폴더를 「권한 바꾸기」로 눌러도 `tier` 는 `reference` 로 남았다.
+   * 에이전트는 `tier === 'work'` 만 보므로, 사람은 **잘못 승인한 걸 되돌릴 방법이
+   * 아예 없었다** — 화면은 「읽기 + 쓰기」라는데 세션은 계속 「폴더가 없다」고 했다.
+   *
+   * 사람에게 이건 축이 하나다. 「고칠 수 있는가, 읽기만인가.」 그러니 하나로 움직인다.
+   */
   async updateGrant(grantId: string, userId: string, body: { mode?: 'read' | 'write'; revoked?: boolean }) {
     const grant = await this.prisma.localGrant.findUnique({ where: { id: grantId }, include: { session: true } })
     if (!grant) throw new NotFoundException({ code: 'target_gone', message: '승인을 찾을 수 없습니다.' })
     if (grant.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 변경할 수 있습니다.' })
 
     const data: any = {}
-    if (body.mode) data.mode = body.mode
+    if (body.mode) {
+      data.mode = body.mode
+      data.tier = body.mode === 'write' ? 'work' : 'reference'
+    }
     if (body.revoked) data.revokedAt = new Date()
 
-    return this.prisma.localGrant.update({ where: { id: grantId }, data, select: { id: true, path: true, mode: true, revokedAt: true } })
+    return this.prisma.localGrant.update({
+      where: { id: grantId }, data,
+      select: { id: true, path: true, mode: true, tier: true, revokedAt: true },
+    })
   }
 
   /** `DELETE /api/grants/:id` — 승인 삭제 */

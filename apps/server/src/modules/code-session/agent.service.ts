@@ -436,7 +436,15 @@ export class AgentService {
       const grants = await this.prisma.localGrant.findMany({ where: { sessionId, revokedAt: null } })
       const work = grants.find((g) => g.tier === 'work')
       if (!work) {
-        return await fail('승인된 작업 폴더가 없습니다. «로컬 접근»에서 폴더를 먼저 승인하세요.')
+        // **무엇이 문제인지 말한다.** 「폴더를 승인하세요」만 있으면, 읽기로 승인해
+        // 둔 사람은 「승인했는데?」 하고 막힌다 — 실제로 그렇게 막혔다.
+        const readOnly = grants.filter((g) => g.tier !== 'work')
+        return await fail(
+          readOnly.length > 0
+            ? `승인한 폴더가 «읽기만»으로 되어 있습니다 — ${readOnly.map((g) => g.path).join(', ')}. ` +
+              '«로컬 접근»에서 «고칠 수 있게»로 바꾸세요.'
+            : '아직 승인한 폴더가 없습니다. «로컬 접근» 탭에서 폴더를 승인하세요.',
+        )
       }
       if (!(await this.broker.available())) {
         return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.')

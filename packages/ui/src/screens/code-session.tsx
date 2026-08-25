@@ -33,7 +33,7 @@ interface Session {
 
 interface Turn { id: string; seq: number; input: string; runId: string | null; state: string; createdAt: string }
 interface Grant { id: string; path: string; mode: 'read' | 'write'; tier: string; grantedAt: string; revokedAt: string | null }
-interface Exclusion { id: string; pattern: string; sessionId: string | null }
+interface Exclusion { id: string; pattern: string; sessionId: string | null; builtin?: boolean; alreadyThere?: boolean }
 interface Denied { id: string; path: string; reason: string; createdAt: string }
 interface Process {
   id: string; command: string; state: string; startedAt: string; stoppedAt: string | null
@@ -73,7 +73,7 @@ interface RunDetail {
 const BROKER_KEY = 'waggle-local-broker'
 
 /**
- * 승인된 작업 폴더가 있으면 브로커를 켠다.
+ * 고칠 수 있는 폴더가 승인돼 있으면 브로커를 켠다.
  *
  * 예전에는 아무도 이 다리를 놓지 않아, 폴더를 승인해도 서버는 파일에 닿을 수 없었다 —
  * 세션이 «도는 중»에서 멈추던 이유의 절반이다.
@@ -89,7 +89,7 @@ function useBroker(workPath: string | undefined): { on: boolean; reason: string 
       return
     }
     if (!workPath) {
-      setState({ on: false, reason: '승인된 작업 폴더가 없습니다.' })
+      setState({ on: false, reason: '고칠 수 있는 폴더를 아직 승인하지 않았습니다.' })
       return
     }
     let alive = true
@@ -775,7 +775,7 @@ function ArtifactBlock({
           {String(p.command ?? '')}
         </pre>
         <p className="m-0 mt-1.5 text-label text-ink-secondary">
-          작업 폴더 — <span className="font-mono">{String(p.cwd ?? '—')}</span>
+          돌아간 곳 — <span className="font-mono">{String(p.cwd ?? '—')}</span>
           {p.effect ? ` · 예상 영향 — ${String(p.effect)}` : ''}
         </p>
         {p.safetyBlock
@@ -1006,13 +1006,21 @@ function RightRail({
       </section>
 
       <section className="mt-3 border-t border-line pt-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">로컬 접근</p>
-        {work
-          ? <p className="m-0 mt-1 font-mono text-mono-sm text-foreground">{work.path}</p>
-          : <p className="m-0 mt-1 text-body-sm text-ink-secondary">승인된 작업 폴더가 없습니다.</p>}
-        <p className="m-0 mt-0.5 text-label text-ink-secondary">
-          참고 폴더 {refs.length}{refs.length > 0 ? ' · 읽기만' : ''}
-        </p>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인한 폴더</p>
+        {work ? (
+          <p className="m-0 mt-1 font-mono text-mono-sm text-foreground">{work.path}</p>
+        ) : refs.length > 0 ? (
+          // **무엇이 문제인지 말한다.** 「없습니다」만 있으면 읽기로 승인해 둔 사람은
+          // 「승인했는데?」 하고 막힌다 — 실제로 그렇게 막혔다.
+          <p className="m-0 mt-1 text-body-sm text-warning">
+            «읽기만»으로 승인돼 있습니다. 고치려면 «로컬 접근»에서 «고칠 수 있게»로 바꾸세요.
+          </p>
+        ) : (
+          <p className="m-0 mt-1 text-body-sm text-ink-secondary">아직 승인한 폴더가 없습니다.</p>
+        )}
+        {refs.length > 0 && (
+          <p className="m-0 mt-0.5 text-label text-ink-secondary">읽기만 {refs.length}곳</p>
+        )}
         <p className={cn('m-0 mt-1 text-label', broker.on ? 'text-ink-secondary' : 'text-warning')}>
           {broker.on ? '로컬 브로커 켜짐 — 파일을 읽을 수 있습니다.' : broker.reason ?? '로컬 브로커 꺼짐'}
         </p>
@@ -1154,8 +1162,8 @@ function RightRail({
 // ────────────────────────── 로컬 접근 ──────────────────────────
 
 /**
- * 시안 Code8 — 탐색은 승인받은 범위 안에서만 진행한다.
- * 참고 폴더에는 **쓰기 도구가 유효 집합에서 빠진다** — 승인 거부가 아니라 호출 자체가 불가능하다.
+ * 시안 Code8 — 승인한 폴더 밖은 읽지도 고치지도 못한다.
+ * «읽기만» 폴더에는 **고치는 도구 자체가 없다** — 거절당하는 게 아니라 부를 수가 없다.
  * 막힌 접근은 **조용히 실패하지 않는다** — 무엇을 읽으려 했는지 사람이 확인할 수 있다.
  */
 function AccessPane({
@@ -1165,7 +1173,9 @@ function AccessPane({
   const [denied, setDenied] = useState<Denied[]>([])
   const [pattern, setPattern] = useState('')
   const [newPath, setNewPath] = useState('')
-  const [newTier, setNewTier] = useState<'work' | 'reference'>('reference')
+  // **기본은 «고칠 수 있게»다.** 처음 승인하는 폴더는 대개 일할 폴더인데
+  // 읽기로 기본을 두면, 경로만 넣고 누른 사람이 「승인했는데 왜 안 되지」에 빠진다.
+  const [newTier, setNewTier] = useState<'work' | 'reference'>('work')
   const [err, setErr] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -1179,10 +1189,22 @@ function AccessPane({
 
   useEffect(() => { void load() }, [load])
 
+  /** 무늬 하나를 더한다 — **이미 있으면 그렇게 말한다.** 조용히 넘기면 또 누른다. */
+  const addPattern = async () => {
+    const clean = pattern.trim()
+    if (!clean) return
+    try {
+      const r = await api.post<{ alreadyThere?: boolean }>('/api/grants/exclusions', { sessionId, pattern: clean })
+      setPattern('')
+      setErr(r.alreadyThere ? `«${clean}» 는 이미 목록에 있습니다.` : null)
+      await load()
+    } catch (e) { setErr((e as ApiError).message) }
+  }
+
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
       <p className="m-0 text-body-sm text-ink-secondary">
-        탐색은 승인받은 범위 안에서만 진행합니다. 범위 밖은 도구가 거부합니다.
+        승인한 폴더 밖은 읽지도 고치지도 못합니다. 시도하면 «막힌 접근»에 남습니다.
       </p>
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
 
@@ -1195,33 +1217,45 @@ function AccessPane({
         {grants.length === 0
           ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">승인된 폴더가 없습니다. 폴더를 승인해야 파일을 읽을 수 있습니다.</p>
           : (
-            <table className="mt-2 w-full border-collapse text-body-sm">
+            <table className="mt-2 w-full table-auto border-collapse text-body-sm">
               <thead>
                 <tr className="border-b border-line text-left">
-                  {['경로', '권한', '등급', '승인', '작업'].map((h) => (
-                    <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  {['폴더', '할 수 있는 것', '승인', ''].map((h) => (
+                    <th key={h} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {grants.map((g) => (
                   <tr key={g.id} className="border-b border-line">
-                    <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{g.path}</td>
-                    <td className="px-2 py-1.5 text-ink-secondary">{g.mode === 'write' ? '읽기 + 쓰기' : '읽기'}</td>
-                    <td className="px-2 py-1.5 text-ink-secondary">{g.tier === 'work' ? '작업 폴더' : '참고 폴더'}</td>
-                    <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                    <td className="w-full break-all px-2 py-1.5 font-mono text-mono-sm text-foreground">{g.path}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5">
+                      {/* 권한과 등급은 사람에게 축이 하나다 — 고칠 수 있는가, 읽기만인가.
+                          앰버는 「처리 필요」축이라 여기 쓰지 않는다. 모양(자물쇠)과 글자가 같이 말한다. */}
+                      <span className={cn(
+                        'inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-label',
+                        g.tier === 'work'
+                          ? 'border-line-strong bg-inset text-foreground'
+                          : 'border-line bg-transparent text-ink-secondary',
+                      )}>
+                        <Icon paths={g.tier === 'work' ? icons.code : icons.lock} size={11} aria-hidden="true" />
+                        {g.tier === 'work' ? '읽기 · 고치기' : '읽기만'}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
                       {new Date(g.grantedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}
                     </td>
-                    <td className="flex gap-1 px-2 py-1.5">
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      <span className="inline-flex gap-1">
                       <button
                         onClick={async () => {
                           try { await api.patch(`/api/grants/${g.id}`, { mode: g.mode === 'write' ? 'read' : 'write' }); onChanged(); await load() }
                           catch (e) { setErr((e as ApiError).message) }
                         }}
                         disabled={offline}
-                        className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+                        className="whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
                       >
-                        권한 바꾸기
+                        {g.mode === 'write' ? '읽기만으로' : '고칠 수 있게'}
                       </button>
                       <button
                         onClick={async () => {
@@ -1229,10 +1263,11 @@ function AccessPane({
                           catch (e) { setErr((e as ApiError).message) }
                         }}
                         disabled={offline}
-                        className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+                        className="whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
                       >
-                        철회
+                        해제
                       </button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -1240,7 +1275,8 @@ function AccessPane({
             </table>
           )}
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          참고 폴더에는 쓰기 도구가 유효 집합에서 빠집니다 — 승인 거부가 아니라 <strong className="font-semibold text-foreground">호출 자체가 불가능</strong>합니다.
+          <strong className="font-semibold text-foreground">코딩 세션에는 «읽기 · 고치기» 폴더가 하나 필요합니다.</strong>{' '}
+          «읽기만» 폴더는 참고용이라 파일을 못 고칩니다 — 거절당하는 게 아니라 고치는 도구 자체가 없습니다.
         </p>
 
         <div className="mt-2 flex items-end gap-2">
@@ -1249,10 +1285,10 @@ function AccessPane({
             <input value={newPath} onChange={(e) => setNewPath(e.target.value)} placeholder="~/work/waggle" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
           </label>
           <label>
-            <span className="block text-label text-ink-secondary">등급</span>
+            <span className="block text-label text-ink-secondary">할 수 있는 것</span>
             <select value={newTier} onChange={(e) => setNewTier(e.target.value as 'work' | 'reference')} className="mt-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
-              <option value="work">작업 폴더 (읽기 + 쓰기)</option>
-              <option value="reference">참고 폴더 (읽기만)</option>
+              <option value="work">읽기 · 고치기 — 여기서 일합니다</option>
+              <option value="reference">읽기만 — 참고용</option>
             </select>
           </label>
           <button
@@ -1275,8 +1311,8 @@ function AccessPane({
 
       <section className="mt-5">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">제외 경로</h2>
-          <span className="text-label text-ink-secondary">승인해도 읽히지 않습니다</span>
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">읽지 않을 것</h2>
+          <span className="text-label text-ink-secondary">폴더를 승인해도 이건 안 읽습니다</span>
           <span className="h-px flex-1 bg-line" />
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1306,19 +1342,14 @@ function AccessPane({
             onChange={(e) => setPattern(e.target.value)}
             onKeyDown={async (e) => {
               if (e.key !== 'Enter' || !pattern.trim()) return
-              try { await api.post('/api/grants/exclusions', { sessionId, pattern: pattern.trim() }); setPattern(''); await load() }
-              catch (err) { setErr((err as ApiError).message) }
+              await addPattern()
             }}
-            placeholder="경로 또는 패턴 추가"
-            aria-label="제외 경로 추가"
+            placeholder="예: *.pem · secrets/ · **/fixtures/**"
+            aria-label="읽지 않을 경로 추가"
             className="flex-1 rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
           />
           <button
-            onClick={async () => {
-              if (!pattern.trim()) return
-              try { await api.post('/api/grants/exclusions', { sessionId, pattern: pattern.trim() }); setPattern(''); await load() }
-              catch (e) { setErr((e as ApiError).message) }
-            }}
+            onClick={() => void addPattern()}
             disabled={offline}
             className="rounded-md border border-line px-2.5 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
           >
@@ -1329,7 +1360,7 @@ function AccessPane({
 
       <section className="mt-5">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">차단된 접근</h2>
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">막힌 접근</h2>
           <span className="font-mono text-mono-sm text-ink-secondary">{denied.length}</span>
           <span className="h-px flex-1 bg-line" />
         </div>
@@ -1358,7 +1389,7 @@ function AccessPane({
             </table>
           )}
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          무엇을 읽으려 했는지 사람이 확인할 수 있습니다 — 조용히 실패하지 않습니다.
+          무엇을 읽으려 했는지 남습니다 — 조용히 실패하지 않습니다.
         </p>
       </section>
     </div>
