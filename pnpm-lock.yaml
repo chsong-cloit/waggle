@@ -94,6 +94,9 @@ importers:
       rxjs:
         specifier: ^7.8.1
         version: 7.8.2
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
       ulid:
         specifier: 3.0.2
         version: 3.0.2
@@ -116,9 +119,6 @@ importers:
       tsx:
         specifier: ^4.23.12
         version: 4.23.12
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.3
 
   packages/contracts:
     dependencies:

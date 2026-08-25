@@ -21,6 +21,8 @@
  * 못 찾은 게 없다고는 말하지 않는다.** 문자열 검색이 늘 같이 열려 있는 이유다.
  */
 
+import ts from 'typescript'
+
 export type SymbolKind = 'function' | 'class' | 'type' | 'const'
 
 export interface ExtractedSymbol {
@@ -108,6 +110,59 @@ const NOISE = new Set([
 ])
 
 /**
+ * **TS/JS 는 진짜 파서로 읽는다.**
+ *
+ * 정규식은 놓치는 게 있다 — 여러 줄에 걸친 선언, 데코레이터가 앞에 붙은 클래스,
+ * 문자열 안의 «함수처럼 보이는 것», 클래스 안의 메서드. 여기 있는 코드는 대부분
+ * TS 라 그 손실이 그대로 색인의 손실이다.
+ *
+ * `typescript` 는 이미 이 저장소를 빌드하는 데 쓰고 있다. 파서만 빌려 쓰면
+ * 네이티브 바인딩도, 문법 파일도 필요 없다. 다른 언어는 여전히 정규식이다 —
+ * 그 언어들을 위해 파서를 여덟 개 들여올 만큼의 값어치는 아직 없다.
+ */
+function extractWithTs(path: string, content: string): ExtractedSymbol[] {
+  const out: ExtractedSymbol[] = []
+  const seen = new Set<string>()
+  const src = ts.createSourceFile(path, content, ts.ScriptTarget.Latest, true)
+
+  const at = (node: ts.Node): number => src.getLineAndCharacterOfPosition(node.getStart(src)).line + 1
+  const add = (name: string, kind: SymbolKind, node: ts.Node) => {
+    if (name.length < 2 || NOISE.has(name)) return
+    const key = `${name}:${kind}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ name, kind, line: at(node) })
+  }
+
+  const visit = (node: ts.Node, top: boolean) => {
+    if (ts.isFunctionDeclaration(node) && node.name) add(node.name.text, 'function', node)
+    else if (ts.isClassDeclaration(node) && node.name) add(node.name.text, 'class', node)
+    else if (ts.isInterfaceDeclaration(node)) add(node.name.text, 'type', node)
+    else if (ts.isTypeAliasDeclaration(node)) add(node.name.text, 'type', node)
+    else if (ts.isEnumDeclaration(node)) add(node.name.text, 'type', node)
+    else if (ts.isModuleDeclaration(node) && ts.isIdentifier(node.name)) add(node.name.text, 'type', node)
+    else if (top && ts.isVariableStatement(node)) {
+      // **최상위만.** 함수 안의 지역 변수까지 세면 심볼 표가 잡음으로 찬다.
+      for (const d of node.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name)) continue
+        const init = d.initializer
+        const isFn = !!init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init) || ts.isClassExpression(init))
+        add(d.name.text, isFn ? 'function' : 'const', d)
+      }
+    } else if (ts.isMethodDeclaration(node) && ts.isIdentifier(node.name)) {
+      // 클래스 메서드도 부름의 대상이다 — 정규식으로는 못 잡던 것
+      add(node.name.text, 'function', node)
+    }
+
+    // 최상위 판정은 **소스 파일과 export 블록 바로 아래**까지다
+    const nextTop = top && (ts.isSourceFile(node) || ts.isModuleBlock(node))
+    node.forEachChild((c) => visit(c, nextTop))
+  }
+  visit(src, true)
+  return out
+}
+
+/**
  * 파일 하나에서 정의를 뽑는다.
  *
  * 한 줄에 여러 규칙이 걸릴 수 있다(예: `export const x = () => {}` 는 함수이자 const).
@@ -116,6 +171,14 @@ const NOISE = new Set([
 export function extractSymbols(path: string, content: string): ExtractedSymbol[] {
   const family = familyOf(path)
   if (!family) return []
+  if (family === 'js') {
+    try {
+      return extractWithTs(path, content)
+    } catch {
+      // 파서가 못 읽는 파일도 있다(문법 오류·아직 안 나온 문법). 그럴 땐 정규식으로.
+      // **아무것도 안 뽑는 것보다 덜 뽑는 게 낫다.**
+    }
+  }
   const rules = RULES[family]
   const out: ExtractedSymbol[] = []
   const seen = new Set<string>()

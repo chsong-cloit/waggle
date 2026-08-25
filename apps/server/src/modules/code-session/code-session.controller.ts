@@ -100,6 +100,11 @@ export class CodeSessionController {
     return this.sessions.startProcess(id, (req as any).userId as string, body.command)
   }
 
+  @Post('turns/:turnId/processes/:artifactId/start')
+  async approveProcess(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('artifactId') artifactId: string) {
+    return this.sessions.approveProcess(turnId, artifactId, (req as any).userId as string)
+  }
+
   @Post('sessions/:id/processes/:procId/stop')
   async stopProcess(@Req() req: FastifyRequest, @Param('id') id: string, @Param('procId') procId: string) {
     return this.sessions.stopProcess(id, procId, (req as any).userId as string)

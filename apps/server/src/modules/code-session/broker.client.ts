@@ -72,6 +72,20 @@ export class BrokerClient {
     return this.call('/exec', { command, args, ...(cwd ? { cwd } : {}) })
   }
 
+  /** 끝나지 않는 것을 띄운다 — 개발 서버·감시 모드. 기다리지 않는다. */
+  spawn(command: string, args: string[], cwd?: string): Promise<{ pid: number }> {
+    return this.call('/spawn', { command, args, ...(cwd ? { cwd } : {}) })
+  }
+
+  /** 띄워 둔 것의 지금 상태 · 출력 꼬리. */
+  procStatus(pid: number): Promise<{ pid: number; running: boolean; exitCode: number | null; uptimeMs: number; output: string }> {
+    return this.call('/proc', { pid })
+  }
+
+  procStop(pid: number): Promise<{ pid: number; stopping: boolean }> {
+    return this.call('/proc', { pid, action: 'stop' })
+  }
+
   search(query: string): Promise<{ matches: string[] }> {
     return this.call('/search', { query })
   }

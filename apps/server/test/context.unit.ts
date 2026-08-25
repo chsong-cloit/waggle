@@ -107,3 +107,18 @@ test('창이 여유보다 작아도 임계는 양수이고 순서가 유지된�
     assert.ok(compactAt < lim, `${lim}: 접기 선이 창 안에 있어야 한다`)
   }
 })
+
+test('접히는 자리에 남길 말은 밖에서 준다 — 정책은 그걸 모른다', () => {
+  const long = [{ role: 'system', content: 'r' }, ...Array.from({ length: 40 }, (_, i) => ({ role: 'user', content: `m${i}` }))]
+  const plain = applyTrim(long, 2)
+  assert.match(String(plain[1].content), /접혔습니다/, '안 주면 개수만 적는다')
+
+  const rich = applyTrim(long, 2, (folded, n) => `내가 적은 것 · ${folded.length}개 · ${n}`)
+  assert.match(String(rich[1].content), /내가 적은 것/, '주면 그걸 쓴다')
+})
+
+test('남길 말이 없으면(null) 기본 문구로 돌아간다', () => {
+  const long = [{ role: 'system', content: 'r' }, ...Array.from({ length: 40 }, (_, i) => ({ role: 'user', content: `m${i}` }))]
+  const out = applyTrim(long, 2, () => null)
+  assert.match(String(out[1].content), /접혔습니다/)
+})

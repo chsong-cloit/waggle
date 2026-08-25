@@ -3,6 +3,7 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
 import { AgentService } from './agent.service.js'
+import { normalizeCommand } from './command.js'
 import { BrokerClient } from './broker.client.js'
 
 /**
@@ -554,15 +555,60 @@ export class CodeSessionService {
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 프로세스를 시작할 수 있습니다.' })
     if (session.closedAt) throw new UnprocessableEntityException({ code: 'session_closed', message: '닫힌 세션입니다.' })
 
+    // **실제로 띄운다.** 전에는 `state: 'running'` 인 행만 만들고 아무것도 돌지
+    // 않았다. 화면은 「돌고 있는 것 1개」라고 말하는데 아무것도 안 돌았다.
+    const norm = normalizeCommand(command, [])
+    if (norm.shellSyntax) {
+      throw new BadRequestException({
+        code: 'validation_failed', message: '입력을 확인해 주세요.',
+        detail: '셸 연산자(&&, |, ; …)가 들어 있습니다. 명령 하나만 띄울 수 있습니다.',
+      })
+    }
+    if (!(await this.broker.available())) {
+      throw new BadRequestException({
+        code: 'validation_failed', message: '입력을 확인해 주세요.',
+        detail: '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.',
+      })
+    }
+
+    let pid: number
+    try {
+      pid = (await this.broker.spawn(norm.command, norm.args)).pid
+    } catch (e) {
+      throw new BadRequestException({
+        code: 'validation_failed', message: '입력을 확인해 주세요.',
+        detail: `띄우지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`,
+      })
+    }
+
     return this.prisma.longProcess.create({
-      data: {
-        id: ulid(),
-        sessionId: id,
-        command,
-        state: 'running',
-      },
-      select: { id: true, command: true, state: true, startedAt: true },
+      data: { id: ulid(), sessionId: id, command, state: 'running', pid },
+      select: { id: true, command: true, state: true, pid: true, startedAt: true },
     })
+  }
+
+  /**
+   * `POST /api/turns/:turnId/processes/:artifactId/start` — 제안된 프로세스를 **띄운다.**
+   *
+   * 끝나지 않는 것을 띄우는 건 언제나 사람이 누른다. 자동 승인으로 지나가면
+   * 세션이 끝난 뒤에도 뭔가 계속 도는데 아무도 그걸 모른다.
+   */
+  async approveProcess(turnId: string, artifactId: string, userId: string) {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
+    if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
+    const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 시작할 수 있습니다.' })
+    }
+    const artifact = await this.prisma.artifact.findUnique({ where: { id: artifactId } })
+    if (!artifact || artifact.kind !== 'process') {
+      throw new NotFoundException({ code: 'target_gone', message: '시작할 프로세스를 찾을 수 없습니다.' })
+    }
+
+    const p = artifact.payload as { command: string }
+    const started = await this.startProcess(turn.sessionId, userId, p.command)
+    await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: true } })
+    return started
   }
 
   /** `POST /api/sessions/:id/processes/:procId/stop` — 장기 프로세스 중지 */
@@ -571,11 +617,25 @@ export class CodeSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 중지할 수 있습니다.' })
 
-    return this.prisma.longProcess.update({
+    const proc = await this.prisma.longProcess.findUnique({ where: { id: procId } })
+    if (!proc) throw new NotFoundException({ code: 'target_gone', message: '프로세스를 찾을 수 없습니다.' })
+
+    // **정말로 죽인다.** 전에는 상태만 바꿨다 — 화면은 멈췄다고 말하는데 계속 돌았다.
+    let note: string | null = null
+    if (proc.pid) {
+      try { await this.broker.procStop(proc.pid) } catch (e) {
+        note = `브로커가 그 프로세스를 모릅니다(${e instanceof Error ? e.message : ''}). 브로커가 다시 켜졌다면 이미 죽은 것입니다.`
+      }
+    } else {
+      note = '띄운 적이 없는 기록입니다.'
+    }
+
+    const row = await this.prisma.longProcess.update({
       where: { id: procId },
       data: { state: 'stopped', stoppedAt: new Date() },
       select: { id: true, state: true, stoppedAt: true },
     })
+    return { ...row, ...(note ? { note } : {}) }
   }
 
   /** `GET /api/sessions/:id/processes` — 장기 프로세스 목록 */
@@ -584,10 +644,31 @@ export class CodeSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
 
-    return this.prisma.longProcess.findMany({
+    const rows = await this.prisma.longProcess.findMany({
       where: { sessionId: id },
       orderBy: { startedAt: 'desc' },
+      take: 30,
     })
+
+    // **DB 가 아니라 실제를 묻는다.** 죽은 프로세스를 계속 「돌고 있음」으로 보여 주면
+    // 사람은 멈춰 있는 개발 서버를 켜 있다고 믿고 화면만 새로고침한다.
+    const live = await this.broker.available().catch(() => false)
+    return Promise.all(rows.map(async (r) => {
+      if (!live || !r.pid || r.state !== 'running') return { ...r, output: null }
+      try {
+        const st = await this.broker.procStatus(r.pid)
+        if (!st.running && r.state === 'running') {
+          await this.prisma.longProcess.update({
+            where: { id: r.id },
+            data: { state: 'exited', exitCode: st.exitCode, stoppedAt: new Date() },
+          })
+          return { ...r, state: 'exited', exitCode: st.exitCode, output: st.output }
+        }
+        return { ...r, uptimeMs: st.uptimeMs, output: st.output }
+      } catch {
+        return { ...r, output: null, note: '브로커가 이 프로세스를 모릅니다.' }
+      }
+    }))
   }
 
   // ===== P1: 턴 제어 (6개) =====

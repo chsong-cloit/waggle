@@ -115,3 +115,56 @@ test('한 글자 이름은 심볼로 세지 않는다 — 어디에나 있어 �
   const names = extractSymbols('a.ts', 'const x = 1\nfunction y() {}\nconst real = 2\n').map((s) => s.name)
   assert.deepEqual(names, ['real'])
 })
+
+/* ═══ 진짜 파서가 잡는 것 ═══ */
+
+test('여러 줄에 걸친 선언도 잡는다 — 정규식이 놓치던 것', () => {
+  const src = `export function
+  spanningLines(
+    a: number,
+  ) {}
+`
+  assert.deepEqual(extractSymbols('a.ts', src).map((s) => s.name), ['spanningLines'])
+})
+
+test('데코레이터가 앞에 붙어도 클래스를 잡는다', () => {
+  const src = '@Injectable()\nexport class MyService {}\n'
+  const got = extractSymbols('a.ts', src)
+  assert.equal(got.find((s) => s.name === 'MyService')?.kind, 'class')
+})
+
+test('클래스 메서드도 심볼이다 — 부름의 대상이니까', () => {
+  const src = 'export class Store {\n  saveToken(t: string) {}\n  clearAll() {}\n}\n'
+  const names = extractSymbols('a.ts', src).map((s) => s.name)
+  assert.ok(names.includes('saveToken'))
+  assert.ok(names.includes('clearAll'))
+})
+
+test('문자열 안의 «함수처럼 보이는 것»은 안 잡는다', () => {
+  const src = 'const doc = `\nexport function fakeOne() {}\n`\nexport function realOne() {}\n'
+  const names = extractSymbols('a.ts', src).map((s) => s.name)
+  assert.ok(names.includes('realOne'))
+  assert.ok(!names.includes('fakeOne'), '템플릿 문자열 안은 코드가 아니다')
+})
+
+test('함수 안 지역 변수는 여전히 안 잡는다', () => {
+  const src = 'export function outer() {\n  const inner = () => 1\n  return inner\n}\n'
+  const names = extractSymbols('a.ts', src).map((s) => s.name)
+  assert.ok(names.includes('outer'))
+  assert.ok(!names.includes('inner'))
+})
+
+test('문법이 깨져도 아무것도 안 뽑는 것보다 낫다', () => {
+  const src = 'export function ok1() {}\nthis is not ((( valid\nexport function ok2() {}\n'
+  const names = extractSymbols('a.ts', src).map((s) => s.name)
+  assert.ok(names.length > 0, '뭐라도 뽑는다')
+})
+
+test('TSX 도 읽는다', () => {
+  const src = 'export function Button({ label }: { label: string }) {\n  return <button>{label}</button>\n}\n'
+  assert.deepEqual(extractSymbols('a.tsx', src).map((s) => s.name), ['Button'])
+})
+
+test('다른 언어는 여전히 정규식이다', () => {
+  assert.equal(extractSymbols('a.py', 'def handle(x):\n  pass\n')[0]?.name, 'handle')
+})

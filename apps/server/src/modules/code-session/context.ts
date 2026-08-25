@@ -78,7 +78,18 @@ export function contextThresholds(limit: number): { clearAt: number; compactAt: 
  * 모델이 필요하면 다시 부를 수 있다 — 되돌릴 수 있는 손실이다.
  * 2단계는 앞부분을 한 줄로 갈음한다. 되돌릴 수 없어 마지막에 쓴다.
  */
-export function applyTrim(messages: Array<Record<string, unknown>>, level: 0 | 1 | 2): Array<Record<string, unknown>> {
+export function applyTrim(
+  messages: Array<Record<string, unknown>>,
+  level: 0 | 1 | 2,
+  /**
+   * 접히는 자리에 무엇을 남길지 — **밖에서 준다.**
+   *
+   * 이 파일은 「언제 얼마나 접을까」만 안다. 「접힌 자리에 무엇을 적을까」는 다른
+   * 관심사고, 그걸 여기서 끌어오면 이 정책을 검증하는 데 그 모듈까지 끌려온다.
+   * 안 주면 개수만 적는다.
+   */
+  summarize?: (folded: Array<Record<string, unknown>>, count: number) => string | null,
+): Array<Record<string, unknown>> {
   if (level === 0) return messages
 
   const toolIdx = messages.map((m, i) => (m.role === 'tool' ? i : -1)).filter((i) => i >= 0)
@@ -94,14 +105,14 @@ export function applyTrim(messages: Array<Record<string, unknown>>, level: 0 | 1
   const tail = cleared.slice(-COMPACT_KEEP_MESSAGES)
   const folded = cleared.length - 1 - tail.length
   if (folded <= 0) return cleared
+
+  // **접히는 자리에 무엇을 했는지를 남긴다.** 「30개가 접혔습니다」만 남기면
+  // 「그 함수는 안 건드리기로 했다」 같은 결정이 같이 사라지고, 모델은 곧장
+  // 다시 건드린다. 요약이 아니라 기록이라 지어낼 여지도 없다.
+  const note = summarize?.(cleared.slice(1, cleared.length - tail.length), folded)
   return [
     cleared[0],
-    {
-      role: 'user',
-      content:
-        `[이 턴의 앞부분 ${folded}개 메시지가 맥락 창을 비우려고 접혔습니다. ` +
-        `**아래 보이는 것이 이 턴의 처음이 아닙니다.** 필요한 것은 도구로 다시 확인하세요.]`,
-    },
+    { role: 'user', content: note ?? `[이 턴의 앞부분 ${folded}개가 접혔습니다. **아래 보이는 것이 처음이 아닙니다.**]` },
     ...tail,
   ]
 }

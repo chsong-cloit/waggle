@@ -17,6 +17,8 @@ import {
 import { applyEdits, diffLines } from './patch.js'
 import { EMPTY_RULES, type RuleSet, type Verdict, decide, parseRules } from './permissions.js'
 import { normalizeCommand } from './command.js'
+import { isEmpty, merge, observe, render } from './observations.js'
+import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
 
 /**
  * 코딩 세션 에이전트 루프 — 턴 하나가 실제로 «도는» 곳.
@@ -175,6 +177,35 @@ const TOOLS = [
         },
         required: ['command'],
       },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'start_process',
+      description:
+        '**끝나지 않는 것**을 띄운다 — 개발 서버·감시 모드·워처. `propose_command` 는 ' +
+        '끝날 때까지 기다리므로 이런 건 못 돌린다(턴이 통째로 붙잡힌다). ' +
+        '띄우고 손을 떼며, 출력은 `read_process_output` 으로 나중에 본다. ' +
+        '사람이 «시작»을 눌러야 실제로 뜬다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: '한 줄로. 셸 연산자(&&, |)는 쓸 수 없다.' },
+          why: { type: 'string', description: '왜 띄우는지 한 문장' },
+        },
+        required: ['command', 'why'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'read_process_output',
+      description:
+        '띄워 둔 프로세스의 지금 상태와 최근 출력을 본다. 개발 서버가 떴는지, ' +
+        '컴파일 오류가 났는지 확인할 때. 읽기만 하므로 승인이 필요 없다.',
+      parameters: { type: 'object', properties: {}, required: [] },
     },
   },
   {
@@ -345,6 +376,16 @@ function isIrreversible(command: string, args: string[]): boolean {
   return !REVERSIBLE.some((re) => re.test(full))
 }
 
+/**
+ * 접히는 자리에 남길 말 — 무엇을 이미 했는지.
+ *
+ * `context.ts` 는 「언제 접을까」만 알고, 「접힌 자리에 뭘 적을까」는 여기서 준다.
+ */
+function foldNote(folded: Array<Record<string, unknown>>, count: number): string | null {
+  const seen = observe(folded)
+  return isEmpty(seen) ? null : render(seen, count)
+}
+
 @Injectable()
 export class AgentService {
   constructor(
@@ -407,10 +448,12 @@ export class AgentService {
       const project = await this.projectRules()
       // 프로젝트가 적어 둔 권한 규칙 — 없으면 코드에 박힌 것만 돈다
       const { rules, error: rulesError } = await this.permissionRules()
-      if (rulesError) {
+      const { hooks, error: hooksError } = await this.projectHooks()
+      for (const err of [rulesError, hooksError]) {
+        if (!err) continue
         // **조용히 무시하지 않는다.** 규칙이 안 먹는 줄 모르면 사람은 막혔다고 믿고 일한다.
         await this.prisma.artifact.create({
-          data: { id: ulid(), runId, kind: 'note', payload: { text: `권한 규칙: ${rulesError}` } as any },
+          data: { id: ulid(), runId, kind: 'note', payload: { text: err } as any },
         })
       }
       const context = await this.buildContext(sessionId)
@@ -419,7 +462,8 @@ export class AgentService {
       const indexed = await this.prisma.codeIndex.findUnique({
         where: { sessionId }, select: { state: true, symbolCount: true, fileCount: true },
       })
-      const system = this.systemPrompt(session.planMode, work.path, context, project, indexed)
+      const style = await this.outputStyle()
+      const system = this.systemPrompt(session.planMode, work.path, context, project, indexed, style)
 
       // **지난 턴을 이어 붙인다.** 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
       const history = await this.history(sessionId, turnId)
@@ -454,7 +498,7 @@ export class AgentService {
           await step('note', `끼어듦 — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`, { text })
         }
 
-        const reply = await this.callLlm(applyTrim(messages, level), session.planMode, mcpTools)
+        const reply = await this.callLlm(applyTrim(messages, level, foldNote), session.planMode, mcpTools)
         const calls: ToolCall[] = reply.tool_calls ?? []
 
         // 방금 요청이 **실제로** 쓴 토큰으로 다음 호출의 정리 단계를 정한다
@@ -529,12 +573,22 @@ export class AgentService {
           const result = name.startsWith('mcp_')
             ? await this.runMcpTool(servers, mcpTools, name, args, step, finish)
             : await this.runTool(runId, sessionId, wt, name, args, step, finish, rules, {
-                turnId, autoApprove: session.autoApprove,
+                turnId, autoApprove: session.autoApprove, hooks,
               })
+
+          // 도구가 돈 **뒤**. 여기서는 막을 수 없다 — 이미 일어난 일이다.
+          // 대신 「포매터를 돌렸다」·「이 변경은 리뷰가 필요하다」 같은 말을 얹는다.
+          const post = await this.runHooks(hooks, 'PostToolUse', { event: 'PostToolUse', tool: name, args, sessionId, result })
+          for (const f of post.failed) {
+            await this.prisma.artifact.create({
+              data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
+            })
+          }
+
           messages.push({
             role: 'tool', tool_call_id: call.id, name,
             // ① Budget Reduction — 도구 출력 1건의 상한
-            content: JSON.stringify(result).slice(0, TOOL_OUTPUT_BUDGET),
+            content: JSON.stringify(post.message ? { ...(result as object), hookNote: post.message } : result).slice(0, TOOL_OUTPUT_BUDGET),
           })
         }
       }
@@ -568,8 +622,23 @@ export class AgentService {
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
     finish: (id: string, state: string, detail?: unknown) => Promise<void>,
     rules: RuleSet = EMPTY_RULES,
-    gate: { turnId: string; autoApprove: boolean } = { turnId: '', autoApprove: false },
+    gate: { turnId: string; autoApprove: boolean; hooks: HookSpec[] } = { turnId: '', autoApprove: false, hooks: [] },
   ): Promise<unknown> {
+    // **훅이 먼저다.** 권한 규칙은 무늬로 적는 것이고, 훅은 팀이 짠 판단이다.
+    // 「스테이징에 배포할 때만 막아라」 같은 건 무늬로 적을 수 없다.
+    const pre = await this.runHooks(gate.hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
+    for (const f of pre.failed) {
+      await this.prisma.artifact.create({
+        data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
+      })
+    }
+    if (pre.blocked) {
+      const id = await step('check', `훅이 막음 — ${name}`, { reason: pre.reason })
+      await finish(id, 'failed', { reason: pre.reason })
+      return { blocked: true, reason: pre.reason, note: '프로젝트 훅이 막았습니다. 다른 길을 찾으세요.' }
+    }
+    // 훅이 인자를 고쳤으면 그걸로 돈다 — 「이 경로 대신 저 경로」 같은 교정이 가능해진다
+    if (pre.updatedArgs) args = { ...args, ...pre.updatedArgs }
     // **권한 규칙.** 프로젝트가 적어 둔 것 + 코드에 박힌 것. 막는 쪽이 언제나 이긴다.
     const verdict: Verdict = decide(name, args, rules)
 
@@ -842,6 +911,54 @@ export class AgentService {
       return done.applied ? { applied: true, note: done.note } : { proposed: true, note: done.note }
     }
 
+    if (name === 'read_process_output') {
+      const id = await step('step', '띄워 둔 프로세스 보기')
+      const rows = await this.prisma.longProcess.findMany({
+        where: { sessionId, state: 'running' },
+        orderBy: { startedAt: 'desc' }, take: 5,
+        select: { id: true, command: true, pid: true },
+      })
+      const out = []
+      for (const r of rows) {
+        if (!r.pid) { out.push({ command: r.command, note: '띄운 적이 없는 기록입니다.' }); continue }
+        try {
+          const st = await this.broker.procStatus(r.pid)
+          out.push({
+            command: r.command, running: st.running, exitCode: st.exitCode,
+            uptimeSec: Math.round(st.uptimeMs / 1000),
+            output: st.output.slice(-4000),
+          })
+        } catch (e) {
+          out.push({ command: r.command, note: `브로커가 모릅니다 — ${e instanceof Error ? e.message : ''}` })
+        }
+      }
+      await finish(id, 'done', { count: out.length })
+      return out.length > 0 ? { processes: out } : { processes: [], note: '띄워 둔 프로세스가 없습니다.' }
+    }
+
+    if (name === 'start_process') {
+      const norm = normalizeCommand(String(args.command ?? ''), [])
+      const why = String(args.why ?? '')
+      const line = [norm.command, ...norm.args].join(' ')
+      const id = await step('check', `프로세스 시작 제안 — ${line}`, { why })
+
+      if (norm.shellSyntax) {
+        await finish(id, 'failed', { reason: 'shell' })
+        return { error: '셸 연산자(&&, |, ; …)가 들어 있습니다. 명령 하나만 띄울 수 있습니다.' }
+      }
+
+      // 끝나지 않는 것을 띄우는 건 **언제나 사람이 누른다.** 자동 승인은 파일 쓰기에만
+      // 걸리고, 규칙으로 허용해도 마찬가지다 — 손을 뗀 뒤에도 계속 도는 일이기 때문이다.
+      await this.prisma.artifact.create({
+        data: {
+          id: ulid(), runId, kind: 'process',
+          payload: { command: line, why, ...(danger ? { safetyBlock: danger } : {}) } as any,
+        },
+      })
+      await finish(id, 'done', { command: line })
+      return { proposed: true, note: '사람이 «시작»을 눌러야 뜹니다. 뜬 뒤에는 read_process_output 으로 보세요.' }
+    }
+
     if (name === 'propose_command') {
       // 모델이 한 줄로 줬으면 낱말로 가른다 — 안 그러면 «npm run test» 라는 이름의
       // 실행파일을 찾다가 ENOENT 로 죽고, 그 빈 결과를 모델이 성공으로 읽는다
@@ -926,6 +1043,7 @@ export class AgentService {
     context: string,
     rules = '',
     index?: { state: string; symbolCount: number; fileCount: number } | null,
+    style = '',
   ): string {
     return `당신은 팀의 코딩 세션에서 일하는 조수입니다. 작업 폴더는 ${workdir} 입니다.
 
@@ -944,7 +1062,9 @@ ${index?.state === 'ready' && index.symbolCount > 0
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
 
-${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}세션에 실린 팀 맥락:
+${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}${
+  style ? `이 팀이 원하는 답의 모양 — **말투와 형식은 이걸 따른다**(사실을 바꾸라는 뜻은 아니다):\n${style}\n\n` : ''
+}세션에 실린 팀 맥락:
 ${context || '(없음)'}`
   }
 
@@ -1033,27 +1153,36 @@ ${context || '(없음)'}`
    * 비울지 말지는 `trimLevel` 이 **측정된 토큰을 보고** 정한다.
    */
   private async history(sessionId: string, exceptTurnId: string): Promise<Array<Record<string, unknown>>> {
-    const [turns, foldedCount] = await Promise.all([
+    const [turns, folded] = await Promise.all([
       this.prisma.sessionTurn.findMany({
         where: { sessionId, id: { not: exceptTurnId }, state: 'done', cleared: false },
         orderBy: { seq: 'desc' },
         take: HISTORY_WINDOW,
         select: { input: true, messages: true },
       }),
-      this.prisma.sessionTurn.count({ where: { sessionId, id: { not: exceptTurnId }, cleared: true } }),
+      this.prisma.sessionTurn.findMany({
+        where: { sessionId, id: { not: exceptTurnId }, cleared: true },
+        orderBy: { seq: 'asc' },
+        // 접힌 것에서 «무엇을 했는지»만 뽑으므로 원문 전체가 아니라 도구 호출만 쓴다
+        select: { messages: true },
+      }),
     ])
 
     const out: Array<Record<string, unknown>> = []
+    const foldedCount = folded.length
     if (foldedCount > 0) {
-      // **«처음»이 어디인지 밝혀 준다.** 이 말이 없으면 모델은 자기가 보는 가장 오래된
-      // 턴을 첫 턴으로 착각해서, 「첫 턴에 뭘 물었죠?」에 엉뚱한 답을 자신 있게 한다.
+      // **«처음»이 어디인지 밝히고, 무엇을 했는지도 남긴다.**
+      //
+      // 밝히지 않으면 모델은 자기가 보는 가장 오래된 턴을 첫 턴으로 착각한다.
+      // 그리고 「접혔습니다」만 남기면 접힌 턴에서 세운 할 일과 읽은 파일이 통째로
+      // 사라져서, 같은 파일을 또 읽고 이미 끝낸 일을 다시 한다.
+      const seen = merge(folded.map((t) => observe(Array.isArray(t.messages) ? (t.messages as Array<Record<string, unknown>>) : [])))
       out.push({
         role: 'user',
-        content:
-          `[이 대화의 앞부분 ${foldedCount}개 턴은 맥락 창을 비우려고 접혔습니다. ` +
-          `**아래 보이는 것이 대화의 처음이 아닙니다.** 접힌 내용은 알 수 없으므로, ` +
-          `그 시기를 묻는 질문에는 «앞부분이 접혀서 알 수 없다»고 답하세요. ` +
-          `파일 내용은 도구로 다시 확인할 수 있습니다.]`,
+        content: isEmpty(seen)
+          ? `[이 대화의 앞부분 ${foldedCount}개 턴이 접혔습니다. **아래 보이는 것이 대화의 처음이 아닙니다.** ` +
+            `그 시기를 묻는 질문에는 «앞부분이 접혀서 알 수 없다»고 답하세요.]`
+          : render(seen, foldedCount),
       })
     }
     for (const t of turns.reverse()) {
@@ -1155,6 +1284,86 @@ ${context || '(없음)'}`
       await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
       return { applied: false, note: `쓰지 못했습니다 — ${e instanceof Error ? e.message : '알 수 없는 오류'}` }
     }
+  }
+
+  /**
+   * `.waggle/style.md` — **답을 어떻게 쓸 것인가.**
+   *
+   * 팀마다 원하는 답의 모양이 다르다 — 「코드 블록부터 보여 줘」, 「존댓말 말고
+   * 짧게」, 「파일 경로는 항상 줄 번호까지」. 이걸 매 세션 사람이 말하게 두면
+   * 아무도 말하지 않게 되고, 답은 늘 기본값으로 나온다.
+   *
+   * `AGENTS.md` 와 나눠 두는 이유는 **성격이 다르기 때문**이다. `AGENTS.md` 는
+   * 「코드를 어떻게 쓸 것인가」(컨벤션·빌드·금기)이고, 이건 「사람에게 어떻게
+   * 말할 것인가」다. 섞어 두면 둘 다 흐려진다.
+   */
+  private async outputStyle(): Promise<string> {
+    for (const name of ['.waggle/style.md', '.waggle/output-style.md']) {
+      try {
+        const f = await this.broker.read(name)
+        if (f.content.trim()) return f.content.slice(0, 4000)
+      } catch { /* 없으면 다음 것 */ }
+    }
+    return ''
+  }
+
+  /**
+   * `.waggle/hooks.json` — 팀이 도구 앞뒤에 끼워 넣는 코드.
+   *
+   * 권한 규칙으로 못 적는 판단을 위한 자리다 — 「스테이징에 배포할 때만」,
+   * 「티켓 번호가 붙어야」 같은 것.
+   */
+  private async projectHooks(): Promise<{ hooks: HookSpec[]; error: string | null }> {
+    try {
+      const f = await this.broker.read('.waggle/hooks.json')
+      if (!f.content.trim()) return { hooks: [], error: null }
+      const r = parseHooks(f.content)
+      return { hooks: r.hooks, error: r.error ? `훅: ${r.error}` : null }
+    } catch {
+      return { hooks: [], error: null } // 없는 게 정상이다
+    }
+  }
+
+  /**
+   * 걸리는 훅을 차례로 돌린다.
+   *
+   * **실패한 훅은 통과다.** 오타 하나로 팀 전체가 아무것도 못 하면 아무도 훅을
+   * 안 쓴다. 다만 실패했다는 사실은 남긴다 — 조용히 넘기면 훅이 안 도는 줄도
+   * 모른 채 「막히고 있다」고 믿는다.
+   *
+   * **먼저 막은 훅이 이긴다.** 뒤의 훅이 그걸 뒤집지 못한다 — 막는 판단을
+   * 뒤집을 수 있으면 훅 순서를 외워야 한다.
+   */
+  private async runHooks(
+    specs: HookSpec[],
+    event: 'PreToolUse' | 'PostToolUse',
+    input: HookInput,
+  ): Promise<HookOutcome> {
+    const mine = specs.filter((h) => h.event === event && matches(h, input.tool))
+    if (mine.length === 0) return NO_HOOKS
+
+    const out: HookOutcome = { blocked: false, reason: null, updatedArgs: null, message: null, failed: [] }
+    const messages: string[] = []
+
+    for (const spec of mine) {
+      try {
+        const { command, args } = normalizeCommand(spec.command, [])
+        // 도구 정보는 인자로 넘긴다 — 브로커 exec 에 stdin 이 없다.
+        // JSON 한 덩이라 셸이 쪼갤 일도 없다.
+        const r = await this.broker.exec(command, [...args, JSON.stringify(input)])
+        const v = readHookOutput(r.exitCode, String(r.stdout ?? ''), event)
+        if (v.message) messages.push(v.message)
+        if (v.blocked && !out.blocked) {
+          out.blocked = true
+          out.reason = v.reason
+        }
+        if (v.updatedArgs && !out.blocked) out.updatedArgs = { ...(out.updatedArgs ?? {}), ...v.updatedArgs }
+      } catch (e) {
+        out.failed.push({ command: spec.command, error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    out.message = messages.length > 0 ? messages.join('\n') : null
+    return out
   }
 
   /**

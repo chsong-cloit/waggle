@@ -35,7 +35,10 @@ interface Turn { id: string; seq: number; input: string; runId: string | null; s
 interface Grant { id: string; path: string; mode: 'read' | 'write'; tier: string; grantedAt: string; revokedAt: string | null }
 interface Exclusion { id: string; pattern: string; sessionId: string | null }
 interface Denied { id: string; path: string; reason: string; createdAt: string }
-interface Process { id: string; command: string; state: string; startedAt: string; stoppedAt: string | null }
+interface Process {
+  id: string; command: string; state: string; startedAt: string; stoppedAt: string | null
+  pid?: number | null; exitCode?: number | null; uptimeMs?: number; output?: string | null
+}
 interface IndexStatus { state: string; symbolCount: number; fileCount: number; rootPath?: string }
 interface Checkpoint {
   id: string
@@ -801,6 +804,31 @@ function ArtifactBlock({
     )
   }
 
+  // 끝나지 않는 것을 띄우는 제안 — 언제나 사람이 누른다
+  if (artifact.kind === 'process') {
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">프로세스 시작 제안</span>
+          {artifact.accepted && <span className="text-label text-ink-secondary">시작됨</span>}
+        </div>
+        {p.why && <p className="m-0 mt-1 text-body-sm text-foreground">{p.why}</p>}
+        <pre className="m-0 mt-1.5 overflow-x-auto rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{p.command}</pre>
+        <p className="m-0 mt-1 text-label text-ink-secondary">
+          끝나지 않는 명령입니다 — 뜬 뒤에는 «돌고 있는 것»에서 멈출 수 있습니다.
+        </p>
+        {!artifact.accepted && (
+          <button
+            onClick={() => void call(`/api/turns/${turnId}/processes/${artifact.id}/start`)}
+            className="mt-2 rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+          >
+            시작
+          </button>
+        )}
+      </section>
+    )
+  }
+
   if (artifact.kind === 'todos') {
     const todos: Array<{ text: string; state: string }> = p.todos ?? []
     const done = todos.filter((t) => t.state === 'done').length
@@ -1017,26 +1045,41 @@ function RightRail({
 
       <section className="mt-3 border-t border-line pt-3">
         <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">돌고 있는 것</p>
-        {processes.filter((p) => p.state === 'running').length === 0
-          ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">없습니다.</p>
-          : (
-            <ul className="m-0 mt-1 list-none">
-              {processes.filter((p) => p.state === 'running').map((p) => (
-                <li key={p.id} className="flex items-center gap-2 py-1 text-body-sm">
-                  <span className="flex-1 truncate font-mono text-mono-sm text-foreground">{p.command}</span>
+        {processes.filter((x) => x.state === 'running').length === 0 ? (
+          <p className="m-0 mt-1 text-body-sm text-ink-secondary">없습니다.</p>
+        ) : (
+          <ul className="m-0 mt-1.5 list-none space-y-2 p-0">
+            {processes.filter((x) => x.state === 'running').map((x) => (
+              <li key={x.id}>
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-mono text-mono-sm text-foreground">{x.command}</span>
+                    <span className="block text-label text-ink-secondary">
+                      {x.pid ? `pid ${x.pid}` : '띄운 적 없음'}
+                      {typeof x.uptimeMs === 'number' ? ` · ${Math.round(x.uptimeMs / 1000)}초째` : ''}
+                    </span>
+                  </span>
                   <button
-                    onClick={async () => { await api.post(`/api/sessions/${session.id}/processes/${p.id}/stop`, {}).catch(() => undefined); onChanged() }}
-                    className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                    onClick={async () => {
+                      await api.post(`/api/sessions/${session.id}/processes/${x.id}/stop`, {}).catch(() => undefined)
+                      onChanged()
+                    }}
+                    disabled={offline}
+                    className="shrink-0 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-50"
                   >
                     멈추기
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        <p className="m-0 mt-1 text-label text-ink-secondary">
-          끝나지 않는 명령은 턴을 붙잡지 않습니다.
-        </p>
+                </div>
+                {x.output && (
+                  <pre className="m-0 mt-1 max-h-24 overflow-auto rounded-md bg-inset px-2 py-1 font-mono text-mono-sm text-ink-secondary">
+                    {x.output.split('\n').slice(-6).join('\n')}
+                  </pre>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="m-0 mt-1 text-label text-ink-secondary">끝나지 않는 명령은 턴을 붙잡지 않습니다.</p>
       </section>
 
       <section className="mt-3 border-t border-line pt-3">

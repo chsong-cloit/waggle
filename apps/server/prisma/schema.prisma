@@ -752,6 +752,10 @@ model LongProcess {
   sessionId String    @map("session_id")
   command   String
   state     String    @default("running") // running | stopped | exited
+  /// 브로커가 띄운 실제 프로세스 번호. 없으면 **띄우지 못한 것**이다.
+  pid       Int?
+  /// 끝났으면 종료 코드. 0 이 아니면 죽은 것이지 멈춘 게 아니다.
+  exitCode  Int?      @map("exit_code")
   startedAt DateTime  @default(now()) @map("started_at")
   stoppedAt DateTime? @map("stopped_at")
 
