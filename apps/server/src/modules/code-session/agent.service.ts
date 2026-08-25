@@ -472,6 +472,17 @@ export class AgentService {
       let level: 0 | 1 | 2 = 0
 
       for (let hop = 0; hop < MAX_HOPS; hop++) {
+        // **사람이 끼어들었는가.** 도구 호출 사이가 안전한 자리다 — 실행 중인
+        // 동작을 끊지 않으면서, 다음 판단에는 반영된다.
+        const steered = await this.drainSteer(turnId)
+        for (const text of steered) {
+          messages.push({
+            role: 'user',
+            content: `[진행 중에 사람이 덧붙였습니다] ${text}`,
+          })
+          await step('note', `끼어듦 — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`, { text })
+        }
+
         const reply = await this.callLlm(applyTrim(messages, level), session.planMode, mcpTools)
         const calls: ToolCall[] = reply.tool_calls ?? []
 
@@ -490,7 +501,21 @@ export class AgentService {
         }
 
         if (calls.length === 0) {
-          // 도구를 더 부르지 않는다 = 말할 준비가 됐다는 뜻
+          // 도구를 더 부르지 않는다 = 말할 준비가 됐다는 뜻.
+          //
+          // **끝내기 전에 한 번 더 본다.** 도구 호출 경계에서만 집으면, 마지막 홉에
+          // 들어온 말은 닿을 자리가 없다 — 사람은 「그만」이라 했는데 하던 걸
+          // 끝까지 하는 걸 보게 된다. 여기가 마지막 기회다.
+          const late = await this.drainSteer(turnId)
+          if (late.length > 0) {
+            if (reply.content) messages.push({ role: 'assistant', content: reply.content })
+            for (const text of late) {
+              messages.push({ role: 'user', content: `[진행 중에 사람이 덧붙였습니다] ${text}` })
+              await step('note', `끼어듦 — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`, { text })
+            }
+            continue
+          }
+
           const text = String(reply.content ?? '').trim()
           if (text) {
             messages.push({ role: 'assistant', content: text })
@@ -1086,6 +1111,26 @@ ${context || '(없음)'}`
       this.contextTokens = FALLBACK_CONTEXT_TOKENS
     }
     return this.contextTokens
+  }
+
+  /**
+   * 아직 전하지 않은 «끼어든 말»을 꺼내고 전달 표시를 남긴다.
+   *
+   * **한 번만 전한다.** 표시를 안 남기면 매 홉마다 같은 말이 다시 실려서, 모델은
+   * 사람이 계속 같은 말을 반복하는 줄 안다.
+   */
+  private async drainSteer(turnId: string): Promise<string[]> {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId }, select: { steer: true } })
+    const queue = (Array.isArray(turn?.steer) ? turn.steer : []) as Array<{ text?: string; deliveredAt?: string }>
+    const pending = queue.filter((m) => !m.deliveredAt && typeof m.text === 'string' && m.text.trim())
+    if (pending.length === 0) return []
+
+    const now = new Date().toISOString()
+    await this.prisma.sessionTurn.update({
+      where: { id: turnId },
+      data: { steer: queue.map((m) => (m.deliveredAt ? m : { ...m, deliveredAt: now })) as any },
+    })
+    return pending.map((m) => String(m.text))
   }
 
   /** 창이 얼마나 찼는지 보고 정리 단계를 정한다 — 규칙은 `context.ts` 에 있다. */

@@ -325,6 +325,25 @@ function SessionView({
 
   useEffect(() => { void load() }, [load])
 
+  /** 지금 도는 턴이 있는가 — 있으면 보내는 말은 «새 턴»이 아니라 «끼어들기»다. */
+  const running = turns.some((t) => t.state === 'running')
+
+  /**
+   * 도는 동안만 화면을 따라가게 한다.
+   *
+   * 폴링이 아예 없어서, 보내고 나면 화면이 멈춰 있었다. 단계가 늘어나는 것도
+   * 답이 나온 것도 보이지 않으니 사람은 **무엇에 끼어들지 알 수가 없었다.**
+   * 끝나면 멈춘다 — 가만한 세션을 계속 두드릴 이유가 없다.
+   *
+   * 훅은 아래 «불러오는 중» 조기 반환 **앞**에 있어야 한다 — 렌더마다 훅 순서가
+   * 같아야 하는데, 반환 뒤에 두면 세션이 오기 전후로 개수가 달라진다.
+   */
+  useEffect(() => {
+    if (!running) return
+    const t = setInterval(() => void load(), 2000)
+    return () => clearInterval(t)
+  }, [running, load])
+
   const workPath = grants.find((g) => g.tier === 'work')?.path
   const broker = useBroker(workPath)
 
@@ -336,8 +355,13 @@ function SessionView({
     if (!input.trim()) return
     setBusy(true); setNote(null)
     try {
-      await api.post(`/api/sessions/${sessionId}/turns`, { input: input.trim() })
+      // 도는 중이면 새 턴이 아니라 **끼어들기**로 간다. 서버가 알려 주므로
+      // 화면은 그 사실을 그대로 옮긴다 — 「보냈다」와 「끼어들었다」는 다르다.
+      const r = await api.post<{ steered?: boolean; note?: string }>(
+        `/api/sessions/${sessionId}/turns`, { input: input.trim() },
+      )
       setInput('')
+      if (r.steered) setNote(r.note ?? '지금 하던 일은 그대로 두고 다음 판단부터 반영됩니다.')
       await load()
     } catch (e) {
       setNote((e as ApiError).message)
@@ -474,7 +498,7 @@ function SessionView({
                     }}
                     rows={2}
                     disabled={closed || offline}
-                    placeholder={closed ? '닫힌 세션입니다.' : '무엇을 할지 말로 입력'}
+                    placeholder={closed ? '닫힌 세션입니다.' : running ? '방향을 바꿀 말을 입력 — 하던 일은 안 끊깁니다' : '무엇을 할지 말로 입력'}
                     aria-label="세션 입력"
                     className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
                   />
@@ -483,10 +507,13 @@ function SessionView({
                     disabled={closed || offline || busy || !input.trim()}
                     className="self-end rounded-md bg-accent px-3 py-2 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
                   >
-                    {busy ? '보내는 중' : '보내기'}
+                    {busy ? '보내는 중' : running ? '끼어들기' : '보내기'}
                   </button>
                 </div>
-                <p className="m-0 mt-1 text-label text-ink-secondary">엔터로 보냅니다 · 줄바꿈은 Shift+Enter</p>
+                <p className="m-0 mt-1 text-label text-ink-secondary">
+                  엔터로 보냅니다 · 줄바꿈은 Shift+Enter
+                  {running && ' · 지금은 도는 중이라 다음 도구 호출 경계에서 전달됩니다'}
+                </p>
               </div>
             </>
           )}

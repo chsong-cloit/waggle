@@ -663,6 +663,12 @@ model SessionTurn {
   messages  Json?
   /// 맥락 관리로 도구 결과를 플레이스홀더로 치환했는가(2단계).
   cleared   Boolean  @default(false)
+  /// **도는 중에 사람이 끼어든 말.** `[{ text, at, deliveredAt? }]`
+  ///
+  /// 도중에 방향을 못 바꾸면 사람은 「멈추고 처음부터」밖에 할 수 없다 — 그때까지
+  /// 한 일이 통째로 버려진다. 여기 담아 두면 루프가 **도구 호출 경계에서** 집어
+  /// 간다. 진행 중인 동작을 끊지 않으면서 다음 판단부터 반영된다.
+  steer     Json?
   createdAt DateTime @default(now()) @map("created_at")
 
   session WorkSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)

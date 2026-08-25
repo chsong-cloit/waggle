@@ -238,6 +238,32 @@ export class CodeSessionService {
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 입력할 수 있습니다.' })
     if (session.closedAt) throw new UnprocessableEntityException({ code: 'session_closed', message: '닫힌 세션입니다.' })
 
+    // **도는 중이면 새 턴을 열지 않고 끼어든다.**
+    //
+    // 전에는 그냥 두 번째 턴을 만들었다 — 같은 세션에 에이전트 루프 둘이 동시에
+    // 돌면서 서로의 기록을 덮어썼다. 그렇다고 「끝날 때까지 기다리세요」로 막으면
+    // 사람은 잘못 가는 걸 보면서도 멈췄다 처음부터 하는 수밖에 없다.
+    //
+    // 진행 중인 동작은 끊지 않고, **다음 도구 호출 경계에서** 말이 닿게 한다.
+    const running = await this.prisma.sessionTurn.findFirst({
+      where: { sessionId: id, state: 'running' },
+      orderBy: { seq: 'desc' },
+      select: { id: true, seq: true, steer: true },
+    })
+    if (running) {
+      const queue = (Array.isArray(running.steer) ? running.steer : []) as Array<Record<string, unknown>>
+      await this.prisma.sessionTurn.update({
+        where: { id: running.id },
+        data: { steer: [...queue, { text: input, at: new Date().toISOString() }] as any },
+      })
+      return {
+        steered: true,
+        turnId: running.id,
+        seq: running.seq,
+        note: '지금 하던 일은 그대로 두고, 다음 판단부터 이 말이 반영됩니다.',
+      }
+    }
+
     // T-63: 한도 초과 검사
     const turnCount = await this.prisma.sessionTurn.count({ where: { sessionId: id } })
     if (turnCount >= 200) {
