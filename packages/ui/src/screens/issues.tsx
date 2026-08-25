@@ -791,7 +791,7 @@ function SaveCondition({ node, onSaved, disabled }: { node: QueryGroup; onSaved:
   const [err, setErr] = useState<string | null>(null)
 
   const save = async () => {
-    if (!name.trim()) { setErr('조건 이름을 적어야 합니다.'); return }
+    if (!name.trim()) { setErr('조건 이름을 입력하세요.'); return }
     try {
       const r = await api.post<{ id: string; name: string; shared: boolean }>('/api/saved-filters', {
         name: name.trim(), where: node, shared,
@@ -888,7 +888,7 @@ function EmptyResult({
       <p className="m-0 font-mono text-mono-sm text-ink-secondary">전체 {grandTotal}건 중 0건</p>
       <div className="flex gap-2">
         <button onClick={onDropLast} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">
-          마지막 조건 하나 빼기
+          마지막 조건 제외
         </button>
         <button onClick={onReset} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">
           조건 초기화

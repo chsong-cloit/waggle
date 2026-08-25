@@ -258,7 +258,7 @@ function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: ()
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
             onClick={async () => {
-              if (!title.trim()) { setErr('제목을 적어야 합니다.'); return }
+              if (!title.trim()) { setErr('제목을 입력하세요.'); return }
               try {
                 const d = await api.post<{ id: string }>('/api/docs', { title: title.trim(), epicId: epicId || undefined })
                 onCreated(d.id)

@@ -135,7 +135,7 @@ export function CraftSession() {
         : !openId
           ? (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
-              <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '스킬을 고르거나 세션을 여세요.'}</p>
+              <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '스킬을 선택하거나 세션을 만드세요.'}</p>
               <p className="m-0 text-body-sm text-ink-secondary">여기서는 로컬 폴더를 한 번도 묻지 않습니다.</p>
             </div>
           )
@@ -266,7 +266,7 @@ function SkillLauncher({
           </label>
           <button
             onClick={async () => {
-              if (!sessionId) { setErr('실행할 세션을 골라야 합니다.'); return }
+              if (!sessionId) { setErr('실행할 세션을 선택하세요.'); return }
               setBusy(true); setErr(null)
               try {
                 await api.post(`/api/skills/${skillId}/run`, { sessionId, inputs })
@@ -354,7 +354,7 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
 
       <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {(session.turns ?? []).length === 0
-          ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 말로 적으면 됩니다. 로컬 폴더는 묻지 않습니다.</p>
+          ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 입력하세요. 로컬 폴더 접근은 필요하지 않습니다.</p>
           : (
             <ul className="m-0 flex list-none flex-col gap-4">
               {[...session.turns].reverse().map((t) => <TurnBlock key={t.id} turn={t} onChanged={() => void load()} />)}
@@ -373,7 +373,7 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
             }}
             rows={2}
             disabled={closed || offline}
-            placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 말로 입력'}
+            placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 입력하세요'}
             aria-label="세션 입력"
             className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
           />

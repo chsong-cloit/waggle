@@ -657,7 +657,7 @@ function SprintDialog({
   const [busy, setBusy] = useState(false)
 
   const submit = async () => {
-    if (!name.trim()) { setErr('스프린트 이름을 적어야 합니다.'); return }
+    if (!name.trim()) { setErr('스프린트 이름을 입력하세요.'); return }
     if (endsOn < startsOn) { setErr('종료일이 시작일보다 앞설 수 없습니다.'); return }
     setBusy(true)
     try {

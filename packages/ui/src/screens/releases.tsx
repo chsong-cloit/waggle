@@ -126,7 +126,7 @@ function NewRelease({ projectId, onCancel, onCreated }: { projectId: string; onC
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
             onClick={async () => {
-              if (!name.trim()) { setErr('릴리스 이름을 적어야 합니다.'); return }
+              if (!name.trim()) { setErr('릴리스 이름을 입력하세요.'); return }
               try {
                 const r = await api.post<{ id: string }>(`/api/projects/${projectId}/releases`, { name: name.trim(), dueOn: dueOn || undefined })
                 onCreated(r.id)
@@ -277,7 +277,7 @@ function ReleaseDetail({
                               }}
                               className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                             >
-                              빼기
+                              제외
                             </button>
                           )}
                         </td>

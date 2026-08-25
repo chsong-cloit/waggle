@@ -493,14 +493,14 @@ export class CodeSessionService {
       throw new BadRequestException({
         code: 'validation_failed',
         message: '입력을 확인해 주세요.',
-        detail: '이 체크포인트에는 되돌릴 파일 내용이 없습니다. 파일을 반영한 뒤 생긴 체크포인트만 되돌릴 수 있습니다.',
+        detail: '복원할 파일 내용이 없는 체크포인트입니다. 변경을 반영한 뒤 생성된 체크포인트만 복원할 수 있습니다.',
       })
     }
     if (!(await this.broker.available())) {
       throw new BadRequestException({
         code: 'validation_failed',
         message: '입력을 확인해 주세요.',
-        detail: '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.',
+        detail: '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 실행됩니다.',
       })
     }
 
@@ -562,7 +562,7 @@ export class CodeSessionService {
     if (norm.shellSyntax) {
       throw new BadRequestException({
         code: 'validation_failed', message: '입력을 확인해 주세요.',
-        detail: '셸 연산자(&&, |, ; …)가 들어 있습니다. 명령 하나만 띄울 수 있습니다.',
+        detail: '셸 연산자(&&, |, ; 등)는 사용할 수 없습니다. 단일 명령만 실행됩니다.',
       })
     }
     if (!(await this.broker.available())) {

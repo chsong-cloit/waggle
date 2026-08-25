@@ -101,7 +101,7 @@ export function Admin() {
             <span className="h-px flex-1 bg-line" />
           </div>
           {published.length === 0
-            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">배포된 스킬이 없습니다. 아래에서 골라 전원에게 배포하세요.</p>
+            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">배포된 스킬이 없습니다. 아래에서 선택해 전원에게 배포하세요.</p>
             : (
               <table className="mt-2 w-full border-collapse text-body-sm">
                 <thead>

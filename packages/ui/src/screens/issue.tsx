@@ -1127,7 +1127,7 @@ function DenyPanel({
                   />
                   <button
                     onClick={() => {
-                      if (!reason.trim()) { setErr('예외 사유를 적어야 합니다.'); return }
+                      if (!reason.trim()) { setErr('예외 사유를 입력하세요.'); return }
                       onMoveTo(toId, reason.trim())
                     }}
                     className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-panel"

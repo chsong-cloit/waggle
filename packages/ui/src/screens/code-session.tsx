@@ -89,7 +89,7 @@ function useBroker(workPath: string | undefined): { on: boolean; reason: string 
       return
     }
     if (!workPath) {
-      setState({ on: false, reason: '고칠 수 있는 폴더를 아직 승인하지 않았습니다.' })
+      setState({ on: false, reason: '편집 가능한 폴더가 승인되지 않았습니다.' })
       return
     }
     let alive = true
@@ -155,7 +155,7 @@ export function CodeSession() {
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {sessions.length === 0 && (
             <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">
-              아직 세션이 없습니다. 세션은 에픽 단위로 열립니다.
+              세션이 없습니다. 세션은 에픽 단위로 생성됩니다.
             </p>
           )}
           {byEpic.map((g) => (
@@ -184,10 +184,10 @@ export function CodeSession() {
         ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
             <p className="m-0 text-body text-foreground">
-              {failed && !offline ? failed : '세션을 고르거나 새로 여세요.'}
+              {failed && !offline ? failed : '세션을 선택하거나 새로 만드세요.'}
             </p>
             <p className="m-0 text-body-sm text-ink-secondary">
-              세션은 <strong className="font-semibold text-foreground">에픽 단위</strong>로 열립니다 — 그 에픽의 문서·이슈·코멘트가 컨텍스트가 됩니다.
+              세션은 <strong className="font-semibold text-foreground">에픽 단위</strong>로 생성됩니다 — 해당 에픽의 문서·이슈·코멘트가 컨텍스트가 됩니다.
             </p>
           </div>
         )
@@ -243,7 +243,7 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
             <>
               <p className="m-0 mt-2 text-body-sm text-foreground">먼저 에픽이 있어야 합니다.</p>
               <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-                세션의 컨텍스트 경계가 에픽입니다 — 에픽이 없으면 AI가 무엇을 볼지 정할 수 없습니다.
+                세션의 컨텍스트 범위는 에픽 단위입니다 — 에픽이 없으면 참조 범위를 정할 수 없습니다.
               </p>
               <div className="mt-3 flex justify-end gap-2">
                 <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">닫기</button>
@@ -364,7 +364,7 @@ function SessionView({
         `/api/sessions/${sessionId}/turns`, { input: input.trim() },
       )
       setInput('')
-      if (r.steered) setNote(r.note ?? '지금 하던 일은 그대로 두고 다음 판단부터 반영됩니다.')
+      if (r.steered) setNote(r.note ?? '진행 중인 작업은 유지되고, 다음 판단부터 반영됩니다.')
       await load()
     } catch (e) {
       setNote((e as ApiError).message)
@@ -450,7 +450,7 @@ function SessionView({
                 <div className="mx-4 mt-3 flex flex-none items-start gap-2.5 rounded-xl border border-accent-bar bg-accent-surface px-3 py-2.5">
                   <Icon paths={icons.info} size={15} className="mt-0.5 flex-none text-accent" />
                   <div className="min-w-0 flex-1">
-                    <p className="m-0 text-body-sm text-foreground">이전 세션에서 진행 중인 작업이 있습니다.</p>
+                    <p className="m-0 text-body-sm text-foreground">이전 세션에 진행 중인 작업이 있습니다.</p>
                     <p className="m-0 mt-0.5 line-clamp-2 text-label text-ink-secondary">
                       {progress.content.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 2).join(' · ')}
                     </p>
@@ -474,7 +474,7 @@ function SessionView({
                 {turns.length === 0
                   ? (
                     <p className="m-0 text-body-sm text-ink-secondary">
-                      무엇을 할지 말로 적으면 됩니다. 읽는 일은 승인을 묻지 않습니다 — 폴더 승인이 이미 그 권한을 줬습니다.
+                      무엇을 할지 입력하세요. 읽기는 별도 승인이 필요 없습니다 — 폴더 승인에 포함됩니다.
                     </p>
                   )
                   : (
@@ -488,7 +488,7 @@ function SessionView({
                 {session.planMode && (
                   <p className="m-0 mb-2 flex items-center gap-2 rounded-md border border-dashed border-line-strong bg-inset px-2.5 py-1.5 text-body-sm text-foreground">
                     <Icon paths={icons.lock} size={13} className="flex-none text-ink-secondary" />
-                    계획 모드 — 쓰기 도구가 유효 집합에서 빠졌습니다. 승인 거부가 아니라 호출 자체가 불가능합니다.
+                    계획 모드 — 편집·실행 도구가 제공되지 않습니다. 요청이 거절되는 것이 아니라 호출 자체가 불가능합니다.
                   </p>
                 )}
                 <div className="flex gap-2">
@@ -501,7 +501,7 @@ function SessionView({
                     }}
                     rows={2}
                     disabled={closed || offline}
-                    placeholder={closed ? '닫힌 세션입니다.' : running ? '방향을 바꿀 말을 입력 — 하던 일은 안 끊깁니다' : '무엇을 할지 말로 입력'}
+                    placeholder={closed ? '닫힌 세션입니다.' : running ? '진행 중인 작업에 지시를 추가합니다' : '무엇을 할지 입력하세요'}
                     aria-label="세션 입력"
                     className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
                   />
@@ -510,12 +510,12 @@ function SessionView({
                     disabled={closed || offline || busy || !input.trim()}
                     className="self-end rounded-md bg-accent px-3 py-2 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
                   >
-                    {busy ? '보내는 중' : running ? '끼어들기' : '보내기'}
+                    {busy ? '전송 중' : running ? '지시 추가' : '보내기'}
                   </button>
                 </div>
                 <p className="m-0 mt-1 text-label text-ink-secondary">
                   엔터로 보냅니다 · 줄바꿈은 Shift+Enter
-                  {running && ' · 지금은 도는 중이라 다음 도구 호출 경계에서 전달됩니다'}
+                  {running && ' · 실행 중에는 다음 도구 호출 시점에 전달됩니다'}
                 </p>
               </div>
             </>
@@ -541,7 +541,7 @@ function SessionView({
 // ────────────────────────── 턴 한 개 ──────────────────────────
 
 const TURN_STATE_LABEL: Record<string, string> = {
-  running: '도는 중', done: '끝남', failed: '실패', cancelled: '취소됨',
+  running: '실행 중', done: '완료', failed: '실패', cancelled: '취소됨',
 }
 
 function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: string; onChanged: () => void }) {
@@ -568,7 +568,7 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
           {!run && (
             <p className="m-0 text-body-sm text-ink-secondary">
               {TURN_STATE_LABEL[turn.state] ?? turn.state}
-              {turn.state === 'running' && ' — 아직 결과가 없습니다.'}
+              {turn.state === 'running' && ' — 결과 없음'}
             </p>
           )}
 
@@ -585,7 +585,7 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
                     }}
                     className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                   >
-                    탐색 그만
+                    중지
                   </button>
                 )}
               </div>
@@ -615,7 +615,7 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
 }
 
 const RUN_STATE_LABEL: Record<string, string> = {
-  queued: '기다리는 중', running: '도는 중', awaiting: '되묻는 중', done: '끝남', failed: '실패', cancelled: '취소됨',
+  queued: '대기 중', running: '실행 중', awaiting: '확인 대기', done: '완료', failed: '실패', cancelled: '취소됨',
 }
 const STEP_STATE_LABEL: Record<string, string> = {
   queued: '대기', running: '진행 중', done: '완료', failed: '실패', skipped: '건너뜀',
@@ -692,14 +692,14 @@ function ArtifactBlock({
                 이대로 진행
               </button>
               <button onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps: steps.slice(0, -1) })} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
-                마지막 하나 빼고
+                마지막 단계 제외
               </button>
               <button onClick={() => void call(`/api/turns/${turnId}/probes/stop`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
                 다시 계획
               </button>
             </div>
             <p className="m-0 mt-1.5 text-label text-ink-secondary">
-              자동 승인이 켜져 있어도 <strong className="font-semibold text-foreground">계획 승인은 사람이 누릅니다</strong>.
+              자동 승인이 켜져 있어도 <strong className="font-semibold text-foreground">계획 승인은 직접 하셔야 합니다</strong>.
             </p>
           </>
         )}
@@ -754,7 +754,7 @@ function ArtifactBlock({
               }}
               className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
             >
-              마지막 줄만 빼기
+              마지막 줄 제외하고 반영
             </button>
           </div>
         )}
@@ -787,7 +787,7 @@ function ArtifactBlock({
           )
           : irreversible && (
             <p className="m-0 mt-1 text-body-sm text-danger">
-              자동 승인이 켜져 있어도 사람이 눌러야 합니다. 분류표에 없는 새 패턴은 보수적으로 비가역 취급합니다.
+              자동 승인과 무관하게 직접 승인해야 합니다. 분류되지 않은 명령은 비가역으로 간주합니다.
             </p>
           )}
         {!artifact.accepted && (
@@ -815,7 +815,7 @@ function ArtifactBlock({
         {p.why && <p className="m-0 mt-1 text-body-sm text-foreground">{p.why}</p>}
         <pre className="m-0 mt-1.5 overflow-x-auto rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{p.command}</pre>
         <p className="m-0 mt-1 text-label text-ink-secondary">
-          끝나지 않는 명령입니다 — 뜬 뒤에는 «돌고 있는 것»에서 멈출 수 있습니다.
+          장기 실행 명령입니다. 실행 후 «실행 중»에서 중지할 수 있습니다.
         </p>
         {!artifact.accepted && (
           <button
@@ -971,7 +971,7 @@ function RightRail({
         </p>
         {index?.state !== 'ready' && (
           <p className="m-0 mt-1 text-label text-ink-secondary">
-            색인이 없어도 <strong className="font-semibold text-foreground">문자열 검색으로 먼저 동작</strong>합니다.
+            색인이 없어도 <strong className="font-semibold text-foreground">문자열 검색은 동작</strong>합니다.
             심볼·참조 질의와 저장소 뼈대는 색인 후 열립니다.
           </p>
         )}
@@ -987,11 +987,11 @@ function RightRail({
               )
               setIndexNote(
                 r.state === 'ready'
-                  ? `파일 ${r.fileCount}개에서 심볼 ${r.symbolCount}개를 찾았습니다.${r.truncated ? ' (파일이 많아 일부만 색인했습니다)' : ''}`
-                  : `색인하지 못했습니다 — ${r.error ?? '알 수 없는 이유'}`,
+                  ? `파일 ${r.fileCount}개에서 심볼 ${r.symbolCount}개를 찾았습니다.${r.truncated ? ' (파일 수가 많아 일부만 색인)' : ''}`
+                  : `색인 실패 — ${r.error ?? '원인 미상'}`,
               )
             } catch (e) {
-              setIndexNote((e as ApiError).text ?? '색인하지 못했습니다.')
+              setIndexNote((e as ApiError).text ?? '색인에 실패했습니다.')
             } finally {
               setIndexing(false)
               onChanged()
@@ -1006,20 +1006,20 @@ function RightRail({
       </section>
 
       <section className="mt-3 border-t border-line pt-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인한 폴더</p>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">로컬 접근</p>
         {work ? (
           <p className="m-0 mt-1 font-mono text-mono-sm text-foreground">{work.path}</p>
         ) : refs.length > 0 ? (
           // **무엇이 문제인지 말한다.** 「없습니다」만 있으면 읽기로 승인해 둔 사람은
           // 「승인했는데?」 하고 막힌다 — 실제로 그렇게 막혔다.
           <p className="m-0 mt-1 text-body-sm text-warning">
-            «읽기만»으로 승인돼 있습니다. 고치려면 «로컬 접근»에서 «고칠 수 있게»로 바꾸세요.
+            읽기 전용으로 승인되어 있습니다. «로컬 접근» 탭에서 편집을 허용하세요.
           </p>
         ) : (
-          <p className="m-0 mt-1 text-body-sm text-ink-secondary">아직 승인한 폴더가 없습니다.</p>
+          <p className="m-0 mt-1 text-body-sm text-ink-secondary">승인된 폴더가 없습니다.</p>
         )}
         {refs.length > 0 && (
-          <p className="m-0 mt-0.5 text-label text-ink-secondary">읽기만 {refs.length}곳</p>
+          <p className="m-0 mt-0.5 text-label text-ink-secondary">읽기 전용 {refs.length}개</p>
         )}
         <p className={cn('m-0 mt-1 text-label', broker.on ? 'text-ink-secondary' : 'text-warning')}>
           {broker.on ? '로컬 브로커 켜짐 — 파일을 읽을 수 있습니다.' : broker.reason ?? '로컬 브로커 꺼짐'}
@@ -1047,12 +1047,12 @@ function RightRail({
           계획 모드 — 쓰기 도구 제외
         </label>
         <p className="m-0 mt-1 text-label text-ink-secondary">
-          이 세션에만 적용됩니다. 계획 승인과 되돌릴 수 없는 명령은 자동 승인이 켜져 있어도 사람이 누릅니다.
+          이 세션에만 적용됩니다. 계획 승인과 비가역 명령은 자동 승인과 무관하게 직접 승인해야 합니다.
         </p>
       </section>
 
       <section className="mt-3 border-t border-line pt-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">돌고 있는 것</p>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">실행 중</p>
         {processes.filter((x) => x.state === 'running').length === 0 ? (
           <p className="m-0 mt-1 text-body-sm text-ink-secondary">없습니다.</p>
         ) : (
@@ -1063,7 +1063,7 @@ function RightRail({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-mono text-mono-sm text-foreground">{x.command}</span>
                     <span className="block text-label text-ink-secondary">
-                      {x.pid ? `pid ${x.pid}` : '띄운 적 없음'}
+                      {x.pid ? `pid ${x.pid}` : '실행되지 않음'}
                       {typeof x.uptimeMs === 'number' ? ` · ${Math.round(x.uptimeMs / 1000)}초째` : ''}
                     </span>
                   </span>
@@ -1075,7 +1075,7 @@ function RightRail({
                     disabled={offline}
                     className="shrink-0 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-50"
                   >
-                    멈추기
+                    중지
                   </button>
                 </div>
                 {x.output && (
@@ -1087,21 +1087,21 @@ function RightRail({
             ))}
           </ul>
         )}
-        <p className="m-0 mt-1 text-label text-ink-secondary">끝나지 않는 명령은 턴을 붙잡지 않습니다.</p>
+        <p className="m-0 mt-1 text-label text-ink-secondary">장기 실행 명령은 턴을 점유하지 않습니다.</p>
       </section>
 
       <section className="mt-3 border-t border-line pt-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">돌아갈 자리</p>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">복원 지점</p>
         {checkpoints.length === 0 ? (
           <p className="m-0 mt-1 text-label text-ink-secondary">
-            아직 없습니다. 변경을 <strong className="font-semibold text-foreground">반영</strong>하면 그 직전 내용이 자동으로 남습니다.
+            변경을 반영하면 직전 상태가 자동으로 저장됩니다.
           </p>
         ) : (
           <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
             {checkpoints.slice(0, 6).map((cp) => (
               <li key={cp.id} className="flex items-start justify-between gap-2">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body-sm text-foreground">{cp.files.join(', ') || '담긴 파일 없음'}</span>
+                  <span className="block truncate text-body-sm text-foreground">{cp.files.join(', ') || '파일 없음'}</span>
                   <span className="block text-label text-ink-secondary">
                     {new Date(cp.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                     {cp.revertedAt ? ' · 되돌림' : ''}
@@ -1113,17 +1113,17 @@ function RightRail({
                       .post<{ restored: string[]; failed: Array<{ path: string; error: string }> }>(
                         `/api/sessions/${session.id}/checkpoints/${cp.id}/revert`, {},
                       )
-                      .catch((e) => { setRevertNote(e?.text ?? '되돌리지 못했습니다.'); return null })
+                      .catch((e) => { setRevertNote(e?.text ?? '복원하지 못했습니다.'); return null })
                     if (!r) return
                     setRevertNote(
                       r.failed.length > 0
-                        ? `${r.restored.length}개 복구 · ${r.failed.length}개 실패 — ${r.failed[0].error}`
-                        : `${r.restored.join(', ')} 를 이 시점으로 되돌렸습니다. 명령이 바꾼 것은 되돌아가지 않습니다.`,
+                        ? `${r.restored.length}개 복원 · ${r.failed.length}개 실패 — ${r.failed[0].error}`
+                        : `${r.restored.join(', ')}  복원 완료. 명령으로 변경된 내용은 복원되지 않습니다.`,
                     )
                     onChanged()
                   }}
                   disabled={offline || !cp.restorable}
-                  title={cp.restorable ? '이 시점 내용으로 파일을 되돌립니다' : '담긴 내용이 없어 되돌릴 수 없습니다'}
+                  title={cp.restorable ? '이 시점 상태로 파일을 복원합니다' : '복원할 내용이 없습니다'}
                   className="shrink-0 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-50"
                 >
                   되돌리기
@@ -1153,7 +1153,7 @@ function RightRail({
           disabled={offline}
           className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground"
         />
-        <p className="m-0 mt-1 text-label text-ink-secondary">다음에 열었을 때 어디부터인지 알려면 여기에 적어 둡니다.</p>
+        <p className="m-0 mt-1 text-label text-ink-secondary">다음 세션에서 이어갈 지점을 적어 둡니다.</p>
       </section>
     </aside>
   )
@@ -1196,7 +1196,7 @@ function AccessPane({
     try {
       const r = await api.post<{ alreadyThere?: boolean }>('/api/grants/exclusions', { sessionId, pattern: clean })
       setPattern('')
-      setErr(r.alreadyThere ? `«${clean}» 는 이미 목록에 있습니다.` : null)
+      setErr(r.alreadyThere ? `${clean} — 이미 등록된 규칙입니다.` : null)
       await load()
     } catch (e) { setErr((e as ApiError).message) }
   }
@@ -1204,7 +1204,7 @@ function AccessPane({
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
       <p className="m-0 text-body-sm text-ink-secondary">
-        승인한 폴더 밖은 읽지도 고치지도 못합니다. 시도하면 «막힌 접근»에 남습니다.
+        승인된 폴더 밖으로는 읽기·편집 모두 불가능합니다. 시도한 경로는 차단 기록에 남습니다.
       </p>
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
 
@@ -1215,12 +1215,12 @@ function AccessPane({
           <span className="h-px flex-1 bg-line" />
         </div>
         {grants.length === 0
-          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">승인된 폴더가 없습니다. 폴더를 승인해야 파일을 읽을 수 있습니다.</p>
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">승인된 폴더가 없습니다. 폴더를 승인해야 파일에 접근할 수 있습니다.</p>
           : (
             <table className="mt-2 w-full table-auto border-collapse text-body-sm">
               <thead>
                 <tr className="border-b border-line text-left">
-                  {['폴더', '할 수 있는 것', '승인', ''].map((h) => (
+                  {['경로', '권한', '승인일', ''].map((h) => (
                     <th key={h} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                   ))}
                 </tr>
@@ -1239,7 +1239,7 @@ function AccessPane({
                           : 'border-line bg-transparent text-ink-secondary',
                       )}>
                         <Icon paths={g.tier === 'work' ? icons.code : icons.lock} size={11} aria-hidden="true" />
-                        {g.tier === 'work' ? '읽기 · 고치기' : '읽기만'}
+                        {g.tier === 'work' ? '편집 가능' : '읽기 전용'}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
@@ -1255,7 +1255,7 @@ function AccessPane({
                         disabled={offline}
                         className="whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
                       >
-                        {g.mode === 'write' ? '읽기만으로' : '고칠 수 있게'}
+                        {g.mode === 'write' ? '읽기 전용으로' : '편집 허용'}
                       </button>
                       <button
                         onClick={async () => {
@@ -1275,8 +1275,8 @@ function AccessPane({
             </table>
           )}
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          <strong className="font-semibold text-foreground">코딩 세션에는 «읽기 · 고치기» 폴더가 하나 필요합니다.</strong>{' '}
-          «읽기만» 폴더는 참고용이라 파일을 못 고칩니다 — 거절당하는 게 아니라 고치는 도구 자체가 없습니다.
+          코딩 세션에는 <strong className="font-semibold text-foreground">편집 가능 폴더가 하나</strong> 있어야 합니다.
+          읽기 전용 폴더에서는 편집 도구가 아예 제공되지 않습니다 — 요청이 거절되는 것이 아니라 호출 자체가 불가능합니다.
         </p>
 
         <div className="mt-2 flex items-end gap-2">
@@ -1285,15 +1285,15 @@ function AccessPane({
             <input value={newPath} onChange={(e) => setNewPath(e.target.value)} placeholder="~/work/waggle" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
           </label>
           <label>
-            <span className="block text-label text-ink-secondary">할 수 있는 것</span>
+            <span className="block text-label text-ink-secondary">권한</span>
             <select value={newTier} onChange={(e) => setNewTier(e.target.value as 'work' | 'reference')} className="mt-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
-              <option value="work">읽기 · 고치기 — 여기서 일합니다</option>
-              <option value="reference">읽기만 — 참고용</option>
+              <option value="work">편집 가능</option>
+              <option value="reference">읽기 전용</option>
             </select>
           </label>
           <button
             onClick={async () => {
-              if (!newPath.trim()) { setErr('폴더 경로를 적어야 합니다.'); return }
+              if (!newPath.trim()) { setErr('폴더 경로를 입력하세요.'); return }
               try {
                 await api.post(`/api/sessions/${sessionId}/grants`, {
                   path: newPath.trim(), mode: newTier === 'work' ? 'write' : 'read', tier: newTier,
@@ -1311,8 +1311,8 @@ function AccessPane({
 
       <section className="mt-5">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">읽지 않을 것</h2>
-          <span className="text-label text-ink-secondary">폴더를 승인해도 이건 안 읽습니다</span>
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">제외 규칙</h2>
+          <span className="text-label text-ink-secondary">승인된 폴더 안이어도 제외됩니다</span>
           <span className="h-px flex-1 bg-line" />
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1344,8 +1344,8 @@ function AccessPane({
               if (e.key !== 'Enter' || !pattern.trim()) return
               await addPattern()
             }}
-            placeholder="예: *.pem · secrets/ · **/fixtures/**"
-            aria-label="읽지 않을 경로 추가"
+            placeholder="예: *.pem, secrets/, **/fixtures/**"
+            aria-label="제외 규칙 추가"
             className="flex-1 rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
           />
           <button
@@ -1360,12 +1360,12 @@ function AccessPane({
 
       <section className="mt-5">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">막힌 접근</h2>
+          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">차단 기록</h2>
           <span className="font-mono text-mono-sm text-ink-secondary">{denied.length}</span>
           <span className="h-px flex-1 bg-line" />
         </div>
         {denied.length === 0
-          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">막힌 접근이 없습니다.</p>
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">차단된 접근이 없습니다.</p>
           : (
             <table className="mt-2 w-full border-collapse text-body-sm">
               <thead>
@@ -1389,7 +1389,7 @@ function AccessPane({
             </table>
           )}
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          무엇을 읽으려 했는지 남습니다 — 조용히 실패하지 않습니다.
+          어떤 경로에 접근하려 했는지 기록됩니다 — 조용히 실패하지 않습니다.
         </p>
       </section>
     </div>

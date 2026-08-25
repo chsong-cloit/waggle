@@ -273,7 +273,7 @@ function NewEvent({ date, onCancel, onCreated }: { date: string; onCancel: () =>
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
             onClick={async () => {
-              if (!title.trim()) { setErr('일정 제목을 적어야 합니다.'); return }
+              if (!title.trim()) { setErr('일정 제목을 입력하세요.'); return }
               try {
                 const ev = await api.post<{ id: string }>('/api/calendar/events', {
                   title: title.trim(),

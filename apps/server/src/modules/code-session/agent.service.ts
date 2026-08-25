@@ -441,9 +441,9 @@ export class AgentService {
         const readOnly = grants.filter((g) => g.tier !== 'work')
         return await fail(
           readOnly.length > 0
-            ? `승인한 폴더가 «읽기만»으로 되어 있습니다 — ${readOnly.map((g) => g.path).join(', ')}. ` +
-              '«로컬 접근»에서 «고칠 수 있게»로 바꾸세요.'
-            : '아직 승인한 폴더가 없습니다. «로컬 접근» 탭에서 폴더를 승인하세요.',
+            ? `승인된 폴더가 읽기 전용입니다 — ${readOnly.map((g) => g.path).join(', ')}. ` +
+              '«로컬 접근» 탭에서 편집을 허용하세요.'
+            : '승인된 폴더가 없습니다. «로컬 접근» 탭에서 폴더를 승인하세요.',
         )
       }
       if (!(await this.broker.available())) {

@@ -164,7 +164,7 @@ function NewSkill({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
             onClick={async () => {
-              if (!name.trim()) { setErr('스킬 이름을 적어야 합니다.'); return }
+              if (!name.trim()) { setErr('스킬 이름을 입력하세요.'); return }
               try {
                 const s = await api.post<{ id: string }>('/api/skills', { name: name.trim(), descript })
                 onCreated(s.id)

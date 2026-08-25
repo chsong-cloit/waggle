@@ -183,7 +183,7 @@ export function Today() {
                             reasonError ? 'border-danger' : 'border-border focus:border-accent',
                           )}
                         />
-                        {reasonError && <span className="text-label text-danger">반려 사유를 적어야 합니다.</span>}
+                        {reasonError && <span className="text-label text-danger">반려 사유를 입력하세요.</span>}
                         <button
                           onClick={() => void reject(w.id)}
                           disabled={busy === w.id || offline}
