@@ -21,21 +21,25 @@ export class EpicService {
       archived: false,
     }
 
-    // 기간 필터 — 에픽 기간이 [from, to]와 교차하면 포함
+    /**
+     * 기간 필터 — 에픽 기간이 [from, to]와 교차하면 포함.
+     *
+     * **기간 미정 에픽은 어떤 기간을 골라도 빠지지 않는다.** 날짜가 null 인 행에
+     * `gte`·`lte` 를 걸면 Prisma 가 전부 탈락시켜, 화면이 축 범위를 바꾸는 순간
+     * 미정 에픽이 «미정 트레이»로 가는 게 아니라 **응답에서 통째로 사라졌다**.
+     * 미정은 「이 기간에 없다」가 아니라 「아직 어느 기간인지 모른다」이므로,
+     * 기간을 좁혔다고 숨길 대상이 아니다.
+     */
     if (from || to) {
-      const range: Record<string, unknown> = {}
-      if (from) {
-        range.gte = new Date(from)
-        // epicEndsOn >= from
-      }
-      if (to) {
-        range.lte = new Date(to)
-      }
       // 에픽 기간이 [from,to]와 겹치는 조건: epicStartsOn <= to AND epicEndsOn >= from
       const conds: Record<string, unknown>[] = []
       if (from) conds.push({ epicEndsOn: { gte: new Date(from) } })
       if (to) conds.push({ epicStartsOn: { lte: new Date(to) } })
-      Object.assign(where, { AND: conds })
+      where.OR = [
+        { AND: conds },
+        { epicStartsOn: null },
+        { epicEndsOn: null },
+      ]
     }
 
     const epics = await this.prisma.issue.findMany({

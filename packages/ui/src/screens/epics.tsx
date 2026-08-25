@@ -65,6 +65,35 @@ const DRAFT_REASON: Record<string, string> = {
 /** 초안 칸 이름 — 서버 필드명(goal)을 그대로 내보내지 않는다 */
 const FIELD_LABEL: Record<string, string> = { goal: '목표', scope: '범위', dod: '완료 조건' }
 
+/**
+ * 기간 미정은 **분류가 아니라 미완성**이다.
+ *
+ * 미정이면 지연 판정이 영구히 꺼지고(두 날짜가 있어야 계산된다) 릴리스 마커도
+ * 붙지 않는다. 그런데 화면은 그 사실을 말하지 않아서, 트레이의 칩이 그냥 하나의
+ * 갈래처럼 보였다 — 절반이 미정인 채로 잊혀지는 이유다.
+ *
+ * 만들 때 날짜를 강요하지는 **않는다.** 폼을 통과하려고 지어낸 날짜는 null 보다
+ * 나쁘다(가짜 기준선으로 지연 감지가 켜진다). 대신 **날짜를 알 수 있게 된 시점** —
+ * 하위 이슈가 붙은 때 — 에 요구한다.
+ */
+function undatedState(e: EpicBar): { level: 'none' | 'hint' | 'warn'; text: string } {
+  if (e.startsOn && e.endsOn) return { level: 'none', text: '' }
+  const half = !!e.startsOn !== !!e.endsOn
+  if (half) {
+    return {
+      level: 'warn',
+      text: `${e.startsOn ? '종료' : '시작'}일이 비어 있습니다 — 한쪽만으로는 지연을 감지하지 못합니다.`,
+    }
+  }
+  if (e.progress && e.progress.total > 0) {
+    return {
+      level: 'warn',
+      text: `하위 이슈 ${e.progress.total}건이 붙었는데 기간이 없습니다 — 지금 정하지 않으면 지연을 감지하지 못합니다.`,
+    }
+  }
+  return { level: 'hint', text: '기간을 정해야 시간축에 오르고 지연을 감지합니다.' }
+}
+
 export function Epics() {
   const me = getMe()
   const [epics, setEpics] = useState<EpicBar[] | null>(null)
@@ -90,7 +119,11 @@ export function Epics() {
 
   const selected = epics?.find((e) => e.id === selectedId) ?? null
   const dated = epics?.filter((e) => e.startsOn && e.endsOn) ?? []
-  const undated = epics?.filter((e) => !e.startsOn || !e.endsOn) ?? []
+  // 기간을 «정할 수 있게 된» 것이 앞에 온다 — 하위가 붙었으면 이제 기간을 안다
+  const undated = (epics?.filter((e) => !e.startsOn || !e.endsOn) ?? [])
+    .slice()
+    .sort((a, b) => Number(undatedState(b).level === 'warn') - Number(undatedState(a).level === 'warn'))
+  const needDates = undated.filter((e) => undatedState(e).level === 'warn')
 
   if (epics === null) {
     return <div className="m-6 h-40 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />
@@ -160,22 +193,36 @@ export function Epics() {
         </p>
       )}
 
-      {/* 기간 미정 트레이 — 제목만 만든 에픽이 축에서 사라지지 않게 축 «위»에 상주한다 */}
+      {/*
+        기간 미정 트레이 — 제목만 만든 에픽이 축에서 사라지지 않게 축 «위»에 상주한다.
+        **왜 정해야 하는지 함께 말한다.** 개수만 세면 그냥 한 갈래로 읽힌다.
+        기간을 정할 수 있게 된 것(하위가 붙은 것)이 앞에 온다 — 그게 지금 할 일이다.
+      */}
       {undated.length > 0 && (
         <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-inset px-4 py-2">
           <span className="text-label text-ink-secondary">기간 미정 {undated.length}</span>
-          {undated.map((e) => (
-            <button
-              key={e.id}
-              onClick={() => setSelectedId(e.id)}
-              className={cn(
-                'rounded-md border px-2 py-1 text-label',
-                selectedId === e.id ? 'border-accent-bar bg-card text-foreground' : 'border-border bg-card text-ink-secondary hover:text-foreground',
-              )}
-            >
-              {e.title}
-            </button>
-          ))}
+          {undated.map((e) => {
+            const st = undatedState(e)
+            return (
+              <button
+                key={e.id}
+                onClick={() => setSelectedId(e.id)}
+                title={st.text}
+                className={cn(
+                  'flex items-center gap-1 rounded-md border px-2 py-1 text-label',
+                  selectedId === e.id ? 'border-accent-bar bg-card text-foreground' : 'border-border bg-card text-ink-secondary hover:text-foreground',
+                )}
+              >
+                {st.level === 'warn' && <Icon paths={icons.warning} size={12} className="flex-none text-warning" />}
+                {e.title}
+              </button>
+            )
+          })}
+          <span className="text-label text-ink-secondary">
+            {needDates.length > 0
+              ? `· ${needDates.length}건은 하위 이슈가 이미 붙었습니다 — 기간을 정해야 지연을 감지합니다.`
+              : '· 기간을 정해야 시간축에 오르고 지연을 감지합니다.'}
+          </span>
         </div>
       )}
 
@@ -190,6 +237,7 @@ export function Epics() {
           aiConnected={me?.aiConnected ?? false}
           offline={offline}
           onChanged={load}
+          onClose={() => setSelectedId(null)}
         />
       )}
 
@@ -398,8 +446,8 @@ function CreateDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
   )
 }
 
-function DetailPanel({ epic, aiConnected, offline, onChanged }: {
-  epic: EpicBar; aiConnected: boolean; offline: boolean; onChanged: () => void
+function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
+  epic: EpicBar; aiConnected: boolean; offline: boolean; onChanged: () => void; onClose: () => void
 }) {
   const [goal, setGoal] = useState(epic.goal ?? '')
   const [scope, setScope] = useState(epic.scope ?? '')
@@ -503,6 +551,46 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
     void patch({ dod: next })
   }
 
+  const dateState = undatedState(epic)
+
+  /**
+   * Escape 로 닫는다 — **안쪽부터.** AI 초안·후보 창이 떠 있으면 그것을 먼저 닫는다.
+   * 한 번에 전부 닫으면 초안을 보다 실수로 판 전체를 잃는다.
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // 제목 칸의 Escape(되돌리기)는 그 칸이 알아서 처리한다
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+      if (draft) setDraft(null)
+      else if (split) setSplit(null)
+      else onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [draft, split, onClose])
+
+  /**
+   * 기간을 «지금 정하는» 한 수. 미정 에픽의 대부분은 날짜를 몰라서가 아니라
+   * 두 칸을 찍는 일이 귀찮아서 미정으로 남는다 — 흔한 답 하나를 버튼으로 준다.
+   * 고른 뒤에도 두 칸은 그대로 고칠 수 있다.
+   */
+  const setThisQuarter = async () => {
+    const now = new Date()
+    const q = Math.floor(now.getMonth() / 3)
+    /**
+     * **현지 날짜 그대로** 찍는다. `toISOString()` 은 UTC 로 옮기므로 KST(+9)에서는
+     * 자정이 전날로 당겨져 3분기가 «6/30 ~ 9/29» 로 하루씩 밀렸다.
+     */
+    const iso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    const s = iso(new Date(now.getFullYear(), q * 3, 1))
+    // 다음 분기 0일 = 이번 분기 마지막 날
+    const e = iso(new Date(now.getFullYear(), q * 3 + 3, 0))
+    setStartsOn(s); setEndsOn(e)
+    await patch({ startsOn: s, endsOn: e })
+  }
+
   /**
    * 초안 «넣기» — **넣은 것이 화면에 보여야 한다.**
    * 예전에는 서버에만 적어서, goal·scope 는 입력칸이 안 바뀌고 dod 는 문자열로
@@ -562,26 +650,48 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
   const field = 'w-full rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50'
 
   return (
-    <div className="max-h-[40vh] flex-none overflow-y-auto border-t border-border bg-panel p-4">
-      <div className="mb-3 flex items-center gap-2">
-        {/* 제목도 여기서 고친다 — 만들 때 한 번 적고 끝나는 값이 아니다 */}
-        <input
-          value={title}
-          disabled={offline}
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => { if (title.trim() && title !== epic.title) void patch({ title: title.trim() }) }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-            if (e.key === 'Escape') { setTitle(epic.title); (e.target as HTMLInputElement).blur() }
-          }}
-          aria-label="에픽 제목"
-          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-heading-sm text-foreground hover:border-border focus:border-accent focus:bg-inset focus:outline-none disabled:opacity-50"
-        />
-        <span className="flex-none font-mono text-mono-sm text-ink-secondary">{epic.key}</span>
-        <span className="flex-none text-label text-ink-secondary" aria-live="polite">
-          {saveState === 'saving' ? '저장 중' : saveState === 'saved' ? '저장했습니다' : ''}
-        </span>
-      </div>
+    /*
+      상세는 **모달이다.** 예전에는 화면 아래 40vh 트레이였는데, 목표·범위·기간·
+      완료 조건·AI 가 다 들어가는 판을 그 높이에 밀어 넣으니 늘 잘렸다 —
+      기간 안내처럼 «지금 읽어야 하는 말»이 접힌 스크롤 밑에 숨었다.
+    */
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4"
+      role="dialog" aria-modal="true" aria-label={`에픽 ${epic.title}`}
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[85vh] w-[860px] max-w-full flex-col overflow-hidden rounded-xl border border-border-strong bg-panel"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex flex-none items-center gap-2 border-b border-line px-4 py-2.5">
+          {/* 제목도 여기서 고친다 — 만들 때 한 번 적고 끝나는 값이 아니다 */}
+          <input
+            value={title}
+            disabled={offline}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => { if (title.trim() && title !== epic.title) void patch({ title: title.trim() }) }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+              if (e.key === 'Escape') { setTitle(epic.title); (e.target as HTMLInputElement).blur() }
+            }}
+            aria-label="에픽 제목"
+            className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-heading-sm text-foreground hover:border-border focus:border-accent focus:bg-inset focus:outline-none disabled:opacity-50"
+          />
+          <span className="flex-none font-mono text-mono-sm text-ink-secondary">{epic.key}</span>
+          <span className="flex-none text-label text-ink-secondary" aria-live="polite">
+            {saveState === 'saving' ? '저장 중' : saveState === 'saved' ? '저장했습니다' : ''}
+          </span>
+          <button
+            onClick={onClose}
+            aria-label="닫기"
+            className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            닫기
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
 
       {saveError && (
         <p className="m-0 mb-2 flex items-center gap-2 rounded-md border border-border bg-danger-surface px-3 py-1.5 text-body-sm text-danger">
@@ -613,23 +723,49 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
               <input id={`s-${epic.id}`} type="date" value={startsOn} disabled={offline}
                 onChange={(e) => setStartsOn(e.target.value)}
                 onBlur={() => startsOn !== (epic.startsOn ?? '') && void patch({ startsOn: startsOn || null })}
-                className={cn(field, 'font-mono')} />
+                className={cn(field, 'font-mono', dateState.level === 'warn' && !startsOn && 'border-warning')} />
             </div>
             <div className="flex-1">
               <label htmlFor={`e-${epic.id}`} className="text-label text-ink-secondary">종료</label>
               <input id={`e-${epic.id}`} type="date" value={endsOn} disabled={offline}
                 onChange={(e) => setEndsOn(e.target.value)}
                 onBlur={() => endsOn !== (epic.endsOn ?? '') && void patch({ endsOn: endsOn || null })}
-                className={cn(field, 'font-mono')} />
+                className={cn(field, 'font-mono', dateState.level === 'warn' && !endsOn && 'border-warning')} />
             </div>
           </div>
+
+          {/*
+            미정이면 **무엇이 꺼지는지** 말한다. 빈 칸만 남기면 «아직 안 정했다»가
+            아니라 «안 정해도 되는 칸»으로 읽힌다.
+          */}
+          {dateState.level !== 'none' && (
+            <p className={cn(
+              'm-0 flex items-start gap-1.5 text-label',
+              dateState.level === 'warn' ? 'text-warning' : 'text-ink-secondary',
+            )}>
+              {dateState.level === 'warn' && <Icon paths={icons.warning} size={12} className="mt-0.5 flex-none" />}
+              <span className="min-w-0">
+                {dateState.text}
+                {!offline && (
+                  <button
+                    onClick={() => void setThisQuarter()}
+                    className="ml-1.5 underline hover:text-foreground"
+                  >
+                    이번 분기로 잡기
+                  </button>
+                )}
+              </span>
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-2">
           <p className="m-0 text-label text-ink-secondary">
             {epic.progress
               ? <>하위 이슈 <span className="font-mono text-foreground">{epic.progress.total}</span> (완료 <span className="font-mono text-foreground">{epic.progress.done}</span>) · 크기 <span className="font-mono text-foreground">{epic.progress.size}</span>
-                {epic.delay && <span className="ml-1 font-medium text-danger">· 지연</span>}</>
+                {epic.delay && <span className="ml-1 font-medium text-danger">· 지연</span>}
+                {/* 지연이 «없다»와 «못 잰다»는 다르다 — 미정이면 판정 자체가 안 돈다 */}
+                {dateState.level !== 'none' && <span className="ml-1">· 지연 감지 꺼짐(기간 미정)</span>}</>
               : '하위 이슈 없음'}
           </p>
 
@@ -826,10 +962,14 @@ function DetailPanel({ epic, aiConnected, offline, onChanged }: {
       )}
 
       {/* 10초 되돌리기 — 트레이 안이면 접혀서 못 본다. 화면에 고정해 띄운다. */}
+        </div>
+      </div>
+
       {undoToken && (
         <div
           className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
           role="status" aria-live="polite"
+          onClick={(e) => e.stopPropagation()}
         >
           만들었습니다.
           <button onClick={() => void undo()} className="text-accent-strong underline">되돌리기</button>

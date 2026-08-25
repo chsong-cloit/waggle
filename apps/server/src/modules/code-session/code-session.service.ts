@@ -483,15 +483,15 @@ export class CodeSessionService {
       })
     }
 
-    // 「이 줄만 빼기」 — 제외된 추가 줄을 되돌린 내용을 만든다
+    // 「이 줄만 빼기」 — **`after` 원문에서 그 줄만 뺀다.**
+    //
+    // 전에는 diff 배열을 되짚어 파일을 다시 조립했는데, 그 배열은 화면에 보여 주려고
+    // 400줄에서 잘려 있었다. 400줄 넘는 파일에서 한 줄만 빼면 **나머지가 통째로
+    // 사라진 채 저장됐다.** 보여 주려고 자른 것으로 파일을 만들면 안 된다.
     const excluded = new Set(excludeLines)
     const content = excluded.size === 0
       ? p.after
-      : (p.lines ?? [])
-          .filter((l) => !(l.kind === 'add' && l.no !== undefined && excluded.has(l.no)))
-          .filter((l) => l.kind !== 'del')
-          .map((l) => l.text)
-          .join('\n')
+      : p.after.split('\n').filter((_, i) => !excluded.has(i + 1)).join('\n')
 
     const written = await this.broker.write(p.path, content)
     await this.prisma.artifact.update({ where: { id: editId }, data: { accepted: true } })

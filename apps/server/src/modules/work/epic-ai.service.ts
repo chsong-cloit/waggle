@@ -10,6 +10,7 @@ import {
   renderSections,
   resolveCites,
   toGrounds,
+  userInstructionSection,
   type Section,
 } from '../llm/grounding.js'
 
@@ -29,24 +30,36 @@ export class EpicAiService {
   ) {}
 
   /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
-  async eligibility(epicId: string): Promise<{ ok: boolean; reason?: string }> {
+  async eligibility(epicId: string): Promise<{ ok: boolean; reason?: string; needsInstruction?: boolean }> {
     const epic = await this.prisma.issue.findUnique({ where: { id: epicId } })
     if (!epic || epic.level !== 'epic') {
       throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     }
 
-    // 문서가 «있느냐»가 아니라 AI 가 «읽을 수 있느냐»로 판정한다. 승인 전 문서만 있으면
-    // 버튼은 눌리는데 결과는 항상 근거 없음이 되고, 사용자는 그 차이를 화면에서 못 본다.
+    /*
+      문서가 «있느냐»가 아니라 AI 가 «읽을 수 있느냐»로 판정한다. 승인 전 문서만 있으면
+      결과는 항상 근거 없음이 되는데, 사용자는 그 차이를 화면에서 못 본다.
+
+      다만 문서 0건이 더 이상 «못 한다»는 아니다 — 사용자가 원하는 내용을 적어 주면
+      그것이 근거가 된다. 그래서 막는 대신 **무엇이 필요한지** 알린다:
+      `needsInstruction` 이면 화면은 입력칸을 비운 채로 실행시키지 않는다.
+    */
     const sections = await this.loadSections(epicId)
     if (sections.length === 0) {
-      return { ok: false, reason: 'no_team_docs' }
+      return { ok: true, reason: 'no_team_docs', needsInstruction: true }
     }
 
     return { ok: true }
   }
 
-  /** `POST /api/epics/:id/draft` — AI로 채우기 */
-  async draft(epicId: string, actorId: string, fields: string[]): Promise<{
+  /**
+   * `POST /api/epics/:id/draft` — AI로 채우기.
+   *
+   * `instruction` 은 사용자가 그 자리에서 적어 준 자연어다. **이것도 근거로 센다** —
+   * 팀 문서가 한 줄도 없는 새 에픽에서 문서만 뒤지면 나오는 답은 「에픽의 목표를
+   * 정의한다」 같은 동어반복뿐이다. 무엇을 하려는지는 그 에픽을 세운 사람이 안다.
+   */
+  async draft(epicId: string, actorId: string, fields: string[], instruction?: string): Promise<{
     runId: string
     drafts: Array<{ field: string; text: string | null; reason?: string; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }>
   }> {
@@ -65,8 +78,8 @@ export class EpicAiService {
     }
 
     // AI 가 읽는 것은 승인 스냅샷의 «절»이다 — 문서 통째가 아니라 절 단위여야
-    // 근거 칩이 문단으로 착지한다(R-16).
-    const sections = await this.loadSections(epicId)
+    // 근거 칩이 문단으로 착지한다(R-16). 사용자가 적어 준 요청은 **맨 앞**에 둔다.
+    const sections = await this.buildSections(epicId, instruction)
 
     if (sections.length === 0) {
       return {
@@ -83,13 +96,13 @@ export class EpicAiService {
       originKind: 'epic',
       originId: epicId,
       actorId,
-      input: { fields, epicTitle: epic.title } as any,
+      input: { fields, epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
 
     const drafts: Array<{ field: string; text: string | null; reason?: string; grounds: any[] }> = []
 
     for (const field of fields) {
-      const prompt = this.buildPrompt(field, epic.title, context)
+      const prompt = this.buildPrompt(field, epic.title, context, instruction)
       try {
         const raw = await this.runs.callLlm(prompt)
         const parsed = extractJson(raw) as { text?: unknown; cites?: unknown } | null
@@ -131,8 +144,8 @@ export class EpicAiService {
     return { runId, drafts }
   }
 
-  /** `POST /api/epics/:id/split` — 이슈로 쪼개기 (생성 안 함) */
-  async split(epicId: string, actorId: string): Promise<{
+  /** `POST /api/epics/:id/split` — 이슈로 쪼개기 (생성 안 함). `instruction` 은 draft 와 같다. */
+  async split(epicId: string, actorId: string, instruction?: string): Promise<{
     runId: string
     candidates: Array<{
       title: string
@@ -162,8 +175,8 @@ export class EpicAiService {
       select: { id: true, key: true, title: true },
     })
 
-    // 팀 문서 — 절 단위
-    const sections = await this.loadSections(epicId)
+    // 근거 목록 — 사용자가 적어 준 요청 + 팀 문서 절
+    const sections = await this.buildSections(epicId, instruction)
 
     if (sections.length === 0) {
       // 근거가 없으면 후보도 만들지 않는다(R-87). 여기서 LLM 을 부르면 그 결과는
@@ -180,16 +193,17 @@ export class EpicAiService {
     }
 
     const context = renderSections(sections)
+    const said = instruction?.trim()
 
     const prompt = `다음 에픽을 이슈로 쪼개세요. 각 이슈의 제목, 완료 조건(DoD), 크기(1/2/3/5/8/13/21 중 하나), 타입(story/task/bug), 근거 절 번호(cites)를 반환하세요.
 
 ${CITE_RULE}
-
+${said ? `\n사용자가 이 에픽에 대해 이렇게 적었습니다. **이 뜻을 그대로 살려 쪼개세요.**\n"""${said}"""\n` : ''}
 에픽 제목: ${epic.title}
 에픽 목표: ${epic.goal}
 에픽 범위: ${epic.scope}
 
-팀 문서 절:
+근거 목록:
 ${context}
 
 기존 하위 이슈:
@@ -203,7 +217,7 @@ JSON 만 출력하세요.
       originKind: 'epic',
       originId: epicId,
       actorId,
-      input: { epicTitle: epic.title } as any,
+      input: { epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
 
     let candidates: any[] = []
@@ -405,18 +419,32 @@ JSON 만 출력하세요.
     return out
   }
 
-  private buildPrompt(field: string, epicTitle: string, context: string): string {
+  /**
+   * 근거 목록 = «사용자가 적어 준 요청» + «승인된 팀 문서 절».
+   *
+   * 사용자 입력이 앞이다. 뒤에 두면 문서가 많은 에픽에서 번호가 밀려
+   * 모델이 정작 사용자가 시킨 말을 인용하지 않는다.
+   */
+  private async buildSections(epicId: string, instruction?: string): Promise<Section[]> {
+    const docs = await this.loadSections(epicId)
+    const said = instruction?.trim()
+    return said ? [userInstructionSection(epicId, said), ...docs] : docs
+  }
+
+  private buildPrompt(field: string, epicTitle: string, context: string, instruction?: string): string {
     const fieldLabel = field === 'goal' ? '목표' : field === 'scope' ? '범위' : field === 'dod' ? '완료 조건' : field
+    const said = instruction?.trim()
     return `다음 에픽의 «${fieldLabel}»을(를) 작성하세요.
 
 ${CITE_RULE}
-
+${said ? `\n사용자가 이 에픽에 대해 이렇게 적었습니다. **이 뜻을 그대로 살려 쓰세요.**\n"""${said}"""\n` : ''}
 에픽 제목: ${epicTitle}
 
-팀 문서 절:
+근거 목록:
 ${context}
 
 «${fieldLabel}»만 간결하고 명확하게 쓰고, JSON 만 출력하세요.
+제목이나 필드 이름을 되풀이하는 문장(예: 「이 에픽의 목표를 정의한다」)은 쓰지 마세요 — 내용을 쓰세요.
 형식: {"text":"...","cites":[1,2]}`
   }
 }

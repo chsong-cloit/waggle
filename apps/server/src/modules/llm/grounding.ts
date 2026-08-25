@@ -27,6 +27,34 @@ export interface Section {
   anchor: string
   heading: string
   body: string
+  /** 없으면 `doc_section`. 사용자가 적어 준 지시는 `user_input`. */
+  kind?: string
+}
+
+/** 사용자가 그 자리에서 적어 준 지시 — **이것도 근거다.** */
+export const USER_INPUT_KIND = 'user_input'
+
+/**
+ * 사용자가 적은 자연어를 «절» 하나로 만든다.
+ *
+ * 팀 문서가 0건인 에픽은 근거가 없어 무엇을 물어도 «근거 없음»으로 떨어졌다.
+ * 그런데 **사용자가 「무엇을 하려는지」 적어 주면 그 문장이 곧 근거다** — 모델이
+ * 지어낸 말이 아니라 사람이 방금 쓴 말이므로, 근거 없는 산출물을 금지하는
+ * A-12 를 어기지 않는다. 오히려 빈 에픽에 팀 문서만으로 답을 짜내던 쪽이
+ * 동어반복(「에픽의 목표를 정의한다」)을 낳았다.
+ *
+ * 절 목록의 **맨 앞**에 놓아 [1]번을 받게 한다 — 모델이 가장 자주 인용하는 번호다.
+ */
+export function userInstructionSection(epicId: string, text: string): Section {
+  return {
+    kind: USER_INPUT_KIND,
+    docId: epicId,
+    docTitle: '내가 적은 내용',
+    snapshotId: epicId,
+    anchor: 'user',
+    heading: '요청',
+    body: text.trim(),
+  }
 }
 
 /**
@@ -53,10 +81,14 @@ export function renderSections(sections: Section[]): string {
     .join('\n\n')
 }
 
-/** 인용 규칙 — 절을 싣는 모든 프롬프트가 같은 문장을 쓴다. */
+/**
+ * 인용 규칙 — 절을 싣는 모든 프롬프트가 같은 문장을 쓴다.
+ *
+ * «팀 문서 절»이라고 못 박지 않는다 — 근거 목록에는 사용자가 적어 준 요청도 들어간다.
+ */
 export const CITE_RULE =
-  '아래 «팀 문서 절»만 근거로 쓰세요. 절에 없는 내용은 지어내지 마세요.\n' +
-  '근거로 삼은 절의 번호를 cites 에 적고, 쓸 근거가 없으면 cites 를 빈 배열로 두세요.'
+  '아래 «근거 목록»에 있는 내용만 쓰세요. 목록에 없는 내용은 지어내지 마세요.\n' +
+  '근거로 삼은 번호를 cites 에 적고, 쓸 근거가 없으면 cites 를 빈 배열로 두세요.'
 
 /**
  * ``` 울타리·앞뒤 잡담을 걷어내고 첫 JSON 값을 꺼낸다.
@@ -110,11 +142,16 @@ export function resolveCites(raw: unknown, sections: Section[]): Section[] {
 
 /** 절 → Provenance 입력. quote 는 문서명이 아니라 **인용된 문단**이다. */
 export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string; quote: string }> {
-  return cites.map((s) => ({
-    kind: 'doc_section',
-    refId: docSectionRef(s.snapshotId, s.anchor),
-    quote: s.body.slice(0, QUOTE_LEN).trim() || s.heading,
-  }))
+  return cites.map((s) =>
+    s.kind === USER_INPUT_KIND
+      // 사용자 입력은 되짚을 문서가 없다 — 적힌 자리(에픽)를 가리키고 원문을 그대로 싣는다
+      ? { kind: USER_INPUT_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() }
+      : {
+          kind: 'doc_section',
+          refId: docSectionRef(s.snapshotId, s.anchor),
+          quote: s.body.slice(0, QUOTE_LEN).trim() || s.heading,
+        },
+  )
 }
 
 /** 여러 후보가 같은 절을 인용할 때 근거 행이 중복되지 않게 접는다. */

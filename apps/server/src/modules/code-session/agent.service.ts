@@ -13,6 +13,7 @@ import {
   nextTrimLevel,
   roughTokens,
 } from './context.js'
+import { applyEdits, diffLines } from './patch.js'
 
 /**
  * 코딩 세션 에이전트 루프 — 턴 하나가 실제로 «도는» 곳.
@@ -80,7 +81,7 @@ const DANGEROUS_COMMANDS: RegExp[] = [
  * @returns 위험하면 사유, 안전하면 null
  */
 export function safetyCheck(tool: string, args: Record<string, unknown>): string | null {
-  if (tool === 'propose_edit') {
+  if (tool === 'propose_edit' || tool === 'edit_file') {
     const path = String(args.path ?? '')
     if (PROTECTED_PATHS.some((re) => re.test(path))) {
       return `«${path}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`
@@ -266,9 +267,41 @@ const TOOLS = [
   {
     type: 'function' as const,
     function: {
+      name: 'edit_file',
+      description:
+        '파일의 **일부만** 고치자고 제안한다. 고칠 자리의 원문(`search`)과 바꿀 내용(`replace`)만 보낸다. ' +
+        '파일이 길면 언제나 이걸 쓴다 — `propose_edit` 는 전체를 다시 써야 해서 비싸고 틀리기 쉽다. ' +
+        '`search` 는 파일에 **딱 한 번** 나와야 하므로, 짧아서 여러 곳에 걸릴 것 같으면 앞뒤 줄을 붙인다. ' +
+        '실제로 쓰지 않는다 — 사람이 «반영»을 눌러야 적용된다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '작업 폴더 기준 상대 경로' },
+          edits: {
+            type: 'array',
+            description: '고칠 자리들. 순서대로 적용되고, 하나라도 실패하면 전부 적용되지 않는다.',
+            items: {
+              type: 'object',
+              properties: {
+                search: { type: 'string', description: '파일에서 찾을 원문. 읽은 그대로 옮긴다.' },
+                replace: { type: 'string', description: '그 자리에 넣을 내용. 비우면 삭제.' },
+              },
+              required: ['search', 'replace'],
+            },
+          },
+          why: { type: 'string', description: '왜 이렇게 고치는지 한 문장' },
+        },
+        required: ['path', 'edits', 'why'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
       name: 'propose_edit',
       description:
-        '파일을 이렇게 고치자고 **제안**한다. 실제로 쓰지 않는다 — 사람이 화면에서 «반영»을 눌러야 적용된다.',
+        '파일 **전체**를 이렇게 바꾸자고 제안한다. 새 파일을 만들거나 거의 전부를 다시 쓸 때만 쓴다 — ' +
+        '일부만 고칠 거면 `edit_file` 이 훨씬 싸다. 실제로 쓰지 않는다 — 사람이 «반영»을 눌러야 적용된다.',
       parameters: {
         type: 'object',
         properties: {
@@ -703,6 +736,53 @@ export class AgentService {
       }
     }
 
+    if (name === 'edit_file') {
+      const path = String(args.path ?? '')
+      const why = String(args.why ?? '')
+      const edits = (Array.isArray(args.edits) ? args.edits : []).map((e: any) => ({
+        search: String(e?.search ?? ''),
+        replace: String(e?.replace ?? ''),
+      }))
+      const id = await step('check', `부분 수정 제안 — ${path}`, { why, count: edits.length })
+
+      let before: string
+      try {
+        before = (await this.broker.read(at(path))).content
+      } catch (e) {
+        await finish(id, 'failed', { error: String(e) })
+        return { error: `«${path}» 를 읽을 수 없습니다. 새 파일이면 propose_edit 을 쓰세요.` }
+      }
+
+      const result = applyEdits(before, edits)
+      if (!result.ok) {
+        // **모델에게 그대로 돌려준다.** 무엇이 왜 안 됐는지 알아야 다시 시도할 수 있다.
+        await finish(id, 'failed', { failures: result.failures.map((f) => f.reason) })
+        return {
+          applied: false,
+          failures: result.failures.map((f) => ({ search: f.search.slice(0, 200), message: f.message })),
+          note: '아무것도 바꾸지 않았습니다. 위 안내대로 고쳐 다시 보내 주세요.',
+        }
+      }
+
+      await this.prisma.artifact.create({
+        data: {
+          id: ulid(), runId, kind: 'edit',
+          payload: {
+            path: at(path), why, before, after: result.content,
+            lines: diffLines(before, result.content),
+            // 부분 편집으로 만들어졌다는 표시 — 화면이 「몇 곳을 고쳤는지」를 말할 수 있다
+            hunks: result.applied,
+            ...(danger ? { safetyBlock: danger } : {}),
+          } as any,
+        },
+      })
+      await finish(id, 'done', { path, hunks: result.applied })
+      return {
+        proposed: true, hunks: result.applied,
+        note: '사람이 «반영»을 눌러야 적용됩니다. 파일은 아직 바뀌지 않았습니다.',
+      }
+    }
+
     if (name === 'propose_edit') {
       const path = String(args.path ?? '')
       const content = String(args.content ?? '')
@@ -765,7 +845,11 @@ export class AgentService {
 규칙:
 - 고치겠다고 말하기 전에 **반드시 관련 파일을 읽으세요.** 읽지 않고 짐작하지 않습니다.
 - 어디를 봐야 할지 모르면 search_code 로 먼저 찾으세요.
-- 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. propose_edit · propose_command 로 **제안**만 하고, 사람이 승인합니다.
+- 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. **제안**만 하고, 사람이 승인합니다.
+- 파일을 고칠 때는 **edit_file 을 먼저 생각하세요.** 고칠 자리의 원문과 바꿀 내용만 보내면 됩니다.
+  파일 전체를 다시 쓰는 propose_edit 은 새 파일을 만들거나 거의 전부를 바꿀 때만 쓰세요 —
+  긴 파일을 통째로 옮겨 적으면 도중에 빠뜨리기 쉽고, 그렇게 빠뜨린 줄은 삭제로 반영됩니다.
+- edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
 
 ${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보다 앞선다**:\n${rules}\n\n` : ''}세션에 실린 팀 맥락:
@@ -1035,19 +1119,3 @@ ${context || '(없음)'}`
   }
 }
 
-/** 줄 단위 전/후 — 화면이 그대로 그린다. 색과 부호를 함께 쓰기 위해 kind 를 붙인다. */
-function diffLines(before: string, after: string): Array<{ kind: 'add' | 'del' | 'same'; text: string; no?: number }> {
-  const a = before.split('\n')
-  const b = after.split('\n')
-  const out: Array<{ kind: 'add' | 'del' | 'same'; text: string; no?: number }> = []
-  const max = Math.max(a.length, b.length)
-  for (let i = 0; i < max; i++) {
-    if (a[i] === b[i]) {
-      if (a[i] !== undefined) out.push({ kind: 'same', text: a[i], no: i + 1 })
-      continue
-    }
-    if (a[i] !== undefined) out.push({ kind: 'del', text: a[i], no: i + 1 })
-    if (b[i] !== undefined) out.push({ kind: 'add', text: b[i], no: i + 1 })
-  }
-  return out.slice(0, 400)
-}

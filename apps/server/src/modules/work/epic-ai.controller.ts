@@ -25,18 +25,26 @@ export class EpicAiController {
     return this.epicAi.eligibility(id)
   }
 
-  /** `POST /api/epics/:id/draft` — AI로 채우기 */
+  /** `POST /api/epics/:id/draft` — AI로 채우기. `instruction` 은 사용자가 적어 준 자연어. */
   @Post('epics/:id/draft')
-  async draft(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { fields: string[] }) {
+  async draft(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: { fields: string[]; instruction?: string },
+  ) {
     const actorId = (req as any).userId as string
-    return this.epicAi.draft(id, actorId, body.fields)
+    return this.epicAi.draft(id, actorId, body.fields, body.instruction)
   }
 
   /** `POST /api/epics/:id/split` — 이슈로 쪼개기 (생성 안 함) */
   @Post('epics/:id/split')
-  async split(@Req() req: FastifyRequest, @Param('id') id: string) {
+  async split(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: { instruction?: string } = {},
+  ) {
     const actorId = (req as any).userId as string
-    return this.epicAi.split(id, actorId)
+    return this.epicAi.split(id, actorId, body.instruction)
   }
 
   /** `POST /api/epics/:id/split/dedupe` — 후보 중복 재판정 */
