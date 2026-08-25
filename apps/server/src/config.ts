@@ -42,6 +42,12 @@ const schema = z.object({
    * 본문이 빈 채로 돌아오고, 화면에는 「근거 없음」으로 보인다.
    */
   LLM_MAX_TOKENS: z.coerce.number().int().positive().default(8_000),
+  /**
+   * 모델의 맥락 창 크기. **0이면 모델에게 직접 물어본다** (`/v1/models` 의 `max_model_len`).
+   * 물어보는 쪽이 기본인 이유: 여기에 숫자를 박아 두면 모델을 바꿨을 때 조용히 틀리고,
+   * 틀린 방향이 «창이 더 크다»면 요청이 통째로 거부된다.
+   */
+  LLM_CONTEXT_TOKENS: z.coerce.number().int().min(0).default(0),
 
   /**
    * 로컬 브로커 — 데스크탑 앱이 사용자의 컴퓨터에 여는 좁은 창구.

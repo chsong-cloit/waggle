@@ -4,6 +4,15 @@ import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { BrokerClient, BrokerUnavailable } from './broker.client.js'
 import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
+import {
+  COMPACT_KEEP_TURNS,
+  FALLBACK_CONTEXT_TOKENS,
+  HISTORY_WINDOW,
+  TOOL_OUTPUT_BUDGET,
+  applyTrim,
+  nextTrimLevel,
+  roughTokens,
+} from './context.js'
 
 /**
  * 코딩 세션 에이전트 루프 — 턴 하나가 실제로 «도는» 곳.
@@ -31,23 +40,12 @@ interface ToolCall {
   function: { name: string; arguments: string }
 }
 
-/* ═══ 맥락 관리 3단계 ══════════════════════════════════════
- * 이것이 없으면 **긴 세션 자체가 불가능하다.** 도구 결과는 금방 수만 자가 되고,
- * 전량을 계속 실으면 몇 턴 만에 모델 창이 넘친다.
- *   ① Budget Reduction  — 도구 출력을 잘라 싣는다
- *   ② Tool Result Clearing — 오래된 도구 결과를 플레이스홀더로 치환
- *   ③ Full Compaction   — 그보다 더 길어지면 앞부분을 접는다
- */
-/** 도구 출력 1건의 상한. */
-const TOOL_OUTPUT_BUDGET = 30_000
-/** 이 턴 수를 넘으면 오래된 도구 결과를 플레이스홀더로 바꾼다. */
-const CLEAR_TOOL_THRESHOLD = 40
-/** 이 턴 수를 넘으면 앞부분을 접는다. */
-const COMPACT_THRESHOLD = 50
-/** 접고 나서 남기는 최근 턴 수. */
-const COMPACT_KEEP_RECENT = 5
-/** 모델에 싣는 직전 턴 수 — 도구 결과가 길어 대화 창을 넓게 잡지 않는다. */
-const HISTORY_WINDOW = 24
+/** 모델의 답 + **그 요청이 실제로 쓴 프롬프트 토큰** — 정리 판단의 유일한 근거다. */
+interface LlmReply {
+  content?: string | null
+  tool_calls?: ToolCall[]
+  promptTokens: number
+}
 
 /* ═══ 루프 가드 ════════════════════════════════════════════ */
 /** 한 번의 사용자 발언에 허용하는 도구 호출 수. */
@@ -406,9 +404,27 @@ export class AgentService {
       const servers = this.mcpServers()
       const mcpTools = servers.length ? await this.mcp.load(sessionId, servers) : []
 
+      // **원본과 보내는 것을 가른다.** `messages` 는 이 턴의 기록이라 그대로 저장되고,
+      // 창이 차면 `applyTrim` 이 만든 사본만 모델에게 간다 (v1 명세 §2.4).
+      let level: 0 | 1 | 2 = 0
+
       for (let hop = 0; hop < MAX_HOPS; hop++) {
-        const reply = await this.callLlm(messages, session.planMode, mcpTools)
+        const reply = await this.callLlm(applyTrim(messages, level), session.planMode, mcpTools)
         const calls: ToolCall[] = reply.tool_calls ?? []
+
+        // 방금 요청이 **실제로** 쓴 토큰으로 다음 호출의 정리 단계를 정한다
+        const before: 0 | 1 | 2 = level
+        level = await this.trimLevel(reply.promptTokens, level)
+        if (level !== before) {
+          // 창이 차서 무언가를 버렸다는 건 **드러나야 한다.** 조용히 접으면
+          // 나중에 «모델이 왜 아까 본 걸 잊었지» 를 설명할 방법이 없다.
+          const limit = await this.contextLimit()
+          const what = level === 1 ? '오래된 도구 결과를 치움' : '앞선 대화를 접음'
+          console.log(
+            `[맥락] 세션 ${sessionId} · ${reply.promptTokens.toLocaleString()}/${limit.toLocaleString()} 토큰 ` +
+              `(${Math.round((reply.promptTokens / limit) * 100)}%) → ${what}`,
+          )
+        }
 
         if (calls.length === 0) {
           // 도구를 더 부르지 않는다 = 말할 준비가 됐다는 뜻
@@ -468,7 +484,9 @@ export class AgentService {
         data: { state: 'done', messages: messages.slice(1 + history.length) as any },
       })
       await this.prisma.run.update({ where: { id: runId }, data: { state: 'done', endedAt: new Date() } })
-      await this.compact(sessionId)
+      // **DB 를 바꾸는 건 3단계뿐이다.** 치우기(1단계)는 이 턴의 전송본에만 있었고,
+      // 원본은 그대로 남는다 — 사람이 나중에 무슨 일이 있었는지 되짚을 수 있어야 한다.
+      if (level >= 2) await this.fold(sessionId)
     } catch (e) {
       await fail(e instanceof BrokerUnavailable ? e.message : e instanceof Error ? e.message : '알 수 없는 오류')
     }
@@ -833,57 +851,63 @@ ${context || '(없음)'}`
   /**
    * 지난 턴들을 모델에 실을 메시지로 되살린다.
    *
-   * **③ Full Compaction 이후의 것만** 싣고, 그중에서도 최근 `HISTORY_WINDOW` 턴만 쓴다.
-   * 도구 결과는 길어서, 대화 창을 넓게 잡으면 창이 아니라 벽이 된다.
+   * **접힌 턴(3단계)은 빼고** 나머지를 그대로 싣는다. 여기서 도구 결과를 미리
+   * 비우지 않는 것이 요점이다 — 창이 실제로 찼는지는 이 시점에 알 수 없고,
+   * 멀쩡한 창에서 결과를 지우면 모델이 같은 파일을 두 번 읽는다.
+   * 비울지 말지는 `trimLevel` 이 **측정된 토큰을 보고** 정한다.
    */
   private async history(sessionId: string, exceptTurnId: string): Promise<Array<Record<string, unknown>>> {
-    const turns = await this.prisma.sessionTurn.findMany({
-      where: { sessionId, id: { not: exceptTurnId }, state: 'done' },
-      orderBy: { seq: 'desc' },
-      take: HISTORY_WINDOW,
-      select: { seq: true, input: true, messages: true, cleared: true },
-    })
+    const [turns, foldedCount] = await Promise.all([
+      this.prisma.sessionTurn.findMany({
+        where: { sessionId, id: { not: exceptTurnId }, state: 'done', cleared: false },
+        orderBy: { seq: 'desc' },
+        take: HISTORY_WINDOW,
+        select: { input: true, messages: true },
+      }),
+      this.prisma.sessionTurn.count({ where: { sessionId, id: { not: exceptTurnId }, cleared: true } }),
+    ])
+
     const out: Array<Record<string, unknown>> = []
+    if (foldedCount > 0) {
+      // **«처음»이 어디인지 밝혀 준다.** 이 말이 없으면 모델은 자기가 보는 가장 오래된
+      // 턴을 첫 턴으로 착각해서, 「첫 턴에 뭘 물었죠?」에 엉뚱한 답을 자신 있게 한다.
+      out.push({
+        role: 'user',
+        content:
+          `[이 대화의 앞부분 ${foldedCount}개 턴은 맥락 창을 비우려고 접혔습니다. ` +
+          `**아래 보이는 것이 대화의 처음이 아닙니다.** 접힌 내용은 알 수 없으므로, ` +
+          `그 시기를 묻는 질문에는 «앞부분이 접혀서 알 수 없다»고 답하세요. ` +
+          `파일 내용은 도구로 다시 확인할 수 있습니다.]`,
+      })
+    }
     for (const t of turns.reverse()) {
       out.push({ role: 'user', content: t.input })
       const msgs = Array.isArray(t.messages) ? (t.messages as Array<Record<string, unknown>>) : []
-      for (const m of msgs) {
-        // ② Tool Result Clearing — 오래된 턴의 도구 결과는 자리만 남긴다.
-        // 「무엇을 했는지」는 남고 「무엇이 나왔는지」는 접힌다 — 모델이 되짚을 수는 있다.
-        if (t.cleared && m.role === 'tool') {
-          out.push({ ...m, content: JSON.stringify({ cleared: true, note: '오래된 도구 결과입니다. 필요하면 다시 부르세요.' }) })
-          continue
-        }
-        out.push(m)
-      }
+      out.push(...msgs)
     }
     return out
   }
 
   /**
-   * 맥락 정리 — 턴이 쌓이면 뒤쪽부터 접는다.
+   * 3단계 — 오래된 턴을 **DB에서 접는다.**
    *
-   * 모델을 부르지 않는다. 요약을 모델에게 시키면 그 요약이 또 틀릴 수 있고,
-   * 무엇보다 **접는 일에 돈과 시간을 쓰게 된다.** 규칙만으로 접는다.
+   * 지운다는 뜻이 아니다. `cleared` 를 세워 «다음 턴부터 싣지 않는다»고 표시할 뿐,
+   * 원본은 남아 있어 사람이 세션 기록을 읽을 수 있다. 모델의 창에서만 사라진다.
+   *
+   * 이건 실제로 창이 93%까지 찼을 때만 부른다 — 턴 수를 세어서 부르지 않는다.
    */
-  private async compact(sessionId: string): Promise<void> {
-    const total = await this.prisma.sessionTurn.count({ where: { sessionId } })
-    if (total <= CLEAR_TOOL_THRESHOLD) return
-
-    // ② 오래된 턴의 도구 결과를 접는다
-    const keepFull = total > COMPACT_THRESHOLD ? COMPACT_KEEP_RECENT : CLEAR_TOOL_THRESHOLD
+  private async fold(sessionId: string): Promise<void> {
     const old = await this.prisma.sessionTurn.findMany({
       where: { sessionId, cleared: false },
       orderBy: { seq: 'desc' },
-      skip: keepFull,
+      skip: COMPACT_KEEP_TURNS,
       select: { id: true },
     })
-    if (old.length > 0) {
-      await this.prisma.sessionTurn.updateMany({
-        where: { id: { in: old.map((t) => t.id) } },
-        data: { cleared: true },
-      })
-    }
+    if (old.length === 0) return
+    await this.prisma.sessionTurn.updateMany({
+      where: { id: { in: old.map((t) => t.id) } },
+      data: { cleared: true },
+    })
   }
 
   /**
@@ -900,6 +924,40 @@ ${context || '(없음)'}`
       } catch { /* 없으면 다음 것 */ }
     }
     return ''
+  }
+
+  /**
+   * 모델의 컨텍스트 창을 **모델에게 물어본다.**
+   *
+   * 상수로 박아 두면 모델을 바꿨을 때 조용히 틀린다. `/v1/models` 가 `max_model_len`
+   * 을 주므로 그걸 쓰고, 못 얻으면 보수적인 기본값으로 내려간다 — 모르면 작게 잡는다.
+   */
+  private contextTokens: number | null = null
+  private async contextLimit(): Promise<number> {
+    if (this.contextTokens !== null) return this.contextTokens
+    const config = loadConfig()
+    if (config.LLM_CONTEXT_TOKENS > 0) {
+      this.contextTokens = config.LLM_CONTEXT_TOKENS
+      return this.contextTokens
+    }
+    try {
+      const res = await fetch(`${config.LLM_BASE_URL}/models`, {
+        headers: config.LLM_API_KEY ? { authorization: `Bearer ${config.LLM_API_KEY}` } : {},
+        signal: AbortSignal.timeout(10_000),
+      })
+      const data = (await res.json()) as { data?: Array<{ id: string; max_model_len?: number }> }
+      const mine = data.data?.find((m) => m.id === config.LLM_MODEL_CODE) ?? data.data?.[0]
+      const found = mine?.max_model_len
+    this.contextTokens = typeof found === 'number' && found > 0 ? found : FALLBACK_CONTEXT_TOKENS
+    } catch {
+      this.contextTokens = FALLBACK_CONTEXT_TOKENS
+    }
+    return this.contextTokens
+  }
+
+  /** 창이 얼마나 찼는지 보고 정리 단계를 정한다 — 규칙은 `context.ts` 에 있다. */
+  private async trimLevel(promptTokens: number, current: 0 | 1 | 2): Promise<0 | 1 | 2> {
+    return nextTrimLevel(promptTokens, current, await this.contextLimit())
   }
 
   /** 세션에 적재된 컨텍스트를 한 덩이 문자열로 — 승인본만 흐른다. */
@@ -923,7 +981,7 @@ ${context || '(없음)'}`
     messages: Array<Record<string, unknown>>,
     planMode: boolean,
     mcpTools: McpTool[] = [],
-  ): Promise<{ content?: string | null; tool_calls?: ToolCall[] }> {
+  ): Promise<LlmReply> {
     // 계획 모드에서는 **읽기 도구와 exit_plan_mode 만** 유효 집합에 남는다 —
     // 승인 거부가 아니라 호출 자체가 불가능해야 한다(시안 Code4).
     // 블랙리스트가 아니라 화이트리스트인 이유: 도구를 새로 넣을 때 빠뜨리면
@@ -941,7 +999,7 @@ ${context || '(없음)'}`
   private async callLlmWith(
     messages: Array<Record<string, unknown>>,
     tools: typeof TOOLS,
-  ): Promise<{ content?: string | null; tool_calls?: ToolCall[] }> {
+  ): Promise<LlmReply> {
     const config = loadConfig()
 
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
@@ -969,7 +1027,11 @@ ${context || '(없음)'}`
     if (!choice?.message?.content && !choice?.message?.tool_calls?.length && choice?.finish_reason === 'length') {
       throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 잘렸습니다.`)
     }
-    return choice?.message ?? {}
+    // **창이 얼마나 찼는지는 모델만 정확히 안다.** 글자 수로 추정하면 한국어·코드·JSON
+    // 이 섞일 때 몇 배씩 틀린다. 서버가 세지 않았을 때만 대략치로 물러선다.
+    const counted = Number(data.usage?.prompt_tokens)
+    const promptTokens = Number.isFinite(counted) && counted > 0 ? counted : roughTokens(messages)
+    return { ...(choice?.message ?? {}), promptTokens }
   }
 }
 

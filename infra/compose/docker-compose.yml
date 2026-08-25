@@ -83,6 +83,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
+      # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
+      LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
       BROKER_URL: ${BROKER_URL:-http://host.docker.internal:4823}
       BROKER_API_KEY: ${BROKER_API_KEY:-waggle-local-broker}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
@@ -115,6 +117,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-600000}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
+      # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
+      LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
       BROKER_URL: ${BROKER_URL:-http://host.docker.internal:4823}
       BROKER_API_KEY: ${BROKER_API_KEY:-waggle-local-broker}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
