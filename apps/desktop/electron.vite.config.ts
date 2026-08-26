@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { apiPort } from '../../packages/ui/api-port.mjs'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -29,7 +30,9 @@ export default defineConfig({
       port: 5274,
       strictPort: true,
       proxy: {
-        '/api': 'http://localhost:3000',
+        // 웹과 **같은 곳**에서 읽는다 — `infra/compose/.env`. 여기 박아 두면
+        // 포트를 옮긴 순간 로그인부터 실패하고, 그 말은 원인을 안 가리킨다.
+        '/api': `http://localhost:${apiPort()}`,
       },
     },
     build: {
