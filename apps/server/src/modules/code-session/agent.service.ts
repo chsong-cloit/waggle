@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
@@ -442,6 +442,8 @@ function foldNote(folded: Array<Record<string, unknown>>, count: number): string
 
 @Injectable()
 export class AgentService {
+  private readonly log = new Logger('agent')
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly hub: BrokerHub,
@@ -2124,6 +2126,7 @@ ${context || '(없음)'}`
   ): Promise<LlmReply> {
     const config = loadConfig()
     const apiKey = await this.keys.keyFor(userId)
+    const startedAt = Date.now()
 
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',
@@ -2146,6 +2149,28 @@ ${context || '(없음)'}`
       throw new Error(`LLM 호출 실패 ${res.status} (model=${config.LLM_MODEL_CODE}) ${body.slice(0, 200)}`)
     }
     const data = (await res.json()) as any
+
+    /**
+     * **한 왕복이 얼마였는지 남긴다.**
+     *
+     * 세션이 느리다는 말을 듣고도 어디서 시간이 가는지 볼 방법이 없었다 —
+     * `run_step` 에는 시각이 없고 토큰 사용량은 아무 데도 안 남는다. 그래서
+     * 「모델이 느린가 · 브로커가 느린가 · 생각을 오래 하는가」를 가릴 수 없었다.
+     * 한 줄이면 그게 갈린다.
+     */
+    const usage = data?.usage ?? {}
+    const elapsedMs = Date.now() - startedAt
+    this.log.log(
+      {
+        ms: elapsedMs,
+        promptTokens: usage.prompt_tokens ?? null,
+        outputTokens: usage.completion_tokens ?? null,
+        tps: usage.completion_tokens ? Math.round(usage.completion_tokens / (elapsedMs / 1000)) : null,
+        tools: tools.length,
+        finish: data?.choices?.[0]?.finish_reason ?? null,
+      },
+      'llm 왕복',
+    )
     const choice = data.choices?.[0]
 
     // **잘렸다고 턴을 통째로 버리지 않는다.**

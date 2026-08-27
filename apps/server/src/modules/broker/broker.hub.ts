@@ -189,12 +189,22 @@ export class BrokerHub {
       throw new BrokerUnavailable(`가져가지 않은 명령이 ${QUEUE_CAP}개를 넘었습니다 — 앱이 따라오지 못하고 있습니다`)
     }
 
+    const queuedAt = Date.now()
     const promise = new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         conn.pending.delete(callId)
         reject(new BrokerUnavailable(`${op} 응답이 없습니다`))
       }, loadConfig().BROKER_TIMEOUT_MS)
-      conn.pending.set(callId, { resolve: resolve as (v: unknown) => void, reject, timer })
+      conn.pending.set(callId, {
+        resolve: ((v: unknown) => {
+          // **한 왕복이 얼마였는지 남긴다.** 모델은 1.5초인데 턴은 몇 분이었다 —
+          // 그 사이가 어디로 갔는지 볼 수단이 없었다.
+          this.log.log({ op, ms: Date.now() - queuedAt }, '브로커 왕복')
+          resolve(v as T)
+        }) as (v: unknown) => void,
+        reject,
+        timer,
+      })
     })
 
     // 줄 끝에 세우고, 기다리는 폴이 있으면 그 자리에서 **앞에서부터 한 묶음** 넘긴다.
