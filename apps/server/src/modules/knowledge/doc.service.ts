@@ -2,6 +2,8 @@ import { Injectable, NotFoundException, UnprocessableEntityException, ForbiddenE
 import { ulid } from 'ulid'
 import { createHash } from 'node:crypto'
 import { PrismaService } from '../../prisma.service.js'
+import { InboxService } from '../inbox/inbox.service.js'
+import { josa } from '@waggle/contracts'
 
 /**
  * 팀 문서 서비스 — `knowledge` 화면(R-29~R-33).
@@ -17,7 +19,10 @@ import { PrismaService } from '../../prisma.service.js'
  */
 @Injectable()
 export class DocService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly inbox: InboxService,
+  ) {}
 
   /** `GET /api/docs?epicId=&state=` — 문서 목록 */
   async list(params: { epicId?: string; state?: string; authorId?: string }) {
@@ -135,7 +140,67 @@ export class DocService {
     if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 요청할 수 있습니다.' })
     if (doc.state !== 'personal') throw new UnprocessableEntityException({ code: 'invalid_state', message: '개인 문서만 승격 요청할 수 있습니다.' })
 
-    return this.prisma.doc.update({ where: { id }, data: { state: 'review' }, select: { id: true, state: true } })
+    const updated = await this.prisma.doc.update({
+      where: { id },
+      data: { state: 'review' },
+      select: { id: true, state: true },
+    })
+
+    /**
+     * **승인할 사람에게 알린다.**
+     *
+     * 예전에는 상태만 `review` 로 바꾸고 끝났다. 요청한 사람은 보낸 것 같은데
+     * 받는 사람에게는 온 적이 없었다 — 팀장이 우연히 팀 문서 화면을 열어 「검토 중」
+     * 숫자를 봐야만 알 수 있었다. 팀 문서 유통망이 제품의 축인데 그 입구가 그랬다.
+     *
+     * 지정된 승인자는 없다(누구든 팀장·관리자면 승인한다). 그래서 **전원에게** 넣는다 —
+     * 한 사람을 골라 넣으면 그 사람이 자리에 없을 때 문서가 멈춘다.
+     */
+    await this.notifyApprovers(doc.id, doc.title, userId)
+
+    return updated
+  }
+
+  /** 팀장·관리자 전원의 «나를 기다리는 것» 에 넣는다. 요청자 자신은 뺀다. */
+  private async notifyApprovers(docId: string, title: string, requesterId: string): Promise<void> {
+    const approvers = await this.prisma.user.findMany({
+      where: { role: { in: ['lead', 'admin'] }, active: true, id: { not: requesterId } },
+      select: { id: true },
+    })
+    const requester = await this.prisma.user.findUnique({ where: { id: requesterId }, select: { name: true } })
+    await Promise.all(
+      approvers.map((a) =>
+        this.inbox.create({
+          userId: a.id,
+          kind: 'promotion',
+          title: `«${title}» 팀 문서 승인 요청`,
+          // 이름 뒤 조사는 받침을 탄다 — 「박도현가」로 나가면 그 한 줄이 통째로 어설퍼진다.
+          notice: `${requester?.name ?? '누군가'}${josa(requester?.name ?? '누군가', '이/가')} 올렸습니다.`,
+          deepLink: `#/knowledge?doc=${docId}`,
+          refKind: 'doc',
+          refId: docId,
+        }),
+      ),
+    )
+  }
+
+  /** 요청한 사람에게 결과를 돌려준다. 보낸 쪽이 결과를 모르면 요청이 사라진 것과 같다. */
+  private async notifyAuthor(
+    docId: string,
+    title: string,
+    authorId: string,
+    verdict: 'approved' | 'rejected',
+    reason?: string,
+  ): Promise<void> {
+    await this.inbox.create({
+      userId: authorId,
+      kind: 'change',
+      title: verdict === 'approved' ? `«${title}» 팀 문서가 되었습니다` : `«${title}» 반려되었습니다`,
+      notice: verdict === 'rejected' ? reason : '이제 전원의 세션에 흐릅니다.',
+      deepLink: `#/knowledge?doc=${docId}`,
+      refKind: 'doc',
+      refId: docId,
+    })
   }
 
   /** `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행 (review → team) */
@@ -178,6 +243,9 @@ export class DocService {
     }
 
     // 문서 상태 갱신
+
+    await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'approved')
+
     return this.prisma.doc.update({
       where: { id },
       data: { state: 'team', currentSnapshotId: snapshot.id, version: { increment: 1 } },
@@ -200,6 +268,8 @@ export class DocService {
       data: { state: 'personal' },
       select: { id: true, state: true },
     })
+
+    await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'rejected', reason.trim())
 
     // **사유를 남긴다.** 화면은 「사유가 이력에 남는다」고 약속한다(시안 Know5).
     // 받아 놓고 버리면 그 약속이 거짓이 되고, 작성자는 왜 돌아왔는지 알 수 없다.

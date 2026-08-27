@@ -7,6 +7,10 @@ dist/
 !.env.example
 *.tsbuildinfo
 out/
+# 데스크탑 패키징 산출물 — 수백 MB 다. 배포는 파일로 나가지 저장소로 나가지 않는다.
+release/
+# 서버로 들고 갈 꾸러미 — 산출물이다
+dist-deploy/
 
 # 도구 산출물 — 소스가 아니다
 .playwright-mcp/

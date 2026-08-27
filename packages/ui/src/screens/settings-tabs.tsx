@@ -507,8 +507,8 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
       <Note note={note} />
 
       <section>
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">기본 스윔레인</h2>
-        <div className="mt-2 flex gap-1" role="group" aria-label="기본 스윔레인">
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">기본 분류</h2>
+        <div className="mt-2 flex gap-1" role="group" aria-label="기본 분류">
           {[{ id: 'epic', label: '에픽' }, { id: 'assignee', label: '담당' }, { id: 'priority', label: '우선순위' }, { id: 'none', label: '없음' }].map((o) => (
             <button
               key={o.id}

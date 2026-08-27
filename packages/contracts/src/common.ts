@@ -49,6 +49,7 @@ export const ErrorCode = z.enum([
   'transition_denied',    // (검증 항목 목록을 detail 로)
   'no_grounds',           // 근거 없음
   'ai_unavailable',       // AI가 연결되지 않았습니다. 관리자에게 문의하세요.
+  'llm_key_missing',      // 내 AI 키가 없습니다 — 내 설정에서 등록하세요.
   'out_of_scope',         // 승인 범위 밖입니다 — <경로>
   'audit_failed',         // 기록에 실패해 실행을 중단했습니다.
   'deferred',             // 보내지 못했습니다 — 연결되면 다시 보냅니다. (클라이언트 전용)
@@ -68,6 +69,7 @@ export const ERROR_MESSAGE: Readonly<Record<ErrorCode, string>> = Object.freeze(
   transition_denied: '옮길 수 없습니다.',
   no_grounds: '근거 없음',
   ai_unavailable: 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.',
+  llm_key_missing: '내 AI 키가 없습니다. 내 설정에서 등록해 주세요.',
   out_of_scope: '승인 범위 밖입니다.',
   audit_failed: '기록에 실패해 실행을 중단했습니다.',
   deferred: '보내지 못했습니다 — 연결되면 다시 보냅니다.',

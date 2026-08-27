@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
-import { BrokerClient, BrokerUnavailable } from './broker.client.js'
+import { BrokerHub, BrokerUnavailable } from '../broker/broker.hub.js'
+import type { BrokerSession } from '../broker/broker.session.js'
 import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
 import { CodeIndexService } from './code-index.service.js'
+import { LlmKeyService } from '../llm/llm-key.service.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
@@ -15,6 +17,7 @@ import {
   roughTokens,
 } from './context.js'
 import { applyEdits, diffLines } from './patch.js'
+import { buildDodPrompt, parseDodReply, type DodItem } from './dod-check.js'
 import {
   EMPTY_RULES, type RuleSet, type Verdict,
   decide, deniedPathPatterns, deniedPathsNote, isDeniedPath, parseRules,
@@ -86,6 +89,21 @@ const TOOLS = [
         type: 'object',
         properties: { path: { type: 'string', description: '작업 폴더 기준 상대 경로' } },
         required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'read_issue',
+      description:
+        '이슈 한 장을 읽는다 — 제목·설명·완료 조건·상태·코멘트. ' +
+        '맥락에는 지금 하는 이슈만 전문으로 실려 있고 나머지는 제목뿐이므로, ' +
+        '다른 이슈가 무엇을 요구하는지 알아야 할 때 이걸로 가져온다. 승인이 필요 없다.',
+      parameters: {
+        type: 'object',
+        properties: { key: { type: 'string', description: '이슈 키 (예: WGL-142)' } },
+        required: ['key'],
       },
     },
   },
@@ -362,7 +380,7 @@ const TOOLS = [
  */
 /** 계획 모드에서 부를 수 있는 것 — 읽는 도구와 «계획 끝» 신호뿐. */
 const PLAN_ALLOWED = new Set([
-  'list_files', 'read_file', 'search_code', 'repo_map',
+  'list_files', 'read_file', 'read_issue', 'search_code', 'repo_map',
   'git_status', 'git_diff', 'git_log',
   // 조사와 할 일 정리는 계획을 세우는 일 자체다 — 막으면 계획을 세울 수 없다
   'probe', 'write_todos',
@@ -388,9 +406,10 @@ function foldNote(folded: Array<Record<string, unknown>>, count: number): string
 export class AgentService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly broker: BrokerClient,
+    private readonly hub: BrokerHub,
     private readonly mcp: McpClient,
     private readonly index: CodeIndexService,
+    private readonly keys: LlmKeyService,
   ) {}
 
   /** 설정에 적힌 MCP 서버 — 깨진 JSON 때문에 세션이 안 열리지는 않게. */
@@ -434,6 +453,15 @@ export class AgentService {
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId } })
       if (!session) return await fail('세션이 사라졌습니다.')
 
+      /**
+       * **이 사람의 컴퓨터로 향하는 손잡이.**
+       *
+       * 서비스는 싱글턴이라 `this` 에 들고 있을 수 없다 — 두 사람의 턴이 동시에
+       * 돌면 뒤에 온 쪽이 앞의 것을 덮어쓰고, 남의 파일을 만지게 된다.
+       * 턴마다 세션 주인으로 새로 얻어 아래로 넘긴다.
+       */
+      const broker = this.hub.for(session.ownerId)
+
       const grants = await this.prisma.localGrant.findMany({ where: { sessionId, revokedAt: null } })
       const work = grants.find((g) => g.tier === 'work')
       if (!work) {
@@ -447,8 +475,8 @@ export class AgentService {
             : '승인된 폴더가 없습니다. «로컬 접근» 탭에서 폴더를 승인하세요.',
         )
       }
-      if (!(await this.broker.available())) {
-        return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 실행됩니다.')
+      if (!broker.available()) {
+        return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱이 켜져 있고 폴더가 승인되어 있어야 합니다.')
       }
 
       // **승인한 폴더와 실제로 여는 폴더가 같은지 확인한다.**
@@ -456,7 +484,7 @@ export class AgentService {
       // 브로커는 시작할 때 폴더 하나를 잡고 그것만 내준다. 승인 기록과 대조하지
       // 않으면, 사람은 자기 저장소를 승인해 두고 **엉뚱한 폴더의 내용을 설명받는다.**
       // 실제로 그런 일이 있었다 — 승인 화면이 장식이 된다.
-      const served = await this.broker.workdir()
+      const served = broker.workdir()
       if (served && !samePath(served, work.path)) {
         return await fail(
           `승인된 폴더와 실제로 열린 폴더가 다릅니다.\n` +
@@ -466,10 +494,10 @@ export class AgentService {
         )
       }
 
-      const project = await this.projectRules()
+      const project = await this.projectRules(broker)
       // 프로젝트가 적어 둔 권한 규칙 — 없으면 코드에 박힌 것만 돈다
-      const { rules, error: rulesError } = await this.permissionRules()
-      const { hooks, error: hooksError } = await this.projectHooks()
+      const { rules, error: rulesError } = await this.permissionRules(broker)
+      const { hooks, error: hooksError } = await this.projectHooks(broker)
       for (const err of [rulesError, hooksError]) {
         if (!err) continue
         // **조용히 무시하지 않는다.** 규칙이 안 먹는 줄 모르면 사람은 막혔다고 믿고 일한다.
@@ -480,10 +508,13 @@ export class AgentService {
       const context = await this.buildContext(sessionId)
       // **색인이 있다는 걸 모델이 알아야 쓴다.** 도구 목록에 있다고 쓰는 게 아니라,
       // 「지금 그게 쓸모 있는 상태인가」를 알아야 파일을 하나씩 여는 대신 부른다.
-      const indexed = await this.prisma.codeIndex.findUnique({
-        where: { sessionId }, select: { state: true, symbolCount: true, fileCount: true },
-      })
-      const style = await this.outputStyle()
+      // 지도는 앱이 들고 있다 — 물어본다. 못 물어보면 «없음» 이고, 그러면 모델은
+      // 파일을 하나씩 여는 쪽으로 간다(그게 맞다).
+      const raw = await broker.indexStatus().catch(() => null)
+      const indexed = raw && raw.state !== 'none'
+        ? { state: raw.state, symbolCount: raw.symbolCount ?? 0, fileCount: raw.fileCount ?? 0 }
+        : null
+      const style = await this.outputStyle(broker)
       const denied = deniedPathsNote(rules)
       const system = this.systemPrompt(session.planMode, work.path, context, project, indexed, style, denied)
 
@@ -520,7 +551,7 @@ export class AgentService {
           await step('note', `끼어듦 — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`, { text })
         }
 
-        const reply = await this.callLlm(applyTrim(messages, level, foldNote), session.planMode, mcpTools)
+        const reply = await this.callLlm(session.ownerId, applyTrim(messages, level, foldNote), session.planMode, mcpTools)
         const calls: ToolCall[] = reply.tool_calls ?? []
 
         // 방금 요청이 **실제로** 쓴 토큰으로 다음 호출의 정리 단계를 정한다
@@ -594,13 +625,13 @@ export class AgentService {
 
           const result = name.startsWith('mcp_')
             ? await this.runMcpTool(servers, mcpTools, name, args, step, finish)
-            : await this.runTool(runId, sessionId, wt, name, args, step, finish, rules, {
+            : await this.runTool(runId, sessionId, session.ownerId, wt, name, args, step, finish, rules, {
                 turnId, autoApprove: session.autoApprove, hooks,
               })
 
           // 도구가 돈 **뒤**. 여기서는 막을 수 없다 — 이미 일어난 일이다.
           // 대신 「포매터를 돌렸다」·「이 변경은 리뷰가 필요하다」 같은 말을 얹는다.
-          const post = await this.runHooks(hooks, 'PostToolUse', { event: 'PostToolUse', tool: name, args, sessionId, result })
+          const post = await this.runHooks(broker, hooks, 'PostToolUse', { event: 'PostToolUse', tool: name, args, sessionId, result })
           for (const f of post.failed) {
             await this.prisma.artifact.create({
               data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
@@ -614,6 +645,11 @@ export class AgentService {
           })
         }
       }
+
+      // **검증이 통과했으면 완료 조건을 맞춰 본다.**
+      // 「다 됐다」고 느끼는 순간이 바로 지금이라, 사람이 따로 부르게 두면 잊는다.
+      // 안에서 조건을 다 보고 «돌 이유가 없다»면 조용히 돌아간다.
+      await this.checkDod(runId, sessionId, session.ownerId, step, finish)
 
       await this.prisma.sessionTurn.update({
         where: { id: turnId },
@@ -638,6 +674,8 @@ export class AgentService {
   private async runTool(
     runId: string,
     sessionId: string,
+    /** 세션 주인 — `probe` 가 여는 갈래도 이 사람 키로 나간다. */
+    userId: string,
     wt: { branch: string | null; path: string | null },
     name: string,
     args: Record<string, unknown>,
@@ -646,9 +684,11 @@ export class AgentService {
     rules: RuleSet = EMPTY_RULES,
     gate: { turnId: string; autoApprove: boolean; hooks: HookSpec[] } = { turnId: '', autoApprove: false, hooks: [] },
   ): Promise<unknown> {
+    // 세션 주인의 컴퓨터 — 인자로 더 받지 않는다. `userId` 가 이미 그 사람이다.
+    const broker = this.hub.for(userId)
     // **훅이 먼저다.** 권한 규칙은 무늬로 적는 것이고, 훅은 팀이 짠 판단이다.
     // 「스테이징에 배포할 때만 막아라」 같은 건 무늬로 적을 수 없다.
-    const pre = await this.runHooks(gate.hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
+    const pre = await this.runHooks(broker, gate.hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
     for (const f of pre.failed) {
       await this.prisma.artifact.create({
         data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
@@ -686,10 +726,55 @@ export class AgentService {
       if (clean === wt.path || clean.startsWith(`${wt.path}/`)) return clean
       return `${wt.path}/${clean}`.replace(/\/+/g, '/')
     }
+    /**
+     * 이슈 한 장 읽기. **승인이 없다** — 읽는 일이고, 이 사람이 화면에서 볼 수 있는
+     * 것과 같은 범위다(§7 도구표).
+     *
+     * 범위는 **이 세션의 프로젝트 안**으로 묶는다. 키만 주면 아무거나 읽히게 두면,
+     * 세션이 닿을 이유가 없는 다른 프로젝트의 이슈까지 열린다.
+     */
+    if (name === 'read_issue') {
+      const key = String(args.key ?? '').trim().toUpperCase()
+      if (!key) return { error: '이슈 키가 없습니다.' }
+      const id = await step('step', `이슈 읽기 — ${key}`)
+      try {
+        const scope = await this.sessionProjectId(sessionId)
+        const issue = await this.prisma.issue.findFirst({
+          where: { key, archived: false, ...(scope ? { projectId: scope } : {}) },
+          select: {
+            id: true, key: true, title: true, descript: true, dod: true,
+            level: true, statusId: true, assigneeId: true, epicId: true,
+          },
+        })
+        if (!issue) {
+          await finish(id, 'failed', { key })
+          return { error: `${key} 를 찾을 수 없습니다. 이 세션이 닿는 범위 밖일 수 있습니다.` }
+        }
+        const comments = await this.prisma.comment.findMany({
+          where: { issueId: issue.id }, orderBy: { createdAt: 'asc' }, take: 20,
+          select: { body: true, createdAt: true },
+        })
+        await finish(id, 'done', { key, comments: comments.length })
+        return {
+          key: issue.key,
+          title: issue.title,
+          description: issue.descript,
+          dod: issue.dod,
+          level: issue.level,
+          statusId: issue.statusId,
+          assigneeId: issue.assigneeId,
+          comments: comments.map((c) => c.body.slice(0, 800)),
+        }
+      } catch (e) {
+        await finish(id, 'failed', { error: String(e) })
+        return { error: String(e) }
+      }
+    }
+
     if (name === 'list_files') {
       const id = await step('step', '파일 목록 보기')
       try {
-        const r = await this.broker.tree()
+        const r = await broker.tree()
         await finish(id, 'done', { count: r.tree.length })
         return { files: r.tree.map((t) => t.path).slice(0, 400) }
       } catch (e) {
@@ -702,7 +787,7 @@ export class AgentService {
       const query = String(args.query ?? '')
       const id = await step('step', `검색 — ${query}`)
       try {
-        const r = await this.broker.search(query)
+        const r = await broker.search(query)
         await finish(id, 'done', { matches: r.matches.length })
         return { matches: r.matches }
       } catch (e) {
@@ -715,7 +800,7 @@ export class AgentService {
       const path = String(args.path ?? '')
       const id = await step('step', `읽기 — ${path}`)
       try {
-        const r = await this.broker.read(at(path))
+        const r = await broker.read(at(path))
         await finish(id, 'done', { path, bytes: r.bytes })
         return { path, content: r.content }
       } catch (e) {
@@ -738,7 +823,7 @@ export class AgentService {
       const dir = `.waggle/wt/${branch.replace(/\//g, '-')}`
       const id = await step('step', `격리 트리 만들기 — ${branch}`)
       try {
-        const r = await this.broker.exec('git', ['worktree', 'add', '-B', branch, dir])
+        const r = await broker.exec('git', ['worktree', 'add', '-B', branch, dir])
         if (r.exitCode !== 0) {
           await finish(id, 'failed', { stderr: r.stderr })
           return { error: `워크트리를 만들지 못했습니다: ${r.stderr.slice(0, 300)}` }
@@ -779,7 +864,7 @@ export class AgentService {
       try {
         // **워크트리에서는 그 폴더 안에서 돈다.** 전에는 모든 명령 앞에 `-C <경로>` 를
         // 끼워 넣었는데, 그건 git 전용 플래그라 `tsc -C 경로 --noEmit` 같은 게 됐다.
-        const r = await this.broker.exec(head, rest, wt.path ?? undefined)
+        const r = await broker.exec(head, rest, wt.path ?? undefined)
         const ok = r.exitCode === 0
         await finish(id, ok ? 'done' : 'failed', {
           command: cmd, exitCode: r.exitCode, durationMs: r.durationMs,
@@ -827,7 +912,7 @@ export class AgentService {
       const answers = await Promise.all(questions.map(async (q, i) => {
         const sub = await step('step', `${i + 1}. ${q}`)
         try {
-          const text = await this.probeOne(q, wt)
+          const text = await this.probeOne(sessionId, userId, q, wt)
           await finish(sub, 'done', { answer: text.slice(0, 400) })
           return { question: q, answer: text }
         } catch (e) {
@@ -843,7 +928,7 @@ export class AgentService {
       const about = String(args.about ?? '').split(',').map((x) => x.trim()).filter(Boolean)
       const id = await step('step', '저장소 뼈대 보기', { about })
       const map = await this.index.repoMap(sessionId, about)
-      await finish(id, 'done', { files: map.files.length, ready: map.ready })
+      await finish(id, 'done', { files: map.files.length, state: map.state })
       return map
     }
 
@@ -853,7 +938,7 @@ export class AgentService {
         : ['log', '--oneline', `-${Math.min(50, Number(args.limit ?? 10))}`]
       const id = await step('step', `git ${argv[0]}`)
       try {
-        const r = await this.broker.exec('git', wt.path ? ['-C', wt.path, ...argv] : argv)
+        const r = await broker.exec('git', wt.path ? ['-C', wt.path, ...argv] : argv)
         await finish(id, r.exitCode === 0 ? 'done' : 'failed', { exitCode: r.exitCode })
         return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
       } catch (e) {
@@ -888,7 +973,7 @@ export class AgentService {
 
       let before: string
       try {
-        before = (await this.broker.read(at(path))).content
+        before = (await broker.read(at(path))).content
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
         return { error: `«${path}» 를 읽을 수 없습니다. 새 파일이면 propose_edit 을 쓰세요.` }
@@ -906,6 +991,7 @@ export class AgentService {
       }
 
       const applied = await this.maybeApply(
+        broker,
         { runId, sessionId, path: at(path), why, before, after: result.content, hunks: result.applied, danger },
         verdict, gate,
       )
@@ -923,9 +1009,10 @@ export class AgentService {
 
       // 전/후를 함께 세워 둔다 — 「무엇이 바뀌나」를 사람이 보고 판단해야 한다
       let before: string | null = null
-      try { before = (await this.broker.read(at(path))).content } catch { before = null }
+      try { before = (await broker.read(at(path))).content } catch { before = null }
 
       const done = await this.maybeApply(
+        broker,
         { runId, sessionId, path: at(path), why, before, after: content, danger },
         verdict, gate,
       )
@@ -944,7 +1031,7 @@ export class AgentService {
       for (const r of rows) {
         if (!r.pid) { out.push({ command: r.command, note: '띄운 적이 없는 기록입니다.' }); continue }
         try {
-          const st = await this.broker.procStatus(r.pid)
+          const st = await broker.procStatus(r.pid)
           out.push({
             command: r.command, running: st.running, exitCode: st.exitCode,
             uptimeSec: Math.round(st.uptimeMs / 1000),
@@ -1022,7 +1109,7 @@ export class AgentService {
         // 실제로 `deny: Edit(generated/**)` 를 `node -e "fs.writeFileSync(...)"` 로
         // 뚫은 일이 있었다. 그 명령은 allow 규칙에 걸려 승인도 없이 돌았다.
         // 자식 프로세스의 쓰기를 가로챌 방법은 없으니, **앞뒤로 재고 되돌린다.**
-        const guarded = await this.snapshotDenied(rules)
+        const guarded = await this.snapshotDenied(broker, rules)
         if (!guarded.ok) {
           // 지킬 수 없는 약속은 하지 않는다 — 사람에게 넘긴다
           await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
@@ -1033,8 +1120,8 @@ export class AgentService {
           }
         }
         try {
-          const out = await this.broker.exec(command, rawArgs)
-          const violated = await this.restoreDenied(guarded)
+          const out = await broker.exec(command, rawArgs)
+          const violated = await this.restoreDenied(broker, guarded)
           if (violated.length > 0) {
             await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
             await this.prisma.artifact.create({
@@ -1160,22 +1247,42 @@ ${context || '(없음)'}`
    * 부모에게는 결론 한 문단만 돌아온다. 그래서 큰 조사를 감당할 수 있다.
    * 읽는 도구만 준다: 조사가 무언가를 바꾸면 그건 조사가 아니다.
    */
-  private async probeOne(question: string, wt: { path: string | null }): Promise<string> {
-    const readOnly = TOOLS.filter((t) => ['list_files', 'read_file', 'search_code', 'git_status', 'git_diff', 'git_log'].includes(t.function.name))
+  private async probeOne(sessionId: string, userId: string, question: string, wt: { path: string | null }): Promise<string> {
+    const broker = this.hub.for(userId)
+    /**
+     * **`repo_map` 이 여기 있어야 한다.**
+     *
+     * 없을 때 갈래는 `list_files` 로 400개를 받아 놓고 짐작해서 하나씩 열었다.
+     * 파일 한 번 여는 게 모델 왕복 한 번이고, 갈래마다 여덟 번까지 돈다 —
+     * 색인을 만들어 놓고도 탐색이 느렸던 이유가 이것이다. 지도를 한 번 보면
+     * 어디를 열지가 정해진다.
+     */
+    const readOnly = TOOLS.filter((t) =>
+      ['repo_map', 'list_files', 'read_file', 'search_code', 'git_status', 'git_diff', 'git_log'].includes(t.function.name))
     const messages: Array<Record<string, unknown>> = [
       {
         role: 'system',
         content:
           '당신은 코드베이스를 조사하는 조사원입니다. 주어진 질문 하나만 조사하고, ' +
           '**결론을 3문장 안으로** 돌려주세요. 파일 경로와 줄 번호를 근거로 답하고, ' +
-          '찾지 못했으면 못 찾았다고 쓰세요. 지어내지 마세요.',
+          '찾지 못했으면 못 찾았다고 쓰세요. 지어내지 마세요.\n' +
+          '어디부터 볼지 모르겠으면 **repo_map 을 먼저 부르세요** — 중심 파일과 그 안의 심볼이 ' +
+          '한 번에 옵니다. 파일을 하나씩 열어 보는 것보다 훨씬 빠릅니다. ' +
+          '특정 이름을 찾는 거라면 search_code 가 낫습니다.\n' +
+          '**왕복을 아끼세요.** 조사는 짧아야 나눈 의미가 있습니다.',
       },
       { role: 'user', content: question },
     ]
 
-    // 갈래 하나에 허용하는 왕복 — 조사가 본 작업만큼 길어지면 나눈 의미가 없다
-    for (let hop = 0; hop < 8; hop++) {
-      const reply = await this.callLlmWith(messages, readOnly)
+    /**
+     * 갈래 하나에 허용하는 왕복 — 조사가 본 작업만큼 길어지면 나눈 의미가 없다.
+     *
+     * 8 에서 5 로 줄인다. 갈래는 최대 다섯이 **동시에** 도므로 한 번의 `probe` 가
+     * 모델 왕복 40번까지 갔다. 추론 모델은 답하기 전에 생각에 토큰을 쓰므로
+     * 왕복 하나가 곧 체감 지연이다. 지도를 쥐여 준 뒤로는 다섯이면 충분하다.
+     */
+    for (let hop = 0; hop < 5; hop++) {
+      const reply = await this.callLlmWith(userId, messages, readOnly)
       const calls: ToolCall[] = reply.tool_calls ?? []
       if (calls.length === 0) return String(reply.content ?? '').trim() || '결론을 내지 못했습니다.'
 
@@ -1187,12 +1294,16 @@ ${context || '(없음)'}`
         let out: unknown
         try {
           const n = call.function?.name
-          if (n === 'list_files') out = { files: (await this.broker.tree()).tree.map((t) => t.path).slice(0, 400) }
-          else if (n === 'read_file') out = await this.broker.read(at(String(a.path ?? '')))
-          else if (n === 'search_code') out = await this.broker.search(String(a.query ?? ''))
-          else if (n === 'git_status') out = await this.broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'status', '--short'])
-          else if (n === 'git_diff') out = await this.broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'diff'])
-          else if (n === 'git_log') out = await this.broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'log', '--oneline', '-10'])
+          if (n === 'repo_map') {
+            const about = String(a.about ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+            out = await this.index.repoMap(sessionId, about)
+          }
+          else if (n === 'list_files') out = { files: (await broker.tree()).tree.map((t) => t.path).slice(0, 400) }
+          else if (n === 'read_file') out = await broker.read(at(String(a.path ?? '')))
+          else if (n === 'search_code') out = await broker.search(String(a.query ?? ''))
+          else if (n === 'git_status') out = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'status', '--short'])
+          else if (n === 'git_diff') out = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'diff'])
+          else if (n === 'git_log') out = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'log', '--oneline', '-10'])
           else out = { error: '조사에서는 쓸 수 없는 도구입니다.' }
         } catch (e) {
           out = { error: String(e) }
@@ -1296,6 +1407,7 @@ ${context || '(없음)'}`
    * 되돌릴 자리를 준다 — 자동으로 간 것일수록 되돌릴 길이 있어야 한다.
    */
   private async maybeApply(
+    broker: BrokerSession,
     edit: {
       runId: string; sessionId: string; path: string; why: string
       before: string | null; after: string; hunks?: number; danger: string | null
@@ -1331,7 +1443,7 @@ ${context || '(없음)'}`
     }
 
     try {
-      const written = await this.broker.write(edit.path, edit.after)
+      const written = await broker.write(edit.path, edit.after)
       if (gate.turnId) {
         await this.prisma.checkpoint.create({
           data: {
@@ -1359,10 +1471,10 @@ ${context || '(없음)'}`
    * 「코드를 어떻게 쓸 것인가」(컨벤션·빌드·금기)이고, 이건 「사람에게 어떻게
    * 말할 것인가」다. 섞어 두면 둘 다 흐려진다.
    */
-  private async outputStyle(): Promise<string> {
+  private async outputStyle(broker: BrokerSession): Promise<string> {
     for (const name of ['.waggle/style.md', '.waggle/output-style.md']) {
       try {
-        const f = await this.broker.read(name)
+        const f = await broker.read(name)
         if (f.content.trim()) return f.content.slice(0, 4000)
       } catch { /* 없으면 다음 것 */ }
     }
@@ -1379,20 +1491,21 @@ ${context || '(없음)'}`
    * 그때는 자동 실행을 포기하고 사람에게 넘긴다 — 지킬 수 없는 약속을 하느니
    * 「이건 사람이 봐야 한다」고 말하는 게 낫다.
    */
-  private async snapshotDenied(rules: RuleSet): Promise<{ files: Map<string, string>; ok: boolean }> {
+  private async snapshotDenied(broker: BrokerSession, rules: RuleSet): Promise<{ files: Map<string, string>; ok: boolean }> {
     const pats = deniedPathPatterns(rules)
     if (pats.length === 0) return { files: new Map(), ok: true }
     try {
-      const tree = await this.broker.tree()
+      const tree = await broker.tree()
       const targets = tree.tree
         .filter((t) => t.kind !== 'dir' && isDeniedPath(t.path, pats))
         .map((t) => t.path)
       if (targets.length > AgentService.GUARD_CAP) return { files: new Map(), ok: false }
 
-      const files = new Map<string, string>()
-      for (const path of targets) {
-        try { files.set(path, (await this.broker.read(path)).content) } catch { /* 못 읽으면 못 지킨다 */ }
-      }
+      // 묶어서 읽는다 — 이건 **도구 하나 부를 때마다** 도는 자리다. 여기서
+      // 파일 수만큼 왕복하면 지켜 주는 값보다 늦어지는 값이 크다.
+      const sizes = new Map<string, number>()
+      for (const t of tree.tree) if (typeof t.bytes === 'number') sizes.set(t.path, t.bytes)
+      const files = await broker.readAll(targets, sizes)
       return { files, ok: true }
     } catch {
       return { files: new Map(), ok: false }
@@ -1400,18 +1513,23 @@ ${context || '(없음)'}`
   }
 
   /** 떠 둔 것과 다르면 되돌리고, 어느 파일이었는지 돌려준다. */
-  private async restoreDenied(snap: { files: Map<string, string>; ok: boolean }): Promise<string[]> {
+  private async restoreDenied(broker: BrokerSession, snap: { files: Map<string, string>; ok: boolean }): Promise<string[]> {
     const violated: string[] = []
+    if (snap.files.size === 0) return violated
+
+    // 읽기는 한 번에, 되돌리기는 하나씩. 되돌릴 것은 대개 0~1개라 묶을 값이 없고,
+    // **못 읽는 것과 사라진 것을 구분할 필요도 없다** — 둘 다 「달라졌다」다.
+    let now = new Map<string, string>()
+    try {
+      now = await broker.readAll([...snap.files.keys()])
+    } catch {
+      // 브로커가 끊겼다. 아래에서 전부 위반으로 떨어진다 — 지켰다고 말할 수 없으므로.
+    }
+
     for (const [path, before] of snap.files) {
-      try {
-        const now = (await this.broker.read(path)).content
-        if (now === before) continue
-        await this.broker.write(path, before)
-        violated.push(path)
-      } catch {
-        // 파일이 사라졌으면 그것도 위반이다 — 되살릴 수는 있다
-        try { await this.broker.write(path, before); violated.push(path) } catch { violated.push(path) }
-      }
+      if (now.get(path) === before) continue
+      try { await broker.write(path, before) } catch { /* 못 되돌려도 위반은 위반이다 */ }
+      violated.push(path)
     }
     return violated
   }
@@ -1422,9 +1540,9 @@ ${context || '(없음)'}`
    * 권한 규칙으로 못 적는 판단을 위한 자리다 — 「스테이징에 배포할 때만」,
    * 「티켓 번호가 붙어야」 같은 것.
    */
-  private async projectHooks(): Promise<{ hooks: HookSpec[]; error: string | null }> {
+  private async projectHooks(broker: BrokerSession): Promise<{ hooks: HookSpec[]; error: string | null }> {
     try {
-      const f = await this.broker.read('.waggle/hooks.json')
+      const f = await broker.read('.waggle/hooks.json')
       if (!f.content.trim()) return { hooks: [], error: null }
       const r = parseHooks(f.content)
       return { hooks: r.hooks, error: r.error ? `훅: ${r.error}` : null }
@@ -1444,6 +1562,7 @@ ${context || '(없음)'}`
    * 뒤집을 수 있으면 훅 순서를 외워야 한다.
    */
   private async runHooks(
+    broker: BrokerSession,
     specs: HookSpec[],
     event: 'PreToolUse' | 'PostToolUse',
     input: HookInput,
@@ -1459,7 +1578,7 @@ ${context || '(없음)'}`
         const { command, args } = normalizeCommand(spec.command, [])
         // 도구 정보는 인자로 넘긴다 — 브로커 exec 에 stdin 이 없다.
         // JSON 한 덩이라 셸이 쪼갤 일도 없다.
-        const r = await this.broker.exec(command, [...args, JSON.stringify(input)])
+        const r = await broker.exec(command, [...args, JSON.stringify(input)])
         const v = readHookOutput(r.exitCode, String(r.stdout ?? ''), event)
         if (v.message) messages.push(v.message)
         if (v.blocked && !out.blocked) {
@@ -1482,9 +1601,9 @@ ${context || '(없음)'}`
    * 각자 설정에 넣어 두면 「나는 되는데 너는 안 되네」가 되고, 그러면 아무도
    * 규칙을 신뢰하지 않는다. 코드와 같이 리뷰되고 같이 바뀌어야 한다.
    */
-  private async permissionRules(): Promise<{ rules: RuleSet; error: string | null }> {
+  private async permissionRules(broker: BrokerSession): Promise<{ rules: RuleSet; error: string | null }> {
     try {
-      const f = await this.broker.read('.waggle/permissions.json')
+      const f = await broker.read('.waggle/permissions.json')
       if (!f.content.trim()) return { rules: EMPTY_RULES, error: null }
       return parseRules(f.content)
     } catch {
@@ -1492,10 +1611,10 @@ ${context || '(없음)'}`
     }
   }
 
-  private async projectRules(): Promise<string> {
+  private async projectRules(broker: BrokerSession): Promise<string> {
     for (const name of ['AGENTS.md', 'CLAUDE.md', '.hermes.md']) {
       try {
-        const f = await this.broker.read(name)
+        const f = await broker.read(name)
         if (f.content.trim()) return `## ${name}\n${f.content.slice(0, 8000)}`
       } catch { /* 없으면 다음 것 */ }
     }
@@ -1507,6 +1626,9 @@ ${context || '(없음)'}`
    *
    * 상수로 박아 두면 모델을 바꿨을 때 조용히 틀린다. `/v1/models` 가 `max_model_len`
    * 을 주므로 그걸 쓰고, 못 얻으면 보수적인 기본값으로 내려간다 — 모르면 작게 잡는다.
+   *
+   * 여기는 **공용 키**(`LLM_API_KEY`)로 묻는다 — 목록 조회는 토큰을 쓰지 않아 제공
+   * 측 집계에 잡히지 않고, 창 크기는 사람마다 다르지 않으므로 한 번 물어 캐시한다.
    */
   private contextTokens: number | null = null
   private async contextLimit(): Promise<number> {
@@ -1557,23 +1679,107 @@ ${context || '(없음)'}`
   }
 
   /** 세션에 적재된 컨텍스트를 한 덩이 문자열로 — 승인본만 흐른다. */
+  /**
+   * 세션에 실린 맥락을 **글로 편다.**
+   *
+   * 예전에는 `doc_snapshot` 만 폈다. 이슈·코멘트·개인 문서·컨벤션은 `context_item`
+   * 행으로만 있고 본문이 한 글자도 안 갔다. 그런데 화면 우측 레일은 그 행을 세어
+   * 「이슈 12」라고 말했다 — **실려 있다고 말해 놓고 모델은 못 보는 상태**였고,
+   * 그래서 「지금 이슈 처리해 줘」가 통하지 않았다.
+   *
+   * 다만 전부 펼치지는 않는다. 에픽에 이슈가 서른 개면 그 순간 맥락이 터진다.
+   * **지금 하는 이슈만 전문으로, 나머지는 키와 제목만** 준다. 본문이 필요하면
+   * 모델이 `read_issue` 로 가져간다.
+   */
   private async buildContext(sessionId: string): Promise<string> {
+    const session = await this.prisma.workSession.findUnique({
+      where: { id: sessionId }, select: { currentIssueId: true },
+    })
     const items = await this.prisma.contextItem.findMany({
       where: { sessionId, excluded: false },
-      take: 40,
+      take: 80,
     })
     if (items.length === 0) return ''
-    const docIds = items.filter((i) => i.kind === 'doc_snapshot').map((i) => i.refId)
-    const snaps = docIds.length
-      ? await this.prisma.docSnapshot.findMany({
-          where: { id: { in: docIds } },
-          select: { body: true, doc: { select: { title: true } } },
+
+    const byKind = (k: string) => items.filter((i) => i.kind === k).map((i) => i.refId)
+    const out: string[] = []
+
+    // ── 팀 문서 승인본 ──
+    const snapIds = byKind('doc_snapshot')
+    if (snapIds.length > 0) {
+      const snaps = await this.prisma.docSnapshot.findMany({
+        where: { id: { in: snapIds } },
+        select: { body: true, doc: { select: { title: true } } },
+      })
+      for (const s of snaps) out.push(`## 팀 문서 — ${s.doc.title}\n${s.body.slice(0, 2000)}`)
+    }
+
+    // ── 이슈 ──
+    const issueIds = byKind('issue')
+    if (issueIds.length > 0) {
+      const issues = await this.prisma.issue.findMany({
+        where: { id: { in: issueIds } },
+        select: { id: true, key: true, title: true, descript: true, dod: true, level: true },
+        orderBy: { key: 'asc' },
+      })
+      const cur = issues.find((i) => i.id === session?.currentIssueId)
+      if (cur) {
+        // **지금 하는 일은 전문으로.** 완료 조건까지 — 그게 「다 됐다」의 기준이다.
+        const dod = (Array.isArray(cur.dod) ? cur.dod : []) as Array<{ text?: string; checked?: boolean }>
+        const lines = [
+          `## 지금 이 이슈 — ${cur.key} ${cur.title}`,
+          cur.descript?.trim() ? cur.descript.slice(0, 3000) : '(설명 없음)',
+        ]
+        if (dod.length > 0) {
+          lines.push('', '완료 조건:', ...dod.map((d) => `- [${d.checked ? 'x' : ' '}] ${String(d.text ?? '')}`))
+        }
+        // 코멘트는 **사람이 나눈 논의**다. 이걸 모르면 이미 정한 것을 다시 정한다(§3).
+        const comments = await this.prisma.comment.findMany({
+          where: { issueId: cur.id },
+          orderBy: { createdAt: 'asc' },
+          take: 20,
+          select: { body: true, authorId: true },
         })
-      : []
-    return snaps.map((s) => `## ${s.doc.title}\n${s.body.slice(0, 2000)}`).join('\n\n')
+        if (comments.length > 0) {
+          lines.push('', '코멘트:', ...comments.map((c) => `- ${c.body.slice(0, 500)}`))
+        }
+        out.push(lines.join('\n'))
+      }
+
+      const rest = issues.filter((i) => i.id !== cur?.id)
+      if (rest.length > 0) {
+        out.push(
+          `## 같은 범위의 다른 이슈 (제목만 — 본문이 필요하면 read_issue 로 가져오세요)\n` +
+          rest.map((i) => `- ${i.key} ${i.title}`).join('\n'),
+        )
+      }
+    }
+
+    // ── 개인 문서 ──
+    const noteIds = byKind('personal_doc')
+    if (noteIds.length > 0) {
+      const notes = await this.prisma.doc.findMany({
+        where: { id: { in: noteIds } },
+        select: { title: true, body: true },
+        take: 10,
+      })
+      for (const n of notes) out.push(`## 개인 문서 — ${n.title}\n${n.body.slice(0, 1200)}`)
+    }
+
+    // ── 컨벤션 ──
+    const convIds = byKind('convention')
+    if (convIds.length > 0) {
+      const convs = await this.prisma.convention.findMany({
+        where: { id: { in: convIds } }, select: { rule: true },
+      })
+      if (convs.length > 0) out.push(`## 이 팀의 컨벤션\n${convs.map((c) => `- ${c.rule}`).join('\n')}`)
+    }
+
+    return out.join('\n\n')
   }
 
   private async callLlm(
+    userId: string,
     messages: Array<Record<string, unknown>>,
     planMode: boolean,
     mcpTools: McpTool[] = [],
@@ -1588,23 +1794,154 @@ ${context || '(없음)'}`
       type: 'function' as const,
       function: { name: t.name, description: t.description, parameters: t.parameters },
     }))
-    return this.callLlmWith(messages, [...base, ...extra] as typeof TOOLS)
+    return this.callLlmWith(userId, messages, [...base, ...extra] as typeof TOOLS)
   }
 
-  /** 모델 한 번 부르기 — 도구 집합만 다르고 나머지는 같다. */
+  /**
+   * 이 세션이 닿는 프로젝트. 에픽에서 유도하고, 에픽이 없으면 가리키는 이슈에서 유도한다.
+   * 둘 다 없으면 `null` — 그때는 범위를 좁히지 못하므로 키 하나로만 찾는다.
+   */
+  private async sessionProjectId(sessionId: string): Promise<string | null> {
+    const session = await this.prisma.workSession.findUnique({
+      where: { id: sessionId }, select: { epicId: true, currentIssueId: true },
+    })
+    const anchorId = session?.epicId ?? session?.currentIssueId
+    if (!anchorId) return null
+    const issue = await this.prisma.issue.findUnique({
+      where: { id: anchorId }, select: { projectId: true },
+    })
+    return issue?.projectId ?? null
+  }
+
+  /**
+   * 완료 조건 대조 (2단계).
+   *
+   * **돌 이유가 없으면 안 돈다** — 가리키는 이슈가 없거나, 완료 조건이 없거나,
+   * 이번 턴에 통과한 검증이 하나도 없으면 그냥 돌아간다. 매 턴 모델을 한 번 더
+   * 부르는 일이라, 「혹시 몰라서」 도는 것은 사내 AI 서버를 그냥 갉아먹는 것이다.
+   *
+   * 실패해도 **턴을 죽이지 않는다.** 대조는 곁다리다 — 이것 때문에 방금 한 코딩이
+   * 통째로 실패로 기록되면 그게 훨씬 나쁘다.
+   */
+  private async checkDod(
+    runId: string,
+    sessionId: string,
+    userId: string,
+    step: (kind: string, label: string, detail?: unknown) => Promise<string>,
+    finish: (id: string, state: string, detail?: unknown) => Promise<void>,
+  ): Promise<void> {
+    const session = await this.prisma.workSession.findUnique({
+      where: { id: sessionId }, select: { currentIssueId: true },
+    })
+    if (!session?.currentIssueId) return
+
+    const issue = await this.prisma.issue.findUnique({
+      where: { id: session.currentIssueId },
+      select: { id: true, key: true, title: true, dod: true },
+    })
+    if (!issue) return
+
+    // 이미 켜진 것은 다시 묻지 않는다 — 사람이 켠 것을 AI 가 재심하지 않는다
+    const all = Array.isArray(issue.dod) ? (issue.dod as unknown as DodItem[]) : []
+    const open = all.filter((d) => d && typeof d.text === 'string' && d.text.trim() && !d.checked)
+    if (open.length === 0) return
+
+    const arts = await this.prisma.artifact.findMany({
+      where: { runId }, select: { kind: true, payload: true },
+    })
+    const checks = arts
+      .filter((a) => a.kind === 'verify')
+      .flatMap((a) => (((a.payload as any)?.checks ?? []) as any[]))
+      .map((c) => ({ command: String(c?.command ?? ''), ok: c?.ok === true }))
+    // **통과한 검증이 하나도 없으면 돌지 않는다.** 「테스트 통과하면 알아서」가 계약이다.
+    if (!checks.some((c) => c.ok)) return
+
+    const edits = arts
+      .filter((a) => a.kind === 'edit')
+      .map((a) => {
+        const p = a.payload as any
+        const lines = (Array.isArray(p?.lines) ? p.lines : []) as Array<{ kind: string; text: string }>
+        return {
+          path: String(p?.path ?? ''),
+          added: lines.filter((l) => l.kind === 'add').map((l) => String(l.text)),
+          removed: lines.filter((l) => l.kind === 'del').map((l) => String(l.text)),
+        }
+      })
+
+    const id = await step('check', `완료 조건 대조 — ${issue.key}`)
+    try {
+      const text = await this.judge(
+        userId,
+        '당신은 완료 조건 판정기입니다. 주어진 재료만 보고 판정하고, 재료에 없는 것은 지어내지 않습니다. ' +
+        '근거를 댈 수 없으면 unknown 입니다. JSON 만 출력합니다.',
+        buildDodPrompt(issue, open, { checks, edits }),
+      )
+      const items = parseDodReply(text, open)
+      await this.prisma.artifact.create({
+        data: {
+          id: ulid(), runId, kind: 'dod_check',
+          payload: { issueId: issue.id, issueKey: issue.key, issueTitle: issue.title, items } as any,
+        },
+      })
+      await finish(id, 'done', {
+        met: items.filter((i) => i.verdict === 'met').length,
+        total: items.length,
+      })
+    } catch (e) {
+      // 대조가 실패한 것이지 턴이 실패한 것이 아니다 — 그 사실만 남긴다
+      await finish(id, 'failed', { error: String(e) })
+    }
+  }
+
+  /**
+   * 도구 없이 한 번 묻기.
+   *
+   * `callLlmWith` 를 쓰지 않는 이유는 그쪽이 도구 목록을 늘 실어 보내기 때문이다 —
+   * 판정만 시키는 자리에서 도구를 쥐여 주면 모델이 파일을 읽으러 나선다.
+   */
+  private async judge(userId: string, system: string, user: string): Promise<string> {
+    const config = loadConfig()
+    const apiKey = await this.keys.keyFor(userId)
+    const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model: config.LLM_MODEL_CODE,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        temperature: 0.1, // 판정은 매번 같아야 한다
+        max_tokens: config.LLM_MAX_TOKENS,
+      }),
+      signal: AbortSignal.timeout(config.LLM_TIMEOUT_MS),
+    })
+    if (!res.ok) {
+      const body = await res.text().catch(() => '')
+      throw new Error(`LLM 호출 실패 ${res.status} (model=${config.LLM_MODEL_CODE}) ${body.slice(0, 200)}`)
+    }
+    const data = (await res.json()) as any
+    return String(data.choices?.[0]?.message?.content ?? '')
+  }
+
+  /**
+   * 모델 한 번 부르기 — 도구 집합만 다르고 나머지는 같다.
+   *
+   * `userId` 는 **누구 이름으로 재느냐**다. 제공 측이 API 키로 사용량을 집계하므로,
+   * 여기서 공용 키로 물러서면 그 사람의 사용량이 팀 전체와 섞여 되돌릴 수 없다.
+   */
   private async callLlmWith(
+    userId: string,
     messages: Array<Record<string, unknown>>,
     tools: typeof TOOLS,
     /** 이미 «짧게 하라»고 이른 뒤인가 — 두 번은 안 이른다. */
     retry = false,
   ): Promise<LlmReply> {
     const config = loadConfig()
+    const apiKey = await this.keys.keyFor(userId)
 
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(config.LLM_API_KEY ? { authorization: `Bearer ${config.LLM_API_KEY}` } : {}),
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: config.LLM_MODEL_CODE,
@@ -1633,6 +1970,7 @@ ${context || '(없음)'}`
     if (!choice?.message?.content && !choice?.message?.tool_calls?.length && choice?.finish_reason === 'length') {
       if (retry) throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 두 번 잘렸습니다. 요청을 더 작게 나눠 주세요.`)
       return this.callLlmWith(
+        userId,
         [...messages, {
           role: 'user',
           content:

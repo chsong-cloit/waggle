@@ -5,24 +5,31 @@
  *
  * 시드 내용:
  *  - 팀 1개 (singleton)
- *  - 계정 3개 (관리자·팀장·팀원)
+ *  - 계정 3개 (admin·lead·member 로 로그인, **이름은 사람 이름**)
  *  - 프로젝트 1개 (WGL)
  *  - 기본 상태 3개 (할 일·진행 중·완료)
  *  - 기본 이슈 타입 4개 (story·task·bug·subtask)
  *  - 기본 제외 경로 (.git, node_modules, .env)
  *
- * 실행: npx prisma db seed (또는 직접 npx tsx prisma/seed.ts)
+ * 실행: npx prisma db seed (prisma.config.ts 의 migrations.seed 가 이 파일을 가리킨다)
  */
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '../node_modules/.prisma/client/index.js'
 import { ulid } from 'ulid'
 import bcrypt from 'bcryptjs'
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({
-    connectionString: process.env.DATABASE_URL ?? 'postgresql://waggle:waggle_dev_only@localhost:5432/waggle?schema=public',
-  }),
-})
+/**
+ * 연결 롤은 `prisma.config.ts` 와 **같은 순서**로 고른다 — 시드는 마이그레이션과 같은
+ * 구축 시점 스텝이고, 같은 컨테이너(`migrate`)에서 돈다. 그 컨테이너에는
+ * `DATABASE_URL_OWNER` 만 들어 있어서, 예전처럼 `DATABASE_URL` 만 보면
+ * 아무도 넘겨주지 않은 기본값(localhost)으로 붙으려다 ECONNREFUSED 로 끝났다.
+ */
+const connectionString =
+  process.env.DATABASE_URL_OWNER ??
+  process.env.DATABASE_URL ??
+  'postgresql://waggle:waggle_dev_only@localhost:5432/waggle?schema=public'
+
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 
 async function main(): Promise<void> {
   const now = new Date()
@@ -36,19 +43,32 @@ async function main(): Promise<void> {
   console.log('✓ 팀 생성')
 
   // ── 계정 3개
-  const passwordHash = await bcrypt.hash('waggle-dev', 12)
+  /**
+   * 초기 비밀번호는 **주입할 수 있어야 한다.** 박아 두면 운영 서버가 공개된 기본값으로
+   * 뜨고, 바꾸는 화면이 없으므로(A-18) 그 값이 그대로 남는다.
+   * 라운드 수는 서버 설정과 같은 이름을 쓴다 — 시드와 런타임이 다르면 안 된다.
+   */
+  const seedPassword = process.env.SEED_PASSWORD ?? 'waggle-dev'
+  const rounds = Number(process.env.BCRYPT_ROUNDS ?? 12)
+  const passwordHash = await bcrypt.hash(seedPassword, rounds)
   const adminId = ulid()
   const leadId = ulid()
   const memberId = ulid()
 
   await prisma.user.createMany({
     data: [
-      { id: adminId, loginId: 'admin', passwordHash, name: '관리자', role: 'admin', active: true },
-      { id: leadId, loginId: 'lead', passwordHash, name: '팀장', role: 'lead', active: true },
-      { id: memberId, loginId: 'member', passwordHash, name: '팀원', role: 'member', active: true },
+      // 이름은 **사람 이름**이다. 예전엔 «관리자·팀장·팀원»이라 담당 고르는 칸이
+      // 사람 목록이 아니라 역할 목록처럼 보였다 — 역할은 `role` 이 이미 들고 있다.
+      { id: adminId, loginId: 'admin', passwordHash, name: '홍길동', role: 'admin', active: true },
+      { id: leadId, loginId: 'lead', passwordHash, name: '김서연', role: 'lead', active: true },
+      { id: memberId, loginId: 'member', passwordHash, name: '박도현', role: 'member', active: true },
     ],
   })
-  console.log('✓ 계정 3개 생성 (admin / lead / member, 비밀번호: waggle-dev)')
+  console.log(
+    process.env.SEED_PASSWORD
+      ? '✓ 계정 3개 생성 (admin / lead / member, 비밀번호: SEED_PASSWORD 로 주입한 값)'
+      : '✓ 계정 3개 생성 (admin / lead / member, 비밀번호: waggle-dev — 운영이면 지금 바꾸세요)',
+  )
 
   // ── 프로젝트 1개
   await prisma.project.create({
@@ -68,6 +88,30 @@ async function main(): Promise<void> {
     ],
   })
   console.log('✓ 기본 상태 3개 생성 (할 일·진행 중·완료)')
+
+  /**
+   * ── 기본 전이 (상태 사이를 잇는 선)
+   *
+   * 상태만 만들고 전이를 안 만들면 **보드에서 카드를 옮길 수 없다.** 전이 정의가
+   * 없는 이동은 「정의되지 않은 전이」로 걸려 매번 사유를 요구하기 때문이다 —
+   * 갓 설치한 서버에서 관리자가 상태를 못 바꾸는 이유가 정확히 이것이었다.
+   *
+   * 기본은 **어디서든 어디로든** 이다. 팀이 제약을 원하면 워크플로 편집기에서
+   * 줄이면 된다 — 없는 것을 만들게 하는 것보다 있는 것을 줄이는 편이 쉽다.
+   */
+  const statuses = [
+    { id: todoId, name: '할 일' },
+    { id: doingId, name: '진행 중' },
+    { id: doneId, name: '완료' },
+  ]
+  await prisma.transition.createMany({
+    data: statuses.flatMap((from) =>
+      statuses
+        .filter((to) => to.id !== from.id)
+        .map((to) => ({ id: ulid(), projectId, fromStatusId: from.id, toStatusId: to.id, name: to.name })),
+    ),
+  })
+  console.log('✓ 기본 전이 6개 생성 (상태 3개 사이 전부)')
 
   // ── 기본 이슈 타입 4개
   await prisma.issueTypeDef.createMany({

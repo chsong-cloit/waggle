@@ -4,6 +4,7 @@ import { StatusService } from './status.service.js'
 import { EpicService } from './epic.service.js'
 import { EpicAiService } from './epic-ai.service.js'
 import { IssueService } from './issue.service.js'
+import { IssueAiService } from './issue-ai.service.js'
 import { TransitionService } from './transition.service.js'
 import { CommentService } from './comment.service.js'
 import { AttachmentService } from './attachment.service.js'
@@ -19,6 +20,7 @@ import { EpicController } from './epic.controller.js'
 import { EpicAiController } from './epic-ai.controller.js'
 import { SprintAiController } from './sprint-ai.controller.js'
 import { IssueController } from './issue.controller.js'
+import { IssueAiController } from './issue-ai.controller.js'
 import { BoardAdvancedController } from './board-advanced.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
 import { InboxModule } from '../inbox/inbox.module.js'
@@ -35,12 +37,12 @@ import { InboxModule } from '../inbox/inbox.module.js'
   imports: [LlmModule, InboxModule],
   controllers: [
     ProjectController, EpicController, EpicAiController,
-    SprintAiController, IssueController, BoardAdvancedController,
+    SprintAiController, IssueController, IssueAiController, BoardAdvancedController,
   ],
   providers: [
     ProjectService, StatusService,
     EpicService, EpicAiService,
-    IssueService, TransitionService,
+    IssueService, IssueAiService, TransitionService,
     CommentService, AttachmentService,
     IssueExtensionService, QueryService,
     SavedFilterService, SprintService, SprintAiService,

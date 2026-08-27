@@ -10,7 +10,7 @@ pnpm typecheck                # 전체 typecheck (contracts 빌드 후 4패키�
 pnpm build                    # UI 빌드
 pnpm build:desktop            # 데스크톱 빌드
 pnpm e2e:up                   # E2E 전용 스택 기동 (스텁 LLM, 포트 53000/58080)
-pnpm test:e2e                 # 서버 E2E (16스위트) — 위 스택을 향해 실행
+pnpm test:e2e                 # 서버 E2E (18스위트) — 위 스택을 향해 실행
 pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
 ```
@@ -47,77 +47,88 @@ apps/
 - `src/entry/worker.ts` — 잡 워커 (pg-boss)
 - 모듈 목록 (`src/modules/`):
 
-| 모듈 | 역할 |
-|------|------|
-| `agent-runtime` | 에이전트 루프 단일화 (AD-4), 도구 레지스트리 (AD-20) |
-| `calendar` | 캘린더·회의 연동 (Epic 5) |
-| `coding-agent` | 내장 코딩 에이전트 세션 (Epic 12) |
-| `context-hub` | 문서 허브·승인 스냅샷·MCP 컨텍스트 서버 (Epic 1-2) |
-| `identity` | 인증·권한 (Keycloak OIDC + PKCE) |
-| `jobs` | 잡 큐 (pg-boss, AD-5) |
-| `llm-gateway` | 사내 vLLM 단일 포트 (AD-3), 우선순위 예산 |
-| `mcp-server` | MCP 프로토콜 서버 |
-| `notify` | SSE 단일 스트림·노티 수신함 |
-| `orchestration` | 런 수명주기·스텝 실행 (AD-18, AD-19) |
-| `safety` | 권한 게이트·감사 로그 append-only (AD-6, AD-7) |
-| `sandbox` | 코드 실행 샌드박스 (네트워크 차단) |
-| `skills` | 스킬 매니페스트·인덱스 (AD-17) |
-| `work-graph` | 프로젝트·워크 아이템·보드 (Epic 3) |
-| `workspace` | 비개발자 워크스페이스·채팅·코드인터프리터 (Epic 8) |
+| 모듈 | 역할 | 상태 |
+|------|------|------|
+| `auth` | 인증·권한·세션 (3역할: admin/lead/member) | 구현 |
+| `work` | 에픽·이슈·스프린트·상태·전이·워크플로·보드 | 구현 (14 service, 5 controller) |
+| `knowledge` | 문서·불변 승인 스냅샷·첨부 | 구현 |
+| `code-session` | 코딩 세션·에이전트·코드 인덱스·브로커 클라이언트 | 구현 |
+| `skill` | 스킬 파싱·검사·배포·실행 계획 전개 | 구현 |
+| `session` | 일반 세션·맥락 적재·개인 소유 강제 | 구현 |
+| `llm` | vLLM 단일 포트·용도별 모델 라우팅·동시성 예산 | 구현 |
+| `inbox` | 홈·대기 항목·SSE 단일 스트림 | 구현 |
+| `calendar` | 팀 일정·스프린트 이벤트 자동 등록·이슈 연결 | 구현 |
+| `search` | 통합 검색 (권한 범위 필터 서버 강제) | 구현 |
+| `insight` | 리포트 지표·실행 이력·릴리스·회고 초안 | 구현 |
+| `automation` | 트리거 구독→조건→액션 실행·루프 차단 | 구현 |
+| `broker` | 로컬 실행 평면 — 데스크탑 브로커 연결 (전역) | 구현 |
+| `health` | 운영 표면 (헬스체크) | 구현 |
+| `run` | 실행 트리·재개·취소·상태 전이 | 골격 |
+| `safety` | 권한 게이트·감사 로그 append-only | 골격 |
+| `agent` | 에이전트 루프·도구 레지스트리·승인 훅 | 골격 |
+| `jobs` | 잡 큐 (pg-boss) | 골격 |
+| `sandbox` | 격리 실행 (네트워크 차단) | 골격 |
+| `code-index` | 코드 인덱스 (별도 모듈) | 골격 |
+| `grant` | 로컬 접근 승인·제외 경로 | 골격 |
+| `verify` | 결정적 검사 (완료 대조) | 골격 |
+| `convention` | 팀 컨벤션 | 골격 |
 
-- Prisma 스키마: `prisma/schema.prisma` (마이그레이션 26개, forward-only)
-- E2E 테스트: `test/*.e2e.mjs` (16스위트, `fr36.schemes`·`fr34.automation`·`parity-p1`·`parity-p2-ai` 포함) — 러너는 `test/run-all.mjs`
-- 시드 스킬: `src/seed-skills/*.md` (story-estimate, epic-decompose)
+- Prisma 스키마: `prisma/schema.prisma` (55개+ 모델, forward-only)
+- E2E 테스트: `test/*.e2e.mjs` (18스위트) — 러너는 `test/run-all.mjs`
+- 단위 테스트: `test/*.unit.ts` (`context.unit.ts`, `grounding.unit.ts`)
 
 ### @waggle/ui (`packages/ui/`)
 - React 19 + Vite 7 + Tailwind 4. shadcn/ui 패턴.
-- `src/screens/` — 10 화면 (admin, calendar, coding, doc-hub, inbox, job-center, login, sprint-board, work-item-detail, workspace)
-- `src/components/` — 18 컴포넌트 (board-card, job-status-chip, provenance-chip, doc-status-badge 등)
-- `src/lib/` — 22 hooks/util (api.ts, stream.ts, auth.ts, use-*.ts)
+- `src/screens/` — 14 화면 (admin, backlog, board, code-session, craft-session, epics, flow, issue, issues, knowledge, my-settings, settings-tabs, trace, workflow-editor)
+- `src/components/` — icon, primitives, markdown, slash-skills, split-candidate, theme-switch
+- `src/lib/` — api.ts, stream.ts, auth.ts, use-*.ts, stick-to-bottom.ts, theme.ts
 - 디자인 토큰: `src/styles/tokens.css` (canvas/panel/card/inset 표면 역할, 라이트/다크)
 
 ### @waggle/desktop (`apps/desktop/`)
 - Electron 43 씬 셸. `src/main/`, `src/preload/`.
 - contextIsolation, sandbox, CSP 하드닝.
 - 비즈니스 로직 없음 — 서버에 위임.
+- 로컬 브로커: `src/main/broker-agent.ts` — 파일 읽기·쓰기 / 명령 실행 (코딩 세션 전용)
 
-## 아키텍처 불변식 (AD-1~AD-23)
+## 아키텍처 불변식 (A-1~A-18)
 
-문서: `docs/03-architecture/ARCHITECTURE-SPINE.md`
+문서: `docs-v2/03-architecture/ARCHITECTURE.md`
 
-| AD | 규칙 | 코드 위치 |
-|----|------|-----------|
-| AD-1 | 모듈 경계 — 교차 모듈 읽기는 query port로만 | 각 모듈의 `*.module.ts` |
-| AD-2 | 두 프로세스 — api + worker 분리 | `entry/api.ts`, `entry/worker.ts` |
-| AD-3 | LLM 단일 포트 — 우선순위 예산 | `llm-gateway/llm-gateway.module.ts` |
-| AD-4 | 에이전트 루프 단일화 | `agent-runtime/agent-runtime.module.ts` |
-| AD-5 | 잡=스텝 슬롯 (pg-boss) | `jobs/jobs.module.ts` |
-| AD-6 | 권한 게이트 — 우회 불가 | `safety/gate.service.ts`, `safety/approval.service.ts` |
-| AD-7 | 감사 로그 append-only — 소유자 롤도 UPDATE/DELETE 불가 | `safety/audit.service.ts` |
-| AD-8 | 승인 스냅샷 — 불변 | `context-hub/` |
-| AD-13 | 우회 불가 액션 (code.execute 추가) | `safety/` |
-| AD-14 | 근거 없는 AI 산출물 금지 — provenance 스키마 필수 | `orchestration/orchestration.module.ts` DomainTools |
-| AD-17 | 스킬 스냅샷 핀 — 실행 중 재승인이 지시를 바꾸지 않음 | `skills/skill.service.ts`, `orchestration/run.service.ts` |
-| AD-18 | 런 모델 6상태 (queued/running/awaiting_approval/done/failed/cancelled) | `orchestration/run.service.ts` |
-| AD-19 | 프리미티브 4종 (step/fanout/verify/approval) + input (Epic 14) | `orchestration/step-executor.ts` |
-| AD-20 | 도구 레지스트리 — 핸들러 역전 | `agent-runtime/tool-registry.ts` |
-| AD-21 | 로컬 실행 평면 — 데스크톱 브로커 | `coding-agent/`, `apps/desktop/` |
-| AD-23 | input 프리미티브 — 팬아웃 안에 input 금지 | `orchestration/run.service.ts` materialize() |
+| A | 규칙 | 코드 위치 |
+|---|------|-----------|
+| A-1 | 모듈 경계 — 교차 모듈 읽기는 query port로만, 핸들러 역전 | 각 모듈의 `*.module.ts` |
+| A-2 | 두 프로세스 — api + worker 분리, api에서 무거운 AI 실행 금지 | `entry/api.ts`, `entry/worker.ts` |
+| A-3 | LLM 단일 포트 — 용도 2종(코드 짓기/글 만들기), 모델명 하드코딩 금지 | `llm/llm.module.ts` |
+| A-4 | 에이전트 루프 단일화 — 항상 하나의 실행 스텝 안에서 | `agent/agent.module.ts` |
+| A-5 | 실행 = 스텝 트리, 잡은 슬롯 — 스텝 4종 (step/fanout/ask/check) | `run/run.module.ts`, `jobs/jobs.module.ts` |
+| A-6 | 승인 파이프라인 — 면역→자가승인→팀장 승인, 면역 목록 폐쇄 enum | `safety/`, `grant/` |
+| A-7 | 기록 append-only — 기록 실패 = 행위 실패, 동기 기록 | `safety/audit.service.ts` |
+| A-8 | 지식 = 불변 승인 스냅샷 — 적재 계층은 승인 스냅샷만 소비 | `knowledge/doc.service.ts` |
+| A-9 | 맥락 경계는 에픽 — 적재는 정확히 3종 (팀 문서 스냅샷·이슈·개인 메모) | `session/general-session.service.ts` |
+| A-10 | 세션은 개인 소유 — 타인 조회 경로 없음 | `session/general-session.service.ts` |
+| A-11 | 공유 상태는 사람만 바꾼다 — 에이전트는 제안만 | `work/transition.service.ts` |
+| A-12 | 근거 없는 AI 산출물 금지 — 근거 필수 (최소 1개) | 산출 스키마 전역 |
+| A-13 | 워크플로는 프로젝트가 소유 — 상태·전이 리터럴 하드코딩 금지 | `work/workflow.service.ts` |
+| A-13.1 | 권한 스킴은 승인 파이프라인의 선행 평가자 — 스킴→승인 순서 고정 | `safety/`, `work/` |
+| A-14 | 로컬 실행 평면 — 앱→서버 한 방향, 보고 실패 = 실행 실패 | `broker/`, `apps/desktop/` |
+| A-15 | 격리 실행 — 일반 세션 코드 실행은 네트워크 차단 컨테이너 | `sandbox/` |
+| A-16 | 단일 이벤트 스트림 — 사용자당 SSE 1개, additive-only | `inbox/sse.service.ts` |
+| A-17 | 외부 연동은 읽기 전용 어댑터 — M365 읽기 전용 | `calendar/` |
+| A-18 | 배포 봉투 — 단일 호스트, 서버 구축 시점 고정, 앱에 설정 UI 없음 | `infra/compose/` |
 
-## 워크 그래프 (2026-08-18 재편)
+## 워크 그래프
 
 - **레벨은 3단 고정, 타입만 는다** — `epic` / `standard`(story·task·bug) / `subtask`.
-  타입 추가는 `contracts/src/work-item.ts` 의 `WorkItemKind` 와 `KIND_LEVEL` **두 곳만** 고친다.
+  타입 추가는 `contracts/src/issue.ts` 의 `WorkItemKind` 와 `KIND_LEVEL` **두 곳만** 고친다.
   계층 검증은 `canBeChildOf` 하나를 경유하므로 타입별 분기를 새로 만들지 않는다.
-- **상태는 폐쇄 enum 이 아니다** — 프로젝트가 `WorkflowConfig.states` 로 소유한다(FR-30).
+- **상태는 폐쇄 enum 이 아니다** — 프로젝트가 `WorkflowConfig.states` 로 소유한다.
   보드 열·상태 드롭다운·리포트 축은 전부 이 집합에서 온다. **상태 리터럴을 새로 하드코딩하지 말 것.**
   완료 판정은 상태 이름이 아니라 `StatusCategory`(todo/in_progress/done)로 한다.
-- **에픽 스코프** — `WorkItem.epicId` 는 parent 체인에서 유도한 역정규화 값이고 쓰기 주체는
-  `WorkItemService` 단독이다. 문서·코딩 세션·팀 대화가 이 축으로 묶인다.
-- **팀 / 개인** — `ChatSession.scope`. 개인 대화는 `projectId=null` 이며 팀 문서가 붙지 않고
-  코드 실행이 열리지 않는다(승인·감사를 귀속시킬 프로젝트가 없다).
+- **에픽 스코프** — `Issue.epicId` 는 parent 체인에서 유도한 역정규화 값이고 쓰기 주체는
+  `IssueService` 단독이다. 문서·코딩 세션·팀 대화가 이 축으로 묶인다.
+- **세션 스코프** — `WorkSession.ownerId` 필수. 개인 소유 강제. 타인 조회 경로 없음.
 
-## E2E 스택 (2026-08-18 분리)
+## E2E 스택
 
 **스택이 둘이다. E2E 는 반드시 전용 스택을 향해 돌린다.**
 
@@ -131,9 +142,8 @@ pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
 ```
 
 **왜 나눴나.** E2E 는 llm-stub 의 `[[TOOL:name]]` 지시자로 특정 도구 호출을 강제하는 방식으로
-쓰여 있다(12 스위트 중 6 개가 이 지시자에 의존). 실제 모델은 그 지시자를 따를 의무가 없다 —
-도구가 부적절하다고 판단하면 무시하고 다른 도구를 부르거나 텍스트로 답한다. 그래서 기본 스택을
-사내 vLLM 으로 돌려놓은 뒤로 그 6 스위트가 비결정적으로 깨졌다. 스텁은 정확히 이걸 막으려고 있다.
+쓰여 있다. 실제 모델은 그 지시자를 따를 의무가 없다 — 도구가 부적절하다고 판단하면 무시하고
+다른 도구를 부르거나 텍스트로 답한다. 스텁은 정확히 이걸 막으려고 있다.
 
 - 오버레이는 `infra/compose/docker-compose.e2e.yml`.
 - **`LLM_*` 는 일부러 하드코딩**한다 — `${LLM_BASE_URL:-...}` 로 두면 같은 디렉터리의 `.env` 가
@@ -146,57 +156,32 @@ pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
 ## 알려진 결함
 
 - **중복 프로젝트 키가 500 으로 샌다** — `POST /api/projects` 에서 Prisma `P2002`(unique violation)가
-  잡히지 않고 `unhandled exception` 으로 올라간다. 409 여야 한다. (`work-graph/project.service.ts`)
+  잡히지 않고 `unhandled exception` 으로 올라간다. 409 여야 한다. (`work/project.service.ts`)
 
 ## 문서 체인
 
 ```
-docs/
-  00-discovery/       → 요구사항 발견
-  01-product/          → PRD (FR-1~FR-38)
-  02-ux/               → UX 결정 (UX-DR1~DR25)
-  03-architecture/     → 아키텍처 스파인 (AD-1~AD-23)
-  04-spec/             → SPEC (CAP-1~CAP-13, 비기능 요구사항)
-  05-delivery/         → EPICS (Epic 1-18, 스토리 분해)
-  _process/            → 대조·적대 리뷰·정합성 검증
+docs-v2/
+  00-discovery/       → 유저 플로우·v1 포스트모템
+  01-product/          → 요구사항·용어집·AI 코딩·Jira 대조·하네스
+  02-ux/               → 표면(17종)·디자인 시스템·가이드·백엔드 대조
+  03-architecture/     → 아키텍처(A-1~A-18)·API 계약 대응표
+  04-spec/             → API 리뷰
+  05-delivery/         → 착수 순서·작업 계획·재사용 대조·잔여 과제
+  06-screens/          → 표면별 기획서·진행 상황
 ```
 
 폴더 번호가 생산 순서이자 참조 방향. 하위 문서가 상위 문서를 참조.
 
 ## 개발 상태
 
-`74cd7bd` (2026-08-18) 기준.
+`b8e5771` (2026-08-26) 기준. 브랜치 `feat/jira-parity-remaining`.
 
-| 에픽 | 랭크 | 상태 |
-|------|------|------|
-| Epic 1–9 (MVP) | — | 구현 완료 (2026-08-16) |
-| Epic 14 (스킬 레일) | 1 | 구현 완료 — `epic14.skills.e2e.mjs` |
-| Epic 12 (코딩 에이전트) | 2 | 구현 완료 — `epic12.coding.e2e.mjs` |
-| Epic 15 (Desktop 접점·세션 매핑) | 3 | **미착수** |
-| Epic 10 (DoD·전이) + Epic 16 (AI 관여 매트릭스) | 4 | **미착수** |
-| Epic 17 (패리티 1차 — FR-29·31·32) | 5 | 거의 완료 — 잔여는 `docs/jira-parity-status.md` |
-| Epic 11 (파티모드) | 6 | 미착수 |
-| Epic 18 (패리티 2차 — FR-30·33·34·35·36) | 7 | **완료** — 워크플로·리포트·권한/알림 스킴·자동화 발화·릴리스·로드맵·AI 초안. FR-29~36 패리티 마감 |
-| Epic 13 (컨텍스트 메시) | 7 | 미착수 |
+- **구현 완료 모듈** (12): auth, work, knowledge, code-session, skill, session, llm, inbox, calendar, search, insight, automation, broker, health
+- **골격 모듈** (9): run, safety, agent, jobs, sandbox, code-index, grant, verify, convention
+- 최근 커밋 흐름: code-session 하네스 검증 + desktop 브로커 안정화 (T-2H ~ T-2Q 시리즈)
 
-**랭크 순서가 지켜지지 않았다.** 사용자 요청에 따라 Jira 패리티(랭크 5·7)를 먼저 당겨 썼고,
-그 결과 랭크 3·4가 통째로 비어 있다. 다음 착수 시 랭크를 복원할지 현 순서를 정본으로
-`EPICS.md`에 반영할지 결정해야 한다.
-
-**`74cd7bd` 의 검증 기록 정정.** 그 커밋은 "E2E 287 통과 / 14 실패(전부 기존 회귀 —
-epic6·7 의 verify_exhausted, epic8·9 의 저하 경로)"로 적었다. 실패 자체는 있었지만 **원인 귀속이
-틀렸다** — 제품 회귀가 아니라 스택이 스텁 대신 사내 vLLM 을 보고 있었던 탓이다. 전용 스택에서
-다시 돌리면 **12/12 스위트, 326 단언 전부 통과**한다(2026-08-18 확인). 같은 이유로 그 이전
-기록의 "247 단언 통과"도 근거를 다시 세운 수치로 교체했다.
-
-**FR-29~36 Jira 패리티는 2026-08-19 마감됐다** (정본: `docs/jira-parity-status.md`).
-P0(권한·알림 스킴 적용) — 역할×권한이 실제 검사를 좌우하고 저장된 스킴이 기본값을 덮으며
-워크 그래프 이벤트가 알림 스킴을 타고 노티를 만든다. P1(저장 필터 삭제·공유, 릴리스 아이템
-배정, 커스텀 필드 정의 UI) 완결. P2(자동화 트리거 실제 발화 — 이벤트 구독→조건→액션 실행,
-루프 방지; 에픽 로드맵 뷰; 릴리스 노트·자연어→규칙 AI 초안). 검증: E2E 16/16
-(`fr36.schemes`·`fr34.automation`·`parity-p1`·`parity-p2-ai`). 남은 것은 후속 폴리시뿐이다.
-
-에픽 상세: `docs/05-delivery/EPICS.md`
+에픽 상세: `docs-v2/05-delivery/DELIVERY.md` · `docs-v2/05-delivery/BUILD-PLAN.md`
 
 ## 코드 컨벤션
 
@@ -205,16 +190,18 @@ P0(권한·알림 스킴 적용) — 역할×권한이 실제 검사를 좌우�
 - **모든 zod 객체는 `.strict()`** — 닫힌 DSL 위반은 파싱 실패로 처리
 - **한국어 주석** — 코드 주석·에러 메시지는 한국어
 - **한국어 존댓말 응답** — 에이전트의 모든 응답은 한국어 존댓말로 작성. 반말·영어 응답 금지.
-- **NestJS 모듈 경계** — 교차 모듈 읽기는 query port로만 (AD-1)
+- **NestJS 모듈 경계** — 교차 모듈 읽기는 query port로만 (A-1)
 - **safety는 @Global** — 게이트·감사는 모든 모듈에서 접근
-- **근거 없는 AI 산출물 금지** (AD-14) — 도구 스키마에 `provenance` 필수 (minItems 1)
+- **근거 없는 AI 산출물 금지** (A-12) — 도구 스키마에 `provenance` 필수 (minItems 1)
 - **하드코딩 금지** — API에서 안 내려주는 필드는 가짜값으로 채우지 말 것. null/빈값 또는 placeholder 표시.
 - **API 중복 정의 금지** — 같은 endpoint를 부르는 함수/타입/adapter를 다른 모듈에 복사하지 말 것. 기존 feature에서 직접 import.
+- **상태·전이 리터럴 하드코딩 금지** (A-13) — 프로젝트 설정에서 소유하는 집합에서 읽는다.
+- **모델명 하드코딩 금지** (A-3) — 용도별 모델 매핑은 관리자 설정값이다.
 
 ## 데이터베이스
 
 - PostgreSQL + Prisma 7
-- 마이그레이션은 **스키마 소유자 롤**로 실행 (`DATABASE_URL_OWNER`), 런타임은 권한이 좁은 앱 롤 (`DATABASE_URL`) — 감사 로그 UPDATE/DELETE 불가 (AD-7)
+- 마이그레이션은 **스키마 소유자 롤**로 실행 (`DATABASE_URL_OWNER`), 런타임은 권한이 좁은 앱 롤 (`DATABASE_URL`) — 감사 로그 UPDATE/DELETE 불가 (A-7)
 - 마이그레이션: `cd apps/server && npx prisma migrate deploy` (api·worker 기동 전 1회, forward-only)
 - `prisma.config.ts`에서 연결 문자열 소유
 
@@ -223,7 +210,8 @@ P0(권한·알림 스킴 적용) — 역할×권한이 실제 검사를 좌우�
 1. **contracts 수정 시** `pnpm build:contracts` 먼저 실행 — 다른 패키지가 dist를 import
 2. **typecheck 실패 시** Prisma client 재생성 (`npx prisma generate`) 후 재시도
 3. **스킬 추가 시** `src/seed-skills/*.md` 형식 준수 — frontmatter는 `SkillManifest` 스키마 (`packages/contracts/src/skill.ts`) 검증
-4. **새 도구 등록** — `orchestration/orchestration.module.ts`의 `DomainTools.onModuleInit()`에서 `registry.register()` 호출 (AD-20 핸들러 역전)
-5. **런 시작** — `RunService.start()`만이 유일한 AI 실행 경로. 기능 모듈이 자체 다단계 조정 구현 금지 (AD-4)
-6. **승인 게이트** — `mutating` + `sideEffect: final` 도구는 approval 스텝으로만 실행 (AD-13 우회 불가)
-7. **commit 메시지** — `feat(scope): description (Story X.Y)` 형식
+4. **새 도구 등록** — 부팅 시 각 모듈이 레지스트리에 핸들러 등록 (A-1 핸들러 역전)
+5. **런 시작** — `RunService.start()`만이 유일한 AI 실행 경로. 기능 모듈이 자체 다단계 조정 구현 금지 (A-4)
+6. **승인 게이트** — 면역 목록(계획 승인·비가역 명령·팀 지식 승격·공유 상태 변경)은 폐쇄 enum, 자동 승인 불가 (A-6)
+7. **공유 상태 변경** — 에이전트는 제안만 만들고 사람의 클릭이 확정 (A-11)
+8. **commit 메시지** — `feat(scope): description (Story X.Y)` 형식

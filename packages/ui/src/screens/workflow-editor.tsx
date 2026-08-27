@@ -282,7 +282,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
                     }} className="text-xs text-muted-foreground">✕</button>
                   </div>
                 ))}
-                <button onClick={() => updateTransition(selectedIdx, { conditions: [...selected.conditions, { type: 'role', role: 'admin' }] })} className="text-xs text-accent">+ 조건 추가</button>
+                <button onClick={() => updateTransition(selectedIdx, { conditions: [...selected.conditions, { type: 'role', role: 'member' }] })} className="text-xs text-accent">+ 조건 추가</button>
                 <p className="text-xs text-muted-foreground">조건은 AND로 결합됩니다. 미충족 시 전이가 선택지에 보이지 않습니다.</p>
               </div>
             )}

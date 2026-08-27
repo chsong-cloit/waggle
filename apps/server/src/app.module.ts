@@ -21,6 +21,8 @@ import { GrantModule } from './modules/grant/grant.module.js'
 import { VerifyModule } from './modules/verify/verify.module.js'
 import { ConventionModule } from './modules/convention/convention.module.js'
 import { AutomationModule } from './modules/automation/automation.module.js'
+import { HealthModule } from './modules/health/health.module.js'
+import { BrokerModule } from './modules/broker/broker.module.js'
 
 /**
  * v2 모듈러 모놀리스 루트.
@@ -37,6 +39,8 @@ import { AutomationModule } from './modules/automation/automation.module.js'
   imports: [
     PrismaModule,
     AuthModule,
+    // 로컬 실행 평면 — 데스크탑 앱이 «자기 컴퓨터» 를 붙이는 곳. 전역이다.
+    BrokerModule,
     // 도메인
     WorkModule,
     KnowledgeModule,
@@ -60,6 +64,8 @@ import { AutomationModule } from './modules/automation/automation.module.js'
     VerifyModule,
     ConventionModule,
     AutomationModule,
+    // 운영 표면 — 도메인이 아니다.
+    HealthModule,
   ],
 })
 export class AppModule {}

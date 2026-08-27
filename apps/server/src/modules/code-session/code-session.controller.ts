@@ -17,7 +17,7 @@ export class CodeSessionController {
   // ===== 세션 수명 =====
 
   @Post('sessions')
-  async create(@Req() req: FastifyRequest, @Body() body: { epicId: string; title?: string }) {
+  async create(@Req() req: FastifyRequest, @Body() body: { epicId?: string; issueId?: string; title?: string }) {
     return this.sessions.create((req as any).userId as string, body)
   }
 
@@ -29,6 +29,12 @@ export class CodeSessionController {
   @Get('sessions/:id')
   async get(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.sessions.get(id, (req as any).userId as string)
+  }
+
+  /** «지금 이 이슈»로 고를 수 있는 이슈들 — 세션의 경계는 서버가 안다. */
+  @Get('sessions/:id/issues')
+  async candidateIssues(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.listCandidateIssues(id, (req as any).userId as string)
   }
 
   @Patch('sessions/:id')
@@ -117,9 +123,14 @@ export class CodeSessionController {
 
   // ===== 코드 인덱스 =====
 
+  /**
+   * 지도를 만드는 것은 **앱**이다 — 파일이 거기 있다.
+   * `rootPath` 를 받지 않는 이유: 앱은 승인된 폴더 하나만 알고, 그게 곧 뿌리다.
+   * 서버가 경로를 지정하면 승인 밖을 색인하라고 시킬 수 있게 된다.
+   */
   @Post('sessions/:id/index')
-  async buildIndex(@Param('id') id: string, @Body() body: { rootPath: string }) {
-    return this.index.build(id, body.rootPath)
+  async buildIndex(@Param('id') id: string) {
+    return this.index.build(id)
   }
 
   @Get('sessions/:id/index')
@@ -127,19 +138,15 @@ export class CodeSessionController {
     return this.index.status(id)
   }
 
-  @Post('sessions/:id/index/symbols')
-  async addSymbol(@Param('id') id: string, @Body() body: any) {
-    return this.index.addSymbol(id, body)
-  }
+  /*
+   * `POST .../index/symbols` · `POST .../index/refs` 는 없앴다.
+   * 서버가 지도를 DB 에 들고 있던 시절, 한 줄씩 채워 넣던 자리다 —
+   * 지금은 앱이 자기 파일에서 통째로 뽑으므로 밖에서 끼워 넣을 이유가 없다.
+   */
 
   @Get('sessions/:id/index/symbols')
   async findSymbols(@Param('id') id: string, @Query('name') name?: string) {
     return this.index.findSymbols(id, name)
-  }
-
-  @Post('sessions/:id/index/refs')
-  async addRef(@Param('id') id: string, @Body() body: any) {
-    return this.index.addRef(id, body)
   }
 
   @Get('sessions/:id/index/impact')
@@ -157,6 +164,18 @@ export class CodeSessionController {
   @Post('turns/:turnId/plan/approve')
   async approvePlan(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Body() body: { steps: unknown[] }) {
     return this.sessions.approvePlan(turnId, (req as any).userId as string, body.steps)
+  }
+
+  /** 제안된 완료 조건 체크를 실제로 켠다 — 그 뒤는 원래 있던 전이 규칙이 이어받는다. */
+  @Post('turns/:turnId/dod/apply')
+  async applyDodCheck(
+    @Req() req: FastifyRequest,
+    @Param('turnId') turnId: string,
+    @Body() body: { artifactId: string; ids: string[] },
+  ) {
+    return this.sessions.applyDodCheck(
+      turnId, (req as any).userId as string, body.artifactId, Array.isArray(body.ids) ? body.ids : [],
+    )
   }
 
   @Post('turns/:turnId/edits/:editId/apply')

@@ -6,6 +6,7 @@ import {
 } from '@/lib/screens'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
+import { ThemeSwitch } from '@/components/theme-switch'
 import { useAuth, bootstrap, logout, getMe } from '@/lib/auth'
 
 import { Entry } from '@/screens/entry'
@@ -24,6 +25,7 @@ import { Releases } from '@/screens/releases'
 import { Trace } from '@/screens/trace'
 import { Admin } from '@/screens/admin'
 import { ProjectSettings } from '@/screens/project-settings'
+import { MySettings } from '@/screens/my-settings'
 import { Calendar } from '@/screens/calendar'
 
 /**
@@ -42,17 +44,18 @@ const SCREEN_COMPONENTS: Record<ScreenId, () => ReactNode> = {
   epics: Epics,
   issues: Issues,
   issue: () => <IssueDetail issueKey={new URLSearchParams(window.location.hash.split('?')[1] || '').get('key') || ''} />,
-  board: Board,
+  board: () => <Board openClose={new URLSearchParams(window.location.hash.split('?')[1] || '').get('close') === '1'} />,
   backlog: Backlog,
   'code-session': CodeSession,
   'craft-session': CraftSession,
-  knowledge: Knowledge,
+  knowledge: () => <Knowledge docId={new URLSearchParams(window.location.hash.split('?')[1] || '').get('doc') || undefined} />,
   skills: Skills,
   flow: Flow,
   releases: Releases,
   trace: Trace,
   admin: Admin,
   'project-settings': ProjectSettings,
+  'my-settings': MySettings,
   calendar: Calendar,
 }
 
@@ -266,6 +269,11 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
             실행·대기·보내지 못한 변경 배지는 T-15(inbox) · T-16(SSE) · T-1B(보류함)이
             값을 주기 전까지 그리지 않는다 — 서버가 주지 않는 수치를 지어내지 않는다.
           */}
+          {/*
+            테마는 «내 계정» 쪽에 둔다. 설정 그룹(프로젝트·조직 설정)은 팀장·관리자만
+            보이는 조직 설정이라, 거기 두면 팀원은 자기 화면 밝기를 못 바꾼다.
+          */}
+          <ThemeSwitch className="no-drag" />
           <span className="no-drag flex items-center gap-2 rounded-full bg-inset py-1 pl-1 pr-3">
             <span
               className="flex size-5 flex-none items-center justify-center rounded-full bg-accent text-[0.625rem] font-semibold text-accent-fg"

@@ -40,6 +40,14 @@ export function canBeChildOf(child: IssueType, parentLevel: IssueLevel | null): 
   return false
 }
 
+/**
+ * 계획 포커 눈금 — «크기»가 가질 수 있는 값 전부.
+ *
+ * 화면의 선택지와 AI 가 고를 수 있는 값이 **같은 목록**이어야 한다. 갈라 놓으면
+ * AI 가 4를 내고 화면은 그 값을 못 그린다.
+ */
+export const SIZES = [1, 2, 3, 5, 8, 13, 21] as const
+
 export const Priority = z.enum(['highest', 'high', 'normal', 'low', 'lowest'])
 export type Priority = z.infer<typeof Priority>
 

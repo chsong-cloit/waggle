@@ -1,0 +1,38 @@
+# 서버 배포 형상 — 기본 스택 위에 얹는다.
+#
+# 차이는 하나다: **서버에서 빌드하지 않는다.**
+# 컴파일된 JS 와 node_modules 를 그대로 실어 보내고, 서버는 `node` 로 돌리기만 한다.
+# 이 앱에는 CPU 에 묶인 바이너리가 없어서(Prisma 엔진은 WASM, pg·bcryptjs 는 순수 JS)
+# 맥에서 만든 트리가 리눅스에서 그대로 돈다 — amd64 에뮬레이션으로 확인했다.
+#
+# 사용: docker compose -f docker-compose.yml -f docker-compose.deploy.yml up -d
+# (앱 트리는 이 파일 기준 `../app` 에 있다.)
+#
+# 마운트에 붙은 `:z` 는 SELinux 라벨이다. RHEL 계열 호스트에서 이게 없으면
+# 컨테이너가 마운트한 파일을 **한 줄도 못 읽고** 그냥 죽는다. 없는 시스템에서는 무시된다.
+
+services:
+  api:
+    build: !reset null
+    image: node:24-alpine
+    working_dir: /app
+    volumes:
+      - ../app:/app:ro,z
+    command: ['node', 'dist/entry/api.js']
+
+  worker:
+    build: !reset null
+    image: node:24-alpine
+    working_dir: /app
+    volumes:
+      - ../app:/app:ro,z
+    command: ['node', 'dist/entry/worker.js']
+
+  migrate:
+    build: !reset null
+    image: node:24-alpine
+    working_dir: /app
+    # 읽기 전용으로 두지 않는다 — prisma 가 작업 파일을 남길 수 있다.
+    volumes:
+      - ../app:/app:z
+    command: ['./node_modules/.bin/prisma', 'migrate', 'deploy']

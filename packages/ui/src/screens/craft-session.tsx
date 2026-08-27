@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStickToBottom } from '@/lib/stick-to-bottom'
+import { useSlashSkills } from '@/components/slash-skills'
 import { Icon, icons } from '@/components/icon'
+import { AutoTextarea } from '@/components/primitives'
+import { Markdown } from '@/components/markdown'
 
 /**
  * `craft-session` — 일반 세션(R-77~R-79). 시안 Gen1~4.
@@ -14,10 +18,9 @@ import { Icon, icons } from '@/components/icon'
  * 스킬은 **저마다 다른 입력**을 받는다. 공통 폼을 재사용하지 않는다(시안 Gen1).
  */
 
-interface Session { id: string; title: string; kind: string; closedAt: string | null; createdAt: string }
+interface Session { id: string; title: string; kind: string; closedAt: string | null; createdAt: string; running?: boolean }
 interface Turn { id: string; seq: number; input: string; runId: string | null; state: string; createdAt: string }
 interface Skill { id: string; name: string; descript: string; published: boolean; ownerId: string }
-interface SkillFull extends Skill { currentSteps: Array<{ title: string; inputs?: unknown; grounds?: string[]; ask?: string; check?: string }> }
 interface EpicRow { id: string; title: string }
 
 interface RunArtifact { id: string; kind: string; payload: Record<string, any>; accepted: boolean; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }
@@ -39,7 +42,17 @@ export function CraftSession() {
   const [skills, setSkills] = useState<Skill[]>([])
   const [epics, setEpics] = useState<EpicRow[]>([])
   const [openId, setOpenId] = useState<string | null>(null)
-  const [pickedSkill, setPickedSkill] = useState<string | null>(null)
+  /**
+   * 레일에서 스킬을 누르면 **입력 칸에 명령을 넣는다.**
+   *
+   * 전에는 입력마다 칸이 있는 별도 화면(폼 + 「실행」)으로 새 나갔다. 같은 것을 하는
+   * 길이 둘이었고, 무엇보다 **시키려던 말이 어느 칸에도 안 들어갔다.**
+   * 스킬을 부르는 길은 하나다 — `/이름` 뒤에 하고 싶은 말을 쓴다.
+   *
+   * `n` 은 같은 스킬을 두 번 눌러도 다시 들어가게 하는 값이다.
+   */
+  const [insert, setInsert] = useState<{ name: string; n: number } | null>(null)
+  const insertSkill = (name: string) => setInsert((cur) => ({ name, n: (cur?.n ?? 0) + 1 }))
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -57,6 +70,15 @@ export function CraftSession() {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  // 도는 세션이 있으면 목록도 따라간다. 다 끝나면 멈춘다.
+  const anyRunning = sessions.some((x) => x.running)
+  useEffect(() => {
+    if (!anyRunning) return
+    const t = setInterval(() => void load(), 6000)
+    return () => clearInterval(t)
+  }, [anyRunning, load])
+
   useEffect(() => {
     void api.get<Skill[]>('/api/skills').then(setSkills).catch(() => undefined)
     void api.get<EpicRow[]>('/api/epics').then(setEpics).catch(() => undefined)
@@ -83,33 +105,13 @@ export function CraftSession() {
           {common.length > 0 && (
             <>
               <p className="m-0 px-1 pb-1 pt-2 text-label tracking-[0.06em] text-ink-secondary">공통</p>
-              {common.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setPickedSkill(s.id)}
-                  aria-current={pickedSkill === s.id ? 'page' : undefined}
-                  className={cn('block w-full truncate rounded-md px-2 py-1 text-left text-body-sm',
-                    pickedSkill === s.id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground')}
-                >
-                  {s.name}
-                </button>
-              ))}
+              {common.map((s) => <SkillLink key={s.id} s={s} disabled={!openId} onPick={insertSkill} />)}
             </>
           )}
           {mine.length > 0 && (
             <>
               <p className="m-0 px-1 pb-1 pt-3 text-label tracking-[0.06em] text-ink-secondary">내 것</p>
-              {mine.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => setPickedSkill(s.id)}
-                  aria-current={pickedSkill === s.id ? 'page' : undefined}
-                  className={cn('block w-full truncate rounded-md px-2 py-1 text-left text-body-sm',
-                    pickedSkill === s.id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground')}
-                >
-                  {s.name}
-                </button>
-              ))}
+              {mine.map((s) => <SkillLink key={s.id} s={s} disabled={!openId} onPick={insertSkill} />)}
             </>
           )}
 
@@ -118,11 +120,22 @@ export function CraftSession() {
           {sessions.map((s) => (
             <button
               key={s.id}
-              onClick={() => { setOpenId(s.id); setPickedSkill(null) }}
-              aria-current={openId === s.id && !pickedSkill ? 'page' : undefined}
-              className={cn('flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-body-sm',
-                openId === s.id && !pickedSkill ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground')}
+              onClick={() => setOpenId(s.id)}
+              aria-current={openId === s.id ? 'page' : undefined}
+              title={s.running ? '도는 중입니다' : undefined}
+              /* `relative` 는 아래 `sr-only` 를 이 버튼 안에 가둬 두기 위한 것이다 —
+                 없으면 절대 위치의 기준이 페이지가 되어 목록이 잘라 주지 못하고,
+                 세션이 쌓인 만큼 앱 전체에 스크롤이 생긴다(code-session 과 같은 자리). */
+              className={cn('relative flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-body-sm',
+                openId === s.id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground')}
             >
+              {/* 앞자리는 늘 비워 둔다 — 도는 것에 따라 제목이 들쭉날쭉하면 눈으로 못 따라간다 */}
+              <span className="flex size-3 flex-none items-center justify-center" aria-hidden={!s.running}>
+                {s.running && (
+                  <span className="animate-w-spin size-2.5 rounded-full border-2 border-running border-t-transparent" />
+                )}
+              </span>
+              {s.running && <span className="sr-only">도는 중 — </span>}
               <span className="truncate">{s.title}</span>
               {s.closedAt && <span className="ml-auto flex-none text-label text-ink-secondary">닫힘</span>}
             </button>
@@ -130,22 +143,20 @@ export function CraftSession() {
         </div>
       </nav>
 
-      {pickedSkill
-        ? <SkillLauncher key={pickedSkill} skillId={pickedSkill} sessions={sessions} offline={offline} onRan={(sid) => { setPickedSkill(null); setOpenId(sid); void load() }} />
-        : !openId
-          ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
-              <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '스킬을 선택하거나 세션을 만드세요.'}</p>
-              <p className="m-0 text-body-sm text-ink-secondary">여기서는 로컬 폴더를 한 번도 묻지 않습니다.</p>
-            </div>
-          )
-          : <SessionView key={openId} sessionId={openId} offline={offline} onChanged={() => void load()} />}
+      {!openId
+        ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
+            <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '세션을 선택하거나 새로 만드세요.'}</p>
+            <p className="m-0 text-body-sm text-ink-secondary">스킬은 세션 안에서 «/» 로 부릅니다. 여기서는 로컬 폴더를 한 번도 묻지 않습니다.</p>
+          </div>
+        )
+        : <SessionView key={openId} sessionId={openId} insert={insert} offline={offline} onChanged={() => void load()} />}
 
       {creating && (
         <NewSession
           epics={epics}
           onCancel={() => setCreating(false)}
-          onCreated={(id) => { setCreating(false); setOpenId(id); setPickedSkill(null); void load() }}
+          onCreated={(id) => { setCreating(false); setOpenId(id); void load() }}
         />
       )}
     </div>
@@ -201,121 +212,49 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
   )
 }
 
-/** 스킬마다 입력이 다르다 — **공통 폼을 재사용하지 않는다**(시안 Gen1). */
-function SkillLauncher({
-  skillId, sessions, offline, onRan,
-}: { skillId: string; sessions: Session[]; offline: boolean; onRan: (sessionId: string) => void }) {
-  const [skill, setSkill] = useState<SkillFull | null>(null)
-  const [inputs, setInputs] = useState<Record<string, string>>({})
-  const [sessionId, setSessionId] = useState(sessions.find((s) => !s.closedAt)?.id ?? '')
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    void api.get<SkillFull>(`/api/skills/${skillId}`).then(setSkill).catch((e) => setErr((e as ApiError).message))
-  }, [skillId])
-
-  if (!skill) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
-
-  const steps = skill.currentSteps ?? []
-  // 각 단계가 선언한 입력을 모아 **이 스킬만의 폼**을 만든다
-  const fields = [...new Set(steps.flatMap((s) => {
-    const v = s.inputs
-    if (Array.isArray(v)) return v.map(String)
-    if (v && typeof v === 'object') return Object.keys(v as Record<string, unknown>)
-    return []
-  }))]
-  const grounds = [...new Set(steps.flatMap((s) => s.grounds ?? []))]
-
+/**
+ * 레일의 스킬 한 줄. 누르면 **지금 세션의 입력 칸에 `/이름` 이 들어간다** —
+ * 다른 화면으로 데려가지 않는다. 스킬을 부르는 길은 «/» 하나다.
+ */
+function SkillLink({ s, disabled, onPick }: { s: Skill; disabled: boolean; onPick: (name: string) => void }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">{skill.name}</h1>
-        <span className="font-mono text-mono-sm text-ink-secondary">입력 {fields.length}개 · 단계 {steps.length}</span>
-      </header>
-
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
-        {err && <p className="m-0 mb-3 text-body-sm text-danger">{err}</p>}
-        {skill.descript && <p className="m-0 mb-3 text-body-sm text-ink-secondary">{skill.descript}</p>}
-
-        {fields.length === 0
-          ? <p className="m-0 text-body-sm text-ink-secondary">받을 입력이 없습니다. 바로 실행할 수 있습니다.</p>
-          : fields.map((f) => (
-            <label key={f} className="mb-3 block">
-              <span className="block text-label text-ink-secondary">{f}</span>
-              <input
-                value={inputs[f] ?? ''}
-                onChange={(e) => setInputs((p) => ({ ...p, [f]: e.target.value }))}
-                aria-label={f}
-                className="mt-1 w-full max-w-md rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
-              />
-            </label>
-          ))}
-
-        <div className="mt-4 flex items-end gap-2">
-          <label>
-            <span className="block text-label text-ink-secondary">어느 세션에서</span>
-            <select
-              value={sessionId}
-              onChange={(e) => setSessionId(e.target.value)}
-              className="mt-1 rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground"
-            >
-              <option value="">고르세요</option>
-              {sessions.filter((s) => !s.closedAt).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
-            </select>
-          </label>
-          <button
-            onClick={async () => {
-              if (!sessionId) { setErr('실행할 세션을 선택하세요.'); return }
-              setBusy(true); setErr(null)
-              try {
-                await api.post(`/api/skills/${skillId}/run`, { sessionId, inputs })
-                onRan(sessionId)
-              } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
-            }}
-            disabled={offline || busy || !sessionId}
-            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-          >
-            {busy ? '실행 중' : '실행'}
-          </button>
-        </div>
-
-        <section className="mt-6">
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">이 스킬이 무엇을 근거로 보는가</h2>
-            <span className="h-px flex-1 bg-line" />
-          </div>
-          {grounds.length === 0
-            ? <p className="m-0 mt-2 text-body-sm text-warning">근거 선언이 없습니다 — 결과가 «근거 없음»으로만 나옵니다.</p>
-            : (
-              <ul className="m-0 mt-2 list-none">
-                {grounds.map((g) => <li key={g} className="py-0.5 text-body-sm text-foreground">· {g}</li>)}
-              </ul>
-            )}
-          <p className="m-0 mt-2 text-body-sm text-ink-secondary">로컬 폴더는 묻지 않습니다.</p>
-        </section>
-
-        <ol className="m-0 mt-6 list-none">
-          {steps.map((s, i) => (
-            <li key={i} className="flex items-center gap-2 border-b border-line py-1.5 text-body-sm">
-              <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{i + 1}</span>
-              <span className="flex-1 text-foreground">{s.title}</span>
-              {s.ask && <span className="text-label text-ink-secondary">되묻기</span>}
-            </li>
-          ))}
-        </ol>
-      </div>
-    </div>
+    <button
+      onClick={() => onPick(s.name)}
+      disabled={disabled}
+      title={disabled ? '세션을 먼저 여세요' : s.descript || undefined}
+      className="block w-full truncate rounded-md px-2 py-1 text-left text-body-sm text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-ink-secondary"
+    >
+      <span className="font-mono text-mono">/</span>{s.name}
+    </button>
   )
 }
 
 // ────────────────────────── 세션 한 장 ──────────────────────────
 
-function SessionView({ sessionId, offline, onChanged }: { sessionId: string; offline: boolean; onChanged: () => void }) {
+function SessionView({
+  sessionId, insert, offline, onChanged,
+}: {
+  sessionId: string
+  insert: { name: string; n: number } | null
+  offline: boolean
+  onChanged: () => void
+}) {
   const [session, setSession] = useState<(Session & { turns: Turn[] }) | null>(null)
   const [input, setInput] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const scroll = useStickToBottom<HTMLDivElement, HTMLDivElement>()
+  const slash = useSlashSkills({ input, setInput })
+
+  /**
+   * 레일에서 고른 스킬을 입력 칸에 넣는다.
+   * 쓰던 글이 있으면 **지우지 않고 다음 줄로 내린다** — 서버는 `/이름` 다음 줄부터를
+   * «요청»으로 읽으므로, 이미 적어 둔 말이 그대로 그 스킬의 요청이 된다.
+   */
+  useEffect(() => {
+    if (!insert) return
+    setInput((cur) => (cur.trim() ? `/${insert.name}\n${cur}` : `/${insert.name} `))
+  }, [insert])
 
   const load = useCallback(async () => {
     try {
@@ -352,30 +291,52 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
 
       {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{note}</p>}
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
-        {(session.turns ?? []).length === 0
-          ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 입력하세요. 로컬 폴더 접근은 필요하지 않습니다.</p>
-          : (
-            <ul className="m-0 flex list-none flex-col gap-4">
-              {[...session.turns].reverse().map((t) => <TurnBlock key={t.id} turn={t} onChanged={() => void load()} />)}
-            </ul>
-          )}
+      {/* 위가 옛날, 아래가 방금 — 서버는 `seq: 'desc'` 로 주므로 화면이 정렬한다 */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={scroll.scrollRef}
+          onScroll={scroll.onScroll}
+          className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4"
+        >
+          <div ref={scroll.contentRef}>
+            {(session.turns ?? []).length === 0
+              ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 입력하세요. 로컬 폴더 접근은 필요하지 않습니다.</p>
+              : (
+                <ul className="m-0 flex list-none flex-col gap-4">
+                  {[...session.turns].sort((a, b) => a.seq - b.seq).map((t) => <TurnBlock key={t.id} turn={t} onChanged={() => void load()} />)}
+                </ul>
+              )}
+          </div>
+        </div>
+        {!scroll.stuck && (session.turns ?? []).length > 0 && (
+          <button
+            onClick={() => scroll.toBottom()}
+            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-card px-3 py-1 text-label text-foreground shadow-sm hover:bg-inset"
+          >
+            <Icon paths={icons.chevronRight} size={11} className="flex-none rotate-90" />
+            맨 아래로
+          </button>
+        )}
       </div>
 
       <div className="flex-none border-t border-border bg-panel px-4 py-3">
-        <div className="flex gap-2">
-          <textarea
+        <div className="relative flex gap-2">
+          {slash.menu}
+          <AutoTextarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if (slash.onKeyDown(e)) return
               // 엔터로 보낸다. 줄바꿈은 Shift+Enter.
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
             }}
-            rows={2}
             disabled={closed || offline}
-            placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 입력하세요'}
+            placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 입력하세요 · / 로 스킬'}
             aria-label="세션 입력"
-            className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
+            role="combobox"
+            aria-expanded={slash.open}
+            aria-controls="wg-slash-menu"
+            className="flex-1 resize-none rounded-md border border-line bg-canvas px-3 py-2 text-body text-foreground disabled:opacity-60"
           />
           <button
             onClick={() => void send()}
@@ -397,6 +358,8 @@ function SessionView({ sessionId, offline, onChanged }: { sessionId: string; off
       await api.post(`/api/general-sessions/${sessionId}/turns`, { input: input.trim() })
       setInput('')
       await load()
+      onChanged() // 목록의 «도는 중» 표식도 바로 켜지게
+      scroll.toBottom()
     } catch (e) {
       setNote((e as ApiError).message)
     } finally {
@@ -416,13 +379,13 @@ function TurnBlock({ turn, onChanged }: { turn: Turn; onChanged: () => void }) {
 
   return (
     <li>
-      <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label font-medium text-ink-secondary">나</span>
-        <p className="m-0 whitespace-pre-wrap text-body-sm text-foreground">{turn.input}</p>
+      <div className="flex justify-end">
+        <p className="m-0 max-w-[85%] whitespace-pre-wrap rounded-xl rounded-tr-sm bg-inset px-3 py-2 text-body text-foreground">
+          {turn.input}
+        </p>
       </div>
 
-      <div className="mt-2 flex items-start gap-2">
-        <span className="mt-0.5 flex-none rounded-sm bg-ai-surface px-1.5 py-0.5 text-label font-medium text-ai">AI</span>
+      <div className="mt-3 flex items-start gap-2">
         <div className="min-w-0 flex-1">
           {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
           {!run && <p className="m-0 text-body-sm text-ink-secondary">아직 결과가 없습니다.</p>}
@@ -522,7 +485,7 @@ function ArtifactBlock({ artifact, onError }: { artifact: RunArtifact; onError: 
         )}
       </div>
 
-      {p.text && <p className="m-0 mt-2 whitespace-pre-wrap text-body-sm text-foreground">{String(p.text)}</p>}
+      {p.text && <Markdown text={String(p.text)} size="md" className="mt-2" />}
 
       {Array.isArray(p.table) && p.table.length > 0 && (
         <table className="mt-2 w-full border-collapse text-body-sm">

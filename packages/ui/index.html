@@ -1,8 +1,16 @@
 <!doctype html>
-<html lang="ko" class="dark">
+<html lang="ko">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      첫 페인트 «전»에 테마 클래스를 붙인다. 못 박은 class="dark" 를 대신하는 자리다 —
+      저장된 취향(없으면 OS 설정)을 읽어 붙이므로, 스타일이 오기 전에 이미 결론이 나 있다.
+      인라인이 아닌 외부 파일인 이유는 그 파일 주석에 있다(패키징 CSP).
+      `type="module"` 을 붙이지 않는다 — 모듈은 defer 라 첫 페인트 뒤에 돈다.
+      그래서 빌드 때 "can't be bundled without type=module" 경고가 나오는데, 의도한 것이다.
+    -->
+    <script src="./theme-init.js"></script>
     <title>Waggle</title>
     <!--
       폰트는 자체 호스팅한다 — 외부 CDN 은 AD-15 의 이그레스 차단과 충돌한다.

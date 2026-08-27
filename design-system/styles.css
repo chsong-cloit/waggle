@@ -36,62 +36,62 @@
 :root {
   color-scheme: light;
 
-  --w-surface-base: #f8fafc;
+  --w-surface-base: #fafafa;
   --w-surface-raised: #ffffff;
-  --w-surface-sunken: #f1f5f9;
-  --w-ink-primary: #0f172a;
-  --w-ink-secondary: #475569;
-  --w-ink-muted: #64748b;
-  --w-border-subtle: #e2e8f0;
-  --w-border: #e2e8f0;
-  --w-border-strong: #cbd5e1;
+  --w-surface-sunken: #f4f4f5;
+  --w-ink-primary: #18181b;
+  --w-ink-secondary: #52525b;
+  --w-ink-muted: #71717a;
+  --w-border-subtle: #e4e4e7;
+  --w-border: #e4e4e7;
+  --w-border-strong: #d4d4d8;
 
-  --w-accent: #f59e0b;
-  --w-accent-foreground: #451a03;
-  --w-accent-strong: #92400e;
-  --w-accent-hover: #d97706;
-  --w-accent-surface: #fef3c7;
-  /* 포커스 링 전용 — accent(#f59e0b)는 흰 표면 대비 2.15:1 로 비텍스트 기준 3:1 에 못 미친다.
-     라이트에서는 어두운 앰버로 내린다(7.09:1). 계열은 그대로 유지된다. */
-  --w-focus-ring: #92400e;
-  /* 틴트 표면 위 앰버 «텍스트» 전용 — accent(#f59e0b) on accent-surface(#fef3c7) 는 1.93:1 로 AA 미달.
-     정본 DESIGN-SYSTEM.md 하드룰: 라이트 표면 위 앰버 텍스트는 accent-strong(6.37:1). */
-  --w-accent-on-surface: #92400e;
+  --w-accent: #4f46e5;
+  --w-accent-foreground: #ffffff;
+  --w-accent-strong: #4338ca;
+  --w-accent-hover: #4338ca;
+  --w-accent-surface: #e0e7ff;
+  /* 포커스 링 전용 — accent(#4f46e5)도 흰 표면 6.29:1 로 3:1 은 넘지만, 링이 놓이는 배경이
+     canvas·panel·inset 어디든 될 수 있어 한 단 어두운 인디고를 쓴다(7.57:1). */
+  --w-focus-ring: #4338ca;
+  /* 틴트 표면 위 인디고 «텍스트» 전용 — accent(#4f46e5) on accent-surface(#e0e7ff) 는 5.10:1 로
+     AA 는 넘지만 여유가 얇다. 텍스트에는 accent-strong 을 쓴다(틴트 위 6.41:1). */
+  --w-accent-on-surface: #4338ca;
   /* 좌변 2px 처리 필요 바 — 텍스트가 얹히지 않아도 «보이는 테두리»라 3:1 이 필요하다.
      accent 는 흰 카드 대비 2.15:1 미달 → 7.09:1. */
-  --w-accent-bar: #92400e;
+  --w-accent-bar: #4f46e5;
 
-  --w-ai-draft: #6d28d9;
-  --w-ai-draft-surface: #f5f3ff;
-  --w-ai-draft-border: #c4b5fd;
+  --w-ai-draft: #a21caf;
+  --w-ai-draft-surface: #fdf4ff;
+  --w-ai-draft-border: #f0abfc;
   /* AI 초안 «파선» 전용 — 파선은 «아직 굳지 않은 것»의 형태 언어라 뜻을 지는 선이고,
-     보이는 테두리 기준 3:1 이 필요하다. ai-draft-border(#c4b5fd)는 흰 카드 1.85:1 ·
-     틴트 위 1.68:1 로 미달 → ai-draft 값을 쓴다(7.10:1 / 6.48:1).
+     보이는 테두리 기준 3:1 이 필요하다. ai-draft-border(#f0abfc)는 흰 카드 1.76:1 ·
+     틴트 위 1.64:1 로 미달 → ai-draft 값을 쓴다(6.32:1 / 5.89:1).
      ai-draft-border 는 장식 테두리용으로 남긴다. */
-  --w-ai-draft-line: #6d28d9;
+  --w-ai-draft-line: #a21caf;
 
   --w-success: #15803d;  --w-success-surface: #f0fdf4;
   --w-warning: #a16207;  --w-warning-surface: #fefce8;
   --w-danger: #b91c1c;   --w-danger-surface: #fef2f2;
   --w-danger-foreground: #ffffff;
-  --w-running: #1d4ed8;  --w-running-surface: #eff6ff;
+  --w-running: #0e7490;  --w-running-surface: #ecfeff;
 
   --w-doc-team: #0f766e;      --w-doc-team-surface: #f0fdfa;
   --w-doc-personal: #57534e;  --w-doc-personal-surface: #f5f5f4;
 
   /* ⚠ 순수 장식 전용. 뜻을 전달하는 자리에 쓰지 않는다.
-     라이트 고정값이라 다크 카드(#1e293b) 위에서 1.41~2.97:1 로 전부 3:1 미달이다.
+     라이트 고정값이라 다크 카드(#27272a) 위에서 3:1 에 못 미치는 것이 섞인다.
      상태를 말하는 바·도트에는 아래 --w-bar-* 를 쓴다. */
-  --w-solid-neutral: #cbd5e1;
-  --w-solid-running: #1d4ed8;
+  --w-solid-neutral: #d4d4d8;
+  --w-solid-running: #0891b2;
   --w-solid-warning: #a16207;
   --w-solid-danger: #b91c1c;
   --w-solid-success: #15803d;
 
   /* 상태 바·도트 — 뜻을 전달하므로 비텍스트 3:1 이 필요하다(WCAG 1.4.11).
      모드별로 갈려야 두 모드 모두 통과한다. 라이트: 4.76 / 6.70 / 5.02 / 6.47 */
-  --w-bar-todo: #64748b;
-  --w-bar-doing: #1d4ed8;
+  --w-bar-todo: #71717a;
+  --w-bar-doing: #0e7490;
   --w-bar-done: #15803d;
   --w-bar-blocked: #b91c1c;
 
@@ -99,12 +99,12 @@
   --w-canvas: var(--w-surface-base);
   --w-panel: var(--w-surface-sunken);
   --w-card: var(--w-surface-raised);
-  --w-inset: #e2e8f0;
+  --w-inset: #e4e4e7;
   /* 코드·명령·원문 출력 전용 면. 입력 칸(--w-inset)과 값이 달라야 «칠 수 있는 칸»으로 오독되지 않는다. */
-  --w-code-surface: #f1f5f9;
+  --w-code-surface: #f4f4f5;
 
   /* 변경 대조 — 팀 문서·릴리스·실행 이력에서 반복된다.
-     앰버를 빌려 쓰면 «처리 필요» 신호와 뜻이 겹치므로 전용 짝을 둔다.
+     액센트를 빌려 쓰면 «처리 필요» 신호와 뜻이 겹치므로 전용 짝을 둔다.
      색 단독 금지 — +/− 표식이 항상 동행한다. */
   --w-diff-add-surface: #f0fdf4;  --w-diff-add-line: #15803d;
   --w-diff-del-surface: #fef2f2;  --w-diff-del-line: #b91c1c;
@@ -113,17 +113,17 @@
      액센트(«처리 필요»)와 상태 4색(success/warning/danger)은 계열로 쓰지 않는다 — 뜻이 겹친다.
      계열은 색 «와» 선 모양으로 갈린다: 1=파선(기준·이상) · 2=실선(실제) · 3=점선.
      격자·축은 뜻을 지지 않는 장식이라 3:1 대상이 아니다. 축 «라벨»은 텍스트이므로 ink-secondary 이상. */
-  --w-series-1: #475569;  --w-series-1-dash: 4 3;
+  --w-series-1: #52525b;  --w-series-1-dash: 4 3;
   --w-series-2: #1d4ed8;  --w-series-2-dash: 0;
   --w-series-3: #0f766e;  --w-series-3-dash: 1 3;
-  --w-chart-grid: #e2e8f0;
-  --w-chart-axis: #cbd5e1;
+  --w-chart-grid: #e4e4e7;
+  --w-chart-axis: #d4d4d8;
 
   /* 끌어 놓을 자리 — 보드·캘린더·릴리스 담기가 모두 갖는다.
-     앰버(«처리 필요»)를 빌리지 않는다. 자리는 «위치»이지 «뜻»이 아니므로 중성으로 간다.
+     액센트(«처리 필요»)를 빌리지 않는다. 자리는 «위치»이지 «뜻»이 아니므로 중성으로 간다.
      파선은 비텍스트 3:1 이 필요하다 — border-strong(1.63:1)이 아니라 ink-muted(4.76:1). */
-  --w-drop-surface: #e2e8f0;
-  --w-drop-line: #64748b;
+  --w-drop-surface: #e4e4e7;
+  --w-drop-line: #71717a;
 
   /* 서체 */
   --w-font-sans: 'Pretendard Variable', Pretendard, -apple-system, 'Segoe UI', sans-serif;
@@ -156,63 +156,63 @@
 .dark {
   color-scheme: dark;
 
-  --w-surface-base: #0f172a;
-  --w-surface-raised: #1e293b;
-  --w-surface-sunken: #020617;
-  --w-ink-primary: #f1f5f9;
-  --w-ink-secondary: #cbd5e1;
-  --w-ink-muted: #94a3b8;
-  --w-border-subtle: #1e293b;
-  --w-border: #334155;
-  --w-border-strong: #475569;
+  --w-surface-base: #18181b;
+  --w-surface-raised: #27272a;
+  --w-surface-sunken: #09090b;
+  --w-ink-primary: #f4f4f5;
+  --w-ink-secondary: #d4d4d8;
+  --w-ink-muted: #a1a1aa;
+  --w-border-subtle: #27272a;
+  --w-border: #3f3f46;
+  --w-border-strong: #52525b;
 
-  --w-accent: #fbbf24;
-  --w-accent-foreground: #451a03;
-  --w-accent-strong: #fcd34d;
-  --w-accent-hover: #fcd34d;
-  --w-accent-surface: #451a03;
+  --w-accent: #a5b4fc;
+  --w-accent-foreground: #1e1b4b;
+  --w-accent-strong: #c7d2fe;
+  --w-accent-hover: #c7d2fe;
+  --w-accent-surface: #1e1b4b;
   /* 다크는 accent 그대로도 8.76:1 로 통과한다 */
-  --w-focus-ring: #fbbf24;
+  --w-focus-ring: #a5b4fc;
   /* 다크는 accent 그대로 통과 — 틴트 위 8.97:1 · 카드 위 8.76:1 */
-  --w-accent-on-surface: #fbbf24;
-  --w-accent-bar: #fbbf24;
+  --w-accent-on-surface: #a5b4fc;
+  --w-accent-bar: #a5b4fc;
 
-  --w-ai-draft: #c4b5fd;
-  --w-ai-draft-surface: #2e1065;
-  --w-ai-draft-border: #6d28d9;
-  /* 다크도 마찬가지 — border(#6d28d9)는 카드 위 2.06:1 · 틴트 위 2.14:1 로 미달 */
-  --w-ai-draft-line: #c4b5fd;
+  --w-ai-draft: #f0abfc;
+  --w-ai-draft-surface: #4a044e;
+  --w-ai-draft-border: #a21caf;
+  /* 다크도 마찬가지 — border(#a21caf)는 카드 위 2.36:1 · 틴트 위 2.34:1 로 미달 */
+  --w-ai-draft-line: #f0abfc;
 
   --w-success: #4ade80;  --w-success-surface: #052e16;
   --w-warning: #facc15;  --w-warning-surface: #422006;
   --w-danger: #fca5a5;   --w-danger-surface: #450a0a;
   --w-danger-foreground: #450a0a;
-  --w-running: #93c5fd;  --w-running-surface: #172554;
+  --w-running: #67e8f9;  --w-running-surface: #083344;
 
   --w-doc-team: #5eead4;      --w-doc-team-surface: #042f2e;
   --w-doc-personal: #d6d3d1;  --w-doc-personal-surface: #292524;
 
-  --w-solid-neutral: #334155;
+  --w-solid-neutral: #3f3f46;
 
   /* 다크: 5.71 / 8.11 / 8.40 / 7.71 */
-  --w-bar-todo: #94a3b8;
-  --w-bar-doing: #93c5fd;
+  --w-bar-todo: #a1a1aa;
+  --w-bar-doing: #67e8f9;
   --w-bar-done: #4ade80;
   --w-bar-blocked: #fca5a5;
 
   --w-canvas: var(--w-surface-base);
   --w-panel: var(--w-surface-sunken);
   --w-card: var(--w-surface-raised);
-  --w-inset: #334155;
-  --w-code-surface: #020617;
+  --w-inset: #3f3f46;
+  --w-code-surface: #09090b;
   --w-diff-add-surface: #052e16;  --w-diff-add-line: #4ade80;
   --w-diff-del-surface: #450a0a;  --w-diff-del-line: #fca5a5;
 
-  --w-series-1: #cbd5e1;  --w-series-2: #93c5fd;  --w-series-3: #5eead4;
-  --w-chart-grid: #334155;
-  --w-chart-axis: #475569;
-  --w-drop-surface: #334155;
-  --w-drop-line: #94a3b8;
+  --w-series-1: #d4d4d8;  --w-series-2: #60a5fa;  --w-series-3: #5eead4;
+  --w-chart-grid: #3f3f46;
+  --w-chart-axis: #52525b;
+  --w-drop-surface: #3f3f46;
+  --w-drop-line: #a1a1aa;
 }
 
 /* ── 바탕 ─────────────────────────────────────────────────── */
@@ -280,7 +280,7 @@ a:hover { color: var(--w-accent-hover); }
 
 /* ── 카드 좌변 2px 바 — 한 카드에 하나만 ────────────────────
    두 용도가 있고 서로 배타적이다.
-     .w-actionable — «지금 바로 처리할 수 있는 것» (앰버)
+     .w-actionable — «지금 바로 처리할 수 있는 것» (액센트 인디고)
                      면은 그대로 둔다 — 틴트를 함께 깔지 않는다.
                      정본 noti-item 규칙: «처리 필요는 좌변 2px accent 테두리».
                      틴트까지 깔면 화면마다 「처리 필요」의 모습이 갈린다.
@@ -316,7 +316,7 @@ a:hover { color: var(--w-accent-hover); }
 .w-btn-success:hover { background: var(--w-success-surface); }
 .w-btn-sm { padding: var(--w-space-1) var(--w-space-2); font-size: var(--w-text-label); }
 .w-btn:disabled { opacity: 0.5; cursor: default; }
-/* 여러 보기 중 «지금 보고 있는 것» — 선택이지 행동이 아니라 앰버를 쓰지 않는다 */
+/* 여러 보기 중 «지금 보고 있는 것» — 선택이지 행동이 아니라 액센트를 쓰지 않는다 */
 .w-btn-pressed, .w-btn[aria-pressed='true'] {
   background: var(--w-inset); border-color: var(--w-border-strong); color: var(--w-ink-primary);
 }
@@ -424,8 +424,8 @@ textarea.w-field { resize: vertical; }
 .w-r-cancelled { border: 1px solid var(--w-border-subtle); background: var(--w-inset); color: var(--w-ink-secondary); }
 
 /* 문서 등급 — 개인 → 검토 중 → 팀 */
-/* 정본: doc-team(틸)=팀 · doc-personal(스톤)=개인 · 초안/검토 중=중성 슬레이트.
-   검토 중을 앰버로 두면 실행 상태 «승인 대기»(.w-r-awaiting)와 뜻이 겹친다. */
+/* 정본: doc-team(틸)=팀 · doc-personal(스톤)=개인 · 초안/검토 중=중성 zinc.
+   검토 중을 액센트로 두면 실행 상태 «승인 대기»(.w-r-awaiting)와 뜻이 겹친다. */
 .w-d-personal { border: 1px solid color-mix(in srgb, var(--w-doc-personal) 30%, transparent); background: var(--w-doc-personal-surface); color: var(--w-doc-personal); }
 .w-d-review   { border: 1px solid var(--w-border-strong); background: var(--w-inset); color: var(--w-ink-secondary); }
 .w-d-team     { border: 1px solid color-mix(in srgb, var(--w-doc-team) 30%, transparent); background: var(--w-doc-team-surface); color: var(--w-doc-team); }

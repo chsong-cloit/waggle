@@ -23,6 +23,7 @@ export type ScreenId =
   | 'trace'
   | 'admin'
   | 'project-settings'
+  | 'my-settings'
   | 'calendar'
 
 /** 레일 그룹 — 와이어의 6묶음. `always` 는 머리 없이 맨 위에 홀로 선다. */
@@ -75,6 +76,8 @@ export const SCREENS: readonly ScreenDef[] = [
   // 일정
   { id: 'calendar', label: '캘린더', group: 'schedule', kbd: 'c' },
   // 설정
+  // 내 설정은 **권한이 없다** — 자기 것만 만지는 화면이라 팀원도 들어와야 한다.
+  { id: 'my-settings', label: '내 설정', group: 'settings' },
   { id: 'project-settings', label: '프로젝트 설정', group: 'settings', minRole: 'lead' },
   { id: 'admin', label: '조직 설정', group: 'settings', minRole: 'admin' },
 ]

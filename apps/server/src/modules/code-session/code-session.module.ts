@@ -4,7 +4,6 @@ import { CodeIndexService } from './code-index.service.js'
 import { CodeSessionController } from './code-session.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
 import { AgentService } from './agent.service.js'
-import { BrokerClient } from './broker.client.js'
 import { McpClient } from './mcp.client.js'
 
 /**
@@ -16,7 +15,7 @@ import { McpClient } from './mcp.client.js'
 @Module({
   imports: [LlmModule],
   controllers: [CodeSessionController],
-  providers: [CodeSessionService, CodeIndexService, AgentService, BrokerClient, McpClient],
-  exports: [CodeSessionService, CodeIndexService, BrokerClient],
+  providers: [CodeSessionService, CodeIndexService, AgentService, McpClient],
+  exports: [CodeSessionService, CodeIndexService],
 })
 export class CodeSessionModule {}

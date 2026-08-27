@@ -128,7 +128,7 @@ JSON 만 출력하세요.
 
     let raw: unknown[] = []
     try {
-      const text = await this.runs.callLlm(prompt)
+      const text = await this.runs.callLlm(actorId, prompt)
       const parsed = extractJson(text)
       const list = Array.isArray(parsed) ? parsed : (parsed as { stories?: unknown } | null)?.stories
       if (Array.isArray(list)) raw = list

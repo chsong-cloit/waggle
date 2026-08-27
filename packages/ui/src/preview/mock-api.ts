@@ -31,6 +31,16 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
     const b = JSON.parse(String(body ?? '{}'))
     return { id: 'i-new', key: 'WGL-170', title: b.title ?? '새 이슈', type: b.type ?? 'task', version: 0 }
   }],
+  // 하위태스크 AI 쪼개기 — 후보만 만들고 아무것도 생성하지 않는다
+  ['GET', /^\/api\/issues\/[^/]+\/split\/eligibility$/, () => ({ ok: true })],
+  ['POST', /^\/api\/issues\/split\/undo$/, () => null],
+  ['POST', /^\/api\/issues\/[^/]+\/split\/create$/, (_m, body) => ({
+    items: (JSON.parse(String(body ?? '{}')).items ?? []).map((it: { title: string }, i: number) => ({
+      id: `i-s${i}`, key: `WGL-2${i}0`, title: it.title,
+    })),
+    undoToken: 'undo-1',
+  })],
+  ['POST', /^\/api\/issues\/[^/]+\/split$/, () => f.subtaskSplitResult],
   ['POST', /^\/api\/issues\/query\/parse$/, () => ({ where: {}, errors: [] })],
   ['POST', /^\/api\/issues\/query$/, () => f.issuesQuery],
   ['POST', /^\/api\/issues\/bulk-update$/, (_m, body) => ({
@@ -53,6 +63,8 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/api\/sprints\/([^/]+)\/issues$/, (m) => f.sprintIssues[m[1]] ?? []],
   ['GET', /^\/api\/sprints\/([^/]+)\/capacity$/, (m) => f.capacity[m[1]] ?? { totalSize: 0, issueCount: 0, counted: 0, pastThroughput: [], avgThroughput: 0 }],
   ['POST', /^\/api\/sprints\/[^/]+\/start$/, () => ({ ok: true })],
+  ['GET', /^\/api\/sprints\/[^/]+\/incomplete$/, () => f.sprintIncomplete],
+  ['POST', /^\/api\/sprints\/[^/]+\/close$/, () => ({ ok: true })],
   ['PATCH', /^\/api\/sprints\/([^/]+)$/, (m) => ({ id: m[1], version: 2 })],
   ['DELETE', /^\/api\/sprints\/([^/]+)$/, (m) => ({ id: m[1], movedToBacklog: 1 })],
   ['GET', /^\/api\/backlog$/, () => f.backlogRows],
@@ -63,16 +75,34 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
 
   ['GET', /^\/api\/sessions$/, () => f.sessions],
   ['POST', /^\/api\/sessions$/, () => ({ id: 'se-1' })],
-  ['GET', /^\/api\/sessions\/[^/]+\/context$/, () => f.sessionContext],
-  ['GET', /^\/api\/sessions\/[^/]+\/turns$/, () => f.sessionTurns],
+  // 코딩 세션 한 장이 부르는 여덟 곳. 여기가 비어 있으면 화면은 «불러오는 중»에서 멈춘다.
+  ['GET', /^\/api\/sessions\/[^/]+\/context$/, () => f.codeContext],
+  ['GET', /^\/api\/sessions\/[^/]+\/turns$/, () => f.codeTurns],
   ['POST', /^\/api\/sessions\/[^/]+\/turns$/, () => ({ id: 't-5' })],
   ['GET', /^\/api\/sessions\/[^/]+\/denied-access$/, () => f.deniedAccess],
+  ['GET', /^\/api\/sessions\/[^/]+\/issues$/, () => f.codeCandidateIssues],
+  ['POST', /^\/api\/turns\/[^/]+\/dod\/apply$/, () => ({ issueKey: 'WGL-142', turnedOn: 2, remaining: 2, dodComplete: false })],
+  ['GET', /^\/api\/sessions\/[^/]+\/index$/, () => f.codeIndexStatus],
+  ['GET', /^\/api\/sessions\/[^/]+\/checkpoints$/, () => f.codeCheckpoints],
+  ['GET', /^\/api\/sessions\/[^/]+\/grants$/, () => f.codeGrants],
+  ['GET', /^\/api\/sessions\/[^/]+\/processes$/, () => f.codeProcesses],
+  ['GET', /^\/api\/sessions\/[^/]+\/progress$/, () => f.codeProgress],
+  ['GET', /^\/api\/sessions\/([^/]+)$/, (m) => ({ ...f.codeSession, id: m[1] })],
+  ['GET', /^\/api\/grants\/exclusions/, () => []],
+
+  // 일반 세션 — 코딩 세션과 같은 답 렌더러를 쓴다. 여기도 비워 두면 «불러오는 중»에 멈춘다.
+  ['GET', /^\/api\/general-sessions$/, () => [{ ...f.craftSession, turns: undefined, running: true }]],
+  ['POST', /^\/api\/general-sessions$/, () => ({ id: 'gs-1' })],
+  ['POST', /^\/api\/general-sessions\/[^/]+\/turns$/, () => ({ id: 'gt-2' })],
+  ['POST', /^\/api\/general-sessions\/[^/]+\/close$/, () => ({ ok: true })],
+  ['GET', /^\/api\/general-sessions\/([^/]+)$/, (m) => ({ ...f.craftSession, id: m[1] })],
 
   ['GET', /^\/api\/skills$/, () => f.skills],
   ['POST', /^\/api\/skills\/draft-from-artifacts$/, () => f.runResult],
   ['POST', /^\/api\/skills\/[^/]+\/publish$/, () => ({ published: true })],
   ['PATCH', /^\/api\/skills\/[^/]+$/, () => ({ version: 5 })],
   ['POST', /^\/api\/skills$/, () => ({ id: 's-new' })],
+  ['GET', /^\/api\/skills\/([^/]+)$/, (m) => f.skills.find((s) => s.id === m[1]) ?? f.skills[0]],
 
   ['GET', /^\/api\/docs$/, () => f.docs],
   ['GET', /^\/api\/docs\/[^/]+\/snapshots$/, () => f.docSnapshots],
@@ -99,7 +129,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['PATCH', /^\/api\/projects\/[^/]+$/, () => ({ version: 7 })],
   ['GET', /^\/api\/projects\/[^/]+$/, () => f.project],
 
-  ['GET', /^\/api\/runs\/[^/]+$/, () => f.runDetail],
+  ['GET', /^\/api\/runs\/([^/]+)$/, (m) => f.codeRuns[m[1]] ?? (m[1] === 'gr-1' ? f.craftRun : f.runDetail)],
   ['GET', /^\/api\/runs$/, () => f.runs],
   ['GET', /^\/api\/audit$/, () => f.audit],
 ]

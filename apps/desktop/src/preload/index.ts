@@ -41,10 +41,10 @@ const bridge = {
 
   /* ── 로컬 실행 평면 브로커 (AD-21) ─────────────────────── */
   selectWorkdir: (): Promise<string | null> => ipcRenderer.invoke('waggle:select-workdir'),
-  startBroker: (workdir: string, apiKey: string): Promise<{ url: string; workdir: string }> =>
-    ipcRenderer.invoke('waggle:start-broker', workdir, apiKey),
+  startBroker: (baseUrl: string, token: string, workdir: string): Promise<{ workdir: string }> =>
+    ipcRenderer.invoke('waggle:start-broker', baseUrl, token, workdir),
   stopBroker: (): Promise<boolean> => ipcRenderer.invoke('waggle:stop-broker'),
-  brokerStatus: (): Promise<{ running: boolean; workdir: string | null }> =>
+  brokerStatus: (): Promise<{ running: boolean; workdir: string | null; error: string | null }> =>
     ipcRenderer.invoke('waggle:broker-status'),
 } satisfies DesktopBridge
 

@@ -1,0 +1,611 @@
+/**
+ * 로컬 실행 평면 — **앱이 서버로 나가서 붙는다**(A-14).
+ *
+ * 예전에는 이 파일이 사용자 컴퓨터에 HTTP 서버를 열었고, 서버가 그 주소로 전화를
+ * 걸었다. 그 구조는 세 가지가 동시에 깨져 있었다:
+ *
+ *  ① 서버 설정의 브로커 주소가 **하나**였다. 팀원이 여럿이면 모두의 요청이 그 한
+ *    대로 가서, **남의 컴퓨터 파일을 읽고 썼다.** 오류도 나지 않았다.
+ *  ② 컨테이너 안의 서버가 닿으려면 루프백으로는 안 되어 **0.0.0.0 에 열어야** 했다 —
+ *    주석은 127.0.0.1 이라고 말하고 있었지만 코드는 전체에 열려 있었다.
+ *  ③ 열쇠가 화면 코드에 박힌 **고정 문자열**이라 앱을 받은 사람은 모두 알았다.
+ *
+ * 방향을 뒤집으면 셋이 함께 사라진다. 열어 둘 포트가 없고, 열쇠는 로그인 세션
+ * 토큰이며, «누구의 컴퓨터인가» 는 그 토큰이 정한다.
+ *
+ * 사용자 컴퓨터에서 실제로 파일을 만지는 곳은 여전히 여기다 — 승인한 폴더 밖으로
+ * 나가지 않는 검사도 그대로다.
+ *
+ * ## 폴과 실행은 **서로를 기다리지 않는다**
+ *
+ * 예전 루프는 한 줄이었다: 폰다 → 받은 것을 다 실행할 때까지 기다린다 → 결과를
+ * 보낸다 → 다시 폰다. 그래서 명령 하나가 오래 걸리면 그동안,
+ *
+ *  · 다른 세션의 도구 호출은 서버 큐에 앉아 **한 개도 못 나갔고**,
+ *  · 폴이 멈춰 있으니 서버는 이 연결을 **죽은 것으로 판정**해(`STALE_MS`)
+ *    진행 중이던 명령을 전부 버렸다 — 화면을 성실히 새로 고칠수록 더 확실하게.
+ *
+ * 지금은 폴 루프가 받은 것을 **레인에 던져 놓고 곧바로 다시 폰다.** 실행은 레인이
+ * 정해진 동시성으로 소화하고, 끝난 결과는 아웃박스가 모아 한 번에 돌려보낸다.
+ * 연결의 살아 있음은 실행 시간과 아무 상관이 없어진다.
+ */
+import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, resolve, relative, dirname } from 'node:path'
+import { spawn } from 'node:child_process'
+import {
+  BROKER_CALL_TIMEOUT_MS, BROKER_EXEC_TIMEOUT_MS, BROKER_POLL_CAP_MS, BROKER_POLL_TIMEOUT_MS,
+  BROKER_READ_MANY_CAP,
+  BrokerCommands, type BrokerCommand, type BrokerOp, type BrokerResult,
+} from '@waggle/contracts'
+import { buildIndex, findSymbols, impact, indexStatus, repoMap } from './code-index/index.js'
+
+/* ── 예산 사다리 ────────────────────────────────────────
+ *
+ * 서버 쪽 짝은 `broker.hub.ts` 의 `STALE_MS` 주석에 표로 적혀 있다.
+ * 하나만 어긋나도 증상이 엉뚱한 곳에서 난다 — 예전에 실행 상한(120초)이
+ * 서버의 죽음 판정(당시 75초)보다 길었던 것이 그랬다.
+ */
+
+const POLL_WAIT_MS = BROKER_POLL_CAP_MS
+const POLL_TIMEOUT_MS = BROKER_POLL_TIMEOUT_MS
+const EXEC_TIMEOUT_MS = BROKER_EXEC_TIMEOUT_MS
+/** `search` 한 건의 상한. 이건 앱만의 사정이라 규약에 없다. */
+const SEARCH_TIMEOUT_MS = 30_000
+
+/* ── 실행 레인 ──────────────────────────────────────────
+ *
+ * 무거운 것과 가벼운 것을 **같은 줄에 세우지 않는다.** 한 줄이면 2분짜리 테스트
+ * 뒤에 선 파일 읽기가 2분을 기다린다 — 그건 예전 구조와 다를 게 없다.
+ */
+
+/** 오래 도는 것(`exec`·`search`) — 사람 컴퓨터의 CPU 를 통째로 쓰는 일이다. */
+const HEAVY_LIMIT = 2
+/** 금방 끝나는 것 — 파일·트리·프로세스 상태. */
+const LIGHT_LIMIT = 8
+
+/** 한 번의 회신에 담는 결과 수 — 규약(`BrokerResults`)의 상한과 같다. */
+const RESULTS_PER_POST = 50
+/** 결과를 모으는 창. 이 안에 끝난 것은 한 번에 보낸다 — POST 폭풍을 막는다. */
+const RESULT_FLUSH_MS = 30
+/**
+ * 한 번의 회신에 싣는 대략의 바이트.
+ *
+ * 개수 상한만으로는 안 된다 — 묶음 읽기 결과 50개면 그 자체로 100MB 가 될 수 있다.
+ * 서버의 묶음 상한(2MB)에 여유를 둔 값이다.
+ */
+const POST_BYTE_BUDGET = 4 * 1024 * 1024
+
+/** 한 파일의 상한. `read`·`readMany` 가 같은 값을 쓴다. */
+const READ_BYTE_CAP = 512 * 1024
+/** `readMany` 한 번에 받는 경로 수. 서버(`readAll`)도 이보다 크게 안 보낸다. */
+const READ_MANY_CAP = BROKER_READ_MANY_CAP
+
+interface AgentState {
+  baseUrl: string
+  token: string
+  workdir: string
+}
+
+let state: AgentState | null = null
+let running = false
+let lastError: string | null = null
+/** 지금 도는 루프를 세대(generation)로 구분한다 — 옛 루프가 새 연결을 덮지 않게. */
+let generation = 0
+
+/* ── 승인 폴더 경계 ────────────────────────────────────── */
+
+function safePath(root: string, rel: string): string | null {
+  if (typeof rel !== 'string' || rel.length === 0) return null
+  const abs = resolve(root, rel)
+  const inside = relative(root, abs)
+  if (inside.startsWith('..') || resolve(root, inside) !== abs) return null
+  return abs
+}
+
+interface TreeEntry { path: string; kind: 'file' | 'dir'; bytes?: number }
+
+async function listTree(root: string, dir = root, depth = 0, acc: TreeEntry[] = []): Promise<TreeEntry[]> {
+  if (depth > 6 || acc.length > 800) return acc
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '__pycache__' || entry.name === 'dist') continue
+    const abs = join(dir, entry.name)
+    const rel = relative(root, abs)
+    if (entry.isDirectory()) {
+      acc.push({ path: rel, kind: 'dir' })
+      await listTree(root, abs, depth + 1, acc)
+    } else {
+      const info = await stat(abs)
+      acc.push({ path: rel, kind: 'file', bytes: info.size })
+    }
+  }
+  return acc
+}
+
+/* ── 장기 실행 프로세스 ────────────────────────────────── */
+
+interface LiveProcess {
+  child: ReturnType<typeof spawn>
+  lines: string[]
+  exitCode: number | null
+  startedAt: number
+}
+const live = new Map<number, LiveProcess>()
+
+/* ── 명령 실행 ─────────────────────────────────────────── */
+
+/** 파일 하나. 못 읽으면 **줄을 지우지 않고** 이유를 달아 돌려준다. */
+interface FileRead { path: string; content: string | null; bytes: number; error?: string }
+
+async function readOne(workdir: string, path: string): Promise<FileRead> {
+  const abs = safePath(workdir, path)
+  if (!abs) return { path, content: null, bytes: 0, error: '작업공간 밖의 경로입니다' }
+  try {
+    const info = await stat(abs)
+    if (info.isDirectory()) return { path, content: null, bytes: 0, error: '폴더입니다. 파일 경로를 주세요.' }
+    if (info.size > READ_BYTE_CAP) return { path, content: null, bytes: info.size, error: '파일이 너무 큽니다' }
+    return { path, content: await readFile(abs, 'utf8'), bytes: info.size }
+  } catch (e) {
+    // 바이너리·권한 밖·경주에서 사라진 파일. 전부 「이 파일은 못 읽었다」다.
+    return { path, content: null, bytes: 0, error: e instanceof Error ? e.message : '읽을 수 없습니다' }
+  }
+}
+
+/**
+ * 명령 하나를 실행한다. **던지지 않는다** — 실패도 결과로 돌려보낸다.
+ * 여기서 던지면 그 턴은 「응답 없음」으로 150초를 기다린 뒤 죽는데,
+ * 실제 이유(「작업공간 밖의 경로입니다」)는 아무 데도 안 남는다.
+ */
+async function execute(command: BrokerCommand, workdir: string): Promise<BrokerResult> {
+  const a = (command.args ?? {}) as Record<string, unknown>
+  try {
+    switch (command.op) {
+      case 'tree': {
+        const tree = await listTree(workdir).catch(() => [])
+        return ok(command, { tree })
+      }
+
+      case 'read': {
+        const one = await readOne(workdir, String(a.path ?? ''))
+        // 한 개짜리 읽기는 **실패를 실패로** 돌려준다 — 부르는 쪽이 도구 오류로
+        // 화면에 띄운다. 묶음 읽기와 다른 점은 여기뿐이다.
+        if (one.content === null) return bad(command, one.error ?? '읽을 수 없습니다')
+        return ok(command, { path: one.path, content: one.content, bytes: one.bytes })
+      }
+
+      /**
+       * 여러 파일을 한 왕복에.
+       *
+       * **못 읽은 파일이 있어도 명령 자체는 성공이다.** 하나 때문에 묶음 전체를
+       * 실패로 돌리면 부르는 쪽은 읽힌 63개까지 같이 잃는다.
+       */
+      case 'readMany': {
+        const paths = Array.isArray(a.paths) ? a.paths.map(String).slice(0, READ_MANY_CAP) : []
+        if (paths.length === 0) return bad(command, '읽을 경로가 없습니다')
+        const files = await Promise.all(paths.map((p) => readOne(workdir, p)))
+        return ok(command, { files })
+      }
+
+      case 'write': {
+        const abs = safePath(workdir, String(a.path ?? ''))
+        if (!abs) return bad(command, '작업공간 밖의 경로입니다')
+        if (typeof a.content !== 'string') return bad(command, '내용이 없습니다')
+        const before = existsSync(abs) ? await readFile(abs, 'utf8').catch(() => null) : null
+        await mkdir(dirname(abs), { recursive: true })
+        await writeFile(abs, a.content, 'utf8')
+        return ok(command, { path: a.path, created: before === null, before })
+      }
+
+      case 'exec': {
+        // **어느 폴더에서 도는지도 승인 범위 안이어야 한다.** 워크트리에서 검증을
+        // 돌리려면 그 폴더로 들어가야 하는데, 임의 경로를 받으면 승인 밖으로 나간다.
+        const runDir = a.cwd ? safePath(workdir, String(a.cwd)) : workdir
+        if (!runDir) return bad(command, '작업공간 밖의 폴더입니다')
+        if (typeof a.command !== 'string' || !a.command) return bad(command, '실행할 명령이 없습니다')
+        const started = Date.now()
+        const result = await new Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number; timedOut: boolean }>((done) => {
+          const child = spawn(a.command as string, Array.isArray(a.args) ? a.args.map(String) : [], {
+            cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], timeout: EXEC_TIMEOUT_MS,
+          })
+          let stdout = ''
+          let stderr = ''
+          child.stdout.on('data', (c) => (stdout += c))
+          child.stderr.on('data', (c) => (stderr += c))
+          child.on('close', (exitCode, signal) => {
+            // **끊긴 것과 실패한 것은 다른 이야기다.** 예전에는 상한에 걸려 죽은
+            // 명령도 그냥 `exitCode: -1` 로 갔다 — 모델은 그걸 「테스트가 깨졌다」로
+            // 읽고 멀쩡한 코드를 고치기 시작한다.
+            const timedOut = signal !== null && Date.now() - started >= EXEC_TIMEOUT_MS
+            const note = timedOut ? `\n[waggle] ${EXEC_TIMEOUT_MS / 1000}초를 넘겨 중단했습니다(${signal}). 끝난 것이 아닙니다.` : ''
+            done({
+              exitCode: exitCode ?? -1,
+              stdout: stdout.slice(0, 64 * 1024),
+              stderr: stderr.slice(0, 64 * 1024) + note,
+              durationMs: Date.now() - started,
+              timedOut,
+            })
+          })
+          child.on('error', (e) => done({ exitCode: -1, stdout: '', stderr: String(e), durationMs: Date.now() - started, timedOut: false }))
+        })
+        return ok(command, result)
+      }
+
+      /**
+       * `exec` 은 끝날 때까지 기다린다. 개발 서버처럼 **안 끝나는 것**은 그 길로
+       * 못 돌린다 — 턴이 통째로 붙잡힌다. 여기서는 띄워 놓고 손을 뗀 뒤,
+       * 출력만 고리 버퍼에 담아 둔다.
+       */
+      case 'spawn': {
+        const runDir = a.cwd ? safePath(workdir, String(a.cwd)) : workdir
+        if (!runDir) return bad(command, '작업공간 밖의 폴더입니다')
+        if (typeof a.command !== 'string' || !a.command) return bad(command, '실행할 명령이 없습니다')
+        const child = spawn(a.command, Array.isArray(a.args) ? a.args.map(String) : [], {
+          cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], detached: false,
+        })
+        if (!child.pid) return bad(command, '프로세스를 띄우지 못했습니다')
+        const rec: LiveProcess = { child, lines: [], exitCode: null, startedAt: Date.now() }
+        // **고리 버퍼다.** 며칠 도는 개발 서버의 출력을 다 들고 있으면 앱이 먼저 죽는다.
+        const push = (chunk: unknown) => {
+          for (const line of String(chunk).split('\n')) {
+            if (!line) continue
+            rec.lines.push(line)
+            if (rec.lines.length > 500) rec.lines.shift()
+          }
+        }
+        child.stdout.on('data', push)
+        child.stderr.on('data', push)
+        child.on('close', (code) => { rec.exitCode = code ?? -1 })
+        child.on('error', (e) => { push(String(e)); rec.exitCode = -1 })
+        live.set(child.pid, rec)
+        return ok(command, { pid: child.pid })
+      }
+
+      case 'proc': {
+        const pid = typeof a.pid === 'number' ? a.pid : -1
+        const rec = live.get(pid)
+        if (!rec) return bad(command, '그 프로세스를 모릅니다. 앱이 다시 켜졌을 수 있습니다.')
+        if (a.action === 'stop') {
+          if (rec.exitCode === null) {
+            try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ }
+            // 안 죽으면 확실히 — 안 그러면 「중지했다」고 말해 놓고 계속 돈다
+            setTimeout(() => {
+              if (rec.exitCode === null) { try { rec.child.kill('SIGKILL') } catch { /* 무시 */ } }
+            }, 3000)
+          }
+          return ok(command, { pid, stopping: true })
+        }
+        return ok(command, {
+          pid,
+          running: rec.exitCode === null,
+          exitCode: rec.exitCode,
+          uptimeMs: Date.now() - rec.startedAt,
+          output: rec.lines.slice(-200).join('\n'),
+        })
+      }
+
+      /* ── 코드 색인 ────────────────────────────────────
+       *
+       * 지도는 **작업 폴더 단위**다 — 세션이 몇 개든 한 벌이다. 서버는 세션을 들고
+       * 오지만 여기서는 그 세션이 붙어 있는 폴더로 답한다.
+       */
+      case 'indexBuild':
+        return ok(command, await buildIndex(workdir))
+
+      case 'indexStatus':
+        return ok(command, await indexStatus(workdir))
+
+      case 'repoMap':
+        return ok(command, await repoMap(
+          workdir,
+          Array.isArray(a.mentioned) ? a.mentioned.map(String) : [],
+          typeof a.limit === 'number' ? a.limit : 30,
+        ))
+
+      case 'symbols':
+        return ok(command, await findSymbols(workdir, typeof a.name === 'string' ? a.name : undefined))
+
+      case 'impact': {
+        if (typeof a.name !== 'string' || !a.name) return bad(command, '심볼 이름이 없습니다')
+        return ok(command, await impact(workdir, a.name))
+      }
+
+      case 'search': {
+        if (typeof a.query !== 'string' || !a.query) return bad(command, '검색어가 없습니다')
+        const matches = await new Promise<string[]>((done) => {
+          const child = spawn('grep', ['-rn', '--', a.query as string, '.'], {
+            cwd: workdir, stdio: ['ignore', 'pipe', 'pipe'], timeout: SEARCH_TIMEOUT_MS,
+          })
+          let stdout = ''
+          child.stdout.on('data', (c) => (stdout += c))
+          child.on('close', () => done(stdout.split('\n').filter(Boolean).slice(0, 60)))
+          child.on('error', () => done([]))
+        })
+        return ok(command, { matches })
+      }
+    }
+  } catch (e) {
+    return bad(command, e instanceof Error ? e.message : '알 수 없는 오류')
+  }
+}
+
+const ok = (c: BrokerCommand, data: unknown): BrokerResult => ({ callId: c.callId, ok: true, data })
+const bad = (c: BrokerCommand, error: string): BrokerResult => ({ callId: c.callId, ok: false, error })
+
+/* ── 레인 — 실행은 여기서, 폴과 따로 돈다 ───────────────── */
+
+interface Job { command: BrokerCommand; workdir: string; gen: number }
+interface Lane { readonly limit: number; running: number; queue: Job[] }
+
+const lanes: Record<'heavy' | 'light', Lane> = {
+  heavy: { limit: HEAVY_LIMIT, running: 0, queue: [] },
+  light: { limit: LIGHT_LIMIT, running: 0, queue: [] },
+}
+
+/** 사람 컴퓨터를 오래 붙잡는 것만 무거운 줄로 보낸다. */
+function laneOf(op: BrokerOp): 'heavy' | 'light' {
+  return op === 'exec' || op === 'search' ? 'heavy' : 'light'
+}
+
+/** 받은 것을 줄에 세운다. **기다리지 않는다** — 폴 루프는 곧바로 다시 폰다. */
+function dispatch(commands: BrokerCommand[], workdir: string, gen: number): void {
+  for (const command of commands) lanes[laneOf(command.op)].queue.push({ command, workdir, gen })
+  pump()
+}
+
+function pump(): void {
+  for (const lane of Object.values(lanes)) {
+    while (lane.running < lane.limit && lane.queue.length > 0) {
+      const job = lane.queue.shift()!
+      // 세대가 바뀌었으면 기다리는 사람이 없다. 남의 폴더에 쓰기까지 할 수 있으므로
+      // **실행하지 않고 버린다.**
+      if (!running || job.gen !== generation) continue
+      lane.running += 1
+      void execute(job.command, job.workdir)
+        .then((result) => {
+          if (running && job.gen === generation) enqueueResult(result, job.gen)
+        })
+        // `execute` 는 던지지 않기로 되어 있다. 그래도 걸어 둔다 — 언젠가 그 약속이
+        // 깨졌을 때 대가가 **앱 전체가 죽는 것**이면 곤란하다.
+        .catch(() => undefined)
+        .finally(() => {
+          lane.running -= 1
+          pump()
+        })
+    }
+  }
+}
+
+/** 돌기 시작하지 않은 일과 아직 못 보낸 결과를 버린다. 도는 중인 것은 못 멈춘다. */
+function discardWork(): void {
+  lanes.heavy.queue.length = 0
+  lanes.light.queue.length = 0
+  outbox.length = 0
+  if (flushTimer) { clearTimeout(flushTimer); flushTimer = null }
+}
+
+/* ── 아웃박스 — 끝난 것을 모아 한 번에 돌려보낸다 ────────── */
+
+/** 언제 끝났는지를 들고 다닌다 — **아무도 안 기다리는 결과**를 알아보기 위해서. */
+interface Outgoing { result: BrokerResult; bytes: number; at: number }
+
+const outbox: Outgoing[] = []
+let flushTimer: ReturnType<typeof setTimeout> | null = null
+let flushing = false
+
+function enqueueResult(result: BrokerResult, gen: number): void {
+  // 크기는 **여기서 한 번** 잰다. 회신을 묶을 때마다 다시 재면 2MB 짜리 묶음 읽기
+  // 결과를 몇 번이고 훑게 된다.
+  let bytes: number
+  try {
+    bytes = JSON.stringify(result).length
+  } catch {
+    bytes = POST_BYTE_BUDGET // 잴 수 없으면 혼자 보낸다
+  }
+  outbox.push({ result, bytes, at: Date.now() })
+  scheduleFlush(gen)
+}
+
+function scheduleFlush(gen: number): void {
+  if (flushTimer || flushing) return
+  flushTimer = setTimeout(() => {
+    flushTimer = null
+    void flush(gen)
+  }, RESULT_FLUSH_MS)
+}
+
+/**
+ * 다음에 보낼 한 묶음을 **아웃박스에서 덜어 낸다.**
+ *
+ * 훔쳐보고 나중에 지우지 않는 이유: 보내는 동안 연결이 끊기면 아웃박스가 통째로
+ * 비워지는데(`discardWork`), 그 뒤에 「내가 보낸 만큼 앞에서 지운다」를 하면
+ * **다음 연결의 결과를 지운다.**
+ */
+function takeBatch(): BrokerResult[] {
+  const batch: BrokerResult[] = []
+  let bytes = 0
+
+  while (outbox.length > 0 && batch.length < RESULTS_PER_POST) {
+    const head = outbox[0]!
+    // 서버는 이미 포기했다(`BROKER_CALL_TIMEOUT_MS`). 보내 봐야 짝지을 pending 이 없다.
+    if (Date.now() - head.at > BROKER_CALL_TIMEOUT_MS) {
+      outbox.shift()
+      continue
+    }
+    if (batch.length > 0 && bytes + head.bytes > POST_BYTE_BUDGET) break
+    outbox.shift()
+    batch.push(head.result)
+    bytes += head.bytes
+  }
+
+  return batch
+}
+
+/**
+ * 결과 회신.
+ *
+ * 여기서 실패하면 서버는 그 명령들을 `BROKER_TIMEOUT_MS` 까지 기다렸다가
+ * 「응답이 없습니다」로 죽인다. 그 전에 몇 번 더 해 본다 — 다만 **무한정은 아니다.**
+ * 기다리는 쪽이 이미 포기한 뒤에 보내는 건 아무 일도 하지 않는다.
+ */
+async function flush(gen: number): Promise<void> {
+  if (flushing) return
+  flushing = true
+  try {
+    while (running && gen === generation) {
+      const batch = takeBatch()
+      if (batch.length === 0) break
+
+      let sent = false
+      let backoffMs = 1_000
+
+      for (let attempt = 0; attempt < 4 && running && gen === generation; attempt += 1) {
+        try {
+          const res = await post('/api/broker/results', { results: batch })
+          if (!res.ok) throw new Error(`결과 회신 거절 (${res.status})`)
+          sent = true
+          break
+        } catch (e) {
+          lastError = e instanceof Error ? e.message : '결과 회신 실패'
+          await new Promise((r) => setTimeout(r, backoffMs))
+          backoffMs = Math.min(backoffMs * 2, 8_000)
+        }
+      }
+
+      if (sent) lastError = null
+      // 못 보낸 묶음은 **되돌려 놓지 않는다.** 회신 자체가 안 되는 상황이라
+      // 되돌려 봐야 같은 실패를 되풀이하고, 그러는 사이 서버는 이미 포기한다.
+      else return
+    }
+  } finally {
+    flushing = false
+    if (outbox.length > 0 && running && gen === generation) scheduleFlush(gen)
+  }
+}
+
+/* ── 서버와의 연결 ─────────────────────────────────────── */
+
+async function post(path: string, body?: unknown, timeoutMs = 15_000): Promise<Response> {
+  const s = state!
+  return fetch(`${s.baseUrl}${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${s.token}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+}
+
+async function hello(): Promise<void> {
+  const res = await post('/api/broker/hello', { workdir: state!.workdir })
+  if (!res.ok) throw new Error(res.status === 401 ? '세션이 만료되었습니다' : `서버가 연결을 거절했습니다 (${res.status})`)
+}
+
+/**
+ * 폴만 한다. **실행은 기다리지 않는다.**
+ *
+ * 이 루프가 도는 한 서버의 `lastSeen` 은 최소 25초마다 갱신된다 — 그래서 사람이
+ * 2분짜리 테스트를 돌려도 연결이 죽었다고 판정되지 않는다. 예전에는 그 판정이
+ * 진행 중이던 명령을 전부 버렸고, 앱은 아무도 안 기다리는 결과를 들고 돌아왔다.
+ *
+ * 실패는 **소리 없이 지나가지 않는다** — `lastError` 에 남겨 화면이 이유를 말할 수 있게 한다.
+ * 다만 한 번 실패했다고 끊지는 않는다. 노트북은 자고, 와이파이는 끊긴다.
+ */
+async function loop(mine: number): Promise<void> {
+  let backoffMs = 1_000
+
+  while (running && generation === mine) {
+    try {
+      const res = await post(`/api/broker/commands?wait=${POLL_WAIT_MS}`, undefined, POLL_TIMEOUT_MS)
+      // 기다리는 동안 끊겼을 수 있다. `state` 를 만지기 전에 확인한다.
+      if (!running || generation !== mine || !state) return
+
+      if (res.status === 401) {
+        // 토큰이 죽었다. 다시 붙는 것은 화면의 몫이다 — 여기서 되풀이해 봐야 401만 쌓인다.
+        lastError = '세션이 만료되었습니다. 다시 로그인하세요.'
+        running = false
+        discardWork()
+        return
+      }
+      if (!res.ok) throw new Error(`폴 실패 (${res.status})`)
+
+      const parsed = BrokerCommands.safeParse(await res.json())
+      if (!parsed.success) throw new Error('서버 응답을 이해하지 못했습니다')
+
+      // 서버가 재시작해 우리를 잊었다 — 다시 인사한다. 손에 든 일은 **버린다**:
+      // 짝지을 pending 이 저쪽에 없으므로, 실행해 봐야 아무 데도 안 닿는다.
+      if (parsed.data.reconnect) {
+        discardWork()
+        await hello()
+        lastError = null
+        backoffMs = 1_000
+        continue
+      }
+
+      lastError = null
+      backoffMs = 1_000
+
+      const commands = parsed.data.commands
+      if (commands.length === 0) continue
+
+      dispatch(commands, state.workdir, mine)
+    } catch (e) {
+      if (!running || generation !== mine) return
+      lastError = e instanceof Error ? e.message : '연결 오류'
+      await new Promise((r) => setTimeout(r, backoffMs))
+      // 30초까지 물러선다 — 서버가 재시작 중일 수도, 노트북이 자다 깼을 수도 있다.
+      backoffMs = Math.min(backoffMs * 2, 30_000)
+    }
+  }
+}
+
+/**
+ * 승인한 폴더로 서버에 붙는다.
+ *
+ * 첫 인사는 **기다린다** — 실패하면 화면이 「켜졌다」고 말하면 안 된다.
+ * 그 뒤의 폴 루프는 배경에서 돈다.
+ */
+export async function connectBroker(baseUrl: string, token: string, workdir: string): Promise<{ workdir: string }> {
+  disconnectBroker()
+  state = { baseUrl: baseUrl.replace(/\/+$/, ''), token, workdir }
+  running = true
+  lastError = null
+  const mine = ++generation
+
+  try {
+    await hello()
+  } catch (e) {
+    running = false
+    state = null
+    lastError = e instanceof Error ? e.message : '연결 실패'
+    throw e
+  }
+
+  void loop(mine)
+  return { workdir }
+}
+
+/** 연결을 끊는다. 서버가 기다리던 명령을 타임아웃까지 끌지 않도록 **작별을 알린다.** */
+export function disconnectBroker(): void {
+  const bye = state && running ? post('/api/broker/bye', undefined, 3_000).catch(() => undefined) : null
+  void bye
+  running = false
+  generation += 1
+  state = null
+  lastError = null
+
+  // 줄에 선 일과 못 보낸 결과를 버린다 — 승인 폴더가 닫혔는데 그 안에서
+  // 뒤늦게 쓰기가 도는 건 사람이 허락한 일이 아니다.
+  discardWork()
+
+  // 띄워 둔 것은 같이 내린다 — 승인해 준 폴더가 닫혔는데 그 안에서 뭔가 계속 도는 건 곤란하다.
+  for (const [, rec] of live) {
+    if (rec.exitCode === null) { try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ } }
+  }
+  live.clear()
+}
+
+export function getBrokerStatus(): { running: boolean; workdir: string | null; error: string | null } {
+  return { running, workdir: state?.workdir ?? null, error: lastError }
+}

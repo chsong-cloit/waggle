@@ -13,6 +13,12 @@ const FIELD_LABEL: Record<string, string> = {
   description: '설명', labels: '라벨', dod: '완료 조건',
 }
 
+/** 역할 이름 — 조건 문구에 `admin` 이 그대로 찍히지 않게. */
+const ROLE_LABEL: Record<string, string> = { admin: '관리자', lead: '팀장', member: '팀원' }
+
+/** 역할 서열 — 조건 «이 역할 이상»의 기준. 화면(App.tsx)이 레일을 가릴 때 쓰는 것과 같다. */
+const ROLE_RANK: Record<string, number> = { member: 0, lead: 1, admin: 2 }
+
 /** 전이 검증 한 건의 결과 — 통과 여부와 «왜»를 함께 들고 다닌다. */
 export interface TransitionCheck {
   type: string
@@ -57,18 +63,51 @@ export class TransitionService {
     })
 
     if (!transition) {
-      // 전이 정의가 없어도 예외 전이는 가능 — 사유 필수
+      // 전이 정의가 없어도 예외 전이는 가능 — 사유 필수.
+      //
+      // **거절의 모양은 검증 실패와 같아야 한다.** 예전에는 `checks` 없이 문장만 보냈고,
+      // 화면은 «검사 목록이 있는 거절»만 예외 창으로 열었다 — 그래서 정의되지 않은 전이는
+      // 붉은 한 줄에서 끝났다. 사유를 대고 넘어갈 길이 가장 필요한 자리가 막혀 있었다.
       if (!body.override?.reason) {
+        const [fromStatus, toStatus] = await Promise.all([
+          issue.statusId
+            ? this.prisma.status.findUnique({ where: { id: issue.statusId }, select: { name: true } })
+            : Promise.resolve(null),
+          this.prisma.status.findUnique({ where: { id: body.to }, select: { name: true } }),
+        ])
         throw new UnprocessableEntityException({
           code: 'transition_denied',
-          message: '정의되지 않은 전이입니다. 예외 처리하려면 사유가 필요합니다.',
-          detail: { failed: [{ validator: 'transition_not_defined', message: '이 상태에서 저 상태로의 전이가 정의되지 않았습니다.' }] },
+          detail: {
+            from: fromStatus?.name ?? '',
+            to: toStatus?.name ?? '',
+            total: 1,
+            failedCount: 1,
+            checks: [{
+              type: 'transition_not_defined',
+              label: '이 전이가 워크플로에 정의되어 있다',
+              ok: false,
+              message: '정의되지 않았습니다 — 워크플로에 없는 길입니다.',
+            }],
+            failed: [{ validator: 'transition_not_defined', message: '이 상태에서 저 상태로의 전이가 정의되지 않았습니다.' }],
+          },
         })
       }
     }
 
+    // 조건도 **실행 시점에** 본다.
+    //
+    // 예전에는 조건이 «목록에서 버튼을 숨기는» 일만 했다. 그런데 목록을 거치지 않는 길이
+    // 여럿이다 — 판의 «옮기기» 메뉴, 카드 끌기, 이슈 한 장의 상태 칸. 그쪽으로 오면
+    // 역할 조건이 통째로 비어 있었다. 숨기기만 하는 규칙은 규칙이 아니다.
+    const conditionChecks = transition && !body.override
+      ? await this.runConditions(transition, issue, actorId)
+      : []
+
     // 검증 — 통과한 것까지 전부 담아 넘긴다(시안 Issue7 이 「3건 중 2건」을 말하려면 3이 필요하다)
-    const checks = transition && !body.override ? await this.runChecks(transition, issue) : []
+    const checks = [
+      ...conditionChecks,
+      ...(transition && !body.override ? await this.runChecks(transition, issue) : []),
+    ]
     const failures = checks.filter((c) => !c.ok)
 
     if (failures.length > 0) {
@@ -202,6 +241,42 @@ export class TransitionService {
     }
 
     return available
+  }
+
+  /**
+   * 조건 검사 — 통과한 것까지 돌려준다. 거절 패널이 «3건 중 1건»을 말하려면 전부 필요하다.
+   */
+  private async runConditions(transition: any, issue: any, actorId: string): Promise<TransitionCheck[]> {
+    const conditions = (transition?.conditions as any[]) ?? []
+    if (conditions.length === 0) return []
+
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { role: true } })
+    const ctx = {
+      userRole: actor?.role ?? 'member',
+      isAssignee: issue.assigneeId === actorId,
+      isReporter: issue.reporterId === actorId,
+    }
+    return conditions.map((c) => {
+      const ok = this.checkCondition(c, issue, ctx)
+      return {
+        type: c?.type ?? 'unknown',
+        label: this.conditionLabel(c),
+        ok,
+        message: ok ? '충족' : '이 전이를 쓸 조건이 아닙니다.',
+      }
+    })
+  }
+
+  /** 조건 이름 — 검증기와 같은 «~다» 서술형으로 맞춘다. */
+  private conditionLabel(c: any): string {
+    switch (c?.type) {
+      case 'role': return `${ROLE_LABEL[c.role] ?? c.role} 이상이다`
+      case 'assignee_self': return '내가 담당자다'
+      case 'reporter_self': return '내가 보고자다'
+      case 'has_assignee': return '담당자가 있다'
+      case 'has_size': return '크기가 있다'
+      default: return String(c?.type ?? '알 수 없는 조건')
+    }
   }
 
   /** 검증기 실행 */
@@ -341,7 +416,9 @@ export class TransitionService {
   private checkCondition(c: any, issue: any, ctx: { userRole: string; isAssignee: boolean; isReporter: boolean }): boolean {
     if (c.type === 'has_assignee') return !!issue.assigneeId
     if (c.type === 'has_size') return issue.size !== null && issue.size !== undefined
-    if (c.type === 'role' && c.role) return ctx.userRole === c.role || ctx.userRole === 'admin'
+    // «이 역할 **이상**»이다. 예전에는 `역할 == 조건 || 관리자` 였는데, 그러면
+    // «팀원 이상»으로 열어 둔 전이를 **팀장만 못 쓴다**(관리자는 통과, 팀원은 통과).
+    if (c.type === 'role' && c.role) return (ROLE_RANK[ctx.userRole] ?? 0) >= (ROLE_RANK[c.role] ?? 0)
     if (c.type === 'assignee_self') return ctx.isAssignee
     if (c.type === 'reporter_self') return ctx.isReporter
     return true

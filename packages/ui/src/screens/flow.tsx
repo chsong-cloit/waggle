@@ -104,7 +104,7 @@ export function Flow() {
           aria-label="스프린트"
           className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground"
         >
-          {sprints.map((s) => <option key={s.id} value={s.id}>{s.name}{s.state === 'active' ? ' (진행 중)' : s.state === 'closed' ? ' (닫힘)' : ''}</option>)}
+          {sprints.map((s) => <option key={s.id} value={s.id}>{s.name}{s.state === 'active' ? ' (진행 중)' : s.state === 'closed' ? ' (종료)' : ''}</option>)}
         </select>
         <button
           onClick={async () => {
@@ -197,7 +197,7 @@ export function Flow() {
         {!hasHistory && tab !== 'epic' && (
           <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
             <p className="m-0 text-body text-foreground">비교할 데이터가 아직 없습니다.</p>
-            <p className="m-0 text-body-sm text-ink-secondary">스프린트를 한 번 닫으면 추이·처리량을 볼 수 있습니다.</p>
+            <p className="m-0 text-body-sm text-ink-secondary">스프린트를 한 번 종료하면 추이·처리량을 볼 수 있습니다.</p>
             <p className="m-0 text-body-sm text-ink-secondary">지금은 이번 스프린트의 현재 상태만 있습니다.</p>
             <a href="#/board" className="mt-1 rounded-md border border-line px-3 py-1.5 text-label text-foreground no-underline hover:bg-inset">
               이번 스프린트 현황 보기

@@ -4,6 +4,7 @@ import { App } from '@/App'
 import { Entry } from '@/screens/entry'
 import { SCREENS, type ScreenId } from '@/lib/screens'
 import { bootstrap } from '@/lib/auth'
+import { useTheme, setTheme, resolveTheme } from '@/lib/theme'
 import { installMockApi } from './mock-api'
 import '@/styles/tokens.css'
 
@@ -26,13 +27,18 @@ function Preview() {
     const q = new URLSearchParams(window.location.search).get('screen')
     return (ALL.find((s) => s.id === q)?.id ?? 'today') as ScreenId
   })
-  const [dark, setDark] = useState(() => !new URLSearchParams(window.location.search).has('light'))
+  // 앱 상단 바의 스위치와 «같은» 스토어를 본다 — 프리뷰 안에는 스위치가 둘 뜬다.
+  const [choice] = useTheme()
+  const dark = resolveTheme(choice) === 'dark'
   // `?bare` — 캡처용. 프리뷰 바를 숨겨 표면만 남긴다.
   const bare = new URLSearchParams(window.location.search).has('bare')
 
+  // `?light` / `?dark` — 캡처 스크립트가 모드를 지정하는 통로.
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark)
-  }, [dark])
+    const q = new URLSearchParams(window.location.search)
+    if (q.has('light')) setTheme('light')
+    else if (q.has('dark')) setTheme('dark')
+  }, [])
 
   useEffect(() => {
     // 이슈 상세는 해시 쿼리로 대상 이슈를 받는다
@@ -64,10 +70,10 @@ function Preview() {
         ))}
         <span className="flex-1" />
         <button
-          onClick={() => setDark((v) => !v)}
+          onClick={() => setTheme(dark ? 'light' : 'dark')}
           className="rounded-md border border-line-strong px-2.5 py-1 text-label text-ink"
         >
-          {dark ? '다크' : '라이트'}
+          {choice === 'system' ? `시스템 · ${dark ? '다크' : '라이트'}` : dark ? '다크' : '라이트'}
         </button>
       </div>
     </div>

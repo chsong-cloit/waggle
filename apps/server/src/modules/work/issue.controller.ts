@@ -43,8 +43,9 @@ export class IssueController {
   @Post('issues')
   async create(@Req() req: FastifyRequest, @Body() body: any) {
     const pid = await this.projectId()
+    // 하위 등록도 일반 등록과 **같은 칸**을 받는다 — 타입만 서버가 subtask로 고정한다(R-38)
     if (body.parentId) {
-      return this.issues.createSubtask(pid, this.actorId(req), { parentId: body.parentId, title: body.title })
+      return this.issues.createSubtask(pid, this.actorId(req), { ...body, parentId: body.parentId })
     }
     return this.issues.create(pid, this.actorId(req), body)
   }

@@ -12,6 +12,10 @@
 #   pnpm test:e2e    # 이 스택을 향해 전 스위트 실행
 #   pnpm e2e:down    # 정리 (볼륨까지)
 #
+# ⚠ 스텁은 기본 스택에서 `profiles: [stub]` 로 내려가 있다 — E2E 스크립트가
+#   `--profile stub` 을 붙이는 이유다. 빼면 llm 컨테이너 없이 스택이 뜨고,
+#   도구 호출을 강제하는 케이스부터 무너진다.
+#
 # ⚠ LLM_* 는 **일부러 하드코딩**한다. `${LLM_BASE_URL:-...}` 로 두면 같은 디렉터리의
 #   `.env` 가 주입돼 다시 실제 모델을 보게 된다 — 이 파일의 존재 이유가 사라진다.
 # ⚠ `ports` 에는 **`!override` 가 필수**다. 리스트는 기본이 병합이라 그냥 두면 기본 스택의
@@ -22,11 +26,11 @@ name: waggle-e2e
 services:
   postgres:
     ports: !override
-      - '${E2E_POSTGRES_PORT:-55432}:5432'
+      - '127.0.0.1:${E2E_POSTGRES_PORT:-55432}:5432'
 
   llm:
     ports: !override
-      - '${E2E_LLM_PORT:-58000}:8000'
+      - '127.0.0.1:${E2E_LLM_PORT:-58000}:8000'
 
   api:
     environment:
@@ -37,7 +41,12 @@ services:
       LLM_TIMEOUT_MS: '60000'
       SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
     ports: !override
-      - '${E2E_API_PORT:-53000}:3000'
+      - '127.0.0.1:${E2E_API_PORT:-53000}:3000'
+    # 기본 스택의 api 는 llm 에 의존하지 «않는다»(운영은 사내 vLLM 이라 스텁이 없다).
+    # E2E 는 반대다 — 스텁이 곧 시나리오의 일부이므로 여기서만 기동 전제로 건다.
+    depends_on:
+      llm:
+        condition: service_healthy
 
   worker:
     environment:

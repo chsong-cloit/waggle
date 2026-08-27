@@ -1,3 +1,4 @@
+import { BROKER_CALL_TIMEOUT_MS } from '@waggle/contracts'
 import { z } from 'zod'
 
 /**
@@ -57,12 +58,18 @@ const schema = z.object({
   LLM_CONTEXT_TOKENS: z.coerce.number().int().min(0).default(0),
 
   /**
-   * 로컬 브로커 — 데스크탑 앱이 사용자의 컴퓨터에 여는 좁은 창구.
-   * 서버는 컨테이너 안에 있으므로 호스트를 거쳐 닿는다.
+   * 로컬 브로커 명령 하나의 총 예산 — **줄에서 기다린 시간까지 포함한다.**
+   *
+   * **주소도 열쇠도 여기 없다.** 데스크탑 앱이 서버로 연결을 걸어 오고, 그 연결의
+   * 세션 토큰이 «누구의 컴퓨터인가» 를 정한다. 예전에는 서버가 주소 하나(`BROKER_URL`)로
+   * 전화를 걸었는데, 그건 **팀원이 여럿이면 모두가 그 한 대를 만진다**는 뜻이었다.
+   *
+   * 앱의 `exec` 상한(120초)보다 **넉넉히 커야** 한다. 예전 값 130초는 여유가
+   * 10초뿐이라, 큐에서 조금만 기다린 120초짜리 명령은 실행이 끝나기도 전에
+   * 서버가 「응답이 없습니다」로 포기했다 — 그리고 앱은 아무도 안 기다리는
+   * 결과를 들고 돌아왔다. 사다리 전체는 `broker.hub.ts` 의 `STALE_MS` 에 있다.
    */
-  BROKER_URL: z.string().url().default('http://host.docker.internal:4823'),
-  BROKER_API_KEY: z.string().default('waggle-local-broker'),
-  BROKER_TIMEOUT_MS: z.coerce.number().int().positive().default(130_000),
+  BROKER_TIMEOUT_MS: z.coerce.number().int().positive().default(BROKER_CALL_TIMEOUT_MS),
 
   /** 외부 MCP 서버 호출 상한. */
   MCP_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),

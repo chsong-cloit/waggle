@@ -76,9 +76,12 @@ function StateBadge({ state }: { state: DocState }) {
   )
 }
 
-export function Knowledge() {
+export function Knowledge({ docId }: { docId?: string } = {}) {
   const [docs, setDocs] = useState<DocRow[]>([])
-  const [openId, setOpenId] = useState<string | null>(null)
+  // 알림에서 바로 열 수 있게 한다. 목록만 뜨면 「승인해 주세요」를 눌러 놓고
+  // 그 문서를 다시 찾아야 한다 — 알림이 반쪽이 된다.
+  const [openId, setOpenId] = useState<string | null>(docId ?? null)
+  useEffect(() => { if (docId) setOpenId(docId) }, [docId])
   const [members, setMembers] = useState<Member[]>([])
   const [epics, setEpics] = useState<EpicRow[]>([])
   const [loading, setLoading] = useState(true)
@@ -493,7 +496,9 @@ function DocDetail({
                   ))}
                 </ul>
               )}
-            <label className="mt-2 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary">
+            {/* `relative` — 안의 `sr-only` 파일 입력이 페이지를 기준으로 삼으면
+                이 패널이 잘라 주지 못한다. */}
+            <label className="relative mt-2 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary">
               <input
                 type="file"
                 className="sr-only"

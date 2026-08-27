@@ -1,8 +1,10 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
-import { BrowserWindow, Notification, app, dialog, ipcMain, session, shell } from 'electron'
-import { startLocalBroker, stopLocalBroker, getBrokerStatus } from './local-broker.js'
+import { join, normalize, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron'
+import { connectBroker, disconnectBroker, getBrokerStatus } from './broker-agent.js'
+import { setIndexDir } from './code-index/index.js'
 
 /**
  * Waggle 데스크톱 셸 — main 프로세스.
@@ -16,6 +18,42 @@ import { startLocalBroker, stopLocalBroker, getBrokerStatus } from './local-brok
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL
 const isDev = !app.isPackaged
 
+/* ── 서버 주소 · 앱 오리진 ─────────────────────────────── */
+
+/**
+ * 앱이 바라볼 서버 — 빌드 시점에 박힌다(A-18: 사용자에게 묻지 않는다).
+ * 개발 빌드에서는 빈 문자열이고, 그때는 renderer 가 Vite 프록시를 탄다.
+ */
+const SERVER_URL = __WAGGLE_SERVER_URL__
+const SERVER_ORIGIN = SERVER_URL ? new URL(SERVER_URL).origin : ''
+
+/**
+ * 패키징된 renderer 를 **`file://` 이 아니라 전용 스킴**으로 띄운다.
+ *
+ * 이유는 하나다: `file://` 페이지의 오리진은 불투명(`null`)이라, 원격 API 로 나가는
+ * 요청의 `Origin` 이 `null` 로 찍힌다. 서버는 그걸 허용 목록에 올릴 수 없고
+ * (올리면 아무 로컬 페이지에나 문을 여는 셈이다) 프리플라이트에서 막힌다 —
+ * 사람이 보는 증상은 또 「로그인 실패」다.
+ *
+ * 전용 스킴은 **진짜 오리진**(`waggle-app://desktop`)을 준다. 서버의
+ * `CORS_ORIGINS` 에 이 문자열 하나만 넣으면 끝난다.
+ */
+const APP_SCHEME = 'waggle-app'
+const APP_HOST = 'desktop'
+const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`
+
+/**
+ * 스킴 등록은 **app.whenReady() 전**이어야 한다 — 모듈 최상단이 그 자리다.
+ * `standard`(오리진을 갖는다) · `secure`(보안 컨텍스트라 crypto·서비스워커가 산다) ·
+ * `supportFetchAPI`+`corsEnabled`(fetch 와 CORS 가 정상 작동한다).
+ */
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+])
+
 /** OS 알림은 **기본 꺼짐(opt-in)** — 무간섭 계약이 우선한다. */
 let notificationsEnabled = false
 
@@ -24,17 +62,70 @@ const pendingDeepLinks: string[] = []
 
 /* ── 창 ────────────────────────────────────────────────── */
 
+/**
+ * 렌더러가 못 뜬 상황에서도 색은 필요하다 — 스타일시트가 없는 자리라 값을 직접 쓴다.
+ * `packages/ui/src/styles/tokens.css` 의 zinc 팔레트를 그대로 옮긴 것이고,
+ * 저기가 정본이므로 팔레트를 바꾸면 여기도 같이 바꿔야 한다.
+ */
+interface ShellColors {
+  sunken: string
+  ink: string
+  inkMuted: string
+  code: string
+  line: string
+}
+
+const SHELL_COLORS: Record<'dark' | 'light', ShellColors> = {
+  dark: { sunken: '#09090b', ink: '#f4f4f5', inkMuted: '#a1a1aa', code: '#18181b', line: '#3f3f46' },
+  light: { sunken: '#f4f4f5', ink: '#18181b', inkMuted: '#71717a', code: '#ffffff', line: '#e4e4e7' },
+}
+
+function shellColors(): ShellColors {
+  return nativeTheme.shouldUseDarkColors ? SHELL_COLORS.dark : SHELL_COLORS.light
+}
+
+function sunkenColor(): string {
+  return shellColors().sunken
+}
+
 function failurePage(code: number, description: string, url: string): string {
   const hint = isDev
     ? '개발 서버가 떠 있는지, 그리고 electron-vite 가 알려준 포트와 실제 바인딩된 포트가 같은지 확인하세요.'
     : '앱이 손상되었을 수 있습니다. 다시 설치해 주세요.'
+  const c = shellColors()
   return `
-    <div style="max-width:640px;margin:14vh auto;padding:0 24px;line-height:1.7">
+    <div style="max-width:640px;margin:14vh auto;padding:0 24px;line-height:1.7;color:${c.ink}">
       <h1 style="font-size:20px;margin:0 0 12px">화면을 불러오지 못했습니다</h1>
-      <p style="margin:0 0 16px;color:#94A3B8">${hint}</p>
-      <pre style="background:#0F172A;border:1px solid #1E293B;border-radius:6px;padding:12px;
-        font-size:12px;color:#CBD5E1;white-space:pre-wrap;word-break:break-all;margin:0"
+      <p style="margin:0 0 16px;color:${c.inkMuted}">${hint}</p>
+      <pre style="background:${c.code};border:1px solid ${c.line};border-radius:6px;padding:12px;
+        font-size:12px;color:${c.inkMuted};white-space:pre-wrap;word-break:break-all;margin:0"
       >${code} ${description}\n${url}</pre>
+    </div>`
+}
+
+/** 렌더러가 무엇을 그리고 있든 덮어쓴다 — 진단은 화면에 나와야 한다. */
+function paint(win: BrowserWindow, html: string): void {
+  if (win.isDestroyed()) return
+  win.show()
+  const c = shellColors()
+  void win.webContents.executeJavaScript(`
+    document.documentElement.style.cssText = 'background:${c.sunken};color:${c.ink};font-family:-apple-system,system-ui,sans-serif';
+    document.body.innerHTML = ${JSON.stringify(html)};
+  `)
+}
+
+/** 서버 주소 없이 패키징된 빌드 — 사용자가 아니라 **빌드한 사람**에게 하는 말이다. */
+function misconfiguredPage(): string {
+  const c = shellColors()
+  return `
+    <div style="max-width:640px;margin:14vh auto;padding:0 24px;line-height:1.7;color:${c.ink}">
+      <h1 style="font-size:20px;margin:0 0 12px">서버 주소가 없는 빌드입니다</h1>
+      <p style="margin:0 0 16px;color:${c.inkMuted}">
+        이 앱은 어떤 서버를 볼지 모른 채 패키징되었습니다. 빌드할 때 서버를 지정해야 합니다.
+      </p>
+      <pre style="background:${c.code};border:1px solid ${c.line};border-radius:6px;padding:12px;
+        font-size:12px;color:${c.inkMuted};white-space:pre-wrap;word-break:break-all;margin:0"
+      >WAGGLE_SERVER_URL=https://waggle.사내주소 pnpm package:desktop</pre>
     </div>`
 }
 
@@ -45,8 +136,13 @@ function createWindow(): BrowserWindow {
     minWidth: 1024,
     minHeight: 720,
     show: false,
-    // 시안의 sunken 표면 — 로드 전 흰 화면 번쩍임을 막는다.
-    backgroundColor: '#020617',
+    // 로드 «전»에 깔리는 면 — 렌더러가 뜨기 전 번쩍임을 막는다. 그래서 화면의
+    // sunken 표면과 같은 값을 쓴다(tokens.css).
+    //
+    // 렌더러에 저장된 취향(localStorage)은 main 에서 읽을 수 없다. AD-10 상 여기에
+    // 렌더러 상태를 끌어오지 않으므로 OS 설정을 본다 — 기본값이 「시스템 따름」이라
+    // 대개 일치하고, 명시적으로 반대 모드를 고른 사람만 첫 프레임을 잠깐 다르게 본다.
+    backgroundColor: sunkenColor(),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -60,17 +156,21 @@ function createWindow(): BrowserWindow {
 
   win.once('ready-to-show', () => win.show())
 
+  // OS 테마가 바뀌면 창 배경도 따라간다. 안 하면 다음 새로고침 때 «로드 전 한 프레임»만
+  // 예전 모드로 번쩍인다 — 창이 살아 있는 동안 남아 있는 마지막 하드코딩 지점이다.
+  const onNativeTheme = () => {
+    if (!win.isDestroyed()) win.setBackgroundColor(sunkenColor())
+  }
+  nativeTheme.on('updated', onNativeTheme)
+  win.once('closed', () => nativeTheme.off('updated', onNativeTheme))
+
   // 로드가 실패해도 **창은 반드시 뜬다**. `show: false` + `ready-to-show` 조합은
   // 로드 실패 시 창이 영원히 보이지 않는 상태로 남아, 어떤 오류든 "아무것도 안 뜬다"로
   // 뭉개진다 — 진단이 화면에 나오도록 강제한다.
   win.webContents.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
     if (!isMainFrame) return
     console.error(`[waggle] 렌더러 로드 실패 ${code} ${description} — ${url}`)
-    win.show()
-    void win.webContents.executeJavaScript(`
-      document.documentElement.style.cssText = 'background:#020617;color:#F1F5F9;font-family:-apple-system,system-ui,sans-serif';
-      document.body.innerHTML = ${JSON.stringify(failurePage(code, description, url))};
-    `)
+    paint(win, failurePage(code, description, url))
   })
 
   // 최후 안전망: ready-to-show 도 did-fail-load 도 오지 않는 경우.
@@ -95,10 +195,48 @@ function createWindow(): BrowserWindow {
   if (isDev && DEV_SERVER_URL) {
     void win.loadURL(DEV_SERVER_URL)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'))
+    void win.loadURL(`${APP_ORIGIN}/index.html`)
+    // 서버 주소 없이 패키징된 앱은 **화면이 뜬 뒤에** 조용히 실패한다 —
+    // 로그인 요청이 갈 곳이 없어 「서버에 연결할 수 없습니다」만 남고, 그 말은
+    // 서버가 죽은 것처럼 읽힌다. 빌드가 잘못됐다는 사실을 앞에서 말한다.
+    if (!SERVER_URL) {
+      win.webContents.once('did-finish-load', () => paint(win, misconfiguredPage()))
+    }
   }
 
   return win
+}
+
+/* ── 앱 스킴 핸들러 ────────────────────────────────────── */
+
+/**
+ * `waggle-app://desktop/...` 를 패키징된 renderer 디렉터리에 매핑한다.
+ *
+ * 경로 이탈(`../`)은 **여기서 막는다** — 핸들러가 임의 파일을 읽어 주면
+ * contextIsolation·sandbox 를 걸어 둔 의미가 없다.
+ */
+function registerAppProtocol(): void {
+  const rendererDir = normalize(join(__dirname, '../renderer'))
+
+  protocol.handle(APP_SCHEME, async (request) => {
+    const url = new URL(request.url)
+    if (url.host !== APP_HOST) return new Response('not found', { status: 404 })
+
+    const rel = decodeURIComponent(url.pathname)
+    const target = normalize(join(rendererDir, rel === '/' ? '/index.html' : rel))
+    if (target !== rendererDir && !target.startsWith(rendererDir + sep)) {
+      return new Response('forbidden', { status: 403 })
+    }
+
+    // CSP 는 여기서 붙이지 않는다 — `applyCsp()` 의 `onHeadersReceived` 가 이 스킴의
+    // 응답까지 덮는 것을 확인했다(Electron 43). 양쪽에서 붙이면 헤더가 두 벌로 나가고,
+    // 나중에 한쪽만 고치는 순간 «어느 쪽이 실제 정책인가» 를 아무도 모르게 된다.
+    try {
+      return await net.fetch(pathToFileURL(target).toString())
+    } catch {
+      return new Response('not found', { status: 404 })
+    }
+  })
 }
 
 /* ── 콘텐츠 보안 정책 ──────────────────────────────────── */
@@ -126,7 +264,18 @@ const CSP_BASE = [
   "form-action 'none'",
 ]
 
-const CSP_PROD = [...CSP_BASE, "script-src 'self'", "connect-src 'self'"].join('; ')
+/**
+ * `connect-src` 에 **서버 오리진을 명시**한다.
+ *
+ * renderer 는 `waggle-app://desktop` 에서 돌고 API 는 다른 오리진이므로,
+ * `'self'` 만 두면 로그인 요청부터 CSP 에 막힌다 — 그리고 CSP 위반은 화면에
+ * 아무 말도 남기지 않는다(콘솔에만 뜬다). 빌드 시점에 아는 값이니 박아 둔다.
+ */
+const CSP_PROD = [
+  ...CSP_BASE,
+  "script-src 'self'",
+  `connect-src 'self'${SERVER_ORIGIN ? ` ${SERVER_ORIGIN}` : ''}`,
+].join('; ')
 
 /**
  * dev 는 Vite 가 요구하는 만큼만 푼다 — React Refresh 프리앰블(인라인 스크립트)과
@@ -135,9 +284,13 @@ const CSP_PROD = [...CSP_BASE, "script-src 'self'", "connect-src 'self'"].join('
 const CSP_DEV = [
   ...CSP_BASE,
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  "connect-src 'self' ws://localhost:* http://localhost:*",
+  `connect-src 'self' ws://localhost:* http://localhost:*${SERVER_ORIGIN ? ` ${SERVER_ORIGIN}` : ''}`,
 ].join('; ')
 
+/**
+ * 이 훅은 `waggle-app://` 응답에도 걸린다 — 패키징된 renderer 의 문서가 그 스킴으로
+ * 오므로, 여기 한 곳이 앱 전체의 CSP 단일 출처다.
+ */
 function applyCsp(): void {
   const policy = isDev ? CSP_DEV : CSP_PROD
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -152,7 +305,8 @@ function applyCsp(): void {
 function isAllowedAppOrigin(url: string): boolean {
   try {
     const u = new URL(url)
-    if (u.protocol === 'file:') return true
+    // `file:` 은 더 이상 앱 오리진이 아니다 — 패키징 renderer 는 전용 스킴으로 뜬다.
+    if (u.protocol === `${APP_SCHEME}:` && u.host === APP_HOST) return true
     if (isDev && DEV_SERVER_URL && url.startsWith(DEV_SERVER_URL)) return true
     return false
   } catch {
@@ -298,17 +452,24 @@ function registerIpc(): void {
     return result.filePaths[0]
   })
 
-  /** 로컬 브로커 시작 — 선택한 workdir 에서 파일 읽기·쓰기·명령 실행. */
-  ipcMain.handle('waggle:start-broker', async (_event, workdir: unknown, apiKey: unknown) => {
-    if (typeof workdir !== 'string' || typeof apiKey !== 'string') {
-      throw new Error('workdir와 apiKey가 필요합니다')
+  /**
+   * 로컬 브로커 연결 — 승인한 폴더로 **서버에 붙는다.**
+   *
+   * 주소는 **패키징 빌드가 정한 것이 이긴다.** renderer 가 준 값을 그대로 믿으면,
+   * 화면 쪽 결함 하나가 사용자의 파일과 세션 토큰을 임의의 서버로 보내는 길이 된다.
+   * 개발 빌드에서만 renderer 의 오리진(Vite dev 서버, `/api` 를 프록시한다)을 받는다.
+   */
+  ipcMain.handle('waggle:start-broker', async (_event, baseUrl: unknown, token: unknown, workdir: unknown) => {
+    if (typeof token !== 'string' || typeof workdir !== 'string' || !token || !workdir) {
+      throw new Error('세션 토큰과 workdir 가 필요합니다')
     }
-    const url = await startLocalBroker(workdir, apiKey)
-    return { url, workdir }
+    const base = SERVER_URL || (typeof baseUrl === 'string' ? baseUrl : '')
+    if (!isSafeExternal(base)) throw new Error('서버 주소가 올바르지 않습니다')
+    return connectBroker(base, token, workdir)
   })
 
   ipcMain.handle('waggle:stop-broker', () => {
-    stopLocalBroker()
+    disconnectBroker()
     return true
   })
 
@@ -346,7 +507,12 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(() => {
+    // 코드 지도를 둘 자리. 큰 저장소를 앱 켤 때마다 처음부터 훑으면
+    // 첫 질문이 몇 분씩 걸린다 — 껐다 켜도 남게 디스크에 적어 둔다.
+    setIndexDir(join(app.getPath('userData'), 'code-index'))
     applyCsp()
+    // 창을 만들기 «전»에 등록한다 — 창이 먼저 뜨면 첫 로드가 ERR_UNKNOWN_URL_SCHEME 로 죽는다.
+    registerAppProtocol()
     registerProtocol()
     registerIpc()
     mainWindow = createWindow()
@@ -364,6 +530,9 @@ if (!app.requestSingleInstanceLock()) {
       if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow()
     })
   })
+
+  // 서버가 기다리던 명령을 타임아웃까지 붙잡고 있지 않도록 나가면서 알린다.
+  app.on('before-quit', () => disconnectBroker())
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()

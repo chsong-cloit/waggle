@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PRIORITY_LABEL, TYPE_LABEL, josa } from '@waggle/contracts'
+import { PRIORITY_LABEL, SIZES, TYPE_LABEL, josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import { TypeBadge } from '@/components/primitives'
+import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
 
 /**
  * `issue` — 이슈 한 장(R-22~R-28).
  *
- * 본문은 **탭으로 갈라 놓는다**(시안 Issue1~6). 한 화면에 설명·하위·링크·활동·코멘트를
- * 모두 세로로 쌓으면 코멘트를 읽으려고 매번 스크롤을 내려야 한다.
+ * 본문은 **한 장으로 이어 놓는다.** 한때 설명·하위·링크·활동·코멘트를 탭으로 갈라
+ * 놓았는데, 탭은 「지금 안 보이는 것은 없는 것」으로 만든다 — 하위태스크가 몇 개인지,
+ * 누가 무슨 코멘트를 남겼는지 보려면 매번 눌러 봐야 했고, 이슈 하나를 파악하려면
+ * 탭 다섯 개를 순회해야 했다. 이제 위에서 아래로 쭉 읽고, 머리의 절 이름은
+ * **그 자리로 데려다주는 이정표**다 — 가르는 것이 아니라 건너뛰는 것이다.
  *
  * 옮기지 못할 때는 **막은 규칙을 전부** 보여 준다(시안 Issue7). 실패한 것만 보이면
  * 「3건 중 2건이 안 됐다」의 3이 어디서 온 숫자인지 알 수 없다.
  */
 
-interface Child { id: string; key: string; title: string; statusId: string | null; assigneeId: string | null }
+interface Child {
+  id: string; key: string; title: string
+  statusId: string | null; assigneeId: string | null
+  priority: string; size: number | null; dueOn: string | null
+}
 
 interface Issue {
   id: string
@@ -39,6 +47,9 @@ interface Issue {
   dueOn: string | null
   version: number
   children: Child[]
+  /** 위로 가는 길 — 하위태스크의 부모, 이슈의 상위 에픽. 없으면 `null`. */
+  parent: { id: string; key: string; title: string; level: string; type: string } | null
+  epic: { id: string; key: string; title: string } | null
 }
 
 interface Comment { id: string; authorId: string; body: string; mentions: string[]; editedAt: string | null; createdAt: string }
@@ -60,6 +71,7 @@ interface AiSummary {
 /** 실행 종류를 사람 말로. 모르는 종류는 원문을 남긴다 — 지어내지 않는다. */
 const RUN_KIND_LABEL: Record<string, string> = {
   epic_split: '이슈로 쪼개기',
+  subtask_split: '하위태스크로 쪼개기',
   issue_draft: '설명 채우기',
   estimate: '크기 추정',
   query_draft: '조건 만들기',
@@ -68,7 +80,10 @@ const RUN_KIND_LABEL: Record<string, string> = {
 interface TransitionCheck { type: string; label: string; ok: boolean; message: string; goTo?: { kind: string; ref: string } }
 interface DenyDetail { from: string; to: string; total: number; failedCount: number; checks: TransitionCheck[] }
 
-type TabId = 'body' | 'children' | 'links' | 'activity' | 'comments' | 'attachments'
+type SectionId = 'body' | 'children' | 'links' | 'attachments' | 'comments' | 'activity'
+
+/** 붙박이 이정표 높이(px). 절로 데려갈 때 이만큼 위를 남긴다 — 안 남기면 절의 머리가 이정표에 가린다. */
+const NAV_HEIGHT = 48
 
 const LINK_KIND_LABEL: Record<string, string> = {
   blocks: '블로킹', blocked_by: '블로킹됨', relates: '관련', duplicates: '중복', duplicated_by: '중복됨',
@@ -76,7 +91,7 @@ const LINK_KIND_LABEL: Record<string, string> = {
 
 export function IssueDetail({ issueKey }: { issueKey: string }) {
   const [issue, setIssue] = useState<Issue | null>(null)
-  const [tab, setTab] = useState<TabId>('body')
+  const [active, setActive] = useState<SectionId>('body')
   const [comments, setComments] = useState<Comment[]>([])
   const [activities, setActivities] = useState<Activity[]>([])
   const [links, setLinks] = useState<LinkRow[]>([])
@@ -93,6 +108,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const [deny, setDeny] = useState<DenyDetail | null>(null)
   const [copied, setCopied] = useState(false)
 
+  const scrollRef = useRef<HTMLDivElement>(null)
   const me = getMe()
 
   const load = useCallback(async () => {
@@ -134,6 +150,58 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
 
   useEffect(() => { void load() }, [load])
 
+  /**
+   * 지금 읽고 있는 절을 이정표가 따라간다. 절 목록을 의존성으로 넘기지 않고
+   * 스크롤 때마다 DOM에서 읽는다 — 팀 필드가 뒤늦게 붙어 높이가 바뀌어도
+   * 다시 재는 쪽이 맞다.
+   */
+  useEffect(() => {
+    const box = scrollRef.current
+    if (!box) return
+    const onScroll = () => {
+      const secs = [...box.querySelectorAll<HTMLElement>('[data-section]')]
+      if (secs.length === 0) return
+      // 바닥에 닿으면 마지막 절이다 — 짧은 절은 끝내 머리 밑까지 못 올라와서, 이 줄이 없으면 영영 안 켜진다
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8
+      // 이정표 바로 아래 한 줄을 기준선으로 삼는다 — 데려간 절이 곧바로 켜지도록 이정표 높이와 같은 수를 쓴다
+      const line = box.scrollTop + NAV_HEIGHT + 12
+      const cur = atBottom ? secs[secs.length - 1] : (secs.filter((el) => el.offsetTop <= line).pop() ?? secs[0])
+      setActive(cur.dataset.section as SectionId)
+    }
+    onScroll()
+    box.addEventListener('scroll', onScroll, { passive: true })
+    return () => box.removeEventListener('scroll', onScroll)
+  }, [issue?.id])
+
+  /**
+   * 그 자리로 데려간다. **`behavior: 'smooth'` 를 쓰지 않는다** — 부드러운 스크롤이
+   * 꺼진 런타임(일렉트론 · 애니메이션을 끈 환경)에서는 아무 일도 없이 조용히 지나가고,
+   * 그러면 이정표를 눌러도 화면이 안 움직인다. 안 움직이는 이정표는 없는 것만 못하다.
+   */
+  const scrollToEl = useCallback((el: HTMLElement) => {
+    scrollRef.current?.scrollTo({ top: Math.max(0, el.offsetTop - NAV_HEIGHT) })
+  }, [])
+
+  const jumpTo = useCallback((id: SectionId) => {
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-section="${id}"]`)
+    if (el) scrollToEl(el)
+    setActive(id)
+  }, [scrollToEl])
+
+  /**
+   * 거절 패널의 «이동» — 예전에는 `#field-…` 링크였다. 해시 라우터를 쓰는 앱에서
+   * 그건 주소의 `?key=` 를 통째로 날려, 눌러서 간 자리를 새로고침하면 이슈가 사라졌다.
+   * 주소는 두고 그 자리로 데려간다.
+   */
+  const jumpToField = useCallback((ref: string) => {
+    const el = scrollRef.current?.querySelector<HTMLElement>(`#field-${CSS.escape(ref)}`)
+    if (!el) return
+    scrollToEl(el)
+    // 잠깐 테를 두른다 — 어디로 데려왔는지 말하지 않으면 «이동»은 화면이 한 번 흔들린 것과 구별되지 않는다
+    el.classList.add('ring-2', 'ring-accent-bar', 'rounded-md')
+    setTimeout(() => el.classList.remove('ring-2', 'ring-accent-bar', 'rounded-md'), 1400)
+  }, [scrollToEl])
+
   const patch = async (body: Record<string, unknown>) => {
     if (!issue) return
     try {
@@ -173,7 +241,6 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
     )
   }
 
-  const status = statuses.find((s) => s.id === issue.statusId)
   const doneIds = statuses.filter((s) => s.category === 'done').map((s) => s.id)
   const doneChildren = issue.children.filter((c) => c.statusId && doneIds.includes(c.statusId)).length
 
@@ -183,13 +250,13 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
    * 있어서는 안 되는 폼이 생기고, 눌러 봐야 서버가 거절한다.
    */
   const isEpic = issue.level === 'epic'
-  const TABS: Array<{ id: TabId; label: string; count?: number }> = [
+  const SECTIONS: Array<{ id: SectionId; label: string; count?: number }> = [
     { id: 'body', label: '본문' },
-    ...(isEpic ? [] : [{ id: 'children' as TabId, label: '하위태스크', count: issue.children.length }]),
+    ...(isEpic ? [] : [{ id: 'children' as SectionId, label: '하위태스크', count: issue.children.length }]),
     { id: 'links', label: '링크', count: links.length },
-    { id: 'activity', label: '활동' },
-    { id: 'comments', label: '코멘트', count: comments.length },
     { id: 'attachments', label: '첨부', count: attachments.length },
+    { id: 'comments', label: '코멘트', count: comments.length },
+    { id: 'activity', label: '활동', count: activities.length },
   ]
 
   return (
@@ -215,6 +282,24 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
           {copied ? '복사했습니다' : '키 복사'}
         </button>
         <div className="flex-1" />
+        {/* **이슈에서 코딩 세션을 연다.**
+            에픽에 안 묶여 있어도 연다 — 급히 들어온 버그 하나를 고치려고 먼저 에픽부터
+            만들게 하지 않는다. 대신 그 세션은 이 이슈 하나만 보고 간다.
+            에픽 자체는 대상이 아니다: 에픽은 «하는 일»이 아니라 묶음이다. */}
+        {!isEpic && (
+          <button
+            onClick={async () => {
+              try {
+                const s = await api.post<{ id: string }>('/api/sessions', { issueId: issue.id })
+                window.location.hash = `#/code-session?session=${s.id}`
+              } catch (e) { setError((e as ApiError).message) }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+          >
+            <Icon paths={icons['code-session']} size={13} className="flex-none text-ink-secondary" />
+            AI로 짓기
+          </button>
+        )}
         {transitions.map((t) => (
           <button
             key={t.id}
@@ -242,63 +327,91 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
           statuses={statuses}
           onClose={() => setDeny(null)}
           onMoveTo={(to, reason) => void move(to, reason)}
+          onGoToField={jumpToField}
         />
       )}
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex flex-none items-start gap-2 px-4 pt-4">
+        {/* 한 장으로 이어 붙인 본문. `relative` 는 이정표가 절의 위치를 재는 기준이다 — 빼면 스파이가 엉뚱한 절을 가리킨다. */}
+        <div ref={scrollRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
+          {/*
+            위로 가는 길. 하위태스크를 열었을 때 **어느 이슈의 하위인지**가 없으면
+            계층은 화면에서 끊긴다 — 키만 보고는 위가 무엇인지 알 수 없다.
+          */}
+          <Breadcrumb issue={issue} />
+
+          <div className="flex items-start gap-2 px-4 pt-1">
             <TitleField value={issue.title} onSave={(v) => void patch({ title: v })} />
           </div>
 
-          <nav className="mt-3 flex flex-none gap-1 border-b border-border px-4" aria-label="이슈 내용">
-            {TABS.map((t) => (
+          {/*
+            탭이 아니라 **이정표**다 — 눌러도 아무것도 감추지 않고 그 자리로 데려간다.
+            읽는 자리를 따라 스스로 옮겨 붙으므로, 지금 어디를 보고 있는지도 함께 말한다.
+          */}
+          <nav className="sticky top-0 z-10 mt-3 flex gap-1 border-b border-border bg-canvas px-4" aria-label="이슈 내용">
+            {SECTIONS.map((sec) => (
               <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                aria-current={tab === t.id ? 'page' : undefined}
+                key={sec.id}
+                type="button"
+                onClick={() => jumpTo(sec.id)}
+                aria-current={active === sec.id ? 'true' : undefined}
                 className={cn(
                   'flex items-center gap-1.5 border-b-2 px-3 py-2 text-body-sm',
-                  tab === t.id ? 'border-b-accent-bar font-semibold text-foreground' : 'border-b-transparent text-ink-secondary hover:text-foreground',
+                  active === sec.id ? 'border-b-accent-bar font-semibold text-foreground' : 'border-b-transparent text-ink-secondary hover:text-foreground',
                 )}
               >
-                {t.label}
-                {t.count !== undefined && t.count > 0 && (
-                  <span className="font-mono text-mono-sm text-ink-secondary">{t.count}</span>
+                {sec.label}
+                {sec.count !== undefined && sec.count > 0 && (
+                  <span className="font-mono text-mono-sm text-ink-secondary">{sec.count}</span>
                 )}
               </button>
             ))}
           </nav>
 
-          <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
-            {tab === 'body' && (
-              <BodyTab issue={issue} onPatch={patch} />
+          {/* 아래 여백은 장식이 아니다 — 마지막 절이 머리 밑까지 올라올 자리가 없으면 «코멘트»를 눌러도 화면이 안 움직인다. */}
+          <div className="flex flex-col gap-4 px-4 pb-[30vh] pt-4">
+            <Section id="body" title="본문">
+              <BodySection issue={issue} onPatch={patch} />
+            </Section>
+
+            {!isEpic && (
+              <Section
+                id="children"
+                title="하위태스크"
+                count={issue.children.length > 0 ? `${doneChildren} / ${issue.children.length}` : undefined}
+              >
+                <ChildrenSection
+                  issue={issue} statuses={statuses} members={members}
+                  onAdded={() => void load()}
+                />
+              </Section>
             )}
-            {tab === 'children' && !isEpic && (
-              <ChildrenTab
-                issue={issue} statuses={statuses} done={doneChildren}
-                onAdded={() => void load()}
-              />
-            )}
-            {tab === 'links' && (
-              <LinksTab issue={issue} links={links} onChanged={() => void load()} />
-            )}
-            {tab === 'activity' && <ActivityTab activities={activities} members={members} />}
-            {tab === 'comments' && (
-              <CommentsTab
+
+            <Section id="links" title="링크" count={links.length > 0 ? String(links.length) : undefined}>
+              <LinksSection issue={issue} links={links} onChanged={() => void load()} />
+            </Section>
+
+            <Section id="attachments" title="첨부" count={attachments.length > 0 ? String(attachments.length) : undefined}>
+              <AttachmentsSection issue={issue} attachments={attachments} onChanged={() => void load()} />
+            </Section>
+
+            <Section id="comments" title="코멘트" count={comments.length > 0 ? String(comments.length) : undefined}>
+              <CommentsSection
                 issue={issue} comments={comments} members={members}
                 onChanged={async () => setComments(await api.get<Comment[]>(`/api/issues/${issue.id}/comments`))}
               />
-            )}
-            {tab === 'attachments' && (
-              <AttachmentsTab issue={issue} attachments={attachments} onChanged={() => void load()} />
-            )}
+            </Section>
+
+            <Section id="activity" title="활동" count={activities.length > 0 ? String(activities.length) : undefined}>
+              <ActivitySection activities={activities} members={members} />
+            </Section>
           </div>
         </div>
 
         <SidePanel
           issue={issue}
-          status={status}
+          statuses={statuses}
+          onMove={(to) => void move(to)}
           members={members}
           epics={epics}
           sprints={sprints}
@@ -307,6 +420,72 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
         />
       </div>
     </div>
+  )
+}
+
+/**
+ * 절 하나.
+ *
+ * **머리에 붙는 이름은 이정표의 이름과 글자 그대로 같다.** 한 장으로 편 뒤 한동안
+ * 이정표는 «본문»이라 하고 그 자리 머리는 «설명»이라 했다 — 그러면 어디서 어디까지가
+ * 한 절인지 읽을 수 없고, 화면은 제목 없는 글 뭉치가 된다.
+ *
+ * 테두리로 경계를 긋는 방식은 백로그의 묶음과 **같은 언어**다. 화면마다 다른 방식으로
+ * 경계를 그으면 같은 앱으로 안 보인다.
+ */
+function Section({
+  id, title, count, actions, children,
+}: {
+  id: SectionId
+  title: string
+  count?: string
+  actions?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <div data-section={id} className="rounded-lg border border-line">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2">
+        <h2 className="m-0 text-body-sm font-semibold text-foreground">{title}</h2>
+        {count && <span className="font-mono text-mono-sm text-ink-secondary">{count}</span>}
+        {actions && <><div className="flex-1" />{actions}</>}
+      </div>
+      <div className="px-3 py-3">{children}</div>
+    </div>
+  )
+}
+
+/**
+ * 에픽 › 부모 이슈 › 지금.
+ *
+ * 없는 단은 그리지 않는다 — 에픽에 안 붙은 이슈에 «에픽 없음»을 적으면 계층이 아니라
+ * 빈칸을 읽게 된다. 대신 **지금 어느 단인지**는 언제나 적는다.
+ */
+function Breadcrumb({ issue }: { issue: Issue }) {
+  const level = issue.level === 'epic' ? '에픽' : issue.level === 'subtask' ? '하위태스크' : '이슈'
+  return (
+    <nav aria-label="계층" className="flex flex-wrap items-center gap-1 px-4 pt-3 text-label text-ink-secondary">
+      {issue.epic && (
+        <>
+          <a href="#/epics" className="rounded px-1 py-0.5 text-ink-secondary no-underline hover:bg-inset hover:text-foreground">
+            에픽 · {issue.epic.title}
+          </a>
+          <Icon paths={icons.chevronRight} size={10} className="flex-none" />
+        </>
+      )}
+      {issue.parent && (
+        <>
+          <a
+            href={`#/issue?key=${issue.parent.key}`}
+            className="flex items-center gap-1 rounded px-1 py-0.5 text-ink-secondary no-underline hover:bg-inset hover:text-foreground"
+          >
+            <span className="font-mono text-mono-sm">{issue.parent.key}</span>
+            <span className="max-w-60 truncate">{issue.parent.title}</span>
+          </a>
+          <Icon paths={icons.chevronRight} size={10} className="flex-none" />
+        </>
+      )}
+      <span className="rounded-sm bg-inset px-1.5 py-0.5 text-foreground">{level}</span>
+    </nav>
   )
 }
 
@@ -330,9 +509,9 @@ function TitleField({ value, onSave }: { value: string; onSave: (v: string) => v
   )
 }
 
-// ─────────────────────────── 본문 탭 ───────────────────────────
+// ─────────────────────────── 본문 절 ───────────────────────────
 
-function BodyTab({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<string, unknown>) => Promise<void> }) {
+function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<string, unknown>) => Promise<void> }) {
   const [desc, setDesc] = useState(issue.description)
   const [aiBusy, setAiBusy] = useState(false)
   const [aiNote, setAiNote] = useState<string | null>(null)
@@ -570,49 +749,162 @@ function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<stri
   )
 }
 
-// ─────────────────────── 하위태스크 탭 ───────────────────────
+// ─────────────────────── 하위태스크 절 ───────────────────────
 
-function ChildrenTab({
-  issue, statuses, done, onAdded,
-}: { issue: Issue; statuses: StatusRow[]; done: number; onAdded: () => void }) {
-  const [title, setTitle] = useState('')
+/** 새 하위태스크의 초안. 타입은 없다 — 서버가 `subtask` 로 고정한다(R-38). */
+interface ChildDraft {
+  title: string
+  assigneeId: string
+  priority: string
+  size: string
+  dueOn: string
+  description: string
+}
+const EMPTY_CHILD: ChildDraft = { title: '', assigneeId: '', priority: 'normal', size: '', dueOn: '', description: '' }
+
+/** AI 가 낸 하위태스크 후보 — **아직 만들어지지 않았다.** 사람이 고른 것만 만들어진다(R-87). */
+interface SplitResult { runId: string; candidates: SplitCandidate[] }
+
+/**
+ * 하위태스크 — **이슈 한 건이다.**
+ *
+ * 제목만 받던 시절에는 등록하자마자 그 하위를 열어 담당·크기·기한을 다시 채워야 했다.
+ * 등록 자리에서 채울 수 있는 것은 여기서 채운다. 나머지(라벨·완료 조건·링크)는
+ * 하위태스크 자신의 한 장에 있다 — 키를 누르면 같은 화면이 열린다.
+ *
+ * 손으로 적는 길 옆에 **AI로 쪼개는 길**을 둔다. 에픽의 «이슈로 쪼개기»와 같은 절차다 —
+ * 요청을 자연어로 적고, 후보를 받고, 고른 것만 만들어지고, 10초 안에 되돌린다.
+ */
+function ChildrenSection({
+  issue, statuses, members, onAdded,
+}: {
+  issue: Issue
+  statuses: StatusRow[]
+  members: Member[]
+  onAdded: () => void
+}) {
+  const [draft, setDraft] = useState<ChildDraft>(EMPTY_CHILD)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
+  // AI 쪼개기
+  const [aiOpen, setAiOpen] = useState(false)
+  const [instruction, setInstruction] = useState('')
+  const [needsInstruction, setNeedsInstruction] = useState(false)
+  const [splitting, setSplitting] = useState(false)
+  const [split, setSplit] = useState<SplitResult | null>(null)
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [undoToken, setUndoToken] = useState<string | null>(null)
+
+  const canSplit = issue.level !== 'subtask'
+
+  useEffect(() => {
+    if (!canSplit) return
+    void api.get<{ needsInstruction?: boolean }>(`/api/issues/${issue.id}/split/eligibility`)
+      .then((r) => setNeedsInstruction(!!r.needsInstruction))
+      .catch(() => setNeedsInstruction(false))
+  }, [issue.id, canSplit])
+
+  const set = <K extends keyof ChildDraft>(k: K, v: ChildDraft[K]) => setDraft((d) => ({ ...d, [k]: v }))
+
   const add = async () => {
-    if (!title.trim()) return
+    if (!draft.title.trim()) { setErr('제목을 입력하세요.'); return }
+    setBusy(true)
     try {
-      await api.post('/api/issues', { parentId: issue.id, title: title.trim() })
-      setTitle(''); setErr(null); onAdded()
+      await api.post('/api/issues', {
+        parentId: issue.id,
+        title: draft.title.trim(),
+        description: draft.description.trim(),
+        assigneeId: draft.assigneeId || null,
+        priority: draft.priority,
+        size: draft.size ? Number(draft.size) : null,
+        dueOn: draft.dueOn || null,
+      })
+      setDraft(EMPTY_CHILD); setErr(null); setOpen(false); onAdded()
     } catch (e) {
       setErr((e as ApiError).text)
+    } finally {
+      setBusy(false)
     }
+  }
+
+  const runSplit = async () => {
+    setSplitting(true); setErr(null)
+    try {
+      const said = instruction.trim()
+      const res = await api.post<SplitResult>(`/api/issues/${issue.id}/split`, said ? { instruction: said } : {})
+      setSplit(res)
+      // 이미 있는 것과 겹치는 후보는 처음부터 빼 둔다 — 켜 두면 «만들기»가 중복을 만든다
+      setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
+    } catch (e) {
+      setErr((e as ApiError).text)
+    } finally {
+      setSplitting(false)
+    }
+  }
+
+  const createPicked = async () => {
+    if (!split || picked.size === 0) return
+    setBusy(true)
+    try {
+      const items = split.candidates.filter((_, i) => picked.has(i))
+        .map((c) => ({ title: c.title, description: c.description, dod: c.dod, size: c.size }))
+      const res = await api.post<{ undoToken: string }>(`/api/issues/${issue.id}/split/create`, { items })
+      setSplit(null); setInstruction(''); setAiOpen(false)
+      setUndoToken(res.undoToken)
+      setTimeout(() => setUndoToken(null), 10_000)
+      onAdded()
+    } catch (e) {
+      setErr((e as ApiError).text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const patchCandidate = (i: number, patch: Partial<SplitCandidate>) => {
+    if (!split) return
+    const next = [...split.candidates]
+    next[i] = { ...next[i], ...patch }
+    setSplit({ ...split, candidates: next })
   }
 
   return (
     <section>
-      <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">하위태스크</h2>
-        {issue.children.length > 0 && (
-          <span className="font-mono text-mono-sm text-ink-secondary">{done} / {issue.children.length}</span>
-        )}
-        <span className="h-px flex-1 bg-line" />
-      </div>
-
       {issue.children.length === 0
-        ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">하위태스크가 없습니다.</p>
+        ? <p className="m-0 text-body-sm text-ink-secondary">하위태스크가 없습니다.</p>
         : (
-          <ul className="m-0 mt-2 list-none">
-            {issue.children.map((c) => {
-              const st = statuses.find((s) => s.id === c.statusId)
-              return (
-                <li key={c.id} className="flex items-center gap-3 border-b border-line py-1.5 text-body-sm">
-                  <a href={`#/issue?key=${c.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{c.key}</a>
-                  <a href={`#/issue?key=${c.key}`} className="flex-1 text-foreground no-underline hover:underline">{c.title}</a>
-                  {st && <StatusDot name={st.name} category={st.category} />}
-                </li>
-              )
-            })}
-          </ul>
+          <table className="w-full border-collapse text-body-sm">
+            <thead>
+              <tr className="border-b border-line text-left">
+                {['키', '제목', '담당', '우선순위', '크기', '종료 예정', '상태'].map((h) => (
+                  <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {issue.children.map((c) => {
+                const st = statuses.find((s) => s.id === c.statusId)
+                return (
+                  <tr key={c.id} className="border-b border-line">
+                    <td className="whitespace-nowrap px-2 py-1.5">
+                      <a href={`#/issue?key=${c.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{c.key}</a>
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <a href={`#/issue?key=${c.key}`} className="text-foreground no-underline hover:underline">{c.title}</a>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-foreground">
+                      {members.find((m) => m.id === c.assigneeId)?.name ?? <span className="text-ink-secondary">담당 없음</span>}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-foreground">{PRIORITY_LABEL[c.priority] ?? c.priority}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.size ?? '—'}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.dueOn ?? '—'}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5">{st && <StatusDot name={st.name} category={st.category} />}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         )}
 
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
@@ -621,33 +913,237 @@ function ChildrenTab({
         하위태스크는 **더 아래를 갖지 않는다**(R-38, 2단으로 끝난다).
         폼을 그려 두면 눌러 봐야 서버가 거절한다 — 못 하는 일은 애초에 안 보여 준다.
       */}
-      {issue.level === 'subtask'
+      {!canSplit
         ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">하위태스크는 더 아래를 갖지 않습니다.</p>
         : (
           <>
-            <div className="mt-3 flex gap-2">
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void add() }}
-                placeholder="하위 이슈 제목"
-                aria-label="하위 이슈 등록"
-                className="flex-1 rounded-md border border-line bg-canvas px-2.5 py-1 text-body-sm text-foreground"
-              />
-              <button onClick={() => void add()} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
-                하위 이슈 등록
-              </button>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {!open && (
+                <button
+                  type="button"
+                  onClick={() => setOpen(true)}
+                  className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+                >
+                  하위태스크 등록
+                </button>
+              )}
+              {!aiOpen && (
+                <button
+                  type="button"
+                  onClick={() => setAiOpen(true)}
+                  className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+                >
+                  AI로 쪼개기
+                </button>
+              )}
             </div>
-            <p className="m-0 mt-1 text-body-sm text-ink-secondary">하위는 타입을 고르지 않습니다 — 하위태스크로 만들어집니다.</p>
+
+            {open && (
+              <div className="mt-3 rounded-md border border-line bg-canvas p-3">
+                <input
+                  value={draft.title}
+                  onChange={(e) => set('title', e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add() }}
+                  autoFocus
+                  placeholder="제목"
+                  aria-label="하위태스크 제목"
+                  className="w-full rounded-md border border-line bg-canvas px-2.5 py-1 text-body-sm text-foreground"
+                />
+
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <SubField label="담당">
+                    <select value={draft.assigneeId} onChange={(e) => set('assigneeId', e.target.value)} aria-label="하위태스크 담당" className={selectCls}>
+                      <option value="">담당 없음</option>
+                      {members.filter((m) => m.active).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                    </select>
+                  </SubField>
+                  <SubField label="우선순위">
+                    <select value={draft.priority} onChange={(e) => set('priority', e.target.value)} aria-label="하위태스크 우선순위" className={selectCls}>
+                      {Object.entries(PRIORITY_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  </SubField>
+                  <SubField label="크기">
+                    <select value={draft.size} onChange={(e) => set('size', e.target.value)} aria-label="하위태스크 크기" className={selectCls}>
+                      <option value="">미입력</option>
+                      {SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </SubField>
+                  <SubField label="종료 예정">
+                    <input type="date" value={draft.dueOn} onChange={(e) => set('dueOn', e.target.value)} aria-label="하위태스크 종료 예정" className={selectCls} />
+                  </SubField>
+                </div>
+
+                <textarea
+                  value={draft.description}
+                  onChange={(e) => set('description', e.target.value)}
+                  rows={3}
+                  placeholder="설명"
+                  aria-label="하위태스크 설명"
+                  className="mt-2 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
+                />
+
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void add()}
+                    disabled={busy}
+                    className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+                  >
+                    {busy ? '등록 중' : '등록'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setOpen(false); setDraft(EMPTY_CHILD); setErr(null) }}
+                    className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset"
+                  >
+                    취소
+                  </button>
+                  <span className="text-body-sm text-ink-secondary">
+                    타입은 고르지 않습니다 — 하위태스크로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/*
+              **AI 에게 시킬 말.** 이슈 본문만 근거로 삼으면 설명이 빈 이슈에서는
+              제목을 되풀이한 후보만 나온다. 무엇을 하려는지는 이 이슈를 세운 사람이 안다 —
+              그 문장이 곧 근거이고, 근거 칩에 그대로 남는다.
+            */}
+            {aiOpen && (
+              <div className="mt-3 rounded-md border border-dashed border-ai-line bg-ai-surface p-3">
+                <label htmlFor={`split-${issue.id}`} className="text-label text-ink-secondary">
+                  AI에게 시킬 말
+                  {needsInstruction && <span className="text-warning"> · 이 이슈에 읽을 내용이 없어 이 칸이 필요합니다</span>}
+                </label>
+                <textarea
+                  id={`split-${issue.id}`}
+                  rows={2}
+                  value={instruction}
+                  onChange={(e) => setInstruction(e.target.value)}
+                  placeholder="예) 서버·화면·마이그레이션으로 나눠 주세요. 기존 데이터는 건드리지 않습니다."
+                  className="mt-1 w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
+                />
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void runSplit()}
+                    disabled={splitting || (needsInstruction && !instruction.trim())}
+                    className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {splitting ? '후보를 만드는 중…' : '하위태스크 후보 만들기'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setAiOpen(false); setErr(null) }}
+                    className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset"
+                  >
+                    닫기
+                  </button>
+                  {splitting && <span className="text-label text-ink-secondary" aria-live="polite">30초 안팎 걸립니다 — 끝나면 창이 뜹니다.</span>}
+                </div>
+              </div>
+            )}
           </>
         )}
+
+      {/* 후보 — 아직 만들어지지 않았다. 트레이 안에 그리면 스크롤 밑에 숨어 «아무 일도 안 일어난 것»이 된다. */}
+      {split && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+          role="dialog" aria-modal="true" aria-label="하위태스크 후보"
+          onClick={() => setSplit(null)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setSplit(null) }}
+        >
+          <div
+            className="flex max-h-[80vh] w-[680px] max-w-full flex-col overflow-hidden rounded-xl border border-dashed border-ai-line bg-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
+              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
+              <p className="m-0 min-w-0 flex-1 truncate text-body-sm text-foreground">
+                <b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSplit(null)}
+                className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+              >
+                닫기
+              </button>
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+              {split.candidates.length === 0 && (
+                <p className="m-0 text-body-sm text-ink-secondary">
+                  근거를 댈 수 있는 후보가 없었습니다. 무엇을 하려는지 «AI에게 시킬 말»에 적고 다시 눌러 보세요.
+                </p>
+              )}
+              {split.candidates.map((c, i) => (
+                <CandidateCard
+                  key={i}
+                  index={i}
+                  candidate={c}
+                  picked={picked.has(i)}
+                  onToggle={(on) => {
+                    const n = new Set(picked)
+                    if (on) n.add(i); else n.delete(i)
+                    setPicked(n)
+                  }}
+                  onPatch={(patch) => patchCandidate(i, patch)}
+                />
+              ))}
+            </div>
+
+            <div className="flex flex-none items-center justify-end gap-2 border-t border-line px-3 py-2">
+              <span className="mr-auto text-label text-ink-secondary">고른 것만 만들어집니다 · 만든 뒤 10초 안에 되돌릴 수 있습니다.</span>
+              <button
+                type="button"
+                onClick={() => void createPicked()}
+                disabled={picked.size === 0 || busy}
+                className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50"
+              >
+                {busy ? '만드는 중…' : `선택한 ${picked.size}건 만들기`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {undoToken && (
+        <div
+          className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
+          role="status" aria-live="polite"
+        >
+          하위태스크를 만들었습니다.
+          <button
+            type="button"
+            onClick={async () => {
+              try { await api.post('/api/issues/split/undo', { undoToken }); setUndoToken(null); onAdded() }
+              catch (e) { setErr((e as ApiError).text) }
+            }}
+            className="text-accent-strong underline"
+          >
+            되돌리기
+          </button>
+        </div>
+      )}
     </section>
   )
 }
 
-// ────────────────────────── 링크 탭 ──────────────────────────
+function SubField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-label text-ink-secondary">{label}</span>
+      {children}
+    </label>
+  )
+}
 
-function LinksTab({ issue, links, onChanged }: { issue: Issue; links: LinkRow[]; onChanged: () => void }) {
+// ────────────────────────── 링크 절 ──────────────────────────
+
+function LinksSection({ issue, links, onChanged }: { issue: Issue; links: LinkRow[]; onChanged: () => void }) {
   const [kind, setKind] = useState('blocks')
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Array<{ id: string; key: string; title: string }>>([])
@@ -675,15 +1171,10 @@ function LinksTab({ issue, links, onChanged }: { issue: Issue; links: LinkRow[];
 
   return (
     <section>
-      <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">관계</h2>
-        <span className="h-px flex-1 bg-line" />
-      </div>
-
       {links.length === 0
-        ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">이어 놓은 이슈가 없습니다.</p>
+        ? <p className="m-0 text-body-sm text-ink-secondary">이어 놓은 이슈가 없습니다.</p>
         : (
-          <table className="mt-2 w-full border-collapse text-body-sm">
+          <table className="w-full border-collapse text-body-sm">
             <thead>
               <tr className="border-b border-line text-left">
                 {['관계', '키', '제목', '작업'].map((h) => (
@@ -755,7 +1246,7 @@ function LinksTab({ issue, links, onChanged }: { issue: Issue; links: LinkRow[];
   )
 }
 
-// ────────────────────────── 활동 탭 ──────────────────────────
+// ────────────────────────── 활동 절 ──────────────────────────
 
 const FIELD_LABEL: Record<string, string> = {
   status: '상태', statusId: '상태', assignee: '담당', assigneeId: '담당',
@@ -772,7 +1263,7 @@ const ACTOR_STYLE: Record<string, { label: string; cls: string }> = {
   automation: { label: '자동화', cls: 'bg-warning-surface text-warning' },
 }
 
-function ActivityTab({ activities, members }: { activities: Activity[]; members: Member[] }) {
+function ActivitySection({ activities, members }: { activities: Activity[]; members: Member[] }) {
   const [actor, setActor] = useState('')
   const [field, setField] = useState('')
 
@@ -784,7 +1275,6 @@ function ActivityTab({ activities, members }: { activities: Activity[]; members:
   return (
     <section>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">활동</h2>
         <select value={actor} onChange={(e) => setActor(e.target.value)} aria-label="주체" className="rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-foreground">
           <option value="">주체 전체</option>
           {Object.entries(ACTOR_STYLE).map(([v, s]) => <option key={v} value={v}>{s.label}</option>)}
@@ -793,7 +1283,6 @@ function ActivityTab({ activities, members }: { activities: Activity[]; members:
           <option value="">필드 전체</option>
           {fields.map((f) => <option key={f} value={f}>{FIELD_LABEL[f] ?? f}</option>)}
         </select>
-        <span className="h-px flex-1 bg-line" />
       </div>
 
       {shown.length === 0
@@ -848,9 +1337,9 @@ function fmt(v: unknown): string {
   return String(v)
 }
 
-// ───────────────────────── 코멘트 탭 ─────────────────────────
+// ───────────────────────── 코멘트 절 ─────────────────────────
 
-function CommentsTab({
+function CommentsSection({
   issue, comments, members, onChanged,
 }: { issue: Issue; comments: Comment[]; members: Member[]; onChanged: () => Promise<void> }) {
   const [body, setBody] = useState('')
@@ -978,7 +1467,7 @@ function relative(iso: string): string {
   return new Date(iso).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })
 }
 
-// ────────────────────────── 첨부 탭 ──────────────────────────
+// ────────────────────────── 첨부 절 ──────────────────────────
 
 /** 큰 파일에서 `fromCharCode(...전체)` 는 스택을 넘긴다 — 잘라서 잇는다. */
 async function toBase64(file: File): Promise<string> {
@@ -991,7 +1480,7 @@ async function toBase64(file: File): Promise<string> {
   return btoa(binary)
 }
 
-function AttachmentsTab({ issue, attachments, onChanged }: { issue: Issue; attachments: AttachmentRow[]; onChanged: () => void }) {
+function AttachmentsSection({ issue, attachments, onChanged }: { issue: Issue; attachments: AttachmentRow[]; onChanged: () => void }) {
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -1020,15 +1509,10 @@ function AttachmentsTab({ issue, attachments, onChanged }: { issue: Issue; attac
       onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void upload(f) }}
       onDragOver={(e) => e.preventDefault()}
     >
-      <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">첨부</h2>
-        <span className="h-px flex-1 bg-line" />
-      </div>
-
       {attachments.length === 0
-        ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">첨부가 없습니다.</p>
+        ? <p className="m-0 text-body-sm text-ink-secondary">첨부가 없습니다.</p>
         : (
-          <ul className="m-0 mt-2 list-none">
+          <ul className="m-0 list-none">
             {attachments.map((a) => (
               <li key={a.id} className="flex items-center gap-3 border-b border-line py-1.5 text-body-sm">
                 <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 text-foreground no-underline hover:underline">{a.filename}</a>
@@ -1045,7 +1529,8 @@ function AttachmentsTab({ issue, attachments, onChanged }: { issue: Issue; attac
         )}
 
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
-      <label className="mt-3 flex cursor-pointer items-center justify-center rounded-lg border border-dashed border-drop-line bg-drop-surface px-4 py-6 text-body-sm text-ink-secondary">
+      {/* `relative` — 안의 `sr-only` 파일 입력이 페이지를 기준으로 삼지 않게 한다. */}
+      <label className="relative mt-3 flex cursor-pointer items-center justify-center rounded-lg border border-dashed border-drop-line bg-drop-surface px-4 py-6 text-body-sm text-ink-secondary">
         <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f) }} />
         {busy ? '올리는 중입니다.' : '파일을 끌어 놓거나 클립보드에서 붙여넣으세요. 눌러서 고를 수도 있습니다.'}
       </label>
@@ -1060,12 +1545,13 @@ function AttachmentsTab({ issue, attachments, onChanged }: { issue: Issue; attac
  * 「3건 중 2건」의 3이 무엇인지 알 수 있다. 예외는 사유 없이 통과하지 않는다(R-15).
  */
 function DenyPanel({
-  deny, onClose, statuses, onMoveTo,
+  deny, onClose, statuses, onMoveTo, onGoToField,
 }: {
   deny: DenyDetail
   onClose: () => void
   statuses: StatusRow[]
   onMoveTo: (to: string, reason: string) => void
+  onGoToField: (ref: string) => void
 }) {
   const [reason, setReason] = useState('')
   const [asking, setAsking] = useState(false)
@@ -1093,14 +1579,24 @@ function DenyPanel({
                 </span>
                 <span className="text-foreground">{c.label}</span>
                 <span className="text-ink-secondary">— {c.ok ? '충족' : c.message}</span>
-                {!c.ok && c.goTo && (
-                  <a
-                    href={c.goTo.kind === 'issue' ? `#/issue?key=${c.goTo.ref}` : `#field-${c.goTo.ref}`}
-                    className="ml-auto rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-panel"
-                  >
-                    이동
-                  </a>
-                )}
+                {!c.ok && c.goTo && (c.goTo.kind === 'issue'
+                  ? (
+                    <a
+                      href={`#/issue?key=${c.goTo.ref}`}
+                      className="ml-auto rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-panel"
+                    >
+                      이동
+                    </a>
+                  )
+                  : (
+                    <button
+                      type="button"
+                      onClick={() => onGoToField(c.goTo!.ref)}
+                      className="ml-auto rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-panel"
+                    >
+                      이동
+                    </button>
+                  ))}
               </li>
             ))}
           </ul>
@@ -1178,10 +1674,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const selectCls = 'w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground'
 
 function SidePanel({
-  issue, status, members, epics, sprints, meId, onPatch,
+  issue, statuses, onMove, members, epics, sprints, meId, onPatch,
 }: {
   issue: Issue
-  status: StatusRow | undefined
+  statuses: StatusRow[]
+  onMove: (to: string) => void
   members: Member[]
   epics: EpicRow[]
   sprints: SprintRow[]
@@ -1207,9 +1704,23 @@ function SidePanel({
 
   return (
     <aside className="w-72 flex-none overflow-y-auto border-l border-border bg-panel px-4 py-4">
+      {/*
+        상태도 **여기서 바꾼다.** 담당·에픽·우선순위·크기는 고칠 수 있는데 상태만 읽기 전용이라,
+        머리의 전이 버튼이 워크플로 조건에 걸려 하나도 안 뜨는 이슈는 상태를 바꿀 길 자체가 없었다.
+        고르면 판에서 카드를 끄는 것과 **같은 길**(`POST /transition`)을 탄다 — 규칙에 막히면
+        같은 거절 패널이 이유를 대고 «이번은 예외로»를 연다. 화면마다 할 수 있는 일이 다르면 안 된다.
+      */}
       {!isEpic && (
         <Field label="상태">
-          {status ? <StatusDot name={status.name} category={status.category} /> : <span className="text-ink-secondary">—</span>}
+          <select
+            value={issue.statusId ?? ''}
+            onChange={(e) => onMove(e.target.value)}
+            aria-label="상태"
+            className={selectCls}
+          >
+            {!issue.statusId && <option value="">—</option>}
+            {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
         </Field>
       )}
 
@@ -1268,7 +1779,7 @@ function SidePanel({
             className={selectCls}
           >
             <option value="">미입력</option>
-            {[1, 2, 3, 5, 8, 13, 21].map((s) => <option key={s} value={s}>{s}</option>)}
+            {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
           <button
             onClick={async () => {

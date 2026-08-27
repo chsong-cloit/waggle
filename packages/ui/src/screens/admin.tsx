@@ -32,6 +32,9 @@ export function Admin() {
   const [members, setMembers] = useState<Member[]>([])
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [preview, setPreview] = useState<{ skill: Skill; steps: Array<{ title: string }> } | null>(null)
+  const [draft, setDraft] = useState({ loginId: '', name: '', role: 'member' })
+  const [issued, setIssued] = useState<{ loginId: string; name: string; password: string } | null>(null)
+  const [busy, setBusy] = useState(false)
 
   const me = getMe()
   const isAdmin = me?.user.role === 'admin'
@@ -61,6 +64,52 @@ export function Admin() {
   const published = skills.filter((s) => s.published)
   const candidates = skills.filter((s) => !s.published)
   const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? '—'
+
+  /* ── 팀 계정 ───────────────────────────────────────
+   *
+   * 발급된 비밀번호는 **여기서 한 번만** 보인다. 서버가 평문을 갖고 있지 않으므로
+   * 이 화면을 떠나면 다시 볼 수 없다 — 그래서 지우기 전에 사람이 닫아야 한다.
+   */
+  const addMember = async () => {
+    const loginId = draft.loginId.trim().toLowerCase()
+    if (!loginId || !draft.name.trim()) {
+      setNote({ tone: 'bad', text: '아이디와 이름을 입력해 주세요.' })
+      return
+    }
+    setBusy(true)
+    try {
+      const r = await api.post<{ member: Member; password: string }>('/api/members', {
+        loginId, name: draft.name.trim(), role: draft.role,
+      })
+      setIssued({ loginId: r.member.loginId, name: r.member.name, password: r.password })
+      setDraft({ loginId: '', name: '', role: 'member' })
+      setNote(null)
+      await load()
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).text })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const patchMember = async (m: Member, body: { role?: string; active?: boolean }) => {
+    try {
+      await api.patch(`/api/members/${m.id}`, body)
+      await load()
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).text })
+    }
+  }
+
+  const resetPassword = async (m: Member) => {
+    try {
+      const r = await api.post<{ loginId: string; password: string }>(`/api/members/${m.id}/password`, {})
+      setIssued({ loginId: r.loginId, name: m.name, password: r.password })
+      setNote(null)
+    } catch (e) {
+      setNote({ tone: 'bad', text: (e as ApiError).text })
+    }
+  }
 
   const act = async (skill: Skill, publish: boolean) => {
     try {
@@ -197,10 +246,60 @@ export function Admin() {
             <span className="font-mono text-mono-sm text-ink-secondary">{members.length}</span>
             <span className="h-px flex-1 bg-line" />
           </div>
+          {/* 발급된 비밀번호 — 서버는 평문을 갖고 있지 않으므로 이 자리가 유일하다. */}
+          {issued && (
+            <div className="mt-2 rounded-md border border-accent bg-accent-surface px-3 py-2">
+              <p className="m-0 text-body-sm text-foreground">
+                <strong>{issued.name}</strong>({issued.loginId})의 비밀번호입니다. <strong>이 화면에만 보입니다</strong> — 본인에게 전달하세요.
+              </p>
+              <div className="mt-1 flex items-center gap-2">
+                <code className="rounded-sm bg-code-surface px-2 py-1 font-mono text-mono text-foreground">{issued.password}</code>
+                <button
+                  onClick={() => { void navigator.clipboard?.writeText(issued.password) }}
+                  className="rounded-md border border-line px-2 py-1 text-body-sm text-ink-secondary hover:text-foreground"
+                >복사</button>
+                <div className="flex-1" />
+                <button
+                  onClick={() => setIssued(null)}
+                  className="rounded-md px-2 py-1 text-body-sm text-ink-secondary hover:text-foreground"
+                >닫기</button>
+              </div>
+            </div>
+          )}
+
+          {/* 팀원 추가 — 여기가 없어서 시드가 만든 3명이 전부였다. */}
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-dashed border-line px-3 py-2">
+            <input
+              value={draft.loginId}
+              onChange={(e) => setDraft({ ...draft, loginId: e.target.value })}
+              placeholder="아이디 (영소문자)"
+              className="w-40 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-foreground"
+            />
+            <input
+              value={draft.name}
+              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              placeholder="이름"
+              className="w-32 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-foreground"
+            />
+            <select
+              value={draft.role}
+              onChange={(e) => setDraft({ ...draft, role: e.target.value })}
+              className="rounded-md border border-line bg-card px-2 py-1 text-body-sm text-foreground"
+            >
+              {Object.entries(ROLE_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
+            <button
+              onClick={() => void addMember()}
+              disabled={busy}
+              className="rounded-md bg-accent px-3 py-1 text-body-sm font-semibold text-on-accent disabled:opacity-50"
+            >{busy ? '추가하는 중' : '팀원 추가'}</button>
+            <span className="text-body-sm text-ink-secondary">비밀번호는 서버가 만들어 한 번 보여 줍니다.</span>
+          </div>
+
           <table className="mt-2 w-full border-collapse text-body-sm">
             <thead>
               <tr className="border-b border-line text-left">
-                {['이름', '아이디', '역할', '상태'].map((h) => (
+                {['이름', '아이디', '역할', '상태', '관리'].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                 ))}
               </tr>
@@ -210,7 +309,15 @@ export function Admin() {
                 <tr key={m.id} className={cn('border-b border-line', !m.active && 'opacity-60')}>
                   <td className="px-2 py-1.5 text-foreground">{m.name}</td>
                   <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{m.loginId}</td>
-                  <td className="px-2 py-1.5 text-ink-secondary">{ROLE_LABEL[m.role] ?? m.role}</td>
+                  <td className="px-2 py-1.5">
+                    <select
+                      value={m.role}
+                      onChange={(e) => void patchMember(m, { role: e.target.value })}
+                      className="rounded-md border border-line bg-card px-1.5 py-0.5 text-body-sm text-foreground"
+                    >
+                      {Object.entries(ROLE_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                    </select>
+                  </td>
                   <td className="px-2 py-1.5">
                     {m.active
                       ? <span className="text-ink-secondary">쓰는 중</span>
@@ -221,12 +328,24 @@ export function Admin() {
                         </span>
                       )}
                   </td>
+                  <td className="px-2 py-1.5 text-right">
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => void resetPassword(m)}
+                        className="rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:bg-inset hover:text-foreground"
+                      >비밀번호 재발급</button>
+                      <button
+                        onClick={() => void patchMember(m, { active: !m.active })}
+                        className="rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:bg-inset hover:text-foreground"
+                      >{m.active ? '사용 안 함' : '다시 쓰기'}</button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-            쓰지 않는 계정도 목록에 남습니다 — 지우면 과거 이슈의 담당이 누구였는지 말할 수 없습니다.
+            지우는 기능은 없습니다. 쓰지 않는 계정도 목록에 남습니다 — 지우면 과거 이슈의 담당이 누구였는지 말할 수 없습니다.
           </p>
         </section>
       </div>

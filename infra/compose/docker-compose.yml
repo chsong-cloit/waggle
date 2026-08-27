@@ -1,7 +1,9 @@
 # Waggle v2 로컬/파일럿 스택.
 #
-# A-18: 배포 단위는 단일 호스트의 Docker Compose 스택 하나. dev/파일럿/운영이
-# 동일 형상이고 설정만 env로 분리한다.
+# A-18: 배포 단위는 단일 호스트. 다만 **DB 는 이 스택에 없다** —
+# `docker-compose.db.yml` 로 따로 뜬다. 앱을 다시 배포해도 DB 는 그 자리에 있고,
+# 이미 돌고 있는 PostgreSQL 을 쓰고 싶으면 이 스택은 그대로 두고
+# DATABASE_URL 만 그쪽으로 돌리면 된다.
 #
 # v2: 인증은 서버 발급 계정(비밀번호 해시)이므로 Keycloak이 없다.
 # 팀·AI 엔드포인트·모델·계정은 서버 구축 시점에 고정된다.
@@ -9,37 +11,24 @@
 name: waggle
 
 services:
-  postgres:
-    image: postgres:18-alpine
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-waggle}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-waggle_dev_only}
-      POSTGRES_DB: waggle
-      WAGGLE_APP_PASSWORD: ${WAGGLE_APP_PASSWORD:-waggle_app_dev_only}
-    volumes:
-      - pgdata:/var/lib/postgresql
-      - ./postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
-    ports:
-      - '${POSTGRES_PORT:-5432}:5432'
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-waggle} -d waggle']
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
   # 개발용 OpenAI 호환 LLM 스텁.
   # A-3: vLLM 호출은 llm 모듈 단일 포트로 격리. 개발·CI에서는 결정적 스텁을 쓰고
   # 운영은 LLM_BASE_URL을 사내 vLLM으로 바꾸기만 하면 된다.
   llm:
     image: node:24-alpine
+    # 개발·E2E 전용이다 — `--profile stub` 없이는 뜨지 않는다.
+    # 운영은 LLM_BASE_URL 이 사내 vLLM 을 가리키므로 이 컨테이너가 있으면 안 된다:
+    # 결정적 스텁이 운영 포트에 떠 있는 것은 그 자체로 사고 경로다.
+    profiles: [stub]
+    restart: unless-stopped
     command: ['node', '/app/server.mjs']
     working_dir: /app
     environment:
       PORT: 8000
     volumes:
-      - ./llm-stub/server.mjs:/app/server.mjs:ro
+      - ./llm-stub/server.mjs:/app/server.mjs:ro,z
     ports:
-      - '${LLM_PORT:-8000}:8000'
+      - '${LLM_BIND:-127.0.0.1}:${LLM_PORT:-8000}:8000'
     healthcheck:
       test: ['CMD-SHELL', 'node -e "fetch(\"http://127.0.0.1:8000/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
       interval: 10s
@@ -57,9 +46,6 @@ services:
     environment:
       DATABASE_URL_OWNER: ${DATABASE_URL_OWNER:-postgresql://waggle:waggle_dev_only@postgres:5432/waggle?schema=public}
     command: ['npx', 'prisma', 'migrate', 'deploy']
-    depends_on:
-      postgres:
-        condition: service_healthy
 
   # A-2: 단일 서버 이미지에 진입점 2개(api / worker).
   api:
@@ -67,6 +53,7 @@ services:
       context: ../..
       dockerfile: apps/server/Dockerfile
       target: runtime
+    restart: unless-stopped
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -75,7 +62,11 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-waggle_dev_session_secret_at_least_32_chars_long}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-72}
       BCRYPT_ROUNDS: ${BCRYPT_ROUNDS:-12}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5273,http://localhost:5274}
+      # 기본값에 **데스크탑 앱 오리진**이 들어 있다. 패키징된 앱의 renderer 는
+      # `waggle-app://desktop` 에서 돌고(main/index.ts 참조), 이게 빠지면 앱은
+      # 로그인 프리플라이트부터 막힌다 — 증상은 「서버에 연결할 수 없습니다」다.
+      # 앞의 둘은 개발용 웹/데스크탑 dev 서버다.
+      CORS_ORIGINS: ${CORS_ORIGINS:-waggle-app://desktop,http://localhost:5273,http://localhost:5274}
       # A-3: vLLM 단일 포트. 용도별 모델 2종(코드 짓기 / 글 만들기).
       LLM_BASE_URL: ${LLM_BASE_URL:-http://llm:8000/v1}
       LLM_MODEL_CODE: ${LLM_MODEL_CODE:-${LLM_MODEL:-waggle-code}}
@@ -85,20 +76,30 @@ services:
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-16000}
       # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
       LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
-      BROKER_URL: ${BROKER_URL:-http://host.docker.internal:4823}
-      BROKER_API_KEY: ${BROKER_API_KEY:-waggle-local-broker}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     ports:
       - '${API_PORT:-3000}:3000'
     networks: [default, sandbox-net]
+    # 호스트에서 도는 것을 가리킬 수 있게 남겨 둔다 — 개발용 LLM 을 컨테이너 밖에
+    # 띄운 경우 `LLM_BASE_URL=http://host.docker.internal:…` 이 필요하다.
+    # (브로커 때문이 아니다 — 브로커는 이제 앱이 서버로 나와서 붙는다.)
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # `GET /api/health` 는 DB 왕복까지 포함한다 — 프로세스만 살아 있는 상태를
+    # healthy 로 보고하면 `docker compose ps` 가 배포한 사람을 속인다.
+    healthcheck:
+      test: ['CMD-SHELL', 'node -e "fetch(\"http://127.0.0.1:3000/api/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # ⚠ llm 에 의존하지 «않는다». 예전에는 `llm: service_healthy` 가 걸려 있어서,
+    #   사내 vLLM 을 쓰는 배포(스텁이 아예 없는 형상)에서 api 가 영영 뜨지 않았다.
+    #   LLM 은 요청 시점에 호출되는 외부 의존이지 기동 전제가 아니다.
     depends_on:
       migrate:
         condition: service_completed_successfully
-      llm:
-        condition: service_healthy
 
   # A-2의 두 번째 진입점. 같은 이미지이고 CMD만 다르다.
   worker:
@@ -106,6 +107,7 @@ services:
       context: ../..
       dockerfile: apps/server/Dockerfile
       target: runtime
+    restart: unless-stopped
     command: ['node', 'dist/entry/worker.js']
     environment:
       NODE_ENV: production
@@ -119,21 +121,22 @@ services:
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-16000}
       # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
       LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
-      BROKER_URL: ${BROKER_URL:-http://host.docker.internal:4823}
-      BROKER_API_KEY: ${BROKER_API_KEY:-waggle-local-broker}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
     networks: [default, sandbox-net]
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # api 가 «떴다»가 아니라 «일할 수 있다»를 기다린다 — 그래야 워커가
+    # 마이그레이션 직후 빈 스키마를 향해 큐를 열지 않는다.
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
 
   # A-15: 코드인터프리터 격리. sandbox-net 하나에만 붙는다 — internal: true라 외부 경로가 없다.
   sandbox:
     build:
       context: ./sandbox
+    restart: unless-stopped
     environment:
       SANDBOX_CPU_SECONDS: ${SANDBOX_CPU_SECONDS:-10}
       SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-1024}
@@ -152,9 +155,12 @@ services:
       - ALL
 
 networks:
+  # DB 는 별도 스택이다(`docker-compose.db.yml`). 두 스택이 서로를 부르려면
+  # 같은 망에 있어야 하고, 그 망은 어느 한쪽의 소유가 아니어야 한다 —
+  # 그래서 밖에서 만들어 둔 것을 external 로 가져다 쓴다.
+  #   docker network create waggle-net
   default:
+    name: waggle-net
+    external: true
   sandbox-net:
     internal: true
-
-volumes:
-  pgdata:

@@ -48,14 +48,20 @@ export interface DesktopBridge {
   /** 로컬 프로젝트 디렉토리 선택 다이얼로그. */
   selectWorkdir(): Promise<string | null>
 
-  /** 로컬 브로커 시작 — workdir 파일 읽기·쓰기·명령 실행. */
-  startBroker(workdir: string, apiKey: string): Promise<{ url: string; workdir: string }>
+  /**
+   * 로컬 브로커 연결 — 승인한 폴더로 **서버에 붙는다.**
+   *
+   * `baseUrl` 은 개발 빌드에서만 쓰인다. 패키징된 앱은 빌드 시점에 박힌 서버 주소를
+   * 쓰고 여기 값은 무시한다 — 화면이 서버 주소를 정할 수 있으면 그 자체가 통로다.
+   * `token` 은 로그인 세션 토큰이고, **이것이 «누구의 컴퓨터인가» 를 정한다.**
+   */
+  startBroker(baseUrl: string, token: string, workdir: string): Promise<{ workdir: string }>
 
-  /** 로컬 브로커 중지. */
+  /** 로컬 브로커 연결 해제. */
   stopBroker(): Promise<boolean>
 
-  /** 로컬 브로커 상태. */
-  brokerStatus(): Promise<{ running: boolean; workdir: string | null }>
+  /** 로컬 브로커 상태. `error` 는 끊긴 이유 — 화면이 그대로 보여 준다. */
+  brokerStatus(): Promise<{ running: boolean; workdir: string | null; error: string | null }>
 }
 
 declare global {

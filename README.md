@@ -45,13 +45,16 @@ AI 계층은 실패할 때 기능을 끄는 대신 **저하된 형태**로 내�
 
 ```bash
 pnpm typecheck          # 4 패키지
-pnpm test:e2e           # 스택이 떠 있는 상태에서 실행 (247개 단언 / 9 스위트)
 ```
 
-E2E는 실제 Keycloak 토큰으로 **아키텍처 불변식을 실행 가능한 단언으로** 검증합니다:
-미승인 초안이 MCP·질의·첨부 어디로도 새지 않음, 감사 로그는 소유자 롤로도 UPDATE/DELETE 불가,
-`busy_only` 일정의 원본 제목이 응답에 없음, 팬아웃 폭 상한 초과 시 즉시 실패(조용한 절단 금지),
-승인 전 코드 미실행, 샌드박스 네트워크 차단, 실패 실행의 부분 산출물 폐기.
+E2E 스위트는 **아키텍처 불변식을 실행 가능한 단언으로** 검증하도록 쓰였습니다: 미승인 초안이
+MCP·질의·첨부 어디로도 새지 않음, 감사 로그는 소유자 롤로도 UPDATE/DELETE 불가, `busy_only`
+일정의 원본 제목이 응답에 없음, 팬아웃 폭 상한 초과 시 즉시 실패(조용한 절단 금지), 승인 전
+코드 미실행, 샌드박스 네트워크 차단, 실패 실행의 부분 산출물 폐기.
+
+> ⚠ **`pnpm test:e2e` 는 지금 v2 스택에서 돌지 않습니다.** `apps/server/test/*.e2e.mjs` 가
+> 아직 Keycloak 렐름에서 토큰을 받아 오는 v1 배선이고, v2 는 `POST /api/auth/login` 입니다.
+> 스택 기동·대기(`pnpm e2e:up`)는 v2 형상으로 고쳐 두었으니, 남은 것은 스위트의 인증 배선입니다.
 
 ## 실행
 
@@ -70,62 +73,196 @@ pnpm install && pnpm dev
 > `scripts/ensure-electron.mjs` 로 확인하고 없으면 받아 오므로 보통은 신경 쓸 일이 없습니다.
 > 사내망에서 내려받기가 막히면 `ELECTRON_MIRROR` 를 설정하세요.
 
-## 스택 띄우기
+## 스택 띄우기 (개발)
 
 ```bash
-cd infra/compose && docker compose up -d
+docker compose -f infra/compose/docker-compose.yml --profile stub up -d
 ```
 
-PostgreSQL 18 · Keycloak 26.7 · 마이그레이션 · API · worker · LLM 스텁 · 샌드박스가 뜹니다.
-**마이그레이션은 전용 `migrate` 스텝에서 1회 실행되고, 성공해야 api·worker 가 뜹니다**(AD-15) —
-api 와 worker 가 각자 돌리면 동시 기동 시 경합하고, 런타임 이미지에는 `prisma` CLI 를 아예
-넣지 않아 스키마를 바꿀 도구 자체가 없습니다.
+PostgreSQL 18 · 마이그레이션 · API · worker · LLM 스텁 · 샌드박스가 뜹니다.
+**Keycloak 은 없습니다** — v2 인증은 서버 발급 계정 + 세션 토큰입니다(A-18).
+
+- **마이그레이션은 전용 `migrate` 스텝에서 1회 실행되고, 성공해야 api 가 뜹니다**(A-15).
+  api·worker 가 각자 돌리면 동시 기동 시 경합하고, 런타임 이미지에는 `prisma` CLI 를 아예
+  넣지 않아 스키마를 바꿀 도구 자체가 없습니다.
+- **api 는 `/api/health` 가 200 이 되어야 healthy 가 되고, worker 는 그 뒤에 뜹니다.**
+  이 프로브는 DB 왕복까지 포함합니다 — 프로세스만 살아 있는 상태를 healthy 로 보고하면
+  `docker compose ps` 가 배포한 사람을 속입니다.
+- `--profile stub` 은 **개발용 LLM 스텁**을 함께 띄웁니다. 사내 vLLM 을 보는 형상
+  (`infra/compose/.env` 의 `LLM_BASE_URL`)이면 붙이지 마세요. api 는 llm 에 의존하지
+  않으므로 스텁 없이도 정상 기동합니다.
+
+최초 1회, 팀·계정·프로젝트를 발급합니다(A-18 — 앱에는 계정 만드는 화면이 없습니다):
+
+```bash
+docker compose -f infra/compose/docker-compose.yml run --rm migrate npx prisma db seed
+```
 
 그다음 별도 터미널에서 `pnpm dev`.
 
 | | 주소 |
 | --- | --- |
 | SPA (Vite dev) | http://localhost:5273 |
-| API | http://localhost:3000 |
-| Keycloak | http://localhost:8080 |
-| Keycloak 관리 콘솔 | http://localhost:8080/admin |
+| 데스크탑 dev renderer | http://localhost:5274 |
+| API | http://localhost:${API_PORT} (`infra/compose/.env`, 기본 3000) |
 
-### 계정 — 세 층이 다릅니다
+### 계정 — 발급해서 배포합니다
 
-| 계정 | 어디 소속 | 무엇을 하나 | dev 기본값 |
+| 로그인 아이디 | 이름 | 역할 | 기본 권한 |
 | --- | --- | --- | --- |
-| **Keycloak 마스터 관리자** | Keycloak `master` realm | Keycloak 자체의 루트. realm 생성, **사용자 발급**, 역할 부여, SSO 연동 설정 | `admin` / `admin_dev_only` |
-| **Waggle 관리자** | `waggle` realm + `admin` 역할 | 제품 안의 관리자 — 감사 로그·권한 게이트 정책·팀 계정 | `sujin` / `waggle-dev` |
-| **Waggle 팀원** | `waggle` realm + `member` 역할 | 일반 사용자 | `jihoon` / `waggle-dev` |
+| `admin` | 홍길동 | admin | `*` |
+| `lead` | 김서연 | lead | 이슈 생성·편집·전이 + 스프린트·워크플로 관리 |
+| `member` | 박도현 | member | 이슈 생성·편집·전이 |
 
-**마스터 관리자는 Waggle에 로그인할 수 없습니다** — `master` realm 소속이라 `waggle` realm의 사용자가 아닙니다. 팀원 계정 발급은 마스터 관리자가 관리 콘솔에서 하고, 발급된 계정으로 Waggle에 들어옵니다.
+비밀번호는 셋 다 `waggle-dev` 입니다 — **로컬 개발 전용**. 운영 시드는 비밀번호를 주입하세요:
 
-> ⚠ 위 값은 전부 **로컬 개발 전용**입니다. compose 파일의 기본값이고 realm JSON에 비밀번호가 평문으로 들어 있습니다. 운영에서는 시크릿 주입으로 바꾸고 realm 시드를 쓰지 않습니다.
+```bash
+docker compose -f infra/compose/docker-compose.yml run --rm -e SEED_PASSWORD='...' migrate npx prisma db seed
+```
+
+권한 표는 역할 기본값이고, DB 에 권한 스킴(`PermissionScheme`)이 있으면 그쪽이 이깁니다.
 
 ## 로그인
 
-AD-12에 따라 **인증 발급 주체는 번들된 Keycloak 하나**이고 플랫폼은 리소스 서버입니다. 그래서 로그인 화면에는 **아이디·비밀번호 입력란이 없습니다** — 자격 증명은 Keycloak 자신의 화면이 받고, Waggle은 자체 자격 증명 저장소를 두지 않습니다. 사내 SSO는 Keycloak IdP 페더레이션으로 흡수되므로 제품 코드는 바뀌지 않습니다.
-
-흐름은 **Authorization Code + PKCE(S256)** 입니다.
+v2 에는 외부 인증 발급 주체가 없습니다. **서버가 계정을 갖고 세션 토큰을 발급합니다.**
 
 ```
-SPA ──▶ Keycloak 로그인 화면 ──▶ ?code=… ──▶ 토큰 교환 ──▶ Bearer ──▶ API /api/me
-        (비밀번호는 여기서만)                 (PKCE verifier)      (서명·iss·aud 검증)
+아이디·비밀번호 ──▶ POST /api/auth/login ──▶ 토큰 ──▶ Bearer ──▶ GET /api/me
+                     (bcrypt 검증)            (SESSION_TTL_HOURS)
 ```
 
-데스크톱에서는 임베디드 웹뷰가 아니라 **시스템 브라우저**로 나간 뒤 `waggle://auth/callback` 딥링크로 돌아옵니다(네이티브 앱의 OAuth 2.1 권장 경로).
+토큰은 `sessionStorage` 에 두고 부팅 때 `/api/me` 로 확인합니다 — 유효하면 로그인 화면을
+렌더하지 않습니다. **연결이 안 될 때는 토큰을 버리지 않습니다**: 서버가 잠깐 죽었다고
+다시 로그인시키면 돌아왔을 때 사용자는 이유를 모른 채 쫓겨나 있습니다.
 
-접근 토큰은 메모리에만 둡니다. 리프레시 토큰은 새로고침 후 복원을 위해 sessionStorage에 두는데 이건 **개발 단계 절충**이고, 하드닝 경로는 BFF(서버 세션 + httpOnly 쿠키)입니다.
+> v1 의 Keycloak · Authorization Code + PKCE 경로는 없어졌습니다. main 프로세스에 남아 있는
+> 루프백 콜백 리스너와 `waggle://` 딥링크는 그 시절 배선이고, 지금 로그인 경로는 쓰지 않습니다.
 
 ### 권한
 
-v1 역할은 2단입니다(AD-12). 관리 화면은 **감사 로그 탭은 전 팀원**, 정책·팀 계정 탭은 권한 보유자만 봅니다 — 권한 없는 탭은 비활성이 아니라 **렌더 자체가 없습니다**(EXPERIENCE.md permission-denied 기본 규칙).
+역할은 3단입니다 — `admin` · `lead` · `member`. 권한 없는 탭은 비활성이 아니라
+**렌더 자체가 없습니다**(EXPERIENCE.md permission-denied 기본 규칙).
+
+## 배포
+
+### 서버 — 단일 호스트 Compose 스택 하나 (A-18)
+
+빌드 컨텍스트가 저장소 루트(`context: ../..`)라 **호스트에 저장소 전체가 있어야** 합니다 —
+서버가 `@waggle/contracts` 워크스페이스에 의존하기 때문입니다.
+
+1. `infra/compose/.env` 를 만듭니다(저장소에 없습니다 — `.gitignore`).
+
+   ```
+   POSTGRES_PASSWORD=…
+   WAGGLE_APP_PASSWORD=…
+   DATABASE_URL_OWNER=postgresql://waggle:<POSTGRES_PASSWORD>@postgres:5432/waggle?schema=public
+   DATABASE_URL_APP=postgresql://waggle_app:<WAGGLE_APP_PASSWORD>@postgres:5432/waggle?schema=public
+   SESSION_SECRET=<32자 이상>
+   CORS_ORIGINS=waggle-app://desktop,https://waggle.사내주소
+   API_PORT=3000
+   LLM_BASE_URL=http://<사내 vLLM>/v1
+   LLM_MODEL_CODE=…
+   LLM_MODEL_TEXT=…
+   LLM_API_KEY=…
+   ```
+
+   - `SESSION_SECRET` 이 32자 미만이면 **기동을 거부합니다**(`config.ts` 의 zod 검증).
+   - `WAGGLE_APP_PASSWORD` 는 pgdata 볼륨이 빈 **최초 1회만** 반영됩니다. 나중에 바꾸려면
+     `ALTER ROLE waggle_app PASSWORD …` 를 직접 해야 합니다.
+   - `CORS_ORIGINS` 에 **데스크탑 앱 오리진(`waggle-app://desktop`)** 이 반드시 들어갑니다 —
+     빠지면 앱이 로그인 프리플라이트부터 막히고, 증상은 「서버에 연결할 수 없습니다」입니다.
+
+2. 띄웁니다. `migrate` → `api`(healthy) → `worker` 순서가 강제됩니다.
+
+   ```bash
+   docker compose -f infra/compose/docker-compose.yml up -d --build
+   ```
+
+3. 최초 1회만 시드합니다(위 「계정」 참조).
+
+4. 확인합니다.
+
+   ```bash
+   curl -s http://localhost:3000/api/health
+   ```
+
+5. 갱신 배포는 `git pull` 후 2번을 다시 돌리면 됩니다. 마이그레이션은 **forward-only** 이고,
+   롤백은 이전 이미지 태그입니다.
+
+### 데스크탑 앱 — 서버 주소는 빌드 시점에 박습니다
+
+A-18 상 서버 주소는 **배포 형상이 정하고 사용자에게 묻지 않습니다.** 그래서 패키징할 때
+`WAGGLE_SERVER_URL` 을 주입합니다 — 이 값 하나가 renderer 의 API 주소(`VITE_API_BASE`)와
+main 의 CSP `connect-src` · 항해 허용 목록을 동시에 채웁니다.
+
+```bash
+WAGGLE_SERVER_URL=https://waggle.사내주소 pnpm package:desktop
+```
+
+산출물은 `apps/desktop/release/` 입니다. `package:desktop` 은 `electron-builder --dir` 이라
+**언팩 디렉터리**만 만듭니다. 설치 파일은 `--dir` 없이 만듭니다(크로스 빌드는 안 됩니다 —
+dmg 는 macOS 에서, nsis 는 Windows 에서):
+
+```bash
+WAGGLE_SERVER_URL=https://waggle.사내주소 pnpm --filter @waggle/desktop exec electron-builder --mac dmg
+```
+
+- `WAGGLE_SERVER_URL` 없이 빌드하면 빌드가 경고하고, 그렇게 만든 앱은 창에
+  **「서버 주소가 없는 빌드입니다」** 를 띄웁니다 — 흰 화면으로 끝나지 않습니다.
+- **서명·공증 설정이 없고 아이콘 리소스도 없습니다.** 지금 산출물은 서명되지 않은 기본 아이콘
+  앱이라 Gatekeeper·SmartScreen 경고가 그대로 뜹니다.
+- 자동 업데이트 채널은 없습니다(`electron-builder.yml` 의 `publish: null`).
+
+### 웹 SPA
+
+서버는 정적 파일을 서빙하지 않습니다. 브라우저로 쓰려면 따로 빌드해 정적 호스트에 올리고,
+그 오리진을 `CORS_ORIGINS` 에 넣습니다.
+
+```bash
+VITE_API_BASE=https://waggle.사내주소 pnpm build
+```
+
+라우팅이 해시 기반이라 SPA rewrite 규칙은 필요 없습니다.
 
 ## 데스크톱 셸 (`apps/desktop`)
 
 AD-10: 서버가 유일한 진실이고 이 셸은 **씬 셸**입니다. renderer는 `packages/ui`를 그대로 빌드하므로 데스크톱 전용 renderer 소스가 없습니다 — 브라우저와 Electron이 SPA 단일 코드베이스를 공유합니다.
 
 **하드닝** — `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webviewTag: false`, 세션 CSP, 외부 링크는 전부 시스템 브라우저로, 허용 오리진 밖 항해 차단, 단일 인스턴스 락.
+
+### 로컬 실행 평면 — 앱이 서버로 «나가서» 붙습니다
+
+코딩 세션은 사용자 컴퓨터의 파일을 읽고 쓰고 명령을 실행합니다. 서버는 컨테이너 안에
+있으므로 그 파일에 직접 닿을 수 없고, 앱이 중간에 섭니다.
+
+**방향이 핵심입니다.** 예전에는 서버가 사용자 컴퓨터로 전화를 걸었고(`BROKER_URL`),
+그래서 세 가지가 동시에 깨져 있었습니다:
+
+| 무엇이 | 어떻게 |
+| --- | --- |
+| 팀 배포가 성립하지 않음 | 서버 설정의 브로커 주소가 **하나**라, 팀원 전원의 요청이 그 한 대로 갔습니다. 오류도 없이 **남의 컴퓨터 파일을 읽고 썼습니다** |
+| 사용자 PC 포트가 열림 | 컨테이너에서 닿으려면 루프백으로는 안 되어 `0.0.0.0:4823` 에 열어야 했습니다 |
+| 열쇠가 고정 문자열 | 화면 코드에 박혀 있어 앱을 받은 사람은 누구나 알았고, 모두가 같은 값을 썼습니다 |
+
+지금은 **앱이 서버로 연결을 걸어 두고 서버가 그 줄로 명령을 내려보냅니다**
+(`POST /api/broker/hello` · `…/commands` 롱폴 · `…/results`). 결과적으로:
+
+- **주소가 등장하지 않습니다.** 「누구의 컴퓨터인가」는 그 연결의 **로그인 세션 토큰**이
+  정하므로 섞일 수가 없습니다. 서버 한 대에 팀원 N 명이 각자 자기 파일로 붙습니다.
+- **열어 둘 포트가 없습니다.** 나가는 연결만 씁니다 — 방화벽·NAT·바뀌는 IP 어느 것도
+  문제가 되지 않습니다.
+- **브로커 전용 열쇠가 없습니다.** 세션 토큰이 그 역할을 합니다.
+- 서버가 재시작해 연결 표를 잊으면 롱폴이 `reconnect` 를 돌려주고 앱이 다시 인사합니다 —
+  조용히 죽어 있지 않습니다.
+
+승인한 폴더 밖으로 나가지 않는 검사는 여전히 **앱 쪽**에 있습니다(경로 정규화 후 검사).
+
+**패키징된 renderer 는 `waggle-app://desktop` 에서 돕니다** — `file://` 이 아닙니다.
+`file://` 페이지의 오리진은 불투명(`null`)이라, 원격 API 로 나가는 요청의 `Origin` 이 `null` 로
+찍힙니다. 서버는 그걸 허용 목록에 올릴 수 없고(올리면 아무 로컬 페이지에나 문을 여는 셈입니다)
+프리플라이트에서 막힙니다. 전용 스킴은 **진짜 오리진**을 주므로 서버의 `CORS_ORIGINS` 에
+문자열 하나만 넣으면 끝납니다. 스킴 핸들러는 패키징된 renderer 디렉터리 밖으로 나가는 경로를
+거부하고, CSP 는 `applyCsp()` 한 곳에서 이 스킴의 응답까지 덮습니다.
 
 **preload 브리지가 노출하는 것은 OS 통합뿐입니다** — `openExternal` / `notify` / `setNotificationsEnabled` / `setBadgeCount` / `onDeepLink` / `onUpdateStatus` + `platform` · `version`. `ipcRenderer`나 Node API는 노출하지 않습니다. OS 알림은 **기본 꺼짐(opt-in)이며 켜져도 포커스를 훔치지 않습니다**(`silent: true`, 클릭했을 때만 창을 올림) — 무간섭 계약이 우선이고 앱 내 노티 벨 + 토스트 1회가 주 경로입니다.
 
@@ -190,7 +327,7 @@ v1.x 기능(파티 3종·DoD 검증·메시·전이 제안)은 **렌더되지 �
     빈 칸 두 개를 감수하는 편이 낫습니다.
 12. ~~데이터는 정적 픽스처~~ → **전 화면 실데이터.** 픽스처 파일은 삭제했고, 화면 전용 타입만
     `src/lib/view-types.ts`로 옮겼습니다(픽스처를 타입 출처로 두면 지울 수 없습니다).
-13. **로그인 화면은 시안에 없습니다.** 시안 8 화면에 로그인이 없어 DESIGN.md·EXPERIENCE.md 계약(중성 슬레이트, 서피스당 주 버튼 1개, 합니다체, 장식 절제)에 맞춰 새로 그렸습니다.
+13. **로그인 화면은 시안에 없습니다.** 시안 8 화면에 로그인이 없어 DESIGN.md·EXPERIENCE.md 계약(중��� 슬레이트, 서피스당 주 버튼 1개, 합니다체, 장식 절제)에 맞춰 새로 그렸습니다.
 
 ## 미해결 — 착수 전 처리 필요
 
@@ -203,7 +340,12 @@ v1.x 기능(파티 3종·DoD 검증·메시·전이 제안)은 **렌더되지 �
 2. **Electron의 `sessionStorage`는 앱 재시작 후에도 남습니다.** 브라우저와 수명이 다릅니다 — 현재 대역 인증이 여기 의존하므로, 실제 세션·토큰 처리를 붙일 때 이 차이를 전제로 설계해야 합니다.
 3. **자동 업데이트는 채널만 있고 배선 전입니다.** `waggle:update-status`가 `'none'`만 보냅니다. electron-updater 도입 시 사내 릴리스 채널이 필요합니다(`electron-builder.yml`의 `publish: null`).
 4. **트레이 아이콘 없이 배지만 있습니다.** `app.setBadgeCount`로 잡 인디케이터를 투영합니다. 트레이 메뉴가 필요하면 아이콘 에셋과 함께 추가합니다.
-5. **`DesktopBridge` 타입이 두 곳에 있습니다** — `packages/ui/src/lib/desktop-bridge.ts`와 `apps/desktop/src/preload/index.ts`를 손으로 맞춰야 합니다. `packages/contracts`가 생기면 단일 출처로 옮깁니다.
+5. ~~`DesktopBridge` 타입이 두 곳에 있습니다~~ → **해결.** `packages/contracts/src/desktop-bridge.ts`가 단일 출처이고, preload는 `@waggle/contracts/desktop`에서 import합니다.
+6. ~~코드 세션은 서버와 데스크탑이 같은 호스트일 때만 성립합니다~~ → **해결.**
+   앱이 서버로 나가서 붙는 방향으로 뒤집었습니다(아래 「로컬 실행 평면」 참조).
+7. **코드 서명·공증·아이콘이 없습니다.** 사내 배포라도 macOS 는 Gatekeeper 경고를 띄웁니다.
+   서명 인증서와 `apps/desktop/build/` 아이콘 에셋이 붙어야 «받아서 그냥 여는» 경로가 됩니다.
+8. **E2E 스위트가 v1 Keycloak 배선입니다.** 위 「검증」 참조.
 
 ## 툴체인
 
@@ -223,7 +365,7 @@ v1.x 기능(파티 3종·DoD 검증·메시·전이 제안)은 **렌더되지 �
 | NestJS | 11.x | 11.2.0 | ✅ |
 | Prisma | 7.x | 7.9.1 | ✅ |
 | PostgreSQL | 18 | 18-alpine | ✅ |
-| Keycloak | 26.7 | 26.7 | ✅ |
+| ~~Keycloak~~ | — | 없음 | v2에서 제거 — 서버 발급 계정 |
 | pg-boss | 12.x | 12.27.0 | ✅ |
 
 TypeScript 이중 툴체인은 NestJS 빌드 파이프라인 때문에 계약된 것이라 서버 패키지 착수 시점에 맞추면 됩니다. `packages/ui`는 Vite(esbuild)가 트랜스파일하고 `tsc --noEmit`이 타입만 검사하므로 현재 구성으로 충분합니다.

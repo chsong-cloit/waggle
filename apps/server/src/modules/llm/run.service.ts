@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
+import { LlmKeyService } from './llm-key.service.js'
 
 /**
  * AI 실행 렀 — Run → RunStep → Artifact + Provenance(근거 필수).
@@ -13,9 +14,23 @@ import { loadConfig } from '../../config.js'
 @Injectable()
 export class RunService {
 
-  constructor(private readonly prisma: PrismaService) {}
+  /**
+   * `keys` 에 기본값이 있는 이유: 이 서비스는 DI 없이 `new RunService(prisma)` 로도
+   * 쓰인다(work·skill 쪽 몇 군데). 기본값이 없으면 그 자리들이 조용히 undefined 를
+   * 들고 다니다 호출 순간에 터진다.
+   */
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly keys: LlmKeyService = new LlmKeyService(prisma),
+  ) {}
 
-  /** AI 연결 확인 */
+  /**
+   * AI 연결 확인.
+   *
+   * 여기만 **서버 공용 키**(`LLM_API_KEY`)를 쓴다 — `/models` 는 토큰을 소비하지
+   * 않으므로 제공 측 집계에 잡히지 않고, 사람이 정해지기 전(로그인 화면)에도
+   * 물어야 하기 때문이다. 토큰을 쓰는 호출은 전부 `keys.keyFor(userId)` 를 탄다.
+   */
   async checkAiAvailable(): Promise<boolean> {
     try {
       const config = loadConfig()
@@ -161,14 +176,21 @@ export class RunService {
     }
   }
 
-  /** LLM 호출 — 텍스트 생성 */
-  async callLlm(prompt: string, systemPrompt?: string): Promise<string> {
+  /**
+   * LLM 호출 — 텍스트 생성.
+   *
+   * `userId` 가 **맨 앞의 필수 인자**인 이유: 제공 측이 키로 사용량을 재므로 «누구
+   * 이름으로 부르는가»가 프롬프트만큼 중요하다. 뒤에 선택 인자로 달아 두면 빠뜨린
+   * 자리가 조용히 공용 키로 나간다.
+   */
+  async callLlm(userId: string, prompt: string, systemPrompt?: string): Promise<string> {
     const config = loadConfig()
+    const apiKey = await this.keys.keyFor(userId)
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        ...(config.LLM_API_KEY ? { authorization: `Bearer ${config.LLM_API_KEY}` } : {}),
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: config.LLM_MODEL_TEXT,

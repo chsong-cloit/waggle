@@ -3,6 +3,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
 
 /**
  * `epics` — 에픽 (T-21 · R-12 ~ R-21 · R-87 · R-110).
@@ -37,14 +38,19 @@ interface EpicBar {
 }
 interface DraftResult {
   runId: string
-  drafts: Array<{ field: string; text: string | null; reason?: string; grounds: Ground[] }>
+  drafts: Array<{
+    field: string
+    text: string | null
+    /** 완료 조건만 항목 배열로 온다 — 문장 하나로 받던 때에는 체크할 수 없는 줄이 생겼다. */
+    items?: DodItem[]
+    reason?: string
+    grounds: Ground[]
+  }>
 }
 interface SplitResult {
   runId: string
-  candidates: Array<{
-    title: string; dod: Array<{ id: string; text: string; checked: boolean }>
-    size: number | null; type: string; grounds: Ground[]; duplicateOf?: string
-  }>
+  /** 후보 한 장의 모양은 하위태스크 쪼개기와 **같다** — 카드도 같은 것을 쓴다. */
+  candidates: SplitCandidate[]
 }
 
 const DAY = 86_400_000
@@ -60,7 +66,24 @@ const DRAFT_REASON: Record<string, string> = {
   llm_format: 'AI가 형식을 지키지 않아 초안을 쓰지 않았습니다. 다시 시도해 보세요.',
   llm_empty: 'AI가 답을 내지 못했습니다. 다시 시도해 보세요.',
   llm_error: 'AI 호출이 실패했습니다. 관리자에게 문의하세요.',
+  echo: '적어 준 말을 그대로 되풀이해서 버렸습니다 — 아래 세 칸을 나눠 적으면 칸마다 다른 답이 나옵니다.',
+  unknown_field: '알 수 없는 칸입니다.',
 }
+
+/**
+ * AI 에게 줄 근거를 **나눠서** 묻는다.
+ *
+ * 자유 서술 한 칸이던 때 가장 많이 들어온 말은 「전체적인 프로세스를 개선하고 실제
+ * 팀원들이 쓸 수 있도록 고도화합니다」 같은 문장이었다. 검증 가능한 정보가 하나도
+ * 없으니 어떤 프롬프트를 써도 살릴 수 없다 — 목표·범위·완료 조건이 서로 달라지려면
+ * **묻는 것부터 달라야** 한다. 세 칸이 각각 그 세 칸의 재료다.
+ */
+type InsKey = 'problem' | 'change' | 'done'
+const INSTRUCTION_FIELDS: Array<{ key: InsKey; label: string; placeholder: string }> = [
+  { key: 'problem', label: '지금 무엇이 문제인가', placeholder: '예) 검색이 3초 걸려서 결과를 보기 전에 나갑니다. 지난달 이탈이 40%였습니다.' },
+  { key: 'change', label: '무엇을 바꾸려는가', placeholder: '예) 색인을 형태소 기반으로 바꿉니다. 검색 화면 자체는 손대지 않습니다.' },
+  { key: 'done', label: '무엇이 되면 끝인가', placeholder: '예) 검색이 0.5초 안에 끝나고 이탈이 20% 아래로 내려갑니다.' },
+]
 
 /** 초안 칸 이름 — 서버 필드명(goal)을 그대로 내보내지 않는다 */
 const FIELD_LABEL: Record<string, string> = { goal: '목표', scope: '범위', dod: '완료 조건' }
@@ -455,8 +478,8 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
   const [endsOn, setEndsOn] = useState(epic.endsOn ?? '')
   const [version, setVersion] = useState(epic.version ?? 0)
   const [eligible, setEligible] = useState<{ ok: boolean; reason?: string; needsInstruction?: boolean } | null>(null)
-  /** 사용자가 적어 주는 자연어 — 팀 문서가 없어도 이 말이 근거가 된다 */
-  const [instruction, setInstruction] = useState('')
+  /** 사용자가 적어 주는 자연어 — 팀 문서가 없어도 이 말이 근거가 된다(`INSTRUCTION_FIELDS`) */
+  const [ins, setIns] = useState<Record<InsKey, string>>({ problem: '', change: '', done: '' })
   const [draft, setDraft] = useState<DraftResult | null>(null)
   const [split, setSplit] = useState<SplitResult | null>(null)
   const [picked, setPicked] = useState<Set<number>>(new Set())
@@ -481,6 +504,7 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
     setGoal(epic.goal ?? ''); setScope(epic.scope ?? '')
     setStartsOn(epic.startsOn ?? ''); setEndsOn(epic.endsOn ?? '')
     setVersion(epic.version ?? 0)
+    setIns({ problem: '', change: '', done: '' })
     setDraft(null); setSplit(null); setSaveError(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epic.id])
@@ -524,7 +548,10 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
    * 그 문장이 근거가 된다 — 그래서 막는 대신 «적어 달라»고 한다.
    */
   const needsInstruction = !!eligible?.needsInstruction
-  const said = instruction.trim()
+  const said = INSTRUCTION_FIELDS
+    .map(({ key, label }) => (ins[key].trim() ? `${label}: ${ins[key].trim()}` : ''))
+    .filter((l) => l !== '')
+    .join('\n')
   const aiReason = offline ? '오프라인 — 마지막으로 받은 내용입니다.'
     : !aiConnected ? 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.'
     : needsInstruction && !said ? '이 팀에 공유된 문서가 없습니다 — 무엇을 하려는지 적어 주세요.'
@@ -608,11 +635,18 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
    * 예전에는 서버에만 적어서, goal·scope 는 입력칸이 안 바뀌고 dod 는 문자열로
    * 저장돼 보이는 곳조차 없었다(이슈 화면은 그 문자열에 크래시했다).
    */
-  const applyDraft = (d: { field: string; text: string | null }) => {
-    if (d.text === null) return
+  const applyDraft = (d: { field: string; text: string | null; items?: DodItem[] }) => {
     if (d.field === 'dod') {
-      saveDod([...dod, { id: `dod-${Date.now()}`, text: d.text, checked: false }])
+      /*
+        완료 조건은 **항목 여러 개**다. 예전에는 문장 하나를 통째로 한 줄에 밀어
+        넣어서 「…고도화되어야 한다」처럼 아무도 체크할 수 없는 줄이 생겼다 —
+        판정할 수 없는 줄은 전이 검증에서 영원히 안 끝난다.
+      */
+      const add = d.items ?? []
+      if (add.length === 0) return
+      saveDod([...dod, ...add])
     } else {
+      if (d.text === null) return
       if (d.field === 'goal') setGoal(d.text)
       if (d.field === 'scope') setScope(d.text)
       void patch({ [d.field]: d.text })
@@ -814,23 +848,33 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
           </div>
 
           {/*
-            **AI 에게 시킬 말.** 팀 문서만 근거로 삼으면 새 에픽은 채울 수가 없다 —
+            **AI 에게 줄 근거.** 팀 문서만 근거로 삼으면 새 에픽은 채울 수가 없다 —
             읽을 게 없으니 「이 에픽의 목표를 정의한다」 같은 동어반복이 나온다.
             무엇을 하려는지는 이 에픽을 세운 사람이 알고 있고, 그 문장이 곧 근거다.
+
+            다만 **한 칸으로 물으면 한 문장이 온다.** 「…고도화합니다」 한 줄로는
+            목표도 범위도 완료 조건도 같은 말이 될 수밖에 없어서, 물음을 셋으로
+            나눈다(`INSTRUCTION_FIELDS`). 셋 다 채우라고 강요하지는 않는다 —
+            채운 칸만 근거로 실린다.
           */}
-          <div>
-            <label htmlFor={`ins-${epic.id}`} className="text-label text-ink-secondary">
-              AI에게 시킬 말 {needsInstruction && <span className="text-warning">· 문서가 없어 이 칸이 필요합니다</span>}
-            </label>
-            <textarea
-              id={`ins-${epic.id}`}
-              rows={2}
-              value={instruction}
-              disabled={offline}
-              onChange={(e) => setInstruction(e.target.value)}
-              placeholder="예) 검색이 3초 걸려서 이탈이 큽니다. 색인을 바꿔 0.5초로 줄이려 합니다."
-              className={cn(field, 'resize-y', needsInstruction && !said && 'border-warning')}
-            />
+          <div className="flex flex-col gap-1.5">
+            <p className="m-0 text-label text-ink-secondary">
+              AI에게 줄 근거 {needsInstruction && <span className="text-warning">· 문서가 없어 이 칸들이 필요합니다</span>}
+            </p>
+            {INSTRUCTION_FIELDS.map((f) => (
+              <div key={f.key}>
+                <label htmlFor={`ins-${f.key}-${epic.id}`} className="text-label text-ink-secondary">{f.label}</label>
+                <textarea
+                  id={`ins-${f.key}-${epic.id}`}
+                  rows={2}
+                  value={ins[f.key]}
+                  disabled={offline}
+                  onChange={(e) => setIns({ ...ins, [f.key]: e.target.value })}
+                  placeholder={f.placeholder}
+                  className={cn(field, 'resize-y', needsInstruction && !said && 'border-warning')}
+                />
+              </div>
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -895,7 +939,7 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
                       </span>
                     )}
                     <span className="flex-1" />
-                    {d.text !== null && (
+                    {(d.text !== null || (d.items?.length ?? 0) > 0) && (
                       <>
                         <button
                           onClick={() => applyDraft(d)}
@@ -906,7 +950,13 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
                       </>
                     )}
                   </div>
-                  {d.text !== null
+                  {d.items && d.items.length > 0 ? (
+                    <ul className="m-0 mt-1 list-none">
+                      {d.items.map((it) => (
+                        <li key={it.id} className="text-body-sm text-foreground">· {it.text}</li>
+                      ))}
+                    </ul>
+                  ) : d.text !== null
                     ? <p className="m-0 mt-1 text-body-sm text-foreground">{d.text}</p>
                     : (
                       <p className={cn('m-0 mt-1 text-body-sm', d.reason === 'no_grounds' ? 'text-ink-secondary' : 'text-warning')}>
@@ -949,39 +999,21 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-3">
             {split.candidates.map((c, i) => (
-              <div key={i} className="flex items-center gap-2 rounded-md border border-border bg-card px-2 py-1.5">
-                <input type="checkbox" checked={picked.has(i)} disabled={!!c.duplicateOf}
-                  aria-label={`${c.title} 선택`}
-                  onChange={(e) => {
-                    const n = new Set(picked)
-                    if (e.target.checked) n.add(i); else n.delete(i)
-                    setPicked(n)
-                  }}
-                  className="size-4 flex-none accent-[var(--w-accent)]" />
-                <input value={c.title}
-                  onChange={(e) => {
-                    const next = [...split.candidates]; next[i] = { ...c, title: e.target.value }
-                    setSplit({ ...split, candidates: next })
-                  }}
-                  aria-label={`후보 ${i + 1} 제목`}
-                  className="min-w-0 flex-1 rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none" />
-                {c.duplicateOf && (
-                  <span className="flex flex-none items-center gap-1 rounded-sm border border-warning bg-warning-surface px-1.5 py-0.5 text-label text-warning">
-                    <Icon paths={icons.warning} size={12} />이미 있음 · {c.duplicateOf}
-                  </span>
-                )}
-                <select value={c.type}
-                  onChange={(e) => {
-                    const next = [...split.candidates]; next[i] = { ...c, type: e.target.value }
-                    setSplit({ ...split, candidates: next })
-                  }}
-                  aria-label={`후보 ${i + 1} 타입`}
-                  className="flex-none rounded-md border border-border bg-inset px-1.5 py-1 text-label text-foreground">
-                  <option value="story">스토리</option>
-                  <option value="task">태스크</option>
-                  <option value="bug">버그</option>
-                </select>
-              </div>
+              <CandidateCard
+                key={i}
+                index={i}
+                candidate={c}
+                picked={picked.has(i)}
+                onToggle={(on) => {
+                  const n = new Set(picked)
+                  if (on) n.add(i); else n.delete(i)
+                  setPicked(n)
+                }}
+                onPatch={(patch) => {
+                  const next = [...split.candidates]; next[i] = { ...c, ...patch }
+                  setSplit({ ...split, candidates: next })
+                }}
+              />
             ))}
             </div>
             <div className="flex flex-none justify-end border-t border-line px-3 py-2">

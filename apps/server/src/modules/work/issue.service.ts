@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
-import { canBeChildOf, TYPE_LEVEL, type IssueType } from '@waggle/contracts'
+import { canBeChildOf, Priority, TYPE_LEVEL, type IssueType } from '@waggle/contracts'
 import { RunService } from '../llm/run.service.js'
 import { TransitionService } from './transition.service.js'
 
@@ -101,8 +101,23 @@ export class IssueService {
     return this.toDto(issue)
   }
 
-  /** `POST /api/issues` 하위 등록 — subtask 강제 */
-  async createSubtask(projectId: string, actorId: string, body: { parentId: string; title: string }) {
+  /**
+   * `POST /api/issues` 하위 등록 — **타입만** subtask로 강제한다(R-38).
+   *
+   * 강제하는 것은 타입·부모·에픽 스코프뿐이고, 나머지 칸은 일반 이슈와 같다.
+   * 제목만 받던 시절에는 등록하자마자 그 하위를 열어 담당·크기·기한을 다시
+   * 채워야 했다 — 하위태스크도 이슈 한 건이다.
+   */
+  async createSubtask(projectId: string, actorId: string, body: {
+    parentId: string
+    title: string
+    description?: string
+    assigneeId?: string | null
+    priority?: string
+    size?: number | null
+    startsOn?: string | null
+    dueOn?: string | null
+  }) {
     const parent = await this.prisma.issue.findUnique({ where: { id: body.parentId } })
     if (!parent) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
@@ -113,6 +128,17 @@ export class IssueService {
 
     const project = await this.prisma.project.findUnique({ where: { id: projectId } })
     if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    // 모르는 우선순위는 조용히 «보통»으로 눕히지 않는다 — 고른 값이 사라지면 사람이 못 알아챈다
+    if (body.priority !== undefined && !Priority.safeParse(body.priority).success) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '알 수 없는 우선순위입니다.' })
+    }
+    if (body.startsOn && body.dueOn && new Date(body.startsOn) > new Date(body.dueOn)) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '종료 예정일이 시작 예정일보다 앞설 수 없습니다.',
+      })
+    }
 
     const key = await this.nextKey(projectId, project.key)
     const id = ulid()
@@ -128,10 +154,18 @@ export class IssueService {
         typeKey: 'subtask',
         level: 'subtask',
         title: body.title,
+        descript: body.description?.trim() ? body.description.trim() : '',
         reporterId: actorId,
+        assigneeId: body.assigneeId ?? null,
         parentId: parent.id,
         epicId,
+        // 스프린트는 상속하지 않는다 — 하위는 부모를 따라 도는 것이지 따로 담기는 것이 아니다.
+        // 담으면 판·용량이 같은 일을 두 번 센다.
         statusId: parent.statusId,
+        priority: body.priority ?? 'normal',
+        size: body.size ?? null,
+        startsOn: body.startsOn ? new Date(body.startsOn) : null,
+        dueOn: body.dueOn ? new Date(body.dueOn) : null,
         dod: [],
       },
     })
@@ -150,6 +184,82 @@ export class IssueService {
     return this.toDto(issue)
   }
 
+  /**
+   * 하위태스크 **N건을 한 번에** 만든다(원자적) — AI 쪼개기에서 사람이 고른 후보가 온다.
+   *
+   * 한 건짜리는 `createSubtask` 다. 강제하는 규칙(타입 `subtask` 고정 · 부모 검증 ·
+   * 상태·에픽 상속)은 **같다** — 갈라 놓으면 「손으로 만든 하위태스크와 AI 가 만든
+   * 하위태스크가 다르게 생긴」 상태가 된다.
+   *
+   * 도중에 실패하면 한 건도 만들지 않는다. 반쯤 만들어진 목록은 되돌릴 수도, 다시
+   * 만들 수도 없다 — 사용자는 무엇이 들어갔는지 세어 봐야 한다.
+   */
+  async createSubtasksBulk(parentId: string, items: Array<{
+    title: string
+    description?: string
+    dod?: Array<{ id: string; text: string; checked: boolean }>
+    size?: number | null
+  }>, actorId: string): Promise<Array<{ id: string; key: string; title: string }>> {
+    const parent = await this.prisma.issue.findUnique({ where: { id: parentId } })
+    if (!parent || parent.archived) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (!canBeChildOf('subtask', parent.level as any)) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '하위 이슈를 둘 수 없는 이슈입니다.' })
+    }
+
+    const project = await this.prisma.project.findUnique({ where: { id: parent.projectId } })
+    if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const wanted = items.filter((i) => i.title?.trim())
+    if (wanted.length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '만들 하위태스크가 없습니다.' })
+    }
+
+    const epicId = parent.level === 'epic' ? parent.id : parent.epicId
+
+    return this.prisma.$transaction(async (tx) => {
+      const created: Array<{ id: string; key: string; title: string }> = []
+      for (const item of wanted) {
+        const counter = await tx.issueCounter.upsert({
+          where: { projectId: project.id },
+          create: { projectId: project.id, next: 2 },
+          update: { next: { increment: 1 } },
+        })
+        const key = `${project.key}-${counter.next - 1}`
+        const id = ulid()
+        const title = item.title.trim()
+        await tx.issue.create({
+          data: {
+            id,
+            projectId: project.id,
+            key,
+            typeKey: 'subtask',
+            level: 'subtask',
+            title,
+            descript: item.description?.trim() ? item.description.trim() : '',
+            reporterId: actorId,
+            parentId: parent.id,
+            epicId,
+            statusId: parent.statusId,
+            dod: (Array.isArray(item.dod) ? item.dod : []) as any,
+            size: item.size ?? null,
+          },
+        })
+        await tx.activity.create({
+          data: {
+            id: ulid(),
+            issueId: id,
+            actorKind: 'human',
+            actorId,
+            field: 'created',
+            after: { key, title, parentId: parent.id },
+          },
+        })
+        created.push({ id, key, title })
+      }
+      return created
+    })
+  }
+
   /** `GET /api/issues/:key` — key 또는 ULID로 조회 */
   async getOne(projectId: string, keyOrId: string) {
     const issue = await this.prisma.issue.findFirst({
@@ -164,11 +274,40 @@ export class IssueService {
     // 하위태스크는 이슈 한 장의 일부다 — 「2 / 3」을 세려면 여기 같이 와야 한다
     const children = await this.prisma.issue.findMany({
       where: { parentId: issue.id, archived: false },
-      select: { id: true, key: true, title: true, statusId: true, assigneeId: true },
+      // 행에 보여 줄 것까지 함께 가져온다 — 담당·우선순위·크기·기한을 보려고
+      // 하위를 하나씩 열어 봐야 하면 목록이 목록 노릇을 못 한다.
+      select: {
+        id: true, key: true, title: true, statusId: true, assigneeId: true,
+        priority: true, size: true, dueOn: true,
+      },
       // 사람이 정한 순서가 먼저다. 안 정했으면(전부 0) 만든 차례로 떨어진다.
       orderBy: [{ rank: 'asc' }, { createdAt: 'asc' }],
     })
-    return { ...this.toDto(issue), children }
+    /*
+      위로 가는 길 — 하위태스크를 열면 **어느 이슈의 하위인지**가 화면에 있어야 한다.
+      `parentId` 만 주던 때에는 키도 제목도 모르니 화면이 위를 그릴 수 없었고,
+      하위태스크는 한 장에 갇혀 계층이 어디서 끊겼는지 알 수 없었다.
+    */
+    const parent = issue.parentId
+      ? await this.prisma.issue.findUnique({
+          where: { id: issue.parentId },
+          select: { id: true, key: true, title: true, level: true, typeKey: true },
+        })
+      : null
+    const epic = issue.epicId && issue.epicId !== issue.id
+      ? await this.prisma.issue.findUnique({
+          where: { id: issue.epicId },
+          select: { id: true, key: true, title: true },
+        })
+      : null
+
+    return {
+      ...this.toDto(issue),
+      parent: parent ? { ...parent, type: parent.typeKey } : null,
+      epic,
+      // 날짜는 이슈 본체와 **같은 모양**으로 내보낸다 — 한쪽만 ISO 시각이면 화면이 두 갈래로 갈린다
+      children: children.map((c) => ({ ...c, dueOn: c.dueOn ? c.dueOn.toISOString().slice(0, 10) : null })),
+    }
   }
 
   /** `POST /api/issues/query` — 조건 목록 조회 */
@@ -691,7 +830,7 @@ ${siblings.map((s) => `- ${s.title}: ${s.descript.slice(0, 100)}`).join('')}`
 
 ${context}`
       try {
-        const text = await runs.callLlm(llmPrompt, `당신은 숙련된 개발 매니저입니다. 이슈의 ${field}을(를) 간결하게 작성하세요.`)
+        const text = await runs.callLlm(userId, llmPrompt, `당신은 숙련된 개발 매니저입니다. 이슈의 ${field}을(를) 간결하게 작성하세요.`)
         // 근거 — 에픽 + 형제 이슈
         const grounds: any[] = []
         if (issue.epicId) grounds.push({ kind: 'issue', refId: issue.epicId, quote: '에픽' })

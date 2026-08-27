@@ -11,12 +11,13 @@
     "typecheck": "pnpm build:contracts && pnpm -r typecheck",
     "preview": "pnpm --filter @waggle/ui preview",
     "package:desktop": "pnpm ensure:electron && pnpm --filter @waggle/desktop package",
+    "dist:desktop": "pnpm ensure:electron && pnpm --filter @waggle/desktop dist",
     "build:contracts": "pnpm --filter @waggle/contracts build",
     "test:e2e": "pnpm --filter @waggle/server test:e2e",
     "ensure:electron": "node scripts/ensure-electron.mjs",
-    "e2e:up": "docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.e2e.yml -p waggle-e2e up -d --build && node scripts/wait-e2e.mjs",
-    "e2e:down": "docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.e2e.yml -p waggle-e2e down -v",
-    "e2e:logs": "docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.e2e.yml -p waggle-e2e logs --tail 100"
+    "e2e:up": "docker compose --profile stub -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.e2e.yml -p waggle-e2e up -d --build && node scripts/wait-e2e.mjs",
+    "e2e:down": "docker compose --profile stub -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.e2e.yml -p waggle-e2e down -v",
+    "e2e:logs": "docker compose --profile stub -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.e2e.yml -p waggle-e2e logs --tail 100"
   },
   "packageManager": "pnpm@11.21.0"
 }

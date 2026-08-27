@@ -2,14 +2,24 @@
 
 /* ─────────────────────────────────────────────────────────────
    Waggle design tokens
-   단일 출처: _bmad-output/planning-artifacts/ux-designs/ux-waggle-2026-08-15/DESIGN.md
-   시안:     "Waggle 전체 화면.dc.html" (다크 모드 전용)
 
-   구조 = 팔레트(DESIGN.md 값 그대로) + 표면 역할(role) 간접층.
+   구조 = 팔레트 + 표면 역할(role) 간접층.
    역할 간접층이 라이트/다크의 표면 배치 반전을 흡수한다:
      panel  = light: raised / dark: sunken   (내비 레일·사이드 패널·컬럼 컨테이너·테이블)
      card   = light: base   / dark: base     (패널 안에 놓이는 아이템 카드)
      inset  = light: sunken / dark: raised   (칩·호버 채움·코드 블록·아바타)
+
+   ── 팔레트: 중성 zinc 바탕 + 인디고 액센트 ──
+   중성은 slate(회청색)가 아니라 zinc(무채색)다. 액센트가 파랑 계열로 오면서
+   바탕까지 푸르면 액센트가 «바탕의 진한 부분»으로 읽힌다 — 바탕에서 색을 빼야
+   인디고가 유일한 유채색으로 선다.
+
+   의미 계열의 색상환 배치(서로 침범하지 않게 벌린다):
+     danger 0° · warning 35° · success 142° · doc-team 175° ·
+     running 193° · accent 243° · ai-draft 295°
+   앰버가 액센트에서 빠지면서 warning 과 겹치던 계열 충돌이 사라졌다.
+   파랑을 액센트가 가져가므로 running(진행 중)은 시안으로,
+   인디고와 22° 밖에 안 떨어진 바이올렛이던 ai-draft 는 푸크시아(295°)로 옮긴다.
    ───────────────────────────────────────────────────────────── */
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -17,43 +27,44 @@
 :root {
   color-scheme: light;
 
-  /* ── Neutral slate ── */
-  --w-surface-base: #f8fafc;
+  /* ── Neutral zinc ── */
+  --w-surface-base: #fafafa;
   --w-surface-raised: #ffffff;
-  --w-surface-sunken: #f1f5f9;
-  --w-ink-primary: #0f172a;
-  --w-ink-secondary: #475569;
-  --w-ink-muted: #64748b;
-  /* border-subtle 은 DESIGN.md에 없는 추가 토큰 — 시안의 다크 헤어라인(#1E293B) 수용용 */
-  --w-border-subtle: #e2e8f0;
-  --w-border: #e2e8f0;
-  --w-border-strong: #cbd5e1;
+  --w-surface-sunken: #f4f4f5;
+  --w-ink-primary: #18181b;
+  --w-ink-secondary: #52525b;
+  --w-ink-muted: #71717a;
+  /* border-subtle 은 헤어라인용 추가 토큰 */
+  --w-border-subtle: #e4e4e7;
+  --w-border: #e4e4e7;
+  --w-border-strong: #d4d4d8;
 
-  /* ── Honey amber accent ── */
-  --w-accent: #f59e0b;
-  --w-accent-foreground: #451a03;
-  --w-accent-strong: #92400e;
-  /* accent-hover 는 DESIGN.md에 없는 추가 토큰.
-     accent-strong 은 "밝은 표면 위 앰버 텍스트"용(대비 7.09:1)이라 버튼 호버로 쓰면
-     라이트 모드에서 버튼이 갈색으로 어두워진다 — 호버는 별도 역할이 필요하다. */
-  --w-accent-hover: #d97706;
-  /* 포커스 링 — accent(#f59e0b)는 흰 표면 대비 2.15:1 로 비텍스트 3:1 미달. 7.09:1 로 내린다 */
-  --w-focus-ring: #92400e;
-  /* 틴트 위 앰버 «텍스트» — accent on accent-surface 는 1.93:1 로 AA 미달 → 6.37:1 */
-  --w-accent-on-surface: #92400e;
-  /* 좌변 2px «처리 필요» 바 — 보이는 테두리라 3:1 이 필요하다 → 7.09:1 */
-  --w-accent-bar: #92400e;
-  /* accent-surface 도 추가 토큰 — AD-18이 요구하는 job-status-chip의 6번째 변형
-     `승인 대기`(accent 계열·스피너 없음)를 담을 틴트 표면이 DESIGN.md에 없다. */
-  --w-accent-surface: #fef3c7;
+  /* ── Indigo accent ── */
+  --w-accent: #4f46e5;
+  /* 앰버와 반대로 인디고는 라이트에서 «어두운» 색이다 — 위에 얹는 글자는 흰색(6.29:1) */
+  --w-accent-foreground: #ffffff;
+  --w-accent-strong: #4338ca;
+  /* 호버는 accent-strong 과 같은 값이어도 방향이 맞다 — 밝은 표면 위에서 한 단 어두워진다 */
+  --w-accent-hover: #4338ca;
+  /* 포커스 링 — accent(#4f46e5)도 흰 표면 대비 6.29:1 로 이미 3:1 을 넘지만,
+     링은 배경이 canvas·panel·inset 어디든 될 수 있어 한 단 여유를 둔다(7.57:1) */
+  --w-focus-ring: #4338ca;
+  /* 틴트 위 인디고 «텍스트» — accent 원색은 accent-surface 위 5.10:1 로 AA 는 넘지만 얇다 → 6.41:1 */
+  --w-accent-on-surface: #4338ca;
+  /* 좌변 2px «처리 필요» 바 — 보이는 테두리라 3:1 이 필요하다 → 6.29:1 */
+  --w-accent-bar: #4f46e5;
+  /* 액센트 틴트 표면 — job-status-chip 의 `승인 대기`(스피너 없는 액센트 계열)를 담는다 */
+  --w-accent-surface: #e0e7ff;
 
   /* ── AI draft marker ── */
-  --w-ai-draft: #6d28d9;
-  --w-ai-draft-surface: #f5f3ff;
-  --w-ai-draft-border: #c4b5fd;
+  /* 바이올렛(#6d28d9)은 인디고 액센트와 22° 차이라 다크에서 둘 다 연보라로 붕괴한다.
+     푸크시아(293°)로 옮겨 액센트와 50° 를 벌린다. */
+  --w-ai-draft: #a21caf;
+  --w-ai-draft-surface: #fdf4ff;
+  --w-ai-draft-border: #f0abfc;
   /* AI 파선 — «아직 굳지 않은 것»의 형태 언어라 뜻을 지는 선이다.
-     ai-draft-border 는 흰 카드 1.85:1 · 틴트 위 1.68:1 로 미달 → 7.10:1 */
-  --w-ai-draft-line: #6d28d9;
+     ai-draft-border 는 틴트 위 1.64:1 로 미달 → 5.89:1 */
+  --w-ai-draft-line: #a21caf;
 
   /* ── Status ── */
   --w-success: #15803d;
@@ -63,8 +74,10 @@
   --w-danger: #b91c1c;
   --w-danger-surface: #fef2f2;
   --w-danger-foreground: #ffffff;
-  --w-running: #1d4ed8;
-  --w-running-surface: #eff6ff;
+  /* running 은 파랑(#1d4ed8)이었다. 액센트가 인디고로 오면서 19° 차이로 겹쳐
+     «주 액션»과 «실행 중»이 같은 색이 됐다 — 시안(193°)으로 50° 벌린다. */
+  --w-running: #0e7490;
+  --w-running-surface: #ecfeff;
 
   /* ── Doc grade ── */
   --w-doc-team: #0f766e;
@@ -74,35 +87,35 @@
 
   /* ── 상태 바·도트 ──
      뜻을 전달하므로 비텍스트 3:1 이 필요하다(WCAG 1.4.11). 모드별로 갈려야 양쪽 다 통과한다. */
-  --w-bar-todo: #64748b;
-  --w-bar-doing: #1d4ed8;
+  --w-bar-todo: #71717a;
+  --w-bar-doing: #0e7490;
   --w-bar-done: #15803d;
   --w-bar-blocked: #b91c1c;
 
   /* 코드·명령·원문 — 입력 칸(inset)과 면이 달라야 «칠 수 있는 칸»으로 안 읽힌다 */
-  --w-code-surface: #f1f5f9;
+  --w-code-surface: #f4f4f5;
 
-  /* 변경 대조 — 앰버를 빌리면 «처리 필요»와 겹친다. +/− 표식이 항상 동행 */
+  /* 변경 대조 — 액센트를 빌리면 «처리 필요»와 겹친다. +/− 표식이 항상 동행 */
   --w-diff-add-surface: #f0fdf4;  --w-diff-add-line: #15803d;
   --w-diff-del-surface: #fef2f2;  --w-diff-del-line: #b91c1c;
 
-  /* 차트 계열 — 액센트·상태 4색은 계열로 쓰지 않는다. 색 «와» 선 모양으로 갈린다 */
-  --w-series-1: #475569;  --w-series-2: #1d4ed8;  --w-series-3: #0f766e;
-  --w-chart-grid: #e2e8f0;  --w-chart-axis: #cbd5e1;
+  /* 차트 계열 — 액센트·상태 4색은 계열로 쓰지 않는다. 색 «와» 선 모양으로 갈린다.
+     파랑은 running 이 시안으로 비켜 주면서 뜻이 없는 색이 됐다 — 계열색으로 쓸 수 있다 */
+  --w-series-1: #52525b;  --w-series-2: #1d4ed8;  --w-series-3: #0f766e;
+  --w-chart-grid: #e4e4e7;  --w-chart-axis: #d4d4d8;
 
   /* 끌어 놓을 자리 — 위치이지 뜻이 아니라 중성. 파선은 3:1 필요 */
-  --w-drop-surface: #e2e8f0;  --w-drop-line: #64748b;
+  --w-drop-surface: #e4e4e7;  --w-drop-line: #71717a;
 
   /* 다이얼로그 뒤 가림막. 라이트에서 검정 반투명을 그대로 쓰면 다크에서 거의 보이지
      않는다 — 뒤 화면이 살아 있는 것처럼 읽혀 모달인지 아닌지 헷갈린다. */
-  --w-scrim: rgb(15 23 42 / 0.45);
+  --w-scrim: rgb(24 24 27 / 0.45);
 
   /* ── Solid status ──
      2px 상태 바·7px 도트처럼 "텍스트가 얹히지 않는" 소면적 색 신호 전용.
-     대비 규칙(틴트 위 텍스트)의 적용 대상이 아니므로 두 모드에서 채도를 유지한다.
-     시안이 다크에서도 이 채도 높은 값을 그대로 쓴다. */
-  --w-solid-neutral: #cbd5e1;
-  --w-solid-running: #1d4ed8;
+     대비 규칙(틴트 위 텍스트)의 적용 대상이 아니므로 두 모드에서 채도를 유지한다. */
+  --w-solid-neutral: #d4d4d8;
+  --w-solid-running: #0891b2;
   --w-solid-warning: #a16207;
   --w-solid-danger: #b91c1c;
   --w-solid-success: #15803d;
@@ -113,42 +126,40 @@
 
        panel  = 크롬(레일·상단·사이드·컬럼 컨테이너) — canvas 보다 눌린 면
        card   = 내용 카드 — canvas 보다 뜬 면. panel 위에 놓여도 뜬다.
-       inset  = 칩·호버 채움·입력 — card 위에서도 구분되는 면
-
-     이전 배치는 card 가 canvas 와 같은 값이라 카드가 헤어라인만 남고 사라졌다.
-     라이트·다크 양쪽에서 그랬다. */
-  --w-canvas: var(--w-surface-base);   /* #f8fafc */
-  --w-panel: var(--w-surface-sunken);  /* #f1f5f9 */
+       inset  = 칩·호버 채움·입력 — card 위에서도 구분되는 면 */
+  --w-canvas: var(--w-surface-base);   /* #fafafa */
+  --w-panel: var(--w-surface-sunken);  /* #f4f4f5 */
   --w-card: var(--w-surface-raised);   /* #ffffff */
-  --w-inset: #e2e8f0;
+  --w-inset: #e4e4e7;
 }
 
 .dark {
   color-scheme: dark;
 
-  --w-surface-base: #0f172a;
-  --w-surface-raised: #1e293b;
-  --w-surface-sunken: #020617;
-  --w-ink-primary: #f1f5f9;
-  --w-ink-secondary: #cbd5e1;
-  --w-ink-muted: #94a3b8;
-  --w-border-subtle: #1e293b;
-  --w-border: #334155;
-  --w-border-strong: #475569;
+  --w-surface-base: #18181b;
+  --w-surface-raised: #27272a;
+  --w-surface-sunken: #09090b;
+  --w-ink-primary: #f4f4f5;
+  --w-ink-secondary: #d4d4d8;
+  --w-ink-muted: #a1a1aa;
+  --w-border-subtle: #27272a;
+  --w-border: #3f3f46;
+  --w-border-strong: #52525b;
 
-  --w-accent: #fbbf24;
-  --w-accent-foreground: #451a03;
-  --w-accent-strong: #fcd34d;
-  --w-accent-hover: #fcd34d;
-  --w-focus-ring: #fbbf24;
-  --w-accent-on-surface: #fbbf24;
-  --w-accent-bar: #fbbf24;
-  --w-accent-surface: #451a03;
+  /* 다크에서는 인디고가 «밝은» 색이 된다 — 얹는 글자는 다시 어두워진다(8.02:1) */
+  --w-accent: #a5b4fc;
+  --w-accent-foreground: #1e1b4b;
+  --w-accent-strong: #c7d2fe;
+  --w-accent-hover: #c7d2fe;
+  --w-focus-ring: #a5b4fc;
+  --w-accent-on-surface: #a5b4fc;
+  --w-accent-bar: #a5b4fc;
+  --w-accent-surface: #1e1b4b;
 
-  --w-ai-draft: #c4b5fd;
-  --w-ai-draft-surface: #2e1065;
-  --w-ai-draft-border: #6d28d9;
-  --w-ai-draft-line: #c4b5fd;
+  --w-ai-draft: #f0abfc;
+  --w-ai-draft-surface: #4a044e;
+  --w-ai-draft-border: #a21caf;
+  --w-ai-draft-line: #f0abfc;
 
   --w-success: #4ade80;
   --w-success-surface: #052e16;
@@ -157,33 +168,34 @@
   --w-danger: #fca5a5;
   --w-danger-surface: #450a0a;
   --w-danger-foreground: #450a0a;
-  --w-running: #93c5fd;
-  --w-running-surface: #172554;
+  --w-running: #67e8f9;
+  --w-running-surface: #083344;
 
   --w-doc-team: #5eead4;
   --w-doc-team-surface: #042f2e;
   --w-doc-personal: #d6d3d1;
   --w-doc-personal-surface: #292524;
 
-  --w-bar-todo: #94a3b8;
-  --w-bar-doing: #93c5fd;
+  --w-bar-todo: #a1a1aa;
+  --w-bar-doing: #67e8f9;
   --w-bar-done: #4ade80;
   --w-bar-blocked: #fca5a5;
-  --w-code-surface: #020617;
+  --w-code-surface: #09090b;
   --w-diff-add-surface: #052e16;  --w-diff-add-line: #4ade80;
   --w-diff-del-surface: #450a0a;  --w-diff-del-line: #fca5a5;
-  --w-series-1: #cbd5e1;  --w-series-2: #93c5fd;  --w-series-3: #5eead4;
-  --w-chart-grid: #334155;  --w-chart-axis: #475569;
-  --w-drop-surface: #334155;  --w-drop-line: #94a3b8;
-  --w-scrim: rgb(2 6 23 / 0.66);
+  /* series-2 는 라이트보다 채도를 올린 파랑(#60a5fa) — 액센트(#a5b4fc)와 붙어도 갈린다 */
+  --w-series-1: #d4d4d8;  --w-series-2: #60a5fa;  --w-series-3: #5eead4;
+  --w-chart-grid: #3f3f46;  --w-chart-axis: #52525b;
+  --w-drop-surface: #3f3f46;  --w-drop-line: #a1a1aa;
+  --w-scrim: rgb(9 9 11 / 0.66);
 
-  --w-solid-neutral: #334155;
+  --w-solid-neutral: #3f3f46;
 
   /* 라이트와 같은 방향의 램프 — panel 은 눌리고 card 는 뜬다 */
-  --w-canvas: var(--w-surface-base);   /* #0f172a */
-  --w-panel: var(--w-surface-sunken);  /* #020617 */
-  --w-card: var(--w-surface-raised);   /* #1e293b */
-  --w-inset: #334155;
+  --w-canvas: var(--w-surface-base);   /* #18181b */
+  --w-panel: var(--w-surface-sunken);  /* #09090b */
+  --w-card: var(--w-surface-raised);   /* #27272a */
+  --w-inset: #3f3f46;
 }
 
 @theme inline {

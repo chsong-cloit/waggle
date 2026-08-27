@@ -1,0 +1,48 @@
+# Waggle 데이터베이스 — **앱과 수명이 다른 스택.**
+#
+# 왜 따로 두나:
+#  ① 앱을 다시 배포할 때 DB 컨테이너를 건드릴 이유가 없다. 같은 스택에 있으면
+#    `up -d` 한 번에 함께 재생성되고, 사고가 나면 데이터 옆에서 난다.
+#  ② 공용 서버에는 이미 PostgreSQL 이 도는 경우가 많다. 그럴 때는 이 파일을
+#    아예 띄우지 않고 `.env` 의 DATABASE_URL 만 그쪽으로 돌리면 된다.
+#
+# 사용:
+#   docker network create waggle-net          # 최초 1회
+#   docker compose -f docker-compose.db.yml up -d
+#
+# 앱 스택은 `postgres` 라는 이름으로 이 컨테이너를 찾는다(같은 망의 서비스 별칭).
+
+name: waggle-db
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-waggle}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-waggle_dev_only}
+      POSTGRES_DB: waggle
+      WAGGLE_APP_PASSWORD: ${WAGGLE_APP_PASSWORD:-waggle_app_dev_only}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      # `:z` — SELinux 가 켜진 호스트에서 이게 없으면 컨테이너가 이 파일을 못 읽고,
+      #        postgres 는 초기화도 못 한 채 unhealthy 로 남는다. 없는 곳에서는 무시된다.
+      - ./postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro,z
+    # **호스트에 내보내지 않는다.** 공용 서버에서 5432 는 이미 잡혀 있기 십상이고,
+    # 앱은 같은 망 안에서 붙으므로 내보낼 이유가 없다.
+    # psql 이 필요하면: docker compose -f docker-compose.db.yml exec postgres psql -U waggle -d waggle
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-waggle} -d waggle']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+networks:
+  default:
+    name: waggle-net
+    external: true
+
+volumes:
+  pgdata:
+    # 이름을 못 박는다 — 프로젝트 이름이 바뀌어도 **같은 데이터**를 잡는다.
+    name: waggle_pgdata

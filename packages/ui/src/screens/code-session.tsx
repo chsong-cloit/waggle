@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { desktop } from '@waggle/contracts/desktop'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, getAccessToken } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStickToBottom } from '@/lib/stick-to-bottom'
+import { useSlashSkills } from '@/components/slash-skills'
 import { Icon, icons } from '@/components/icon'
+import { Markdown } from '@/components/markdown'
+import { AutoTextarea, CopyButton } from '@/components/primitives'
 
 /**
  * `code-session` — 코딩 세션(R-48~R-6F). 시안 Code1~Code9.
@@ -17,10 +21,21 @@ import { Icon, icons } from '@/components/icon'
  * 대신 범위 밖 접근은 조용히 실패하지 않고 «차단된 접근»에 남는다(시안 Code8).
  */
 
+interface IssueRef { id: string; key: string; title: string; statusId: string | null }
+interface CurrentIssue extends IssueRef {
+  /** 이슈 화면의 그 체크리스트. 완료 조건 대조가 보는 바로 그 목록이다. */
+  dod: Array<{ id: string; text: string; checked: boolean }>
+  epicId: string | null
+}
+
 interface Session {
   id: string
   kind: string
-  epicId: string
+  /** 에픽에 안 묶인 이슈에서 열면 비어 있다 — 그 세션은 이슈 하나만 본다. */
+  epicId: string | null
+  currentIssue?: CurrentIssue | null
+  /** 서버가 받는 것은 **id** 다. 화면 모델(`currentIssue`)을 그대로 보내면 조용히 무시된다. */
+  currentIssueId?: string | null
   title: string
   autoApprove: boolean
   planMode: boolean
@@ -29,6 +44,8 @@ interface Session {
   worktreePath: string | null
   closedAt: string | null
   isClosed?: boolean
+  /** 지금 도는 턴이 있는가 — 목록이 서버에서 받아 온다. */
+  running?: boolean
 }
 
 interface Turn { id: string; seq: number; input: string; runId: string | null; state: string; createdAt: string }
@@ -67,10 +84,12 @@ interface RunDetail {
 }
 
 /**
- * 서버가 파일에 닿는 유일한 창구. 데스크탑 앱이 사용자의 기계에서 연다.
- * 키는 서버의 `BROKER_API_KEY` 기본값과 같아야 한다 — 다르면 브로커가 401 을 낸다.
+ * 서버가 이 사람의 파일에 닿는 유일한 창구.
+ *
+ * 예전에는 여기 **고정 열쇠 문자열**이 박혀 있었다. 모두가 같은 열쇠를 썼고, 앱을
+ * 받은 사람은 누구나 알 수 있었다. 지금은 열쇠가 없다 — 로그인 세션 토큰이 그
+ * 역할을 하고, 그래서 서버는 «누구의 컴퓨터인가» 를 틀릴 수가 없다.
  */
-const BROKER_KEY = 'waggle-local-broker'
 
 /**
  * 고칠 수 있는 폴더가 승인돼 있으면 브로커를 켠다.
@@ -93,12 +112,42 @@ function useBroker(workPath: string | undefined): { on: boolean; reason: string 
       return
     }
     let alive = true
-    void bridge.startBroker(workPath, BROKER_KEY)
+    const token = getAccessToken()
+    if (!token) {
+      setState({ on: false, reason: '로그인이 필요합니다.' })
+      return
+    }
+    /**
+     * 개발 빌드에서만 쓰이는 값이다 — 패키징된 앱은 빌드 시점에 박힌 서버 주소를 쓴다.
+     * 개발에서는 화면과 같은 곳(Vite dev 서버의 `/api` 프록시)을 가리켜야 한다.
+     */
+    const base = (import.meta.env?.VITE_API_BASE as string | undefined) || window.location.origin
+
+    void bridge.startBroker(base, token, workPath)
       .then(() => { if (alive) setState({ on: true, reason: null }) })
       .catch((e: unknown) => {
         if (alive) setState({ on: false, reason: `로컬 브로커를 켜지 못했습니다 — ${String(e)}` })
       })
-    return () => { alive = false }
+
+    /**
+     * **켜진 뒤에도 계속 본다.**
+     *
+     * 연결은 나중에 끊긴다 — 세션이 만료되거나, 노트북이 자거나, 서버가 내려간다.
+     * 켤 때 한 번만 확인하면 화면은 영영 「연결됨」이라고 말하고, 사람은 도구가
+     * 왜 안 도는지 알 방법이 없다. 끊긴 이유는 앱이 들고 있으므로 그대로 보여 준다.
+     */
+    const tick = setInterval(() => {
+      void bridge.brokerStatus().then((s) => {
+        if (!alive) return
+        setState((prev) => (
+          s.running
+            ? (prev.on ? prev : { on: true, reason: null })
+            : { on: false, reason: s.error ?? '로컬 브로커 연결이 끊겼습니다.' }
+        ))
+      })
+    }, 5_000)
+
+    return () => { alive = false; clearInterval(tick) }
   }, [workPath])
 
   return state
@@ -111,11 +160,20 @@ const INDEX_STATE_LABEL: Record<string, string> = {
 export function CodeSession() {
   const [sessions, setSessions] = useState<Session[]>([])
   const [epics, setEpics] = useState<EpicRow[]>([])
-  const [openId, setOpenId] = useState<string | null>(null)
+  /**
+   * 이슈 화면의 「AI로 짓기」가 `#/code-session?session=…` 로 보낸다.
+   * 이걸 안 읽으면 세션을 새로 만들어 놓고 **엉뚱한 세션이 열린다** — 방금 만든 것이
+   * 목록 맨 위에 있으리라는 보장이 없다.
+   */
+  const [openId, setOpenId] = useState<string | null>(
+    () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('session'),
+  )
   const [pane, setPane] = useState<'chat' | 'access'>('chat')
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
+  /** 새 세션이 앞 세션의 폴더 승인을 물려받았을 때 그 사실을 한 번 알린다. */
+  const [inheritedNote, setInheritedNote] = useState<string[] | null>(null)
 
   const loadSessions = useCallback(async () => {
     try {
@@ -130,6 +188,20 @@ export function CodeSession() {
   }, [])
 
   useEffect(() => { void loadSessions() }, [loadSessions])
+
+  /**
+   * 도는 세션이 하나라도 있으면 목록을 따라가게 한다.
+   *
+   * 열어 둔 세션은 `SessionView` 가 스스로 따라가지만, **다른 세션의 표식은 아무도
+   * 갱신하지 않는다** — 옆 세션이 끝났는지 보려고 그걸 눌러 봐야 했다.
+   * 다 끝나면 멈춘다. 가만한 목록을 계속 두드릴 이유가 없다.
+   */
+  const anyRunning = sessions.some((x) => x.running)
+  useEffect(() => {
+    if (!anyRunning) return
+    const t = setInterval(() => void loadSessions(), 6000)
+    return () => clearInterval(t)
+  }, [anyRunning, loadSessions])
   useEffect(() => { void api.get<EpicRow[]>('/api/epics').then(setEpics).catch(() => undefined) }, [])
 
   const byEpic = epics
@@ -138,7 +210,31 @@ export function CodeSession() {
   const orphan = sessions.filter((s) => !epics.some((e) => e.id === s.epicId))
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/*
+        폴더 승인이 자동으로 따라온 것을 **조용히 넘기지 않는다.** 승인은 사람이 하는
+        일인데 이어받기는 서버가 한다 — 어느 폴더가 열려 있는지 모른 채 에이전트를
+        돌리게 두면, 그건 승인 화면을 장식으로 만드는 것과 같다.
+      */}
+      {inheritedNote && (
+        <div className="flex flex-none items-start gap-2 border-b border-line bg-inset px-4 py-2">
+          <span className="mt-0.5 text-body-sm text-foreground">앞 세션의 폴더를 그대로 이어받았습니다 —</span>
+          <div className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-0.5">
+            {inheritedNote.map((p) => (
+              <code key={p} className="font-mono text-mono-sm text-ink-secondary">{p}</code>
+            ))}
+          </div>
+          <button
+            onClick={() => { setInheritedNote(null); setPane('access') }}
+            className="flex-none rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:text-foreground"
+          >바꾸기</button>
+          <button
+            onClick={() => setInheritedNote(null)}
+            className="flex-none rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:text-foreground"
+          >닫기</button>
+        </div>
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1">
       {/* ── 좌: 세션 목록 ── */}
       <nav aria-label="내 세션" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
         <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
@@ -206,9 +302,15 @@ export function CodeSession() {
         <NewSession
           epics={epics}
           onCancel={() => setCreating(false)}
-          onCreated={(id) => { setCreating(false); setOpenId(id); void loadSessions() }}
+          onCreated={(id, inherited) => {
+            setCreating(false)
+            setOpenId(id)
+            setInheritedNote(inherited.length > 0 ? inherited.map((g) => g.path) : null)
+            void loadSessions()
+          }}
         />
       )}
+      </div>
     </div>
   )
 }
@@ -218,18 +320,36 @@ function SessionLink({ s, on, onClick }: { s: Session; on: boolean; onClick: () 
     <button
       onClick={onClick}
       aria-current={on ? 'page' : undefined}
+      title={s.running ? '도는 중입니다' : undefined}
+      /* `relative` 는 장식이 아니다 — 아래 `sr-only` 때문이다.
+         `sr-only` 는 `position: absolute` 인데 positioned 조상이 없으면 컨테이닝 블록이
+         **페이지**가 된다. 그러면 목록의 `overflow-y-auto` 가 잘라 주지 못해, 목록이
+         길어진 만큼 **앱 전체에 스크롤바가 생긴다.** 여기서 자리를 잡아 준다. */
       className={cn(
-        'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-body-sm',
+        'relative flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-body-sm',
         on ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
       )}
     >
+      {/*
+        **앞자리는 늘 비워 둔다.** 도는 세션에만 표식을 넣고 나머지는 그냥 밀면,
+        목록이 도는 것에 따라 들쭉날쭉해져 제목이 눈으로 안 따라진다.
+
+        색이 아니라 **모양**으로 말한다 — 가운데가 뚫린 고리는 모션을 끈 자리에서도
+        멈춘 점과 구별된다. 화면 낭독기에는 «도는 중»이 글자로 간다.
+      */}
+      <span className="flex size-3 flex-none items-center justify-center" aria-hidden={!s.running}>
+        {s.running && (
+          <span className="animate-w-spin size-2.5 rounded-full border-2 border-running border-t-transparent" />
+        )}
+      </span>
+      {s.running && <span className="sr-only">도는 중 — </span>}
       <span className="truncate">{s.title || '제목 없는 세션'}</span>
       {s.closedAt && <span className="ml-auto flex-none text-label text-ink-secondary">닫힘</span>}
     </button>
   )
 }
 
-function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: () => void; onCreated: (id: string) => void }) {
+function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: () => void; onCreated: (id: string, inherited: Array<{ path: string }>) => void }) {
   const [epicId, setEpicId] = useState(epics[0]?.id ?? '')
   const [title, setTitle] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -265,8 +385,12 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
                 <button
                   onClick={async () => {
                     try {
-                      const s = await api.post<{ id: string }>('/api/sessions', { epicId, title: title.trim(), kind: 'code' })
-                      onCreated(s.id)
+                      const s = await api.post<{ id: string; inheritedGrants?: number; inheritedPaths?: Array<{ path: string }> }>(
+                        '/api/sessions', { epicId, title: title.trim(), kind: 'code' },
+                      )
+                      // 폴더 승인이 자동으로 따라왔으면 **말해 준다.** 조용히 이어받으면
+                      // 사람은 어느 폴더가 열려 있는지 모른 채 에이전트를 돌리게 된다.
+                      onCreated(s.id, s.inheritedPaths ?? [])
                     } catch (e) { setErr((e as ApiError).message) }
                   }}
                   className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover"
@@ -301,9 +425,19 @@ function SessionView({
   const [processes, setProcesses] = useState<Process[]>([])
   const [progress, setProgress] = useState<Progress | null>(null)
   const [resumeDismissed, setResumeDismissed] = useState(false)
+  /**
+   * 오른쪽 레일은 **접을 수 있다.**
+   *
+   * 레일 176 + 세션 목록 224 + 여기 288 = 688px 가 늘 고정이라, 답이 들어갈 칸은
+   * 창에서 그만큼 뺀 나머지였다. 1280 창에서 590px — 코드 블록 한 줄이 안 들어간다.
+   * 접은 선택은 기억한다. 창을 좁게 쓰는 사람이 세션을 옮길 때마다 다시 접을 이유가 없다.
+   */
+  const [railOpen, setRailOpen] = useState(readRailOpen)
   const [input, setInput] = useState('')
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const scroll = useStickToBottom<HTMLDivElement, HTMLDivElement>()
+  const slash = useSlashSkills({ input, setInput })
 
   const load = useCallback(async () => {
     const [s, t, c, i, cp, g, p, pr] = await Promise.allSettled([
@@ -327,6 +461,16 @@ function SessionView({
   }, [sessionId])
 
   useEffect(() => { void load() }, [load])
+
+  /**
+   * **순서는 화면이 정한다.** 서버는 `seq: 'desc' · take 50` 으로 준다 — 최근 것을
+   * 잘라 오려면 그래야 한다. 받은 순서를 그대로 그리면 방금 한 말이 맨 위에 선다.
+   *
+   * 전에는 `.reverse()` 로 뒤집었는데, 그건 «서버가 늘 내림차순으로 준다»는 약속에
+   * 기대는 코드다. 실제로 프리뷰 픽스처가 오름차순이어서 프리뷰와 앱이 서로 반대로
+   * 보였고, 그것 때문에 한 번 잘못 고쳤다. `seq` 로 정렬하면 어느 쪽이 오든 같다.
+   */
+  const ordered = [...turns].sort((a, b) => a.seq - b.seq)
 
   /** 지금 도는 턴이 있는가 — 있으면 보내는 말은 «새 턴»이 아니라 «끼어들기»다. */
   const running = turns.some((t) => t.state === 'running')
@@ -368,6 +512,10 @@ function SessionView({
       setInput('')
       if (r.steered) setNote(r.note ?? '진행 중인 작업은 유지되고, 다음 판단부터 반영됩니다.')
       await load()
+      // 목록의 «도는 중» 표식도 바로 켜지게 한다 — 내가 방금 보낸 것부터 안 보이면 이상하다
+      onChanged()
+      // 올려 두고 보낸 경우 — 내가 방금 한 말은 보여야 하므로 다시 붙인다
+      scroll.toBottom()
     } catch (e) {
       setNote((e as ApiError).message)
     } finally {
@@ -427,6 +575,14 @@ function SessionView({
               </button>
             ))}
           </div>
+          <button
+            onClick={() => setRailOpen(writeRailOpen(!railOpen))}
+            aria-expanded={railOpen}
+            aria-controls="wg-session-rail"
+            className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+          >
+            {railOpen ? '세션 정보 접기' : '세션 정보 펴기'}
+          </button>
           {!closed && (
             <button
               onClick={async () => {
@@ -472,18 +628,39 @@ function SessionView({
                 </div>
               )}
 
-              <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
-                {turns.length === 0
-                  ? (
-                    <p className="m-0 text-body-sm text-ink-secondary">
-                      무엇을 할지 입력하세요. 읽기는 별도 승인이 필요 없습니다 — 폴더 승인에 포함됩니다.
-                    </p>
-                  )
-                  : (
-                    <ul className="m-0 flex list-none flex-col gap-4">
-                      {[...turns].reverse().map((t) => <TurnBlock key={t.id} turn={t} sessionId={sessionId} onChanged={() => void load()} />)}
-                    </ul>
-                  )}
+              {/* 따라 내려가기는 **새 것이 아래에 붙을 때만** 뜻이 있다.
+                  뒤집힌 채로 «맨 아래로»를 하면 제일 오래된 턴으로 데려가는 꼴이라,
+                  순서를 바로 세웠다 — 위가 옛날, 아래가 방금. */}
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                <div
+                  ref={scroll.scrollRef}
+                  onScroll={scroll.onScroll}
+                  className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4"
+                >
+                  <div ref={scroll.contentRef}>
+                    {turns.length === 0
+                      ? (
+                        <p className="m-0 text-body-sm text-ink-secondary">
+                          무엇을 할지 입력하세요. 읽기는 별도 승인이 필요 없습니다 — 폴더 승인에 포함됩니다.
+                        </p>
+                      )
+                      : (
+                        <ul className="m-0 flex list-none flex-col gap-4">
+                          {ordered.map((t) => <TurnBlock key={t.id} turn={t} sessionId={sessionId} onChanged={() => void load()} />)}
+                        </ul>
+                      )}
+                  </div>
+                </div>
+                {/* 놓아준 동안에도 **돌아갈 길은 남긴다** — 끝까지 끌어 내리게 하지 않는다 */}
+                {!scroll.stuck && turns.length > 0 && (
+                  <button
+                    onClick={() => scroll.toBottom()}
+                    className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-card px-3 py-1 text-label text-foreground shadow-sm hover:bg-inset"
+                  >
+                    <Icon paths={icons.chevronRight} size={11} className="flex-none rotate-90" />
+                    맨 아래로
+                  </button>
+                )}
               </div>
 
               <div className="flex-none border-t border-border bg-panel px-4 py-3">
@@ -493,19 +670,24 @@ function SessionView({
                     계획 모드 — 편집·실행 도구가 제공되지 않습니다. 요청이 거절되는 것이 아니라 호출 자체가 불가능합니다.
                   </p>
                 )}
-                <div className="flex gap-2">
-                  <textarea
+                <div className="relative flex gap-2">
+                  {slash.menu}
+                  <AutoTextarea
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
+                      // `/` 메뉴가 열려 있으면 화살표·엔터는 메뉴 것이다
+                      if (slash.onKeyDown(e)) return
                       // 엔터로 보낸다. 줄바꿈은 Shift+Enter — 한 줄 치고 버튼을 찾아가지 않게.
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
                     }}
-                    rows={2}
                     disabled={closed || offline}
-                    placeholder={closed ? '닫힌 세션입니다.' : running ? '진행 중인 작업에 지시를 추가합니다' : '무엇을 할지 입력하세요'}
+                    placeholder={closed ? '닫힌 세션입니다.' : running ? '진행 중인 작업에 지시를 추가합니다' : '무엇을 할지 입력하세요 · / 로 스킬'}
                     aria-label="세션 입력"
-                    className="flex-1 rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground disabled:opacity-60"
+                    role="combobox"
+                    aria-expanded={slash.open}
+                    aria-controls="wg-slash-menu"
+                    className="flex-1 resize-none rounded-md border border-line bg-canvas px-3 py-2 text-body text-foreground disabled:opacity-60"
                   />
                   <button
                     onClick={() => void send()}
@@ -524,6 +706,7 @@ function SessionView({
           )}
       </div>
 
+      {railOpen && (
       <RightRail
         session={session}
         broker={broker}
@@ -536,8 +719,22 @@ function SessionView({
         onPatch={patchSession}
         onChanged={() => void load()}
       />
+      )}
     </div>
   )
+}
+
+/**
+ * 접힌 상태는 이 기계에 남는다 — 서버가 알아야 할 일이 아니다.
+ * 저장소를 막아 둔 자리에서도 화면은 그냥 펴진 채로 뜬다(막힌 것이 화면을 세우지 않는다).
+ */
+const RAIL_KEY = 'waggle-session-rail'
+function readRailOpen(): boolean {
+  try { return localStorage.getItem(RAIL_KEY) !== 'off' } catch { return true }
+}
+function writeRailOpen(open: boolean): boolean {
+  try { localStorage.setItem(RAIL_KEY, open ? 'on' : 'off') } catch { /* 저장 못 해도 이번 창에서는 접힌다 */ }
+  return open
 }
 
 // ────────────────────────── 턴 한 개 ──────────────────────────
@@ -587,64 +784,110 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turn.runId])
 
+  const done = run != null && run.state !== 'running' && run.state !== 'queued'
+
   return (
     <li>
-      <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label font-medium text-ink-secondary">나</span>
-        <p className="m-0 whitespace-pre-wrap text-body-sm text-foreground">{turn.input}</p>
+      {/* 내가 한 말은 **면을 가진 덩어리**로 둔다.
+          전에는 12px 「나」 칩 하나가 유일한 표시라, 길게 스크롤하면 어디서부터
+          누구 말인지 경계가 사라졌다. 색이 아니라 모양으로 가른다. */}
+      <div className="flex justify-end">
+        <p className="m-0 max-w-[85%] whitespace-pre-wrap rounded-xl rounded-tr-sm bg-inset px-3 py-2 text-body text-foreground">
+          {turn.input}
+        </p>
       </div>
 
-      <div className="mt-2 flex items-start gap-2">
-        <span className="mt-0.5 flex-none rounded-sm bg-ai-surface px-1.5 py-0.5 text-label font-medium text-ai">AI</span>
-        <div className="min-w-0 flex-1">
-          {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
+      <div className="mt-3">
+        {err && <p className="m-0 mb-1 text-body-sm text-danger">{err}</p>}
 
-          {!run && (
-            <p className="m-0 text-body-sm text-ink-secondary">
-              {TURN_STATE_LABEL[turn.state] ?? turn.state}
-              {turn.state === 'running' && ' — 결과 없음'}
-            </p>
-          )}
+        {!run && (
+          <p className="m-0 text-body-sm text-ink-secondary">
+            {TURN_STATE_LABEL[turn.state] ?? turn.state}
+            {turn.state === 'running' && ' — 결과 없음'}
+          </p>
+        )}
 
-          {run && (
-            <>
-              <div className="flex items-center gap-2">
+        {run && (
+          <>
+            {/* 끝난 실행은 상태 줄을 지운다 — 답 위에 「완료」만 남겨 봐야 답을 한 칸 밀 뿐이다 */}
+            {!done && (
+              <div className="mb-2 flex items-center gap-2">
                 <span className="text-body-sm text-ink-secondary">{RUN_STATE_LABEL[run.state] ?? run.state}</span>
                 {run.terminalReason && <span className="text-body-sm text-warning">{run.terminalReason}</span>}
-                {run.state === 'running' && (
-                  <button
-                    onClick={async () => {
-                      try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); onChanged() }
-                      catch (e) { setErr((e as ApiError).message) }
-                    }}
-                    className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
-                  >
-                    중지
-                  </button>
-                )}
+                <button
+                  onClick={async () => {
+                    try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); onChanged() }
+                    catch (e) { setErr((e as ApiError).message) }
+                  }}
+                  className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                >
+                  중지
+                </button>
               </div>
+            )}
+            {done && run.state !== 'done' && (
+              <p className="m-0 mb-2 text-body-sm text-warning">
+                {RUN_STATE_LABEL[run.state] ?? run.state}
+                {run.terminalReason ? ` — ${run.terminalReason}` : ''}
+              </p>
+            )}
 
-              {/* 탐색 갈래 — 무엇을 알아보고 있는지 숨기지 않는다(시안 Code3) */}
-              {run.steps.length > 0 && (
-                <ol className="m-0 mt-2 list-none rounded-lg border border-line">
-                  {run.steps.map((s) => (
-                    <li key={s.id} className="flex items-start gap-2 border-b border-line px-2.5 py-1.5 last:border-b-0 text-body-sm">
-                      <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
-                      <span className="flex-1 text-foreground">{s.label}</span>
-                      <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
+            {/* 탐색 갈래 — 무엇을 알아보고 있는지 숨기지 않는다(시안 Code3).
+                다만 **끝난 뒤에는 접는다.** 도는 동안에는 이게 유일한 소식이라 펴 두고,
+                답이 나온 뒤에도 펴 두면 답이 늘 열두 줄 아래에서 시작한다. */}
+            {run.steps.length > 0 && <Steps steps={run.steps} defaultOpen={!done} />}
 
-              {run.artifacts.map((a) => (
-                <ArtifactBlock key={a.id} turnId={turn.id} sessionId={sessionId} artifact={a} onChanged={onChanged} onError={setErr} />
-              ))}
-            </>
-          )}
-        </div>
+            {run.artifacts.map((a) => (
+              <ArtifactBlock key={a.id} turnId={turn.id} sessionId={sessionId} artifact={a} onChanged={onChanged} onError={setErr} />
+            ))}
+          </>
+        )}
       </div>
     </li>
+  )
+}
+
+/** 무엇을 보고 있었는지. 도는 중엔 펴고, 끝나면 한 줄로 접는다. */
+function Steps({ steps, defaultOpen }: { steps: RunDetail['steps']; defaultOpen: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  // 도는 동안 늘어나던 목록이 끝나는 순간 접히게 — 사람이 편 것을 도로 접지는 않는다
+  const wasRunning = useRef(defaultOpen)
+  useEffect(() => {
+    if (wasRunning.current && !defaultOpen) setOpen(false)
+    wasRunning.current = defaultOpen
+  }, [defaultOpen])
+
+  if (!open) {
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        className="mb-2 flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+      >
+        <Icon paths={icons.chevronRight} size={11} className="flex-none" />
+        살펴본 것 {steps.length}단계
+      </button>
+    )
+  }
+
+  return (
+    <div className="mb-2">
+      <button
+        onClick={() => setOpen(false)}
+        className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+      >
+        <Icon paths={icons.chevronRight} size={11} className="flex-none rotate-90" />
+        살펴본 것 {steps.length}단계
+      </button>
+      <ol className="m-0 mt-1 list-none rounded-lg border border-line">
+        {steps.map((s) => (
+          <li key={s.id} className="flex items-start gap-2 border-b border-line px-2.5 py-1.5 text-body-sm last:border-b-0">
+            <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
+            <span className="flex-1 text-foreground">{s.label}</span>
+            <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
 
@@ -672,18 +915,98 @@ function ArtifactBlock({
 
   // **모델이 최종적으로 한 말.** 이게 화면에서 제일 중요한데, 전에는 렌더러가 없어
   // 맨 아래 «알 수 없는 종류» 로 떨어져 `{"text": "..."}` 라는 JSON 덩어리로 보였다.
+  // **모델이 최종적으로 한 말은 상자에 넣지 않는다.**
+  //
+  // 전에는 파선 테두리에 `bg-ai-surface`(짙은 보라) 슬래브였다. 그 면은 «AI 초안»의
+  // 언어 — 사람이 승인하거나 거절할 것에 붙이는 표시다. 계획·편집이 그것을 입는다.
+  // 답은 승인 대상이 아니다. 물어봤고 대답을 들은 것뿐인데, 화면에서 제일 큰 덩어리가
+  // 채도 높은 보라 사각형이 되면서 **정작 안에 든 글이 안 읽혔다.** 코드 블록은 그
+  // 위에 또 다른 면으로 얹혀 면이 셋으로 겹쳤다.
+  //
+  // 답은 이 턴의 본문이다. 면도 테두리도 없이 그냥 글로 둔다.
   if (artifact.kind === 'answer') {
     const text = String(p.text ?? '').trim()
     if (!text) return null
     return (
-      <section className="mt-2 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
-        <div className="flex items-center gap-2">
-          <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">답</span>
+      <section className="group/answer">
+        <Markdown text={text} size="md" />
+        <div className="mt-2 flex items-center gap-2">
+          <CopyButton text={text} label="답 복사" />
           {artifact.grounds.length > 0 && (
             <span className="text-label text-ink-secondary">근거 {artifact.grounds.length}건</span>
           )}
         </div>
-        <p className="m-0 mt-1.5 whitespace-pre-wrap text-body-sm leading-relaxed text-foreground">{text}</p>
+      </section>
+    )
+  }
+
+  /**
+   * 완료 조건 대조 — **이슈의 체크박스를 대신 켜 주겠다는 제안.**
+   *
+   * 항목마다 «왜 그렇게 봤는지»가 반드시 붙는다. 코드를 읽고 판단하는 것까지
+   * 허용했으므로 틀린 «됐다»가 나올 수 있고, 그때 사람이 가릴 수 있는 유일한
+   * 단서가 그 한 줄이다. 그래서 근거 줄은 접히지 않는다.
+   *
+   * 켜지는 것은 «만족»뿐이다. «판단 불가»는 체크 대상이 아니라 **남은 일**이다.
+   */
+  if (artifact.kind === 'dod_check') {
+    const items: Array<{ id: string; text: string; verdict: 'met' | 'unmet' | 'unknown'; why: string }> = p.items ?? []
+    if (items.length === 0) return null
+    const met = items.filter((i) => i.verdict === 'met')
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">완료 조건</span>
+          <a href={`#/issue?key=${p.issueKey}`} className="font-mono text-mono-sm text-ink-secondary no-underline hover:underline">
+            {p.issueKey}
+          </a>
+          <div className="flex-1" />
+          <span className="font-mono text-mono-sm text-ink-secondary">{met.length} / {items.length}</span>
+        </div>
+
+        <ul className="m-0 mt-2 list-none p-0">
+          {items.map((it) => (
+            <li key={it.id} className="border-b border-line py-1.5 last:border-b-0">
+              <div className="flex items-start gap-2 text-body-sm">
+                {/* 상태를 색만으로 말하지 않는다 — 형태와 글자가 같이 간다 */}
+                <span
+                  className={cn(
+                    'mt-0.5 flex size-4 flex-none items-center justify-center rounded-sm',
+                    it.verdict === 'met' ? 'bg-success-surface text-success'
+                    : it.verdict === 'unmet' ? 'border border-line text-ink-secondary'
+                    : 'border border-dashed border-line-strong text-ink-secondary',
+                  )}
+                  aria-hidden="true"
+                >
+                  {it.verdict === 'met' ? <Icon paths={icons.check} size={10} /> : it.verdict === 'unknown' ? '?' : ''}
+                </span>
+                <span className="min-w-0 flex-1 text-foreground">{it.text}</span>
+              </div>
+              {it.why && (
+                <p className="m-0 ml-6 mt-0.5 text-label text-ink-secondary">
+                  {it.verdict === 'met' ? '← ' : '→ '}{it.why}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {artifact.accepted
+          ? <p className="m-0 mt-2 text-label text-ink-secondary">이슈에 반영했습니다.</p>
+          : met.length > 0
+            ? (
+              <button
+                onClick={() => void call(`/api/turns/${turnId}/dod/apply`, { artifactId: artifact.id, ids: met.map((i) => i.id) })}
+                className="mt-3 rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+              >
+                체크 {met.length}개 켜기
+              </button>
+            )
+            : <p className="m-0 mt-2 text-label text-ink-secondary">켤 수 있는 항목이 없습니다.</p>}
+
+        <p className="m-0 mt-1.5 text-label text-ink-secondary">
+          켜면 이슈의 완료 조건이 바뀝니다. 전부 켜지면 상태를 옮길 수 있게 됩니다.
+        </p>
       </section>
     )
   }
@@ -742,42 +1065,15 @@ function ArtifactBlock({
   }
 
   if (artifact.kind === 'edit') {
-    const lines: Array<{ kind: 'add' | 'del' | 'same'; text: string; no?: number }> = p.lines ?? []
+    const lines: DiffLine[] = p.lines ?? []
     return (
-      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-mono-sm text-ink-secondary">{p.path ?? '파일'}</span>
-          <div className="flex-1" />
-          {p.impact && (
-            <span className="text-label text-ink-secondary">
-              {p.impact.references ?? 0}곳에서 사용 · 테스트 {p.impact.tests ?? 0}개
-            </span>
-          )}
-        </div>
-        {p.safetyBlock && (
-          <p className="m-0 mt-1.5 flex items-start gap-1.5 text-body-sm text-danger">
-            <Icon paths={icons.lock} size={13} className="mt-0.5 flex-none" />
-            {String(p.safetyBlock)}
-          </p>
-        )}
-        <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm">
-          {lines.map((l, i) => (
-            <div
-              key={i}
-              className={cn(
-                'flex gap-2 border-l-2 pl-2',
-                l.kind === 'add' ? 'border-l-diff-add-line bg-diff-add-surface text-diff-add-line'
-                : l.kind === 'del' ? 'border-l-diff-del-line bg-diff-del-surface text-diff-del-line'
-                : 'border-l-transparent text-ink-secondary',
-              )}
-            >
-              <span aria-hidden="true">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>
-              <span className="whitespace-pre-wrap">{l.text || ' '}</span>
-            </div>
-          ))}
-        </pre>
-        {!artifact.accepted && (
-          <div className="mt-3 flex flex-wrap gap-2">
+      <Diff
+        lines={lines}
+        path={String(p.path ?? '파일')}
+        impact={p.impact}
+        safetyBlock={p.safetyBlock ? String(p.safetyBlock) : null}
+        actions={artifact.accepted ? null : (
+          <>
             <button onClick={() => void call(`/api/turns/${turnId}/edits/${artifact.id}/apply`, { excludeLines: [] })} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
               반영
             </button>
@@ -790,9 +1086,9 @@ function ArtifactBlock({
             >
               마지막 줄 제외하고 반영
             </button>
-          </div>
+          </>
         )}
-      </section>
+      />
     )
   }
 
@@ -945,6 +1241,257 @@ function ArtifactBlock({
   )
 }
 
+// ────────────────────────── 지금 이 이슈 ──────────────────────────
+
+/**
+ * 이 세션이 **지금 무슨 이슈를 하는 중인지.**
+ *
+ * 못 박은 것이 아니라 가리키는 것이라 바꿀 수 있다. 세션은 에픽 단위라 한 세션이
+ * 이슈 두셋을 건드리는 것이 정상이고, 이슈마다 세션을 새로 열면 지금까지의 대화가
+ * 통째로 버려진다.
+ *
+ * 고를 수 있는 목록은 **서버가 준다** — 세션의 경계(에픽이냐 이슈 하나냐)를
+ * 화면이 다시 계산하면 두 곳이 어긋난다.
+ */
+function CurrentIssuePicker({
+  session, offline, onPatch,
+}: { session: Session; offline: boolean; onPatch: (b: Partial<Session>) => Promise<void> }) {
+  const [candidates, setCandidates] = useState<IssueRef[] | null>(null)
+  const [picking, setPicking] = useState(false)
+  const cur = session.currentIssue ?? null
+
+  const load = async () => {
+    setPicking(true)
+    if (candidates) return
+    const list = await api.get<IssueRef[]>(`/api/sessions/${session.id}/issues`).catch(() => [])
+    setCandidates(list)
+  }
+
+  const done = cur ? cur.dod.filter((d) => d.checked).length : 0
+
+  return (
+    <section>
+      <div className="flex items-center gap-2">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">지금 이 이슈</p>
+        <div className="flex-1" />
+        {!picking && (
+          <button
+            onClick={() => void load()}
+            disabled={offline}
+            className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-60"
+          >
+            {cur ? '바꾸기' : '고르기'}
+          </button>
+        )}
+      </div>
+
+      {!picking && (cur
+        ? (
+          <>
+            <a href={`#/issue?key=${cur.key}`} className="mt-1 block no-underline">
+              <span className="font-mono text-mono-sm text-ink-secondary">{cur.key}</span>
+              <span className="ml-1.5 text-body-sm text-foreground hover:underline">{cur.title}</span>
+            </a>
+            {cur.dod.length > 0 && (
+              <p className="m-0 mt-1 text-label text-ink-secondary">
+                완료 조건 <span className="font-mono">{done} / {cur.dod.length}</span>
+                {done === cur.dod.length ? ' · 다 됐습니다' : ''}
+              </p>
+            )}
+          </>
+        )
+        : (
+          <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+            아직 없습니다. 고르면 그 이슈가 맥락 맨 앞에 실리고, 완료 조건을 맞춰 볼 수 있습니다.
+          </p>
+        ))}
+
+      {picking && (
+        <div className="mt-1.5">
+          {candidates === null
+            ? <p className="m-0 text-label text-ink-secondary">불러오는 중입니다.</p>
+            : candidates.length === 0
+              ? <p className="m-0 text-body-sm text-ink-secondary">이 에픽에 이슈가 없습니다.</p>
+              : (
+                <ul className="m-0 max-h-56 list-none overflow-y-auto p-0">
+                  {candidates.map((c) => (
+                    <li key={c.id}>
+                      <button
+                        onClick={async () => { await onPatch({ currentIssueId: c.id }); setPicking(false) }}
+                        className={cn(
+                          'block w-full truncate rounded-md px-1.5 py-1 text-left text-body-sm',
+                          c.id === cur?.id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
+                        )}
+                      >
+                        <span className="font-mono text-mono-sm">{c.key}</span> {c.title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          <div className="mt-1.5 flex gap-2">
+            <button
+              onClick={() => setPicking(false)}
+              className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+            >
+              닫기
+            </button>
+            {cur && (
+              <button
+                onClick={async () => { await onPatch({ currentIssueId: null }); setPicking(false) }}
+                className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+              >
+                가리키지 않기
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+// ────────────────────────── 변경 대조 ──────────────────────────
+
+interface DiffLine { kind: 'add' | 'del' | 'same'; text: string; no?: number }
+
+/** 바뀐 줄 위아래로 남겨 두는 줄 수. 세 줄이면 무엇을 고쳤는지 알아볼 만하다. */
+const CONTEXT = 3
+/** 이보다 짧으면 접을 이유가 없다 — 접는 버튼이 접히는 내용보다 길어진다. */
+const MIN_FOLD = 4
+
+type Piece = { fold: boolean; from: number; to: number }
+
+/**
+ * 서버는 **파일 전체**를 준다 — `diffLines` 가 안 바뀐 줄까지 `same` 으로 다 실어 보낸다.
+ * 통일 diff 가 원래 그런 형태이고, «반영»을 누를 때 줄 번호를 대조하려면 그래야 한다.
+ *
+ * 그래서 **접는 일은 화면의 몫이다.** 전에는 받은 것을 그대로 다 그렸다. 실제로
+ * README 한 곳을 고친 산출물이 231줄로 그려졌다 — 5천 줄짜리 파일이었으면 5천 줄이
+ * 나왔다. 고친 데를 찾으려고 스크롤을 하게 되면 그 화면은 대조가 아니라 그냥 파일이다.
+ */
+function pieces(lines: DiffLine[]): Piece[] {
+  const keep = new Array<boolean>(lines.length).fill(false)
+  lines.forEach((l, i) => {
+    if (l.kind === 'same') return
+    for (let j = Math.max(0, i - CONTEXT); j <= Math.min(lines.length - 1, i + CONTEXT); j++) keep[j] = true
+  })
+  // 바뀐 줄이 하나도 없으면 접지 않는다 — 빈 화면을 내놓느니 있는 그대로 보인다
+  if (!keep.some(Boolean)) return [{ fold: false, from: 0, to: lines.length - 1 }]
+
+  const out: Piece[] = []
+  let i = 0
+  while (i < lines.length) {
+    const on = keep[i]
+    let j = i
+    while (j + 1 < lines.length && keep[j + 1] === on) j++
+    // 짧은 틈은 접지 말고 그냥 보여 준다
+    out.push({ fold: !on && j - i + 1 >= MIN_FOLD, from: i, to: j })
+    i = j + 1
+  }
+  return out
+}
+
+function Diff({
+  lines, path, impact, safetyBlock, actions,
+}: {
+  lines: DiffLine[]
+  path: string
+  impact?: { references?: number; tests?: number }
+  safetyBlock: string | null
+  actions: ReactNode
+}) {
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set())
+  const [all, setAll] = useState(false)
+
+  const adds = lines.filter((l) => l.kind === 'add').length
+  const dels = lines.filter((l) => l.kind === 'del').length
+  const parts = all ? [{ fold: false, from: 0, to: lines.length - 1 }] : pieces(lines)
+  const hidden = parts.reduce((n, x) => n + (x.fold && !opened.has(x.from) ? x.to - x.from + 1 : 0), 0)
+
+  return (
+    <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 break-all font-mono text-mono text-foreground">{path}</span>
+        {/* 얼마나 바뀌었는지는 **숫자로 먼저** 말한다 — 줄을 세어 보게 하지 않는다.
+            색만으로 말하지 않도록 +/− 기호가 항상 함께 간다. */}
+        <span className="flex-none font-mono text-mono-sm">
+          <span className="text-diff-add-line">+{adds}</span>
+          {' '}
+          <span className="text-diff-del-line">−{dels}</span>
+        </span>
+        {impact && (
+          <span className="flex-none text-label text-ink-secondary">
+            {impact.references ?? 0}곳에서 사용 · 테스트 {impact.tests ?? 0}개
+          </span>
+        )}
+        {hidden > 0 && (
+          <button
+            onClick={() => setAll(true)}
+            className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            파일 전체 보기
+          </button>
+        )}
+        {all && (
+          <button
+            onClick={() => { setAll(false); setOpened(new Set()) }}
+            className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            바뀐 곳만
+          </button>
+        )}
+      </div>
+
+      {safetyBlock && (
+        <p className="m-0 mt-1.5 flex items-start gap-1.5 text-body-sm text-danger">
+          <Icon paths={icons.lock} size={13} className="mt-0.5 flex-none" />
+          {safetyBlock}
+        </p>
+      )}
+
+      {/* 아무리 길어도 이 칸을 넘지 않는다 — 산출물 하나가 대화를 통째로 밀어내지 않게 */}
+      <div className="mt-2 max-h-96 overflow-y-auto rounded-md border border-line bg-code-surface font-mono text-mono">
+        {parts.map((part) => {
+          const n = part.to - part.from + 1
+          if (part.fold && !opened.has(part.from)) {
+            return (
+              <button
+                key={`f${part.from}`}
+                onClick={() => setOpened((cur) => new Set(cur).add(part.from))}
+                className="flex w-full items-center gap-2 border-y border-line bg-inset px-2 py-1 text-left text-label text-ink-secondary first:border-t-0 last:border-b-0 hover:text-foreground"
+              >
+                <span className="w-9 flex-none text-right font-mono text-mono-sm">⋯</span>
+                안 바뀐 {n}줄 — 펼치기
+              </button>
+            )
+          }
+          return lines.slice(part.from, part.to + 1).map((l, k) => (
+            <div
+              key={`${part.from}-${k}`}
+              className={cn(
+                'flex gap-2 border-l-2 pr-2',
+                l.kind === 'add' ? 'border-l-diff-add-line bg-diff-add-surface text-diff-add-line'
+                : l.kind === 'del' ? 'border-l-diff-del-line bg-diff-del-surface text-diff-del-line'
+                : 'border-l-transparent text-ink-secondary',
+              )}
+            >
+              {/* 줄 번호 — 편집기에서 그 줄을 찾아가려면 이게 있어야 한다 */}
+              <span className="w-9 flex-none select-none pl-1 text-right text-mono-sm text-ink-muted">{l.no ?? ''}</span>
+              <span aria-hidden="true" className="flex-none select-none">
+                {l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}
+              </span>
+              <span className="min-w-0 whitespace-pre-wrap break-all">{l.text || ' '}</span>
+            </div>
+          ))
+        })}
+      </div>
+
+      {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}
+    </section>
+  )
+}
+
 // ────────────────────────── 오른쪽 레일 ──────────────────────────
 
 function RightRail({
@@ -972,8 +1519,12 @@ function RightRail({
   const refs = grants.filter((g) => g.tier !== 'work')
 
   return (
-    <aside className="flex w-72 flex-none flex-col overflow-y-auto border-l border-border bg-panel px-4 py-4">
-      <section>
+    <aside id="wg-session-rail" className="flex w-72 flex-none flex-col overflow-y-auto border-l border-border bg-panel px-4 py-4">
+      {/* **제일 위다.** 지금 무슨 이슈를 하는 중인지가 이 레일에서 제일 자주 보는 것이고,
+          완료 조건 대조도 여기를 보고 돈다. */}
+      <CurrentIssuePicker session={session} offline={offline} onPatch={onPatch} />
+
+      <section className="mt-3 border-t border-line pt-3">
         <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">컨텍스트</p>
         {context
           ? (

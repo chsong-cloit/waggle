@@ -4,7 +4,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
-import { TypeBadge, PriorityBadge } from '@/components/primitives'
+import { TypeBadge, PriorityBadge, DueChip, Avatar } from '@/components/primitives'
 
 /**
  * `board` — 판(R-29~R-35).
@@ -36,6 +36,7 @@ interface BoardData {
 }
 interface Sprint { id: string; name: string; state: string; startsOn: string; endsOn: string }
 interface Member { id: string; name: string; active: boolean }
+interface EpicRow { id: string; title: string }
 
 interface Check { type: string; label: string; ok: boolean; message: string; goTo?: { kind: string; ref: string } }
 interface Deny { card: Card; to: string; toName: string; total: number; failedCount: number; checks: Check[] }
@@ -53,10 +54,11 @@ const QUICK_FILTERS = [
   { id: 'blocked', label: '블로킹됨' },
 ] as const
 
-export function Board() {
+export function Board({ openClose = false }: { openClose?: boolean } = {}) {
   const [data, setData] = useState<BoardData | null>(null)
   const [sprints, setSprints] = useState<Sprint[]>([])
   const [members, setMembers] = useState<Member[]>([])
+  const [epics, setEpics] = useState<EpicRow[]>([])
   const [sprintId, setSprintId] = useState<string>('')
   const [swimlaneBy, setSwimlaneBy] = useState<string>('epic')
   const [quick, setQuick] = useState<Set<string>>(new Set())
@@ -71,6 +73,19 @@ export function Board() {
   const [over, setOver] = useState<string | null>(null)
   const [closing, setClosing] = useState(false)
   const [planning, setPlanning] = useState(false)
+
+  /**
+   * 목록에서 «스프린트 종료»로 들어온 경우 — 종료 창을 바로 연다.
+   *
+   * 종료는 판이 소유한 행위지만 스프린트가 늘어서 있는 곳은 목록이다. 거기서
+   * «판으로» 한 번, 다시 «스프린트 종료» 한 번을 누르게 하면 그 사이에서 길을 잃는다.
+   * 주소의 표식은 한 번 쓰고 지운다 — 새로고침할 때마다 창이 다시 뜨지 않게.
+   */
+  useEffect(() => {
+    if (!openClose) return
+    setClosing(true)
+    window.history.replaceState(null, '', '#/board')
+  }, [openClose])
 
   const meId = getMe()?.user.id ?? null
 
@@ -102,11 +117,15 @@ export function Board() {
 
   useEffect(() => {
     void (async () => {
-      const [sp, mem] = await Promise.allSettled([
+      // 에픽 이름은 판 응답에 없다 — 카드가 «에픽»을 늘 말하려면 여기서 함께 읽는다
+      // (백로그가 이미 같은 방식이다).
+      const [sp, mem, ep] = await Promise.allSettled([
         api.get<Sprint[]>('/api/sprints'),
         api.get<Member[]>('/api/members'),
+        api.get<EpicRow[]>('/api/epics'),
       ])
       if (mem.status === 'fulfilled') setMembers(mem.value)
+      if (ep.status === 'fulfilled') setEpics(ep.value)
       if (sp.status === 'fulfilled') {
         setSprints(sp.value)
         const active = sp.value.find((s) => s.state === 'active')
@@ -179,29 +198,29 @@ export function Board() {
         <h1 className="m-0 text-heading text-foreground">보드</h1>
         {active && <span className="text-body-sm text-ink-secondary">· {active.name}</span>}
         <div className="flex-1" />
-        <label className="flex items-center gap-1.5 text-label text-ink-secondary">
-          스윔레인
+        <label className="flex items-center gap-1.5 text-body-sm text-ink-secondary">
+          분류
           <select
             value={swimlaneBy}
             onChange={(e) => setSwimlaneBy(e.target.value)}
-            className="rounded-md border border-line bg-canvas px-1.5 py-0.5 text-label text-foreground"
+            className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
           >
             {SWIMLANE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </label>
-        <a href="#/backlog" className="rounded-md border border-line px-2.5 py-1 text-label text-foreground no-underline hover:bg-inset">
+        <a href="#/backlog" className="rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground no-underline hover:bg-inset">
           백로그
         </a>
         {/* 스프린트 계획은 문서보다 말로 먼저 정해진다 — 그 말을 그대로 받아 스토리로 쪼갠다 */}
         <button
           onClick={() => setPlanning(true)}
-          className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
+          className="rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset"
         >
           AI로 스토리 짜기
         </button>
         {data?.sprint?.state === 'active' && (
-          <button onClick={() => setClosing(true)} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset">
-            스프린트 닫기
+          <button onClick={() => setClosing(true)} className="rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset">
+            스프린트 종료
           </button>
         )}
       </header>
@@ -235,7 +254,7 @@ export function Board() {
             })}
             aria-pressed={quick.has(f.id)}
             className={cn(
-              'rounded-md border px-2.5 py-1 text-label',
+              'rounded-md border px-2.5 py-1 text-body-sm',
               quick.has(f.id) ? 'border-line-strong bg-inset font-semibold text-foreground' : 'border-line bg-panel text-ink-secondary hover:bg-inset',
             )}
           >
@@ -243,7 +262,7 @@ export function Board() {
           </button>
         ))}
         {quick.size > 0 && data && (
-          <span className="font-mono text-mono-sm text-ink-secondary">
+          <span className="font-mono text-mono text-ink-secondary">
             필터 적용 중 — 전체 {data.total}건 중 {shown}건
           </span>
         )}
@@ -255,13 +274,13 @@ export function Board() {
           const overLimit = c.limit !== null && c.count > c.limit
           return (
             <div key={c.id} className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="truncate text-body-sm font-semibold text-foreground">{c.name}</span>
-              <span className={cn('font-mono text-mono-sm', overLimit ? 'text-danger' : 'text-ink-secondary')}>
+              <span className="truncate text-body font-semibold text-foreground">{c.name}</span>
+              <span className={cn('font-mono text-mono', overLimit ? 'text-danger' : 'text-ink-secondary')}>
                 {c.limit !== null ? `${c.count} / ${c.limit}` : c.count}
               </span>
               {overLimit && (
-                <span className="inline-flex items-center gap-1 rounded-sm bg-danger-surface px-1.5 py-0.5 text-label text-danger">
-                  <Icon paths={icons.warning} size={10} className="flex-none" />
+                <span className="inline-flex items-center gap-1 rounded-sm bg-danger-surface px-1.5 py-0.5 text-body-sm text-danger">
+                  <Icon paths={icons.warning} size={12} className="flex-none" />
                   상한 {c.limit} 초과
                 </span>
               )}
@@ -291,18 +310,18 @@ export function Board() {
                       return next
                     })}
                     aria-expanded={!isCollapsed}
-                    className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-body-sm font-semibold text-foreground hover:bg-inset"
+                    className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-body font-semibold text-foreground hover:bg-inset"
                   >
-                    <Icon paths={icons.chevronRight} size={12} className={cn('flex-none', !isCollapsed && 'rotate-90')} />
+                    <Icon paths={icons.chevronRight} size={14} className={cn('flex-none', !isCollapsed && 'rotate-90')} />
                     {lane.label}
                   </button>
                   {lane.progress
                     ? (
-                      <span className="font-mono text-mono-sm text-ink-secondary">
+                      <span className="font-mono text-mono text-ink-secondary">
                         {lane.progress.done}/{lane.progress.total} ({lane.progress.percent}%)
                       </span>
                     )
-                    : <span className="font-mono text-mono-sm text-ink-secondary">{lane.cards.length}건</span>}
+                    : <span className="font-mono text-mono text-ink-secondary">{lane.cards.length}건</span>}
                   <span className="h-px flex-1 bg-line" />
                 </div>
               )}
@@ -332,6 +351,7 @@ export function Board() {
                             card={c}
                             columns={data?.columns ?? []}
                             members={members}
+                            epicTitle={epics.find((e) => e.id === c.epicId)?.title ?? null}
                             onDragStart={() => setDragging(c)}
                             onDragEnd={() => { setDragging(null); setOver(null) }}
                             onMove={(to) => void drop(c, to)}
@@ -365,10 +385,12 @@ export function Board() {
           onCancel={() => setClosing(false)}
           onClosed={() => {
             setClosing(false)
-            void api.get<Sprint[]>('/api/sprints').then((sp) => {
-              setSprints(sp)
-              setSprintId(sp.find((s) => s.state === 'active')?.id ?? '')
-            })
+            /*
+              종료한 자리에 그대로 두면 «진행 중인 스프린트가 없습니다»만 남는다 — 맞는 말이지만
+              방금 한 일의 결과가 아니라 빈 화면이다. 종료 다음의 한 수(미완료가 돌아온 백로그를
+              보고, 다음 스프린트를 시작하는 것)는 전부 백로그에 있으므로 거기로 데려간다.
+            */
+            window.location.hash = '/backlog'
           }}
         />
       )}
@@ -646,11 +668,12 @@ function PlanSprint({
 // ─────────────────────────── 카드 ───────────────────────────
 
 function BoardCard({
-  card, columns, members, onDragStart, onDragEnd, onMove, denied, onDismissDeny, onAskOverride,
+  card, columns, members, epicTitle, onDragStart, onDragEnd, onMove, denied, onDismissDeny, onAskOverride,
 }: {
   card: Card
   columns: Column[]
   members: Member[]
+  epicTitle: string | null
   onDragStart: () => void
   onDragEnd: () => void
   onMove: (to: string) => void
@@ -668,14 +691,15 @@ function BoardCard({
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
         className={cn(
-          'rounded-lg border border-line bg-panel p-2',
+          'flex flex-col gap-2 rounded-lg border border-line bg-panel p-3',
           card.blocked && 'border-l-2 border-l-bar-blocked',
         )}
       >
-        <div className="flex items-center gap-1.5">
-          <a href={`#/issue?key=${card.key}`} className="font-mono text-mono-sm text-ink-secondary no-underline hover:text-foreground">
+        <div className="flex items-center gap-2">
+          <a href={`#/issue?key=${card.key}`} className="font-mono text-mono text-ink-secondary no-underline hover:text-foreground">
             {card.key}
           </a>
+          <TypeBadge type={card.type} />
           <div className="flex-1" />
           {/* 드래그 말고도 경로가 있다 — 마우스 없이 판을 쓸 수 있어야 한다(R-82) */}
           <button
@@ -684,37 +708,62 @@ function BoardCard({
             aria-label={`${card.key} 옮기기`}
             className="rounded p-0.5 text-ink-secondary hover:bg-inset hover:text-foreground"
           >
-            <Icon paths={icons.chevronRight} size={12} className="rotate-90" />
+            <Icon paths={icons.chevronRight} size={14} className="rotate-90" />
           </button>
         </div>
 
-        <a href={`#/issue?key=${card.key}`} className="mt-1 block text-body-sm text-foreground no-underline hover:underline">
+        <a href={`#/issue?key=${card.key}`} className="block text-body font-medium text-foreground no-underline hover:underline">
           {card.title}
         </a>
 
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <TypeBadge type={card.type} />
-          {card.priority !== 'normal' && <PriorityBadge priority={card.priority} />}
-          {card.size !== null && <span className="font-mono text-mono-sm text-ink-secondary">{card.size}</span>}
+        {/*
+          카드가 들고 있어야 할 사실은 **묶는 기준이 무엇이든 자리를 지킨다.**
+          담당으로 묶으면 레인 머리가 사람 이름이 되므로, 에픽을 카드에서 빼면 그 판에서는
+          에픽을 볼 방법이 아예 없어진다. 값이 없을 때 줄을 지우지도 않는다 — 줄이 사라지면
+          카드마다 높이가 달라져 눈이 같은 자리를 두 번 찾는다.
+        */}
+        <dl className="m-0 grid grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 text-body-sm">
+          <dt className="text-ink-muted">에픽</dt>
+          <dd className={cn('m-0 truncate', epicTitle ? 'text-foreground' : 'text-ink-muted')}>
+            {epicTitle ?? '없음'}
+          </dd>
+
+          <dt className="text-ink-muted">담당</dt>
+          <dd className="m-0 flex min-w-0 items-center gap-1.5">
+            {who
+              ? <><Avatar initial={who.slice(0, 1)} size={18} /><span className="truncate text-foreground">{who}</span></>
+              : <span className="text-ink-muted">없음</span>}
+          </dd>
+
+          <dt className="text-ink-muted">마감</dt>
+          <dd className="m-0">
+            {card.dueOn ? <DueChip due={card.dueOn} /> : <span className="text-ink-muted">없음</span>}
+          </dd>
+        </dl>
+
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2">
+          <PriorityBadge priority={card.priority} />
+          <span className="text-body-sm text-ink-secondary">
+            크기 {card.size ?? '—'}
+          </span>
+          <div className="flex-1" />
           {card.blocked && (
-            <span className="inline-flex items-center gap-1 rounded-sm bg-danger-surface px-1.5 py-0.5 text-label text-danger">
-              <Icon paths={icons.blocked} size={10} className="flex-none" />
+            <span className="inline-flex items-center gap-1 rounded-sm bg-danger-surface px-1.5 py-0.5 text-body-sm text-danger">
+              <Icon paths={icons.blocked} size={12} className="flex-none" />
               블로킹됨
             </span>
           )}
           {card.overridden && (
-            <span className="inline-flex items-center gap-1 rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">
+            <span className="inline-flex items-center gap-1 rounded-sm border border-line px-1.5 py-0.5 text-body-sm text-ink-secondary">
               예외
             </span>
           )}
-          <div className="flex-1" />
-          {who && <span className="text-label text-ink-secondary">{who.slice(0, 1)}</span>}
         </div>
       </article>
 
       {menu && (
         <div className="absolute right-0 z-20 mt-1 w-36 rounded-lg border border-line bg-panel p-1">
-          <p className="m-0 px-2 py-1 text-label text-ink-secondary">옮기기</p>
+          <p className="m-0 px-2 py-1 text-body-sm text-ink-secondary">옮기기</p>
           {columns.filter((c) => c.id !== card.statusId).map((c) => (
             <button
               key={c.id}
@@ -813,11 +862,11 @@ function OverrideDialog({ deny, onCancel, onConfirm }: { deny: Deny; onCancel: (
   )
 }
 
-// ───────────────────────── 스프린트 닫기 ─────────────────────────
+// ───────────────────────── 스프린트 종료 ─────────────────────────
 
 /**
  * 시안 Board7 — **미완료가 어디로 갈지 먼저 고르게 한다.**
- * 닫고 나서 찾아다니게 하면, 닫는 것이 무서운 일이 된다.
+ * 종료하고 나서 찾아다니게 하면, 종료가 무서운 일이 된다.
  */
 function CloseSprint({
   sprint, sprints, onCancel, onClosed,
@@ -843,13 +892,13 @@ function CloseSprint({
   const setAll = (to: string) => setDest(Object.fromEntries(rows.map((r) => [r.id, to])))
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label={`${sprint.name} 닫기`}>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label={`${sprint.name} 종료`}>
       <div className="flex max-h-[80vh] w-full max-w-2xl flex-col rounded-xl border border-line bg-panel p-4">
-        <h2 className="m-0 text-body font-semibold text-foreground">{sprint.name} 닫기</h2>
+        <h2 className="m-0 text-body font-semibold text-foreground">{sprint.name} 종료</h2>
         {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
 
         {rows.length === 0
-          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">미완료 이슈가 없습니다. 바로 닫을 수 있습니다.</p>
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">미완료 이슈가 없습니다. 바로 종료할 수 있습니다.</p>
           : (
             <>
               <p className="m-0 mt-1 text-body-sm text-foreground">
@@ -902,7 +951,7 @@ function CloseSprint({
             </>
           )}
 
-        <p className="m-0 mt-2 text-body-sm text-ink-secondary">닫으면 리포트에서 이 스프린트를 볼 수 있습니다.</p>
+        <p className="m-0 mt-2 text-body-sm text-ink-secondary">종료하면 리포트에서 이 스프린트를 볼 수 있습니다.</p>
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
@@ -928,7 +977,7 @@ function CloseSprint({
             disabled={busy}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
-            {busy ? '닫는 중' : '닫기'}
+            {busy ? '종료하는 중' : '종료'}
           </button>
         </div>
       </div>

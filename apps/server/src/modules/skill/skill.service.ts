@@ -241,6 +241,7 @@ export class SkillService {
 
     try {
       const text = await runs.callLlm(
+        userId,
         `다음 산출물들에서 공통 작업 구조를 추출해 단계별 스킬 초안을 작성하세요. 출력: {"steps":[{"title":"","inputs":{},"grounds":[],"ask":"","check":""}]}\n\n${artifactSummary}`,
         '당신은 스킬 설계자입니다. 산출물에서 반복 가능한 작업 단계를 추출하세요.'
       )

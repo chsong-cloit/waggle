@@ -1,9 +1,10 @@
-import { Controller, Post, Get, Patch, Put, HttpCode, Body, Req, UnauthorizedException } from '@nestjs/common'
+import { Controller, Post, Get, Patch, Put, Param, HttpCode, Body, Req, UnauthorizedException } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { AuthService } from './auth.service.js'
 import { ZodPipe } from '../../zod.pipe.js'
-import { LoginRequest } from '@waggle/contracts'
+import { LoginRequest, CreateMemberRequest, UpdateMemberRequest, ChangePasswordRequest } from '@waggle/contracts'
 import { Public } from './public.decorator.js'
+import { LlmKeyService } from '../llm/llm-key.service.js'
 
 /**
  * 인증 컨트롤러 — `entry` 화면(R-1 · R-9).
@@ -35,7 +36,10 @@ export class AuthController {
  */
 @Controller('api')
 export class MeController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly llmKeys: LlmKeyService,
+  ) {}
 
   @Public()
   @Get('me')
@@ -52,6 +56,24 @@ export class MeController {
   @Patch('me/profile')
   async updateProfile(@Req() req: FastifyRequest, @Body() body: { name?: string; email?: string }) {
     return this.auth.updateProfile((req as any).userId as string, body)
+  }
+
+  /**
+   * `GET /api/me/llm-key` — 내 AI 키.
+   *
+   * 직접 넣은 키의 **원문은 나가지 않는다**(`value: null`). 기본값은 로그인 아이디에서
+   * 만든 값이라 비밀이 아니므로 그대로 보여 준다 — 가려 두면 사람이 자기 이름표가
+   * 무엇으로 잡히는지 확인할 방법이 없다.
+   */
+  @Get('me/llm-key')
+  async llmKey(@Req() req: FastifyRequest) {
+    return this.llmKeys.describe((req as any).userId as string)
+  }
+
+  /** `PATCH /api/me/llm-key` — 빈 값이면 기본값으로 되돌린다. */
+  @Patch('me/llm-key')
+  async updateLlmKey(@Req() req: FastifyRequest, @Body() body: { key?: string | null }) {
+    return this.llmKeys.set((req as any).userId as string, body.key ?? null)
   }
 
   @Patch('me/preferences')
@@ -76,6 +98,39 @@ export class MeController {
    * 쓴 적 없는 사람을 목록에서 지우면 과거 이슈의 담당이 «누구»인지 말할 수 없으므로,
    * 비활성 계정도 목록에 남기고 `active` 로 구별한다.
    */
+  /** `POST /api/me/password` — 내 비밀번호 바꾸기. 바꾸면 모든 세션이 끊긴다. */
+  @Post('me/password')
+  @HttpCode(200)
+  async changePassword(
+    @Req() req: FastifyRequest,
+    @Body(new ZodPipe(ChangePasswordRequest)) body: ChangePasswordRequest,
+  ) {
+    return this.auth.changePassword(userId(req), body.current, body.next)
+  }
+
+  /* ── 팀 계정 (관리자) ─────────────────────────────── */
+
+  @Post('members')
+  @HttpCode(201)
+  async createMember(@Req() req: FastifyRequest, @Body(new ZodPipe(CreateMemberRequest)) body: CreateMemberRequest) {
+    return this.auth.createMember(role(req), body)
+  }
+
+  @Patch('members/:id')
+  async updateMember(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body(new ZodPipe(UpdateMemberRequest)) body: UpdateMemberRequest,
+  ) {
+    return this.auth.updateMember(userId(req), role(req), id, body)
+  }
+
+  @Post('members/:id/password')
+  @HttpCode(200)
+  async resetMemberPassword(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { password?: string }) {
+    return this.auth.resetMemberPassword(role(req), id, body?.password)
+  }
+
   @Get('members')
   async members() {
     return this.auth.members()
@@ -86,4 +141,13 @@ function extractToken(req: FastifyRequest): string | null {
   const auth = req.headers.authorization
   if (!auth?.startsWith('Bearer ')) return null
   return auth.slice(7)
+}
+
+/** 가드가 세션에서 실어 둔 값 — 계정 관리의 게이트는 이 역할로 건다. */
+function role(req: FastifyRequest): string {
+  return (req as unknown as { user?: { role?: string } }).user?.role ?? ''
+}
+
+function userId(req: FastifyRequest): string {
+  return (req as unknown as { userId: string }).userId
 }

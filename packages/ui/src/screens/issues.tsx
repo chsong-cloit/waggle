@@ -8,7 +8,7 @@ import { api, ApiError } from '@/lib/api'
 import { getMe } from '@/lib/auth'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
-import { TypeBadge } from '@/components/primitives'
+import { TypeBadge, DueChip } from '@/components/primitives'
 
 /**
  * `issues` — 이슈 목록(R-22~R-28 · R-39 · R-122).
@@ -370,7 +370,7 @@ export function Issues() {
                           : <span className="text-ink-secondary">—</span>)}
                         {c.id === 'assignee' && (memberName(it.assigneeId) ?? <span className="text-ink-secondary">—</span>)}
                         {c.id === 'size' && (it.size ?? <span className="text-ink-secondary">—</span>)}
-                        {c.id === 'due' && <DueCell due={it.dueOn} />}
+                        {c.id === 'due' && <DueChip due={it.dueOn} />}
                       </td>
                     ))}
                   </tr>
@@ -463,19 +463,6 @@ function StatusPill({ name, category }: { name: string; category: string }) {
         aria-hidden="true"
       />
       {name}
-    </span>
-  )
-}
-
-function DueCell({ due }: { due: string | null }) {
-  if (!due) return <span className="text-ink-secondary">—</span>
-  const today = new Date().toISOString().slice(0, 10)
-  const over = due < today
-  return (
-    <span className={cn('inline-flex items-center gap-1 font-mono text-mono-sm', over ? 'text-danger' : 'text-ink-secondary')}>
-      {over && <Icon paths={icons.warning} size={12} className="flex-none" />}
-      {due.slice(5).replace('-', '/')}
-      {over && <span className="font-sans text-label">마감 지남</span>}
     </span>
   )
 }

@@ -3,6 +3,37 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 
 /**
+ * 목록 한 줄 — 날짜는 **화면이 쓰는 모양(YYYY-MM-DD)** 으로 내보낸다.
+ * Date 객체를 그대로 실으면 JSON 에서 시각까지 붙어 나가고, 화면은 그걸 잘라 쓰다가
+ * 시간대만큼 하루 어긋난다(이슈 한 장은 이미 이렇게 자르고 있다).
+ */
+function toRow<T extends { dueOn: Date | null }>(row: T): Omit<T, 'dueOn'> & { dueOn: string | null } {
+  return { ...row, dueOn: row.dueOn ? row.dueOn.toISOString().slice(0, 10) : null }
+}
+
+/** 계획 목록의 줄이 들고 오는 칸. 백로그와 스프린트가 **같은 줄**을 그린다. */
+const PLANNING_SELECT = {
+  id: true, projectId: true, key: true, title: true, typeKey: true, level: true, statusId: true,
+  assigneeId: true, epicId: true, parentId: true, size: true, priority: true,
+  dueOn: true, rank: true, version: true,
+} as const
+
+/**
+ * 계획 목록이 세는 것은 **이슈 단계**다 — 하위태스크는 부모 줄 안에서 센다.
+ *
+ * 자식이 부모와 나란히 서면 「부모는 스프린트에 있는데 자식은 백로그에 있는」 줄이 생기고,
+ * 크기 합계는 같은 일을 두 번 센다. 계층이 목록에서 평평해지면 무엇이 무엇의 일부인지 읽을 수 없다.
+ *
+ * 접는 것은 **부모가 살아 있을 때뿐이다.** 부모가 없거나(떼어냄) 부모가 보관된 하위태스크는
+ * 그대로 선다 — 접어 둔 부모가 사라지면 자식은 어느 목록에도 안 뜨고, 그건 일이 사라진 것이다.
+ */
+const PLANNING_ROWS = {
+  archived: false,
+  level: { not: 'epic' },
+  NOT: { level: 'subtask', parent: { is: { archived: false } } },
+}
+
+/**
  * 스프린트 서비스 — `board` 화면(R-37~R-42).
  * 생성·시작(단일 활성)·담기 3경로·용량 비교·닫기(이월).
  */
@@ -72,21 +103,42 @@ export class SprintService {
     })
   }
 
-  /** `POST /api/sprints/:id/close` — 닫기 (이월 처리) */
+  /**
+   * 「아직 안 끝난 것」의 기준 **한 벌**. 미리보기와 실제 닫기가 같은 것을 봐야 한다.
+   *
+   * 예전에는 두 벌이었다 — 미리보기는 `statusId: null` 을 포함했고, 닫기는 `notIn` 만
+   * 썼다. SQL 에서 `NOT IN` 은 NULL 을 통과시키지 않는다. 그래서 상태 없는 이슈는
+   * 「어디로 보낼까요」를 **묻고 답까지 받아 놓고도 옮기지 않았다.** 닫힌 스프린트에
+   * 그대로 남았고, 닫힌 스프린트는 계획 화면에 안 나오니 손이 닿지 않는 곳이 됐다.
+   */
+  private async openWhere(projectId: string, sprintId: string) {
+    const doneIds = (
+      await this.prisma.status.findMany({ where: { projectId, category: 'done' }, select: { id: true } })
+    ).map((s) => s.id)
+    return { sprintId, archived: false, OR: [{ statusId: null }, { statusId: { notIn: doneIds } }] }
+  }
+
   /**
    * `GET /api/sprints/:id/incomplete` — 닫기 전에 «어디로 보낼지» 정할 대상.
    * 닫고 나서 어디로 갔는지 찾게 하지 않는다 — 먼저 보여 주고 고르게 한다(시안 Board7).
    */
   async incomplete(sprintId: string) {
-    const doneIds = (await this.prisma.status.findMany({ where: { category: 'done' }, select: { id: true } })).map((s) => s.id)
-    const issues = await this.prisma.issue.findMany({
-      where: { sprintId, archived: false, OR: [{ statusId: null }, { statusId: { notIn: doneIds } }] },
+    const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId }, select: { projectId: true } })
+    if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    return this.prisma.issue.findMany({
+      where: await this.openWhere(sprint.projectId, sprintId),
       select: { id: true, key: true, title: true, statusId: true },
       orderBy: { key: 'asc' },
     })
-    return issues
   }
 
+  /**
+   * `POST /api/sprints/:id/close` — 닫기 (이월 처리).
+   *
+   * **행선지를 다 정하고 나서 움직인다.** 옮기다 말고 막히면 「일부만 빠져나간 채
+   * 아직 안 닫힌 스프린트」가 남는다 — 그건 사람이 손으로 되돌릴 수 없는 상태다.
+   */
   async close(sprintId: string, body: {
     carryOver: 'sprint' | 'backlog'
     targetSprintId?: string
@@ -96,36 +148,56 @@ export class SprintService {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    // 미완료 이슈 이월 — 완료 범주가 아닌 상태의 이슈
-    const doneStatuses = await this.prisma.status.findMany({
-      where: { category: 'done' },
-      select: { id: true },
-    })
-    const doneStatusIds = doneStatuses.map((s) => s.id)
     const incomplete = await this.prisma.issue.findMany({
-      where: {
-        sprintId,
-        archived: false,
-        statusId: { notIn: doneStatusIds },
-      },
+      where: await this.openWhere(sprint.projectId, sprintId),
+      select: { id: true },
     })
 
     const decided = new Map((body.moves ?? []).map((m) => [m.issueId, m]))
+    const targets = new Map<string, string | null>()
     for (const issue of incomplete) {
       const m = decided.get(issue.id)
-      const to = m
-        ? (m.to === 'sprint' ? m.targetSprintId ?? body.targetSprintId ?? null : null)
-        : (body.carryOver === 'sprint' ? body.targetSprintId ?? null : null)
-      await this.prisma.issue.update({
-        where: { id: issue.id },
-        data: { sprintId: to, version: { increment: 1 } },
-      })
+      const toSprint = m ? m.to === 'sprint' : body.carryOver === 'sprint'
+      if (!toSprint) {
+        targets.set(issue.id, null)
+        continue
+      }
+      // 「다음 스프린트로」라고 해 놓고 그 스프린트가 없으면 **말없이 백로그로 보내지 않는다.**
+      const to = m?.targetSprintId ?? body.targetSprintId ?? null
+      if (!to) {
+        throw new UnprocessableEntityException({ code: 'invalid', message: '옮길 스프린트를 고르지 않았습니다.' })
+      }
+      targets.set(issue.id, to)
     }
 
-    await this.prisma.sprint.update({
-      where: { id: sprintId },
-      data: { state: 'closed', closedAt: new Date(), version: { increment: 1 } },
-    })
+    // 옮길 곳이 **담을 수 있는 곳**인지 먼저 본다. 닫힌 스프린트로 보내면
+    // 계획 화면에 안 나오는 자리에 두는 것이라 방금 고친 그 함정에 다시 빠진다.
+    const targetIds = [...new Set([...targets.values()].filter((v): v is string => v !== null))]
+    if (targetIds.length > 0) {
+      const usable = await this.prisma.sprint.findMany({
+        where: { id: { in: targetIds }, projectId: sprint.projectId, state: { not: 'closed' } },
+        select: { id: true },
+      })
+      if (usable.length !== targetIds.length) {
+        throw new UnprocessableEntityException({
+          code: 'invalid',
+          message: '옮길 수 없는 스프린트가 섞여 있습니다. 진행 중이거나 계획 중인 스프린트로만 보낼 수 있습니다.',
+        })
+      }
+    }
+
+    // 옮기기와 닫기는 한 덩어리다 — 둘 중 하나만 남으면 어느 쪽도 사실이 아니다.
+    await this.prisma.$transaction([
+      ...[...targets].map(([issueId, to]) =>
+        this.prisma.issue.update({ where: { id: issueId }, data: { sprintId: to, version: { increment: 1 } } }),
+      ),
+      this.prisma.sprint.update({
+        where: { id: sprintId },
+        data: { state: 'closed', closedAt: new Date(), version: { increment: 1 } },
+      }),
+    ])
+
+    return { carried: targets.size }
   }
 
   /** `POST /api/issues/:id/sprint` — 스프린트 담기 */
@@ -291,33 +363,61 @@ export class SprintService {
     }
   }
 
+  /**
+   * `GET /api/sprints/:id/capacity` — **전부 포인트**로 잰다.
+   *
+   * 「이번 담긴 포인트」와 「지난에 끝낸 포인트」를 나란히 놓는다. 예전에는 이번은
+   * 크기 합, 지난은 «완료 건수»여서 13 과 17 이 서로 다른 단위로 붙어 있었다 —
+   * 나란히 놓은 것끼리 단위가 다르면 그건 비교가 아니라 거짓말이다.
+   *
+   * 지난 것을 고르는 기준도 **닫은 순서**다. 시작일로 잘라내던 예전 조건은
+   * 같은 날 시작한 스프린트를 방금 닫아도 목록에서 빠뜨렸다.
+   */
   async capacity(sprintId: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '스프린트를 찾을 수 없습니다.' })
 
-    // 담긴 이슈 크기 합계
+    // 담긴 포인트 합계. **목록과 같은 규칙으로 센다** — 화면이 더한 합계와 막대가
+    // 다르면 어느 쪽이 맞는지 알 수 없다(하위태스크를 두 번 세던 자리다).
     const issues = await this.prisma.issue.findMany({
-      where: { sprintId, archived: false },
-      select: { size: true, statusId: true },
+      where: { sprintId, ...PLANNING_ROWS },
+      select: { size: true },
     })
     const totalSize = issues.reduce((sum, i) => sum + (i.size ?? 0), 0)
     const counted = issues.filter((i) => i.size !== null).length
 
-    // 지난 N회 처리량
+    // 지난 N회 — **닫은 차례**로. 방금 닫은 것이 맨 앞이다.
     const pastSprints = await this.prisma.sprint.findMany({
-      where: { projectId: sprint.projectId, state: 'closed', startsOn: { lt: sprint.startsOn } },
-      orderBy: { startsOn: 'desc' },
+      where: { projectId: sprint.projectId, state: 'closed', id: { not: sprintId } },
+      orderBy: [{ closedAt: { sort: 'desc', nulls: 'last' } }, { endsOn: 'desc' }],
       take: 3,
       select: { id: true, name: true },
     })
 
-    const pastThroughput: Array<{ sprint: string; count: number }> = []
-    for (const ps of pastSprints) {
-      const doneStatuses = await this.prisma.status.findMany({ where: { projectId: sprint.projectId, category: 'done' }, select: { id: true } })
-      const doneCount = await this.prisma.issue.count({
-        where: { sprintId: ps.id, statusId: { in: doneStatuses.map((s) => s.id) } },
+    const doneIds = (
+      await this.prisma.status.findMany({
+        where: { projectId: sprint.projectId, category: 'done' },
+        select: { id: true },
       })
-      pastThroughput.push({ sprint: ps.name, count: doneCount })
+    ).map((s) => s.id)
+
+    // 끝낸 것의 **포인트 합**. 크기가 없는 이슈는 0으로 들어간다 —
+    // 지어내지 않고, 대신 `unsized` 로 몇 건이 빠졌는지 같이 말한다.
+    const pastThroughput: Array<{ sprint: string; points: number; count: number; unsized: number }> = []
+    for (const ps of pastSprints) {
+      const done = doneIds.length
+        ? await this.prisma.issue.findMany({
+            // 이번과 지난이 **같은 규칙으로** 세어져야 나란히 놓을 수 있다
+            where: { sprintId: ps.id, statusId: { in: doneIds }, ...PLANNING_ROWS },
+            select: { size: true },
+          })
+        : []
+      pastThroughput.push({
+        sprint: ps.name,
+        points: done.reduce((sum, i) => sum + (i.size ?? 0), 0),
+        count: done.length,
+        unsized: done.filter((i) => i.size === null).length,
+      })
     }
 
     return {
@@ -326,7 +426,10 @@ export class SprintService {
       issueCount: issues.length,
       counted,
       pastThroughput,
-      avgThroughput: pastThroughput.length > 0 ? Math.round(pastThroughput.reduce((s, t) => s + t.count, 0) / pastThroughput.length) : 0,
+      avgThroughput:
+        pastThroughput.length > 0
+          ? Math.round(pastThroughput.reduce((s, t) => s + t.points, 0) / pastThroughput.length)
+          : 0,
     }
   }
 
@@ -351,27 +454,53 @@ export class SprintService {
   /** `GET /api/sprints/:id/issues` — 이 스프린트에 담긴 것. 순위 순. */
   async issues(sprintId: string) {
     const rows = await this.prisma.issue.findMany({
-      where: { sprintId, archived: false, level: { not: 'epic' } },
+      where: { sprintId, ...PLANNING_ROWS },
       orderBy: [{ rank: 'asc' }, { key: 'asc' }],
-      select: {
-        id: true, key: true, title: true, typeKey: true, statusId: true,
-        assigneeId: true, epicId: true, size: true, priority: true, rank: true, version: true,
-      },
+      select: PLANNING_SELECT,
     })
-    return rows
+    return this.withChildren(rows)
   }
 
   /** `GET /api/backlog` — 스프린트에 담기지 않은 것. 순위 순. */
   async backlog(projectId: string) {
     const rows = await this.prisma.issue.findMany({
-      where: { projectId, sprintId: null, archived: false, level: { not: 'epic' } },
+      where: { projectId, sprintId: null, ...PLANNING_ROWS },
       orderBy: [{ rank: 'asc' }, { key: 'asc' }],
-      select: {
-        id: true, key: true, title: true, typeKey: true, statusId: true,
-        assigneeId: true, epicId: true, size: true, priority: true, rank: true, version: true,
-      },
+      select: PLANNING_SELECT,
     })
-    return rows
+    return this.withChildren(rows)
+  }
+
+  /**
+   * 줄마다 «하위 몇 / 몇»을 붙인다.
+   *
+   * 하위태스크를 목록에서 뺐으면 **그 자리에 있다는 사실은 남겨야** 한다 — 안 그러면
+   * 하위가 딸린 줄과 없는 줄이 똑같아 보이고, 빠진 일이 어디로 갔는지 알 수 없다.
+   */
+  private async withChildren<T extends { id: string; projectId: string }>(rows: T[]) {
+    if (rows.length === 0) return []
+    const parentIds = rows.map((r) => r.id)
+    const kids = await this.prisma.issue.findMany({
+      where: { parentId: { in: parentIds }, archived: false },
+      select: { parentId: true, statusId: true },
+    })
+    const doneIds = new Set(
+      kids.length
+        ? (await this.prisma.status.findMany({
+            where: { projectId: rows[0].projectId, category: 'done' },
+            select: { id: true },
+          })).map((s) => s.id)
+        : [],
+    )
+    const byParent = new Map<string, { total: number; done: number }>()
+    for (const k of kids) {
+      if (!k.parentId) continue
+      const cur = byParent.get(k.parentId) ?? { total: 0, done: 0 }
+      cur.total += 1
+      if (k.statusId && doneIds.has(k.statusId)) cur.done += 1
+      byParent.set(k.parentId, cur)
+    }
+    return rows.map((r) => ({ ...toRow(r as any), children: byParent.get(r.id) ?? { total: 0, done: 0 } }))
   }
 
   /** `PATCH /api/sprints/:id` — 이름·목표·기간. */

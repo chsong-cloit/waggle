@@ -134,13 +134,13 @@ created: 2026-08-19
 | 상세 편집 | `PATCH /api/epics/:id` | `{ goal?, scope?, dod?, version }` | `{ epic }` | |
 | 의존 추가·제거 | `POST/DELETE /api/epics/:id/deps` | `{ dependsOn }` | `{ deps }` | 순환 의존은 `422` |
 | 에픽 삭제 | `DELETE /api/epics/:id` | `{ childAction:"detach"\|"delete", confirmKey }` | `204` | 하위 처리 **먼저** 확인 · 자동 승인 면역 |
-| **«AI로 채우기»** | `POST /api/epics/:id/draft` | `{ fields:["goal","scope","dod"] }` | `{ runId, drafts[{ field, text, grounds[] }] }` | **근거 없는 항목은 `text:null, reason:"no_grounds"`** |
+| **«AI로 채우기»** | `POST /api/epics/:id/draft` | `{ fields:["goal","scope","dod"], instruction? }` | `{ runId, drafts[{ field, text, items?, reason?, grounds[] }] }` | 세 칸을 **한 번의 호출로 함께** 낸다 — 따로 부르면 세 칸이 같은 문장이 된다 · 완료 조건은 `text` 가 아니라 **`items[]`**(체크 가능한 항목 2~5개) · **근거 없는 항목은 `text:null, reason:"no_grounds"`** · 지시문·다른 칸을 되풀이한 항목은 `reason:"echo"` 로 버린다 |
 | 팀 문서 0건 판정 | `GET /api/epics/:id/draft/eligibility` | — | `{ ok:false, reason:"no_team_docs" }` | 버튼 비활성 근거 |
 | 근거 칩 → 문단 | `GET /api/grounds/:id` | — | `{ docId, snapshotId, anchor, quote }` | **인용 문단**을 준다 (이름만 주지 않는다) |
 | 근거 → 실행 | `GET /api/runs/:runId` | — | `{ run }` | 실행 이력으로 |
 | 초안 «넣기» | `PATCH /api/epics/:id` | `{ goal, groundsRef, version }` | `{ epic }` | 근거가 함께 저장된다 |
 | 초안 «버리기» | (클라이언트) | — | — | 10초 되돌리기 |
-| **«이슈로 쪼개기»** | `POST /api/epics/:id/split` | — | `{ runId, candidates[{ title, dod, size, type, grounds[], duplicateOf? }] }` | **아무것도 생성하지 않는다** |
+| **«이슈로 쪼개기»** | `POST /api/epics/:id/split` | `{ instruction? }` | `{ runId, candidates[{ title, description, dod, size, type, grounds[], duplicateOf? }] }` | **아무것도 생성하지 않는다** · 후보는 제목뿐이 아니라 **설명·완료 조건까지** 온다 |
 | 후보 중복 재판정 | `POST /api/epics/:id/split/dedupe` | `{ candidates[] }` | `{ candidates[] }` | 제목 수정 시 |
 | «선택한 N건 만들기» | `POST /api/issues/bulk` | `{ epicId, items[], runId }` | `{ items[], undoToken }` | **원자적** · 근거 부착 |
 | 생성 «되돌리기» | `POST /api/issues/bulk/undo` | `{ undoToken }` | `204` | 10초 |
@@ -171,7 +171,7 @@ created: 2026-08-19
 
 | 컨트롤 | 메서드 · 경로 | 요청 | 비고 |
 |---|---|---|---|
-| 상세 로드 | `GET /api/issues/:key` | — | `key`는 `WGL-142` 또는 ULID |
+| 상세 로드 | `GET /api/issues/:key` | — | `key`는 `WGL-142` 또는 ULID. 응답에 **위로 가는 길**(`parent{key,title,level,type}` · `epic{key,title}`)과 `children[]` 이 함께 온다 — 없으면 화면이 계층을 못 그린다 |
 | 필드 편집 (제목·설명·완료 조건·크기 등) | `PATCH /api/issues/:id` | `{ patch, version }` | `409 conflict` |
 | 담당 배정 · «나에게» | `PATCH /api/issues/:id` | `{ assigneeId }` | 홈의 «내 이슈»에 즉시 |
 | **상위 에픽 배정** | `PATCH /api/issues/:id` | `{ epicId }` | 하위 트리 **에픽 스코프 재계산** · 열린 세션에 갱신 이벤트 |
@@ -179,7 +179,11 @@ created: 2026-08-19
 | 예외 전이 | `POST /api/issues/:id/transition` | `{ to, override:{ reason } }` | **사유 필수** |
 | 커스텀 필드 값 | `PATCH /api/issues/:id/fields/:fieldId` | `{ value }` | 화면 배치가 노출하는 것만 |
 | **새 이슈** | `POST /api/issues` | `{ type, title, description?, epicId?, sprintId?, assigneeId? }` | 제목만 필수. 화면 `issues` 의 «새 이슈» |
-| 하위 이슈 등록 | `POST /api/issues` | `{ parentId, title }` | **타입은 서버가 `subtask`로 강제** |
+| 하위 이슈 등록 | `POST /api/issues` | `{ parentId, title, description?, assigneeId?, priority?, size?, startsOn?, dueOn? }` | **타입은 서버가 `subtask`로 강제**. 상태·에픽은 부모를 상속하고 **스프린트는 상속하지 않는다**(판·용량 이중 계수) |
+| **«AI로 하위태스크 쪼개기»** | `POST /api/issues/:id/split` | `{ instruction? }` | `{ runId, candidates[{ title, description, dod, size, grounds[], duplicateOf? }] }` — 에픽 쪼개기와 **같은 절차** · 타입 칸은 없다(항상 `subtask`) · **아무것도 생성하지 않는다** |
+| 근거 0건 판정 | `GET /api/issues/:id/split/eligibility` | — | `{ ok:true, reason:"no_grounds", needsInstruction:true }` — 읽을 본문이 없으면 «AI에게 시킬 말»을 요구한다 |
+| «선택한 N건 만들기» | `POST /api/issues/:id/split/create` | `{ items[] }` | `{ items[], undoToken }` — **원자적** · 상태·에픽은 부모 상속 |
+| 생성 «되돌리기» | `POST /api/issues/split/undo` | `{ undoToken }` | `204` · 10초 |
 | 하위 순서 | `POST /api/issues/:id/reorder-children` | `{ order[] }` | 백로그와 **같은 `rank`** 에 저장한다. 이 부모의 자식만 다시 매긴다 |
 | 링크 추가·제거 | `POST/DELETE /api/issues/:id/links` | `{ type, targetId }` | 자기참조·중복 `422` |
 | 활동 이력 | `GET /api/issues/:id/activity` | `?actor=&field=&from=&to=` | **사람·전이 후처리·AI·자동화 병합** |
@@ -213,8 +217,8 @@ created: 2026-08-19
 | 스프린트 목록·전환 | `GET /api/sprints?state=` | 계획·진행·종료 |
 | 스프린트 편집 | `PATCH /api/sprints/:id` | 이름·기간·목표 |
 | 백로그 순위 | `POST /api/backlog/reorder` | `{ items:[{ id, order }] }` — 드래그·메뉴 공통 경로. **`rank` 에 저장한다(`priority` 아님)** |
-| 백로그 목록 | `GET /api/backlog` | 스프린트 미배정 · 순위 순. 화면 `backlog` |
-| 스프린트에 담긴 것 | `GET /api/sprints/:id/issues` | 순위 순 |
+| 백로그 목록 | `GET /api/backlog` | 스프린트 미배정 · 순위 순. 화면 `backlog`. **줄은 이슈 단계만** — 부모가 살아 있는 하위태스크는 부모 줄의 `children:{total,done}` 으로 접힌다 |
+| 스프린트에 담긴 것 | `GET /api/sprints/:id/issues` | 순위 순. 백로그와 **같은 줄 규칙**(이슈 단계 + `children`) · 용량도 같은 규칙으로 센다 |
 | 스프린트 삭제 | `DELETE /api/sprints/:id` | 담긴 이슈는 **백로그로 돌아간다**. 진행 중이면 `422` |
 
 ---
@@ -249,7 +253,18 @@ created: 2026-08-19
 | 탐색 중단 | `POST /api/turns/:turnId/probes/stop` | |
 | 파일 내용 조회 | `GET /api/sessions/:id/file?path=` | 승인 범위 밖은 `403 out_of_scope` |
 
-**로컬 도구는 서버가 실행하지 않는다** — 데스크탑 브로커가 실행하고 결과를 보고한다. 보고 실패 = 실행 실패.
+**로컬 도구는 서버가 실행하지 않는다** — 데스크탑 앱이 실행하고 결과를 보고한다. 보고 실패 = 실행 실패.
+
+연결은 **앱이 서버로 나가서** 만든다(A-14) — 서버에 앱의 주소를 두지 않는다.
+
+| 무엇 | 엔드포인트 | 보내는 것 | 받는 것 | 비고 |
+|---|---|---|---|---|
+| 붙기 | `POST /api/broker/hello` | `{ workdir }` | `{ ok }` | 승인한 폴더를 함께 알린다 |
+| 일 받기 | `POST /api/broker/commands?wait=` | — | `{ commands[], reconnect? }` | 롱폴(최대 25초). `reconnect` 는 «서버가 잊었으니 다시 인사하라» |
+| 결과 보고 | `POST /api/broker/results` | `{ results[] }` | `204` | 실패도 결과다 — 안 오는 것과 구분된다 |
+| 떠나기 | `POST /api/broker/bye` | — | `204` | 기다리던 명령을 즉시 끊는다 |
+
+인증은 **로그인 세션 토큰**이다. 브로커 전용 열쇠는 없다.
 
 ---
 

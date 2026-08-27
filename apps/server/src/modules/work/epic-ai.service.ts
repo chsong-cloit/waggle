@@ -5,14 +5,24 @@ import { RunService } from '../llm/run.service.js'
 import {
   CITE_RULE,
   dedupeSections,
-  docSectionRef,
   extractJson,
+  loadDocSections,
   renderSections,
   resolveCites,
   toGrounds,
   userInstructionSection,
   type Section,
 } from '../llm/grounding.js'
+import { normalizeDod, normalizeSplitItem, splitItemRule } from './split-prompt.js'
+import {
+  DRAFT_FIELDS,
+  draftPrompt,
+  readFieldCites,
+  readFieldItems,
+  readFieldText,
+  type DraftField,
+} from './draft-prompt.js'
+import { echoesInstruction, tooSimilar } from './echo-guard.js'
 
 /**
  * 에픽 AI 서비스 — «AI로 채우기» · «이슈로 쪼개기» · 근거 조회.
@@ -58,10 +68,25 @@ export class EpicAiService {
    * `instruction` 은 사용자가 그 자리에서 적어 준 자연어다. **이것도 근거로 센다** —
    * 팀 문서가 한 줄도 없는 새 에픽에서 문서만 뒤지면 나오는 답은 「에픽의 목표를
    * 정의한다」 같은 동어반복뿐이다. 무엇을 하려는지는 그 에픽을 세운 사람이 안다.
+   *
+   * **칸마다 따로 부르지 않는다.** 예전에는 goal·scope·dod 를 각각 호출했고 세
+   * 프롬프트의 차이는 칸 이름 한 단어뿐이었다 — 모델에게는 같은 질문을 세 번 한
+   * 것이어서 세 칸에 같은 문장이 어미만 바뀐 채 앉았다. 한 번에 함께 내게 하면
+   * 모델이 **다른 칸을 보면서** 쓴다(`draft-prompt.ts`).
+   *
+   * 그래도 되뱉는 것은 받은 뒤에 떨어뜨린다(`echo-guard.ts`) — 근거가 사용자 문장
+   * 하나뿐일 때 인용 규칙을 가장 충실히 지키는 답이 곧 그 문장의 되풀이이기 때문이다.
    */
   async draft(epicId: string, actorId: string, fields: string[], instruction?: string): Promise<{
     runId: string
-    drafts: Array<{ field: string; text: string | null; reason?: string; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }>
+    drafts: Array<{
+      field: string
+      text: string | null
+      /** 완료 조건만 항목 배열로 온다 — 화면의 체크박스 목록에 그대로 앉는다. */
+      items?: Array<{ id: string; text: string; checked: boolean }>
+      reason?: string
+      grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
+    }>
   }> {
     const epic = await this.prisma.issue.findUnique({ where: { id: epicId } })
     if (!epic || epic.level !== 'epic') {
@@ -77,18 +102,29 @@ export class EpicAiService {
       })
     }
 
+    // 모르는 칸도 자리를 남긴다 — 화면은 요청한 칸 수만큼 그리므로, 조용히 빼면
+    // 사용자에게는 «그 칸만 아무 일도 안 일어난 것»이 된다.
+    const known = fields.map((f) => DRAFT_FIELDS[f]).filter((f): f is DraftField => !!f)
+    const unknown = fields.filter((f) => !DRAFT_FIELDS[f])
+
     // AI 가 읽는 것은 승인 스냅샷의 «절»이다 — 문서 통째가 아니라 절 단위여야
     // 근거 칩이 문단으로 착지한다(R-16). 사용자가 적어 준 요청은 **맨 앞**에 둔다.
     const sections = await this.buildSections(epicId, instruction)
 
-    if (sections.length === 0) {
+    if (known.length === 0 || sections.length === 0) {
       return {
         runId: '',
-        drafts: fields.map((f) => ({ field: f, text: null, reason: 'no_grounds', grounds: [] })),
+        drafts: fields.map((f) => ({
+          field: f,
+          text: null,
+          reason: DRAFT_FIELDS[f] ? 'no_grounds' : 'unknown_field',
+          grounds: [],
+        })),
       }
     }
 
     const context = renderSections(sections)
+    const said = instruction?.trim() ?? ''
 
     // Run 생성
     const runId = await this.runs.createRun({
@@ -99,44 +135,79 @@ export class EpicAiService {
       input: { fields, epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
 
-    const drafts: Array<{ field: string; text: string | null; reason?: string; grounds: any[] }> = []
+    // 호출은 한 번이다. 그래서 «형식을 어겼다»·«호출이 죽었다»도 한 번 판정하고
+    // 모든 칸이 같은 사유를 받는다 — 칸마다 다른 이유를 지어내지 않는다.
+    let parsed: Record<string, unknown> | null = null
+    let failure: 'llm_format' | 'llm_error' | null = null
+    try {
+      const raw = await this.runs.callLlm(
+        actorId,
+        draftPrompt({ fields: known, epicTitle: epic.title, context, citeRule: CITE_RULE, instruction }),
+      )
+      const json = extractJson(raw)
+      if (json && typeof json === 'object' && !Array.isArray(json)) parsed = json as Record<string, unknown>
+      else failure = 'llm_format'
+    } catch {
+      failure = 'llm_error'
+    }
 
-    for (const field of fields) {
-      const prompt = this.buildPrompt(field, epic.title, context, instruction)
-      try {
-        const raw = await this.runs.callLlm(prompt)
-        const parsed = extractJson(raw) as { text?: unknown; cites?: unknown } | null
-        const text = typeof parsed?.text === 'string' ? parsed.text.trim() : ''
-        const cites = resolveCites(parsed?.cites, sections)
+    const drafts: Array<{
+      field: string
+      text: string | null
+      items?: Array<{ id: string; text: string; checked: boolean }>
+      reason?: string
+      grounds: any[]
+    }> = []
 
-        // 근거를 못 댔으면 만들지 않는다(R-87). 다만 **왜 못 댔는지는 구분한다** —
-        // 「문서에 쓸 근거가 없다」와 「AI가 형식을 어겼다」는 고치는 방법이 다르다.
-        // 둘 다 «근거 없음»으로 뭉개면 사용자는 문서를 아무리 올려도 안 되는 이유를 모른다.
-        if (!parsed) {
-          drafts.push({ field, text: null, reason: 'llm_format', grounds: [] })
-          continue
-        }
-        if (!text) {
-          drafts.push({ field, text: null, reason: 'llm_empty', grounds: [] })
-          continue
-        }
-        if (cites.length === 0) {
-          drafts.push({ field, text: null, reason: 'no_grounds', grounds: [] })
-          continue
-        }
+    /** 이미 통과한 칸의 문장 — **뒤 칸이 앞 칸을 베끼는 것도 되뱉기다.** */
+    const taken: string[] = []
 
-        const saved = await this.runs.createArtifact(
-          runId,
-          'draft_field',
-          { field, text } as any,
-          toGrounds(cites),
-        )
-
-        drafts.push({ field, text, grounds: saved.grounds })
-      } catch {
-        // 호출 자체가 실패한 것 — 근거가 없는 것과 다르다
-        drafts.push({ field, text: null, reason: 'llm_error', grounds: [] })
+    for (const field of known) {
+      if (failure) {
+        drafts.push({ field: field.key, text: null, reason: failure, grounds: [] })
+        continue
       }
+
+      const node = parsed?.[field.key]
+      // 칸이 배열로 오면 그 안에 cites 를 담을 자리가 없다 — 최상위 것으로 받친다.
+      const cites = resolveCites(readFieldCites(node) ?? parsed?.cites, sections)
+      const items = field.list ? normalizeDod(readFieldItems(node)) : []
+      // 되뱉기 판정은 문장으로 한다 — 완료 조건은 항목을 이어 붙인 것이 그 칸의 말이다.
+      const text = field.list ? items.map((d) => d.text).join('\n') : readFieldText(node)
+
+      // 근거를 못 댔으면 만들지 않는다(R-87). 다만 **왜 못 댔는지는 구분한다** —
+      // 「문서에 근거가 없다」·「AI가 답을 안 냈다」·「내 문장을 되뱉었다」는
+      // 고치는 방법이 서로 다르다. 하나로 뭉개면 사용자는 무엇을 해야 할지 모른다.
+      if (!text) {
+        drafts.push({ field: field.key, text: null, reason: 'llm_empty', grounds: [] })
+        continue
+      }
+      if (cites.length === 0) {
+        drafts.push({ field: field.key, text: null, reason: 'no_grounds', grounds: [] })
+        continue
+      }
+      if (echoesInstruction(text, said) || taken.some((t) => tooSimilar(text, t))) {
+        drafts.push({ field: field.key, text: null, reason: 'echo', grounds: [] })
+        continue
+      }
+
+      const saved = await this.runs.createArtifact(
+        runId,
+        'draft_field',
+        (field.list ? { field: field.key, items } : { field: field.key, text }) as any,
+        toGrounds(cites),
+      )
+
+      taken.push(text)
+      drafts.push(
+        field.list
+          ? { field: field.key, text: null, items, grounds: saved.grounds }
+          : { field: field.key, text, grounds: saved.grounds },
+      )
+    }
+
+    for (const f of unknown) {
+      drafts.push({ field: f, text: null, reason: 'unknown_field', grounds: [] })
     }
 
     await this.runs.completeRun(runId)
@@ -149,6 +220,7 @@ export class EpicAiService {
     runId: string
     candidates: Array<{
       title: string
+      description: string
       dod: Array<{ id: string; text: string; checked: boolean }>
       size: number | null
       type: string
@@ -195,13 +267,15 @@ export class EpicAiService {
     const context = renderSections(sections)
     const said = instruction?.trim()
 
-    const prompt = `다음 에픽을 이슈로 쪼개세요. 각 이슈의 제목, 완료 조건(DoD), 크기(1/2/3/5/8/13/21 중 하나), 타입(story/task/bug), 근거 절 번호(cites)를 반환하세요.
+    const prompt = `다음 에픽을 이슈로 쪼개세요. **한 사람이 며칠 안에 끝낼 수 있는 크기**로, 3~7건이면 충분합니다.
 
 ${CITE_RULE}
 ${said ? `\n사용자가 이 에픽에 대해 이렇게 적었습니다. **이 뜻을 그대로 살려 쪼개세요.**\n"""${said}"""\n` : ''}
 에픽 제목: ${epic.title}
 에픽 목표: ${epic.goal}
 에픽 범위: ${epic.scope}
+
+${splitItemRule('이슈', '- type: story(사용자에게 보이는 가치) / task(그 밖의 작업) / bug(고장) 중 하나.')}
 
 근거 목록:
 ${context}
@@ -210,7 +284,7 @@ ${context}
 ${existingChildren.map((c) => `- ${c.key}: ${c.title}`).join('\n') || '(없음)'}
 
 JSON 만 출력하세요.
-형식: {"issues":[{"title":"...","dod":["...","..."],"size":3,"type":"story","cites":[1,2]}]}`
+형식: {"issues":[{"title":"...","description":"...","dod":["...","..."],"size":3,"type":"story","cites":[1,2]}]}`
 
     const runId = await this.runs.createRun({
       kind: 'split',
@@ -222,7 +296,7 @@ JSON 만 출력하세요.
 
     let candidates: any[] = []
     try {
-      const raw = await this.runs.callLlm(prompt)
+      const raw = await this.runs.callLlm(actorId, prompt)
       const parsed = extractJson(raw)
       const list = Array.isArray(parsed) ? parsed : (parsed as { issues?: unknown } | null)?.issues
       if (Array.isArray(list)) candidates = list as any[]
@@ -244,12 +318,11 @@ JSON 만 출력하세요.
     // 모델 응답을 그대로 저장하지 않고 정규화한다 — 산출물에 남는 후보와 화면에 뜬
     // 후보가 같아야 «그때 것 보기»가 성립한다.
     const normalized = cited.map(({ c, cites }) => {
-      const dup = existingChildren.find((e) => e.title === c.title)
+      const item = normalizeSplitItem(c)
+      const dup = existingChildren.find((e) => e.title === item.title)
       return {
         candidate: {
-          title: c.title as string,
-          dod: (Array.isArray(c.dod) ? c.dod : []).map((text: string) => ({ id: ulid(), text, checked: false })),
-          size: typeof c.size === 'number' ? c.size : null,
+          ...item,
           type: typeof c.type === 'string' ? c.type : 'story',
           ...(dup ? { duplicateOf: dup.id } : {}),
         },
@@ -265,12 +338,18 @@ JSON 만 출력하세요.
       { candidates: normalized.map((n) => n.candidate) } as any,
       toGrounds(dedupeSections(normalized.flatMap((n) => n.cites))),
     )
-    const byRef = new Map(saved.grounds.map((g) => [g.refId, g]))
+    /*
+      되찾는 키는 **저장할 때 쓴 그 변환**(`toGrounds`)으로 만든다. 문서 절 표기로만
+      찾던 때에는 «내가 적은 내용»을 인용한 후보가 근거 칩을 통째로 잃었다 —
+      사용자 입력 절의 refId 는 `스냅샷#앵커` 가 아니라 에픽 id 이기 때문이다.
+    */
+    const keyOf = (g: { kind: string; refId: string }) => `${g.kind}:${g.refId}`
+    const byRef = new Map(saved.grounds.map((g) => [keyOf(g), g]))
 
     const result = normalized.map(({ candidate, cites }) => ({
       ...candidate,
       grounds: cites
-        .map((sec) => byRef.get(docSectionRef(sec.snapshotId, sec.anchor)))
+        .map((sec) => byRef.get(keyOf(toGrounds([sec])[0])))
         .filter((g): g is NonNullable<typeof g> => g !== undefined),
     }))
 
@@ -302,6 +381,7 @@ JSON 만 출력하세요.
   /** `POST /api/issues/bulk` — 선택한 N건 만들기 (원자적) */
   async bulkCreate(epicId: string, items: Array<{
     title: string
+    description?: string
     dod: Array<{ id: string; text: string; checked: boolean }>
     size: number | null
     type: string
@@ -342,6 +422,9 @@ JSON 만 출력하세요.
             typeKey: ['story', 'task', 'bug'].includes(item.type) ? item.type : 'story',
             level: 'standard',
             title: item.title,
+            // 설명까지 함께 넣는다 — 안 넣으면 만들어진 이슈는 제목만 남고,
+            // 후보 화면에서 읽고 고른 그 문장이 어디에도 안 남는다.
+            descript: item.description?.trim() ? item.description.trim() : '',
             reporterId: actorId,
             epicId,
             statusId: firstStatus?.id ?? null,
@@ -382,41 +465,9 @@ JSON 만 출력하세요.
 
   private undoStore = new Map<string, { epicId: string; items: string[]; createdAt: number }>()
 
-  /**
-   * AI 가 읽을 절 — 팀 문서 승인본 + 이 에픽 소속 문서의 **최신 스냅샷**.
-   *
-   * `Doc.body`(편집 중)는 절대 싣지 않는다. 승인 전 본문을 근거로 쓰면 문서를 고치는
-   * 순간 과거 산출물의 근거가 조용히 바뀌고, «그때 무엇을 보고 만들었나»를 잃는다.
-   */
-  private async loadSections(epicId: string): Promise<Section[]> {
-    const docs = await this.prisma.doc.findMany({
-      where: { OR: [{ state: 'team' }, { epicId }] },
-      include: {
-        snapshots: {
-          orderBy: { approvedAt: 'desc' },
-          take: 1,
-          include: { sections: { orderBy: { order: 'asc' } } },
-        },
-      },
-    })
-
-    const out: Section[] = []
-    for (const doc of docs) {
-      const snap = doc.snapshots[0]
-      if (!snap) continue // 아직 승인 전 — AI 가 읽을 판이 없다
-      for (const sec of snap.sections) {
-        if (!sec.body.trim()) continue // 빈 절은 인용 번호만 낭비한다
-        out.push({
-          docId: doc.id,
-          docTitle: doc.title,
-          snapshotId: snap.id,
-          anchor: sec.anchor,
-          heading: sec.heading,
-          body: sec.body,
-        })
-      }
-    }
-    return out
+  /** AI 가 읽을 절 — 규칙은 `grounding.loadDocSections` 하나에 있다(이슈 AI 와 공유). */
+  private loadSections(epicId: string): Promise<Section[]> {
+    return loadDocSections(this.prisma, epicId)
   }
 
   /**
@@ -429,22 +480,5 @@ JSON 만 출력하세요.
     const docs = await this.loadSections(epicId)
     const said = instruction?.trim()
     return said ? [userInstructionSection(epicId, said), ...docs] : docs
-  }
-
-  private buildPrompt(field: string, epicTitle: string, context: string, instruction?: string): string {
-    const fieldLabel = field === 'goal' ? '목표' : field === 'scope' ? '범위' : field === 'dod' ? '완료 조건' : field
-    const said = instruction?.trim()
-    return `다음 에픽의 «${fieldLabel}»을(를) 작성하세요.
-
-${CITE_RULE}
-${said ? `\n사용자가 이 에픽에 대해 이렇게 적었습니다. **이 뜻을 그대로 살려 쓰세요.**\n"""${said}"""\n` : ''}
-에픽 제목: ${epicTitle}
-
-근거 목록:
-${context}
-
-«${fieldLabel}»만 간결하고 명확하게 쓰고, JSON 만 출력하세요.
-제목이나 필드 이름을 되풀이하는 문장(예: 「이 에픽의 목표를 정의한다」)은 쓰지 마세요 — 내용을 쓰세요.
-형식: {"text":"...","cites":[1,2]}`
   }
 }

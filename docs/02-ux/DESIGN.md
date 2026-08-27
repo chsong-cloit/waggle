@@ -275,6 +275,11 @@ components:
     radius: '{rounded.md}'
 ---
 
+> **⚠ 팔레트 폐기 (2026-08-26).** 이 문서의 색 값(뉴트럴 슬레이트 · 허니 앰버 액센트 · 바이올렛 AI 초안 ·
+> 파랑 running)은 더 이상 구현과 맞지 않는다. D-1(액센트 = 인디고)·D-5(AI = 푸크시아) 변경으로
+> **팔레트 정본은 `../../docs-v2/02-ux/DESIGN-SYSTEM.md`** 이고, 실제 값은 `packages/ui/src/styles/tokens.css` 다.
+> 이 문서의 나머지(대비 계산 방법론 · 컴포넌트 규칙 · 타이포 · 형태)는 그대로 유효하다.
+
 # Waggle — Design Spine
 
 > 이 문서는 Waggle의 시각 계약(어떻게 보이는가)이다. 행동 계약(어떻게 동작하는가)은 [EXPERIENCE.md](EXPERIENCE.md)가 담당하며, 두 문서는 동급이다. **목업·외부 임포트·구현 코드와 이 스파인이 충돌하면 스파인이 이긴다.**

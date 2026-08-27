@@ -189,7 +189,7 @@ export class QueryService {
 - JSON만 출력하세요.`
 
     try {
-      const raw = await runs.callLlm(`자연어: "${prompt}"`, systemPrompt)
+      const raw = await runs.callLlm(userId, `자연어: "${prompt}"`, systemPrompt)
       const parsed = JSON.parse(raw)
       const where = parsed.where ?? {}
       const explain = parsed.explain ?? []

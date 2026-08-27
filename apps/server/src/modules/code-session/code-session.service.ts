@@ -4,7 +4,8 @@ import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
 import { AgentService } from './agent.service.js'
 import { normalizeCommand } from './command.js'
-import { BrokerClient } from './broker.client.js'
+import { BrokerHub } from '../broker/broker.hub.js'
+import { expandSkillCommand } from '../skill/skill-command.js'
 
 /**
  * 코딩 세션 서비스 — `code-session` 화면(R-43~R-58).
@@ -16,6 +17,13 @@ import { BrokerClient } from './broker.client.js'
  * T-69: 계획 모드 — 쓰기 봉인 · 계획 카드 · 부분 승인 · 면역
  * T-6E: 체크포인트 — 턴 단위 스냅샷·되돌리기
  * T-6F: 장기 프로세스 — 시작·출력·중지
+ *
+ * ## `this.hub.for(userId)` 가 메서드마다 반복되는 이유
+ *
+ * 로컬 파일에 닿는 손잡이는 **사람마다 다르다.** 이 서비스는 싱글턴이라 `this` 에
+ * 들고 있을 수 없다 — 두 사람이 동시에 쓰면 뒤에 온 쪽이 앞의 것을 덮고,
+ * 그 순간부터 남의 컴퓨터 파일을 만지게 된다(오류 없이).
+ * 그래서 요청자를 아는 자리에서 그때그때 얻는다.
  */
 @Injectable()
 export class CodeSessionService {
@@ -23,37 +31,117 @@ export class CodeSessionService {
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
     private readonly agent: AgentService,
-    private readonly broker: BrokerClient,
+    private readonly hub: BrokerHub,
   ) {}
 
-  /** `POST /api/sessions` — 세션 열기 (에픽 단위) */
-  async create(ownerId: string, body: { epicId: string; title?: string }) {
-    // 에픽 존재 확인
-    const epic = await this.prisma.issue.findFirst({
-      where: { id: body.epicId, level: 'epic' },
-    })
-    if (!epic) throw new NotFoundException({ code: 'target_gone', message: '에픽을 찾을 수 없습니다.' })
+  /**
+   * `POST /api/sessions` — 세션 열기.
+   *
+   * 두 입구가 있다. **에픽에서** 열면 그 에픽이 맥락 경계가 되고, **이슈에서** 열면
+   * 그 이슈가 «지금 하는 것»이 되며 에픽은 이슈에서 따라온다.
+   *
+   * 이슈가 에픽에 안 묶여 있어도 연다. 기획서 §10 은 «버튼 비활성 + 에픽에 넣기»였지만,
+   * 그러면 급히 들어온 버그 하나를 고치려고 먼저 에픽부터 만들어야 한다.
+   * 대신 그 세션은 **그 이슈 하나만 보고 간다** — 옆 이슈에서 정한 것을 모르는 것은 감수한다.
+   */
+  async create(ownerId: string, body: { epicId?: string; issueId?: string; title?: string }) {
+    const issue = body.issueId
+      ? await this.prisma.issue.findFirst({
+          where: { id: body.issueId, archived: false },
+          select: { id: true, key: true, title: true, epicId: true, level: true },
+        })
+      : null
+    if (body.issueId && !issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
 
-    // 이름 자동 — 에픽 제목 + 세션 번호
-    const existingCount = await this.prisma.workSession.count({
-      where: { ownerId, epicId: body.epicId },
-    })
-    const title = body.title || `${epic.title} #${existingCount + 1}`
+    const epicId = body.epicId ?? issue?.epicId ?? null
+    if (!epicId && !issue) {
+      throw new BadRequestException({ code: 'validation_failed', message: '에픽이나 이슈 중 하나는 있어야 합니다.' })
+    }
+
+    let epicTitle = ''
+    if (epicId) {
+      const epic = await this.prisma.issue.findFirst({ where: { id: epicId, level: 'epic' }, select: { title: true } })
+      if (!epic) throw new NotFoundException({ code: 'target_gone', message: '에픽을 찾을 수 없습니다.' })
+      epicTitle = epic.title
+    }
+
+    // 이름 자동 — 이슈에서 열었으면 그 이슈가 곧 이름이다. 「WGL-142 #3」보다 훨씬 잘 읽힌다.
+    const existingCount = await this.prisma.workSession.count({ where: { ownerId, epicId } })
+    const title = body.title
+      || (issue ? `${issue.key} ${issue.title}` : `${epicTitle} #${existingCount + 1}`)
 
     const session = await this.prisma.workSession.create({
       data: {
         id: ulid(),
         kind: 'code',
         ownerId,
-        epicId: body.epicId,
+        epicId,
+        currentIssueId: issue?.id ?? null,
         title,
       },
     })
 
     // T-62: 컨텍스트 4종 자동 적재
-    await this.autoLoadContext(session.id, body.epicId, ownerId)
+    await this.autoLoadContext(session.id, epicId, ownerId, issue?.id ?? null)
 
-    return { id: session.id, title: session.title, kind: session.kind, epicId: session.epicId }
+    const inherited = await this.inheritGrants(session.id, ownerId, epicId, issue?.id ?? null)
+
+    return {
+      id: session.id, title: session.title, kind: session.kind,
+      epicId: session.epicId, currentIssueId: session.currentIssueId,
+      /** 이전 세션에서 물려받은 폴더 수. 0이면 새로 승인해야 한다. */
+      inheritedGrants: inherited.length,
+      inheritedPaths: inherited,
+    }
+  }
+
+  /**
+   * 앞 세션이 승인해 둔 폴더를 새 세션에 **그대로 물려준다.**
+   *
+   * 묶음 단위가 에픽이다. 같은 에픽에서 세션을 새로 열 때마다 폴더를 다시 고르게 하면,
+   * 사람은 매번 같은 경로를 찾아 들어가야 한다 — 에픽이 묶음이라고 말해 놓고 묶어 주지
+   * 않는 셈이다. 앞 세션에서 정한 것을 그대로 이어 간다.
+   *
+   * ## 경계
+   *
+   * **주인이 같을 때만** 물려준다. 경로는 그 사람의 컴퓨터에 있는 것이고, 남이 승인한
+   * 경로를 내 세션이 물려받으면 그건 승인이 아니라 도용이다.
+   *
+   * **복사한다. 가리키지 않는다.** 세션은 자기가 무엇을 승인받았는지 스스로 들고 있어야
+   * 뒤에 「이 세션이 무엇에 닿을 수 있었나」를 답할 수 있다. 앞 세션의 승인을 나중에
+   * 거둬도 이 세션의 기록은 흔들리지 않는다.
+   *
+   * 여러 경로를 함께 가져간다 — 고칠 폴더 하나와 참고 폴더 여럿을 같이 쓰는 형태가 흔하다.
+   */
+  private async inheritGrants(
+    sessionId: string,
+    ownerId: string,
+    epicId: string | null,
+    issueId: string | null,
+  ): Promise<Array<{ path: string; mode: string; tier: string }>> {
+    // 에픽이 묶음이다. 에픽에 안 묶인 세션은 그 이슈에서 앞 세션을 찾는다 —
+    // 급한 버그 하나를 고치려고 다시 여는 경우가 그 자리다.
+    const scope = epicId ? { epicId } : issueId ? { currentIssueId: issueId } : null
+    if (!scope) return []
+
+    const prev = await this.prisma.workSession.findFirst({
+      where: { ownerId, id: { not: sessionId }, ...scope, grants: { some: { revokedAt: null } } },
+      orderBy: { createdAt: 'desc' },
+      include: { grants: { where: { revokedAt: null }, orderBy: { grantedAt: 'asc' } } },
+    })
+    if (!prev || prev.grants.length === 0) return []
+
+    await this.prisma.localGrant.createMany({
+      data: prev.grants.map((g) => ({
+        id: ulid(),
+        sessionId,
+        path: g.path,
+        mode: g.mode,
+        tier: g.tier,
+        grantedBy: ownerId,
+      })),
+    })
+    return prev.grants.map((g) => ({ path: g.path, mode: g.mode, tier: g.tier }))
   }
 
   /** `GET /api/sessions?epicId=` — 목록 (소유자 서버 강제) */
@@ -61,7 +149,7 @@ export class CodeSessionService {
     const where: any = { ownerId } // 남의 세션이 목록에 없다
     if (epicId) where.epicId = epicId
 
-    return this.prisma.workSession.findMany({
+    const sessions = await this.prisma.workSession.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       select: {
@@ -71,6 +159,23 @@ export class CodeSessionService {
         _count: { select: { turns: true } },
       },
     })
+
+    /**
+     * **지금 도는 세션이 어느 것인지 목록이 말한다.**
+     *
+     * 세션은 한 사람이 여러 개를 열어 두고, 턴 하나가 몇십 초씩 돈다. 그동안 다른
+     * 세션으로 옮겨 갔다가 «아까 그거 끝났나» 를 확인하려면 하나씩 열어 봐야 했다.
+     *
+     * 목록마다 턴을 세지 않고 **한 번에 모아 온다** — 세션 스무 개면 질의도 스무 번이 된다.
+     */
+    if (sessions.length === 0) return []
+    const running = await this.prisma.sessionTurn.findMany({
+      where: { sessionId: { in: sessions.map((s) => s.id) }, state: 'running' },
+      select: { sessionId: true },
+      distinct: ['sessionId'],
+    })
+    const hot = new Set(running.map((r) => r.sessionId))
+    return sessions.map((s) => ({ ...s, running: hot.has(s.id) }))
   }
 
   /** `GET /api/sessions/:id` — 세션 상세 */
@@ -86,14 +191,56 @@ export class CodeSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 접근할 수 있습니다.' })
 
+    // 화면이 «지금 이 이슈»를 그리려면 키·제목·완료 조건이 있어야 한다.
+    // id 만 주면 화면이 다시 한 번 이슈를 부르게 되고, 그 왕복은 매 폴링마다 늘어난다.
+    const currentIssue = session.currentIssueId
+      ? await this.prisma.issue.findUnique({
+          where: { id: session.currentIssueId },
+          select: { id: true, key: true, title: true, dod: true, statusId: true, epicId: true },
+        })
+      : null
+
     return {
       ...session,
+      currentIssue,
       isClosed: session.closedAt !== null,
     }
   }
 
-  /** `PATCH /api/sessions/:id` — 세션 설정 (planMode·autoApprove·resumeNote) */
-  async updateSettings(id: string, userId: string, body: { planMode?: boolean; autoApprove?: boolean; resumeNote?: string }) {
+  /**
+   * `GET /api/sessions/:id/issues` — «지금 이 이슈»로 고를 수 있는 것들.
+   *
+   * 에픽 세션이면 그 에픽의 이슈, 이슈 하나로 연 세션이면 그 이슈뿐이다.
+   * 화면이 이슈 질의 API 를 직접 부르게 두면 세션의 경계를 화면이 다시 계산하게 된다 —
+   * 경계는 서버가 안다.
+   */
+  async listCandidateIssues(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
+
+    if (!session.epicId) {
+      if (!session.currentIssueId) return []
+      const one = await this.prisma.issue.findUnique({
+        where: { id: session.currentIssueId },
+        select: { id: true, key: true, title: true, statusId: true },
+      })
+      return one ? [one] : []
+    }
+
+    return this.prisma.issue.findMany({
+      where: { epicId: session.epicId, archived: false, level: { not: 'epic' } },
+      orderBy: { rank: 'asc' },
+      select: { id: true, key: true, title: true, statusId: true },
+    })
+  }
+
+  /** `PATCH /api/sessions/:id` — 세션 설정 (planMode·autoApprove·resumeNote·지금 이 이슈) */
+  async updateSettings(
+    id: string,
+    userId: string,
+    body: { planMode?: boolean; autoApprove?: boolean; resumeNote?: string; currentIssueId?: string | null },
+  ) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 변경할 수 있습니다.' })
@@ -102,8 +249,25 @@ export class CodeSessionService {
     if (body.planMode !== undefined) data.planMode = body.planMode
     if (body.autoApprove !== undefined) data.autoApprove = body.autoApprove
     if (body.resumeNote !== undefined) data.resumeNote = body.resumeNote
+    if (body.currentIssueId !== undefined) {
+      // 지우는 것(null)은 언제나 되고, 가리키는 것은 **있는 이슈여야 한다** —
+      // 없는 이슈를 가리키면 화면이 빈 칸을 그리고 아무도 이유를 모른다.
+      if (body.currentIssueId) {
+        const issue = await this.prisma.issue.findFirst({
+          where: { id: body.currentIssueId, archived: false }, select: { id: true },
+        })
+        if (!issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
+      }
+      data.currentIssueId = body.currentIssueId
+      // 새로 가리킨 이슈는 맥락에 있어야 한다. 다른 에픽의 이슈를 가리켰을 때 특히 —
+      // 그러지 않으면 «지금 이 이슈»라고 써 놓고 모델은 그 이슈를 못 읽는다.
+      if (body.currentIssueId) await this.ensureIssueContext(id, body.currentIssueId)
+    }
 
-    return this.prisma.workSession.update({ where: { id }, data, select: { id: true, planMode: true, autoApprove: true, resumeNote: true } })
+    return this.prisma.workSession.update({
+      where: { id }, data,
+      select: { id: true, planMode: true, autoApprove: true, resumeNote: true, currentIssueId: true },
+    })
   }
 
   /** `POST /api/sessions/:id/close` — 세션 닫기 */
@@ -114,6 +278,7 @@ export class CodeSessionService {
    * **남겨두기**(트리를 그대로 두고 세션만 나온다). AI 가 정하지 않는다.
    */
   async exitWorktree(id: string, userId: string, action: 'apply' | 'discard' | 'keep') {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 나올 수 있습니다.' })
@@ -131,11 +296,11 @@ export class CodeSessionService {
     if (action === 'apply') {
       // 워크트리의 변경을 패치로 뽑아 사람의 트리에 얹는다.
       // 커밋을 만들지 않는 이유: 커밋 메시지는 사람이 쓴다.
-      await this.broker.exec('git', ['-C', dir, 'add', '-A'])
-      const diff = await this.broker.exec('git', ['-C', dir, 'diff', '--cached'])
+      await broker.exec('git', ['-C', dir, 'add', '-A'])
+      const diff = await broker.exec('git', ['-C', dir, 'diff', '--cached'])
       if (diff.stdout.trim()) {
-        await this.broker.write('.waggle/apply.patch', diff.stdout)
-        const applied = await this.broker.exec('git', ['apply', '.waggle/apply.patch'])
+        await broker.write('.waggle/apply.patch', diff.stdout)
+        const applied = await broker.exec('git', ['apply', '.waggle/apply.patch'])
         if (applied.exitCode !== 0) {
           throw new UnprocessableEntityException({
             code: 'validation_failed',
@@ -150,8 +315,8 @@ export class CodeSessionService {
     }
 
     if (action === 'apply' || action === 'discard') {
-      await this.broker.exec('git', ['worktree', 'remove', '--force', dir])
-      await this.broker.exec('git', ['branch', '-D', branch])
+      await broker.exec('git', ['worktree', 'remove', '--force', dir])
+      await broker.exec('git', ['branch', '-D', branch])
       done.push('격리 트리를 정리했습니다')
     } else {
       done.push(`격리 트리는 «${branch}» 로 남겨 두었습니다`)
@@ -171,11 +336,12 @@ export class CodeSessionService {
    * 이건 **지난 세션이 스스로 남긴 것**이다.
    */
   async progress(id: string, userId: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
     try {
-      const f = await this.broker.read('progress.md')
+      const f = await broker.read('progress.md')
       return { path: 'progress.md', content: f.content, hasProgress: f.content.trim().length > 0 }
     } catch {
       return { path: 'progress.md', content: '', hasProgress: false }
@@ -188,7 +354,8 @@ export class CodeSessionService {
    * 다음 세션이 이걸 읽고 「이전 세션에서 진행 중인 작업이 있습니다」라고 말한다.
    * 남기지 못해도 닫는 일은 막지 않는다 — 메모 때문에 세션이 안 닫히면 곤란하다.
    */
-  private async saveProgress(id: string): Promise<void> {
+  private async saveProgress(id: string, userId: string): Promise<void> {
+    const broker = this.hub.for(userId)
     try {
       const turns = await this.prisma.sessionTurn.findMany({
         where: { sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, input: true },
@@ -205,7 +372,7 @@ export class CodeSessionService {
         '',
         ...(session?.resumeNote ? ['## 이어가기 메모', session.resumeNote, ''] : []),
       ]
-      await this.broker.write('progress.md', lines.join('\n'))
+      await broker.write('progress.md', lines.join('\n'))
     } catch { /* 브로커가 없으면 남기지 못한다 — 닫는 것을 막지는 않는다 */ }
   }
 
@@ -223,7 +390,7 @@ export class CodeSessionService {
     }
 
     // 닫기 전에 남긴다 — 닫고 나서는 브로커가 꺼져 쓸 수 없다
-    await this.saveProgress(id)
+    await this.saveProgress(id, userId)
 
     return this.prisma.workSession.update({
       where: { id },
@@ -238,6 +405,9 @@ export class CodeSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 입력할 수 있습니다.' })
     if (session.closedAt) throw new UnprocessableEntityException({ code: 'session_closed', message: '닫힌 세션입니다.' })
+
+    // `/스킬이름 …` 이면 모델이 받을 말만 부풀린다. 화면에 남는 `input` 은 친 그대로다.
+    const { prompt, skillId } = await expandSkillCommand(this.prisma, userId, input)
 
     // **도는 중이면 새 턴을 열지 않고 끼어든다.**
     //
@@ -255,7 +425,7 @@ export class CodeSessionService {
       const queue = (Array.isArray(running.steer) ? running.steer : []) as Array<Record<string, unknown>>
       await this.prisma.sessionTurn.update({
         where: { id: running.id },
-        data: { steer: [...queue, { text: input, at: new Date().toISOString() }] as any },
+        data: { steer: [...queue, { text: prompt, at: new Date().toISOString() }] as any },
       })
       return {
         steered: true,
@@ -274,14 +444,16 @@ export class CodeSessionService {
     // 턴 생성
     const seq = turnCount + 1
     const turn = await this.prisma.sessionTurn.create({
-      data: { id: ulid(), sessionId: id, seq, input },
+      // 그때 무엇을 하고 있었는지를 턴에 새긴다 — 포인터가 옮겨 가도 이 기록은 안 흔들린다
+      data: { id: ulid(), sessionId: id, seq, input, issueId: session.currentIssueId },
     })
 
     // T-64: 에이전트 루프 — Run 생성
     // 계획 모드면 쓰기 도구 제외 (유효 집합 축소)
     const planMode = session.planMode
     const runInput: any = {
-      prompt: input,
+      prompt,
+      skillId, // 무엇으로 풀렸는지 — 실행 이력에서 되짚을 수 있게
       context: await this.buildContext(id),
       tools: planMode ? 'read_only' : 'full', // 계획 모드: 읽기 도구만
       planMode,
@@ -375,6 +547,7 @@ export class CodeSessionService {
 
   /** `POST /api/sessions/:id/checkpoints` — 체크포인트 생성 (T-6E) */
   async checkpoint(id: string, turnId: string, userId: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 체크포인트를 만들 수 있습니다.' })
@@ -387,13 +560,20 @@ export class CodeSessionService {
     const paths = await this.sessionTouchedPaths(id)
     const files: Array<{ path: string; before: string | null }> = []
     const missed: string[] = []
-    if (paths.length > 0 && (await this.broker.available())) {
+    if (paths.length > 0 && broker.available()) {
+      // **한 번에 읽는다.** 파일마다 왕복하면 그동안 이 사람의 브로커 줄은
+      // 체크포인트 차지가 되고, 같은 시간에 도는 턴의 도구 호출이 전부 굶는다.
+      let got = new Map<string, string>()
+      try {
+        got = await broker.readAll(paths)
+      } catch {
+        // 브로커가 통째로 끊겼다. 아래에서 전부 `missed` 로 떨어진다 —
+        // 「담았다」고 말해 놓고 빈 체크포인트를 남기는 것보다 낫다.
+      }
       for (const path of paths) {
-        try {
-          files.push({ path, before: (await this.broker.read(path)).content })
-        } catch {
-          missed.push(path)
-        }
+        const before = got.get(path)
+        if (before === undefined) missed.push(path)
+        else files.push({ path, before })
       }
     }
 
@@ -464,7 +644,7 @@ export class CodeSessionService {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 되돌릴 수 있습니다.' })
-    return this.doRevert(cpId)
+    return this.doRevert(cpId, userId)
   }
 
   /**
@@ -484,7 +664,8 @@ export class CodeSessionService {
    * 만든 산출물은 여기 없다. 그래서 그 사실을 결과에 담아 화면이 말하게 한다 —
    * 「전부 원래대로」라고 믿게 두면 안 된다.
    */
-  private async doRevert(cpId: string) {
+  private async doRevert(cpId: string, userId: string) {
+    const broker = this.hub.for(userId)
     const cp = await this.prisma.checkpoint.findUnique({ where: { id: cpId } })
     if (!cp) throw new NotFoundException({ code: 'target_gone', message: '체크포인트를 찾을 수 없습니다.' })
 
@@ -496,7 +677,7 @@ export class CodeSessionService {
         detail: '복원할 파일 내용이 없는 체크포인트입니다. 변경을 반영한 뒤 생성된 체크포인트만 복원할 수 있습니다.',
       })
     }
-    if (!(await this.broker.available())) {
+    if (!broker.available()) {
       throw new BadRequestException({
         code: 'validation_failed',
         message: '입력을 확인해 주세요.',
@@ -515,7 +696,7 @@ export class CodeSessionService {
         continue
       }
       try {
-        const w = await this.broker.write(f.path, f.before)
+        const w = await broker.write(f.path, f.before)
         undo.push({ path: f.path, before: w.before })
         restored.push({ path: f.path, unchanged: w.before === f.before })
       } catch (e) {
@@ -551,6 +732,7 @@ export class CodeSessionService {
 
   /** `POST /api/sessions/:id/processes` — 장기 프로세스 시작 (T-6F) */
   async startProcess(id: string, userId: string, command: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 프로세스를 시작할 수 있습니다.' })
@@ -565,7 +747,7 @@ export class CodeSessionService {
         detail: '셸 연산자(&&, |, ; 등)는 사용할 수 없습니다. 단일 명령만 실행됩니다.',
       })
     }
-    if (!(await this.broker.available())) {
+    if (!broker.available()) {
       throw new BadRequestException({
         code: 'validation_failed', message: '입력을 확인해 주세요.',
         detail: '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱에서 폴더를 승인하면 켜집니다.',
@@ -574,7 +756,7 @@ export class CodeSessionService {
 
     let pid: number
     try {
-      pid = (await this.broker.spawn(norm.command, norm.args)).pid
+      pid = (await broker.spawn(norm.command, norm.args)).pid
     } catch (e) {
       throw new BadRequestException({
         code: 'validation_failed', message: '입력을 확인해 주세요.',
@@ -614,6 +796,7 @@ export class CodeSessionService {
 
   /** `POST /api/sessions/:id/processes/:procId/stop` — 장기 프로세스 중지 */
   async stopProcess(id: string, procId: string, userId: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 중지할 수 있습니다.' })
@@ -624,7 +807,7 @@ export class CodeSessionService {
     // **정말로 죽인다.** 전에는 상태만 바꿨다 — 화면은 멈췄다고 말하는데 계속 돌았다.
     let note: string | null = null
     if (proc.pid) {
-      try { await this.broker.procStop(proc.pid) } catch (e) {
+      try { await broker.procStop(proc.pid) } catch (e) {
         note = `브로커가 그 프로세스를 모릅니다(${e instanceof Error ? e.message : ''}). 브로커가 다시 켜졌다면 이미 죽은 것입니다.`
       }
     } else {
@@ -641,6 +824,7 @@ export class CodeSessionService {
 
   /** `GET /api/sessions/:id/processes` — 장기 프로세스 목록 */
   async listProcesses(id: string, userId: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
@@ -653,11 +837,11 @@ export class CodeSessionService {
 
     // **DB 가 아니라 실제를 묻는다.** 죽은 프로세스를 계속 「돌고 있음」으로 보여 주면
     // 사람은 멈춰 있는 개발 서버를 켜 있다고 믿고 화면만 새로고침한다.
-    const live = await this.broker.available().catch(() => false)
+    const live = broker.available()
     return Promise.all(rows.map(async (r) => {
       if (!live || !r.pid || r.state !== 'running') return { ...r, output: null }
       try {
-        const st = await this.broker.procStatus(r.pid)
+        const st = await broker.procStatus(r.pid)
         if (!st.running && r.state === 'running') {
           await this.prisma.longProcess.update({
             where: { id: r.id },
@@ -702,6 +886,84 @@ export class CodeSessionService {
     return { turnId, approved: true, steps }
   }
 
+  /**
+   * `POST /api/turns/:turnId/dod/apply` — **제안된 체크를 실제로 켠다.**
+   *
+   * 여기가 이 기능이 값을 갖는 지점이다. 그리고 **새 쓰기 경로가 아니다** — 하는 일은
+   * 이슈의 `dod` 배열에서 몇 칸의 `checked` 를 켜는 것뿐이고, 그 뒤는 원래 있던 규칙이
+   * 이어받는다. `workflow.service` 의 `dod_checked` 검증이 저절로 통과하면서
+   * 상태 이동 버튼이 열린다. AI 는 상태를 건드린 적이 없다.
+   *
+   * **산출물이 `met` 이라고 한 항목만 켠다.** 화면이 보내 온 id 를 그대로 믿으면,
+   * 「판단 불가」로 내려간 것까지 켜지는 길이 열린다 — 그러면 대조를 한 의미가 없다.
+   */
+  async applyDodCheck(turnId: string, userId: string, artifactId: string, ids: string[]) {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
+    if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
+
+    const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 반영할 수 있습니다.' })
+    }
+
+    const artifact = await this.prisma.artifact.findFirst({
+      where: { id: artifactId, kind: 'dod_check', runId: turn.runId ?? '' },
+    })
+    if (!artifact) throw new NotFoundException({ code: 'target_gone', message: '대조 결과를 찾을 수 없습니다.' })
+
+    const payload = artifact.payload as any
+    const proposed = new Set(
+      ((payload?.items ?? []) as Array<{ id: string; verdict: string }>)
+        .filter((i) => i.verdict === 'met')
+        .map((i) => i.id),
+    )
+    const targets = ids.filter((id) => proposed.has(id))
+    if (targets.length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '켤 수 있는 항목이 없습니다.' })
+    }
+
+    const issue = await this.prisma.issue.findUnique({
+      where: { id: String(payload?.issueId ?? '') },
+      select: { id: true, key: true, dod: true, version: true },
+    })
+    if (!issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
+
+    const before = Array.isArray(issue.dod) ? (issue.dod as Array<Record<string, unknown>>) : []
+    const after = before.map((d) => (targets.includes(String(d.id)) ? { ...d, checked: true } : d))
+    const turned = after.filter((d, i) => d.checked && !before[i]?.checked).length
+
+    await this.prisma.issue.update({
+      where: { id: issue.id },
+      data: { dod: after as any, version: { increment: 1 } },
+    })
+
+    // **누가 켰고 어디서 나온 제안인지 남긴다.** 누른 것은 사람이고, 판정한 것은 실행이다 —
+    // 둘 다 안 남기면 나중에 「누가 이걸 켰지」가 된다.
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(),
+        issueId: issue.id,
+        actorKind: 'human',
+        actorId: userId,
+        field: 'dod',
+        before: before as any,
+        after: after as any,
+        refRunId: turn.runId,
+      },
+    })
+
+    await this.prisma.artifact.update({ where: { id: artifact.id }, data: { accepted: true } })
+
+    const remaining = after.filter((d) => !d.checked).length
+    return {
+      issueKey: issue.key,
+      turnedOn: turned,
+      remaining,
+      // 남은 것이 없으면 전이 규칙이 풀렸다는 뜻이다 — 화면이 그걸 말할 수 있게 알려 준다
+      dodComplete: remaining === 0,
+    }
+  }
+
   /** `POST /api/turns/:turnId/edits/:editId/apply` — 변경 반영 */
   /**
    * `POST /api/turns/:turnId/edits/:editId/apply` — 제안된 변경을 **실제로 쓴다.**
@@ -710,6 +972,7 @@ export class CodeSessionService {
    * 건드리지 않아, 사람이 «반영»을 눌러도 아무 일도 일어나지 않았다.
    */
   async applyEdit(turnId: string, editId: string, userId: string, excludeLines: number[]) {
+    const broker = this.hub.for(userId)
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
 
@@ -746,7 +1009,7 @@ export class CodeSessionService {
       ? p.after
       : p.after.split('\n').filter((_, i) => !excluded.has(i + 1)).join('\n')
 
-    const written = await this.broker.write(p.path, content)
+    const written = await broker.write(p.path, content)
     await this.prisma.artifact.update({ where: { id: editId }, data: { accepted: true } })
 
     // 되돌릴 수 있게 그 직전 내용을 체크포인트로 남긴다
@@ -763,6 +1026,7 @@ export class CodeSessionService {
   /** `POST /api/turns/:turnId/commands/:cmdId/approve` — 명령 승인 */
   /** `POST /api/turns/:turnId/commands/:cmdId/approve` — 제안된 명령을 **실제로 돌린다.** */
   async approveCommand(turnId: string, cmdId: string, userId: string) {
+    const broker = this.hub.for(userId)
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
 
@@ -784,7 +1048,7 @@ export class CodeSessionService {
       })
     }
     const [head, ...rest] = p.command.split(/\s+/)
-    const result = await this.broker.exec(head, p.args?.length ? p.args : rest)
+    const result = await broker.exec(head, p.args?.length ? p.args : rest)
 
     await this.prisma.artifact.update({
       where: { id: cmdId },
@@ -819,25 +1083,45 @@ export class CodeSessionService {
 
   /** `GET /api/sessions/:id/context` — 컨텍스트 조회 */
   async getContext(id: string, userId: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
 
     const items = await this.prisma.contextItem.findMany({ where: { sessionId: id, excluded: false } })
-    const docs = items.filter((i) => i.kind === 'doc_snapshot' || i.kind === 'personal_doc')
+
+    /**
+     * **실제로 모델에 가는 것만 센다.**
+     *
+     * 두 군데가 틀려 있었다. 「문서」가 개인 문서까지 합해서 세는 바람에 「개인 문서」와
+     * 겹쳐 셌고, 「코멘트」는 아무도 만들지 않는 `kind: 'comment'` 행을 세느라 늘 0이었다.
+     * 그 숫자를 보고 사람은 «코멘트까지 실렸구나» 하고 「지금 이슈 처리해 줘」라고 한다.
+     *
+     * 이제 코멘트는 **지금 이 이슈의 것**이 실린다(`AgentService.buildContext`).
+     * 세는 규칙을 거기에 맞춘다 — 화면과 프롬프트가 다른 말을 하면 둘 다 못 믿는다.
+     */
+    const docs = items.filter((i) => i.kind === 'doc_snapshot')
     const issues = items.filter((i) => i.kind === 'issue')
-    const comments = items.filter((i) => i.kind === 'comment')
     const notes = items.filter((i) => i.kind === 'personal_doc')
     const conventions = items.filter((i) => i.kind === 'convention')
 
-    const codeIndex = await this.prisma.codeIndex.findUnique({ where: { sessionId: id } })
+    const comments = session.currentIssueId
+      ? await this.prisma.comment.findMany({
+          where: { issueId: session.currentIssueId }, take: 20, select: { id: true },
+        })
+      : []
+
+    // 지도는 앱이 들고 있다. 앱이 꺼져 있으면 «없음» 으로 보인다 — 사실이 그렇다.
+    const codeIndex = broker.available() ? await broker.indexStatus().catch(() => null) : null
 
     return {
       docs: docs.map((d) => ({ id: d.refId, kind: d.kind })),
       issues: issues.map((i) => ({ id: i.refId })),
-      comments: comments.map((c) => ({ id: c.refId })),
+      comments: comments.map((c) => ({ id: c.id })),
       notes: notes.map((n) => ({ id: n.refId })),
-      codeIndex: codeIndex ? { state: codeIndex.state, symbolCount: codeIndex.symbolCount, fileCount: codeIndex.fileCount } : null,
+      codeIndex: codeIndex && codeIndex.state !== 'none'
+        ? { state: codeIndex.state, symbolCount: codeIndex.symbolCount ?? 0, fileCount: codeIndex.fileCount ?? 0 }
+        : null,
       conventions: conventions.map((c) => ({ id: c.refId })),
     }
   }
@@ -862,6 +1146,7 @@ export class CodeSessionService {
 
   /** `GET /api/sessions/:id/file?path=` — 파일 내용 조회 */
   async readFile(id: string, userId: string, path: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
@@ -871,7 +1156,7 @@ export class CodeSessionService {
     // 늘 «범위 밖»으로 떨어진다 — 실제로 그랬다. 두 겹으로 막으면 어느 겹이
     // 막았는지도 알 수 없다.
     try {
-      const file = await this.broker.read(path)
+      const file = await broker.read(path)
       return { path, content: file.content, bytes: file.bytes }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -885,13 +1170,14 @@ export class CodeSessionService {
 
   /** `GET /api/sessions/:id/tree` — 승인된 폴더의 파일 목록. 워크스페이스가 이것으로 그린다. */
   async tree(id: string, userId: string) {
+    const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
     const grants = await this.prisma.localGrant.findMany({ where: { sessionId: id, revokedAt: null } })
     if (!grants.some((g) => g.tier === 'work')) return { tree: [], reason: 'no_grant' as const }
     try {
-      return { ...(await this.broker.tree()), reason: null }
+      return { ...(await broker.tree()), reason: null }
     } catch {
       return { tree: [], reason: 'broker_down' as const }
     }
@@ -903,7 +1189,7 @@ export class CodeSessionService {
     if (!cp) throw new NotFoundException({ code: 'target_gone', message: '체크포인트를 찾을 수 없습니다.' })
     if (cp.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 되돌릴 수 있습니다.' })
 
-    return this.doRevert(cpId)
+    return this.doRevert(cpId, userId)
   }
 
   /** `GET /api/grants/exclusions` — 제외 경로 목록 */
@@ -1012,7 +1298,13 @@ export class CodeSessionService {
   // ===== 내부 메서드 =====
 
   /** T-62: 컨텍스트 4종 자동 적재 */
-  private async autoLoadContext(sessionId: string, epicId: string, ownerId: string) {
+  private async autoLoadContext(sessionId: string, epicId: string | null, ownerId: string, issueId: string | null) {
+    // 에픽이 없으면 실을 것은 그 이슈 하나뿐이다 — 경계가 그것뿐이므로
+    if (!epicId) {
+      if (issueId) await this.ensureIssueContext(sessionId, issueId)
+      return
+    }
+
     // 1. 에픽의 팀 문서 승인본
     const docs = await this.prisma.doc.findMany({
       where: { epicId, state: 'team' },
@@ -1047,13 +1339,43 @@ export class CodeSessionService {
         data: { id: ulid(), sessionId, kind: 'personal_doc', refId: doc.id },
       })
     }
+
+    // 다른 에픽의 이슈를 가리키며 열었을 수도 있다
+    if (issueId) await this.ensureIssueContext(sessionId, issueId)
+  }
+
+  /** 그 이슈가 맥락에 있게 한다. 이미 있으면 그냥 둔다 — 같은 것을 두 번 싣지 않는다. */
+  private async ensureIssueContext(sessionId: string, issueId: string) {
+    const there = await this.prisma.contextItem.findFirst({
+      where: { sessionId, kind: 'issue', refId: issueId },
+    })
+    if (there) {
+      // 예전에 뺐던 것을 다시 가리켰으면 되살린다
+      if (there.excluded) await this.prisma.contextItem.update({ where: { id: there.id }, data: { excluded: false } })
+      return
+    }
+    await this.prisma.contextItem.create({
+      data: { id: ulid(), sessionId, kind: 'issue', refId: issueId },
+    })
   }
 
   /** 컨텍스트 빌드 — 에이전트 루프에 주입 */
   private async buildContext(sessionId: string): Promise<Array<{ kind: string; refId: string }>> {
+    const session = await this.prisma.workSession.findUnique({
+      where: { id: sessionId }, select: { currentIssueId: true },
+    })
     const items = await this.prisma.contextItem.findMany({
       where: { sessionId, excluded: false },
     })
-    return items.map((i) => ({ kind: i.kind, refId: i.refId }))
+    const rows = items.map((i) => ({ kind: i.kind, refId: i.refId }))
+
+    // **지금 하는 이슈를 맨 앞으로.** 맥락이 상한에 닿아 잘릴 때 제일 먼저 잘리면
+    // 안 되는 것이 바로 지금 하는 일이다. 에픽에 이슈 서른 개가 있으면 그중 하나다.
+    const cur = session?.currentIssueId
+    if (!cur) return rows
+    const at = rows.findIndex((r) => r.kind === 'issue' && r.refId === cur)
+    if (at > 0) rows.unshift(rows.splice(at, 1)[0])
+    else if (at < 0) rows.unshift({ kind: 'issue', refId: cur })
+    return rows
   }
 }

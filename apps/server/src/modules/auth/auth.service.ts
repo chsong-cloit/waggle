@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common'
+import { Injectable, UnauthorizedException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { ulid } from 'ulid'
@@ -195,6 +195,150 @@ export class AuthService {
       orderBy: [{ active: 'desc' }, { name: 'asc' }],
     })
     return users
+  }
+
+  /**
+   * `POST /api/me/password` — 내 비밀번호 바꾸기.
+   *
+   * 지금 비밀번호를 확인한다. 세션 토큰만으로 바꾸게 두면 자리를 비운 사이 열린
+   * 화면을 만진 사람이 계정을 가져간다 — 토큰은 «이 사람이 로그인했었다» 는 뜻이지
+   * «지금 그 사람이 앉아 있다» 는 뜻이 아니다.
+   */
+  async changePassword(userId: string, current: string, next: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } })
+    if (!user) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    if (!(await bcrypt.compare(current, user.passwordHash))) {
+      throw new UnauthorizedException({
+        code: 'invalid_credentials',
+        message: '지금 비밀번호가 올바르지 않습니다.',
+      })
+    }
+    if (current === next) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '입력을 확인해 주세요.',
+        detail: '지금과 같은 비밀번호입니다.',
+      })
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash: await bcrypt.hash(next, loadConfig().BCRYPT_ROUNDS) },
+    })
+
+    /**
+     * **다른 자리의 세션을 끊는다.** 비밀번호를 바꾸는 이유의 절반은 「누가 아는 것
+     * 같다」이고, 그 경우 바꿔 놓고 상대의 세션이 그대로 살아 있으면 아무것도 한 게 없다.
+     * 지금 쓰는 세션도 함께 끊긴다 — 다시 로그인하면 된다.
+     */
+    const cleared = await this.prisma.authSession.deleteMany({ where: { userId } })
+    return { ok: true, endedSessions: cleared.count }
+  }
+
+  /* ── 팀 계정 관리 (관리자) ─────────────────────────────
+   *
+   * 게이트는 **역할로 건다.** 권한 스킴(`PermissionScheme`)으로 걸지 않는 이유는,
+   * 스킴이 있으면 관리자도 스킴에 적힌 것만 갖게 되는데 스킴은 프로젝트 안의 일
+   * (이슈·스프린트·워크플로)만 알기 때문이다. 계정 발급은 그 바깥의 일이다.
+   */
+
+  /** `POST /api/members` — 팀원 추가. 비밀번호는 **이때 한 번만** 돌려준다. */
+  async createMember(
+    actorRole: string,
+    body: { loginId: string; name: string; role: 'admin' | 'lead' | 'member'; password?: string },
+  ) {
+    if (actorRole !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '관리자만 팀원을 추가할 수 있습니다.' })
+    }
+
+    const loginId = body.loginId.trim().toLowerCase()
+    if (await this.prisma.user.findUnique({ where: { loginId } })) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '입력을 확인해 주세요.',
+        detail: `이미 있는 아이디입니다 — ${loginId}`,
+      })
+    }
+
+    // 안 주면 만들어 준다. 관리자가 매번 비밀번호를 지어내게 하지 않는다.
+    const password = body.password?.trim() || randomBytes(6).toString('hex')
+    const user = await this.prisma.user.create({
+      data: {
+        id: ulid(),
+        loginId,
+        name: body.name.trim(),
+        role: body.role,
+        active: true,
+        passwordHash: await bcrypt.hash(password, loadConfig().BCRYPT_ROUNDS),
+      },
+      select: { id: true, name: true, loginId: true, role: true, active: true },
+    })
+
+    // **여기서만 평문이 나간다.** 저장하지 않으므로 잃어버리면 다시 발급해야 한다.
+    return { member: user, password }
+  }
+
+  /** `PATCH /api/members/:id` — 이름·역할·사용 여부. */
+  async updateMember(
+    actorId: string,
+    actorRole: string,
+    id: string,
+    body: { name?: string; role?: 'admin' | 'lead' | 'member'; active?: boolean },
+  ) {
+    if (actorRole !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '관리자만 팀원 정보를 바꿀 수 있습니다.' })
+    }
+    const target = await this.prisma.user.findUnique({ where: { id } })
+    if (!target) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    // **자기 자신을 잠그지 못하게 한다.** 관리자가 스스로를 끄면 되돌릴 사람이 없다.
+    if (id === actorId && (body.active === false || (body.role && body.role !== 'admin'))) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '입력을 확인해 주세요.',
+        detail: '자기 자신의 관리자 권한은 내릴 수 없습니다. 다른 관리자가 바꿔 주어야 합니다.',
+      })
+    }
+
+    // 마지막 관리자를 없애지 못하게 한다 — 같은 이유다.
+    const losesAdmin = target.role === 'admin' && (body.active === false || (body.role && body.role !== 'admin'))
+    if (losesAdmin) {
+      const admins = await this.prisma.user.count({ where: { role: 'admin', active: true } })
+      if (admins <= 1) {
+        throw new UnprocessableEntityException({
+          code: 'validation_failed',
+          message: '입력을 확인해 주세요.',
+          detail: '마지막 관리자입니다. 다른 사람을 먼저 관리자로 올리세요.',
+        })
+      }
+    }
+
+    return this.prisma.user.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(body.role !== undefined ? { role: body.role } : {}),
+        ...(body.active !== undefined ? { active: body.active } : {}),
+      },
+      select: { id: true, name: true, loginId: true, role: true, active: true },
+    })
+  }
+
+  /** `POST /api/members/:id/password` — 비밀번호 재발급. 화면에 한 번만 보인다. */
+  async resetMemberPassword(actorRole: string, id: string, password?: string) {
+    if (actorRole !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '관리자만 비밀번호를 재발급할 수 있습니다.' })
+    }
+    const target = await this.prisma.user.findUnique({ where: { id } })
+    if (!target) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const next = password?.trim() || randomBytes(6).toString('hex')
+    await this.prisma.user.update({
+      where: { id },
+      data: { passwordHash: await bcrypt.hash(next, loadConfig().BCRYPT_ROUNDS) },
+    })
+    return { loginId: target.loginId, password: next }
   }
 
   async updateProfile(userId: string, body: { name?: string; email?: string }) {

@@ -57,6 +57,30 @@ export function userInstructionSection(epicId: string, text: string): Section {
   }
 }
 
+/** 이슈 한 건을 근거 절로 쓸 때의 종류. 되짚을 곳은 문서가 아니라 그 이슈다. */
+export const ISSUE_KIND = 'issue'
+
+/**
+ * 이슈(또는 에픽) 한 건을 «절» 하나로 만든다.
+ *
+ * 하위태스크를 쪼갤 때 가장 확실한 근거는 **그 이슈 본문**이다 — 설명과 완료 조건에
+ * 적힌 말이 곧 나눌 대상이다. 문서만 근거로 치면, 문서가 없는 팀에서는 이슈를
+ * 아무리 잘 써 놔도 «근거 없음»으로 떨어진다.
+ *
+ * 본문이 빈 이슈는 여기 넣지 않는다 — 제목뿐인 절은 근거가 아니라 제목의 되풀이다.
+ */
+export function issueSection(issueId: string, title: string, body: string): Section {
+  return {
+    kind: ISSUE_KIND,
+    docId: issueId,
+    docTitle: title,
+    snapshotId: issueId,
+    anchor: 'issue',
+    heading: '내용',
+    body: body.trim(),
+  }
+}
+
 /**
  * `doc_section` 근거의 refId 표기 — «스냅샷 + 절 앵커».
  *
@@ -142,16 +166,21 @@ export function resolveCites(raw: unknown, sections: Section[]): Section[] {
 
 /** 절 → Provenance 입력. quote 는 문서명이 아니라 **인용된 문단**이다. */
 export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string; quote: string }> {
-  return cites.map((s) =>
-    s.kind === USER_INPUT_KIND
-      // 사용자 입력은 되짚을 문서가 없다 — 적힌 자리(에픽)를 가리키고 원문을 그대로 싣는다
-      ? { kind: USER_INPUT_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() }
-      : {
-          kind: 'doc_section',
-          refId: docSectionRef(s.snapshotId, s.anchor),
-          quote: s.body.slice(0, QUOTE_LEN).trim() || s.heading,
-        },
-  )
+  return cites.map((s) => {
+    // 사용자 입력은 되짚을 문서가 없다 — 적힌 자리(에픽·이슈)를 가리키고 원문을 그대로 싣는다
+    if (s.kind === USER_INPUT_KIND) {
+      return { kind: USER_INPUT_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() }
+    }
+    // 이슈 절의 되짚을 곳은 그 이슈다. `resolveGround` 의 `issue` 갈래가 키·제목을 찾아 준다.
+    if (s.kind === ISSUE_KIND) {
+      return { kind: ISSUE_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() || s.docTitle }
+    }
+    return {
+      kind: 'doc_section',
+      refId: docSectionRef(s.snapshotId, s.anchor),
+      quote: s.body.slice(0, QUOTE_LEN).trim() || s.heading,
+    }
+  })
 }
 
 /** 여러 후보가 같은 절을 인용할 때 근거 행이 중복되지 않게 접는다. */
@@ -163,6 +192,46 @@ export function dedupeSections(cites: Section[]): Section[] {
     seen.add(key)
     return true
   })
+}
+
+/**
+ * AI 가 읽을 문서 절 — 팀 문서 승인본 + 이 에픽 소속 문서의 **최신 스냅샷**.
+ *
+ * `Doc.body`(편집 중)는 절대 싣지 않는다. 승인 전 본문을 근거로 쓰면 문서를 고치는
+ * 순간 과거 산출물의 근거가 조용히 바뀌고, «그때 무엇을 보고 만들었나»를 잃는다.
+ *
+ * 에픽 AI 와 이슈 AI 가 **같은 함수**를 본다 — 갈라 놓으면 「에픽에서는 근거가 붙는데
+ * 이슈에서는 안 붙는」 차이가 생기고, 그 차이는 화면에서 설명되지 않는다.
+ */
+export async function loadDocSections(prisma: PrismaService, epicId: string | null): Promise<Section[]> {
+  const docs = await prisma.doc.findMany({
+    where: epicId ? { OR: [{ state: 'team' }, { epicId }] } : { state: 'team' },
+    include: {
+      snapshots: {
+        orderBy: { approvedAt: 'desc' },
+        take: 1,
+        include: { sections: { orderBy: { order: 'asc' } } },
+      },
+    },
+  })
+
+  const out: Section[] = []
+  for (const doc of docs) {
+    const snap = doc.snapshots[0]
+    if (!snap) continue // 아직 승인 전 — AI 가 읽을 판이 없다
+    for (const sec of snap.sections) {
+      if (!sec.body.trim()) continue // 빈 절은 인용 번호만 낭비한다
+      out.push({
+        docId: doc.id,
+        docTitle: doc.title,
+        snapshotId: snap.id,
+        anchor: sec.anchor,
+        heading: sec.heading,
+        body: sec.body,
+      })
+    }
+  }
+  return out
 }
 
 /** 화면에 실리는 근거 한 건 — 저장된 Provenance + 되짚은 원문. */
