@@ -52,6 +52,8 @@ import { InboxModule } from '../inbox/inbox.module.js'
     ProjectService, StatusService,
     EpicService, EpicAiService,
     IssueService, TransitionService,
+    // 코딩 세션이 «AI 가 제안한 코멘트»를 사람 손으로 붙일 때 쓴다 — 쓰기 경로는 여기 하나뿐이다
+    CommentService,
     SprintService, WorkflowService,
   ],
 })

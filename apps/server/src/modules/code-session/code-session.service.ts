@@ -6,6 +6,8 @@ import { AgentService } from './agent.service.js'
 import { normalizeCommand } from './command.js'
 import { BrokerHub } from '../broker/broker.hub.js'
 import { expandSkillCommand } from '../skill/skill-command.js'
+import { TransitionService } from '../work/transition.service.js'
+import { CommentService } from '../work/comment.service.js'
 
 /**
  * 코딩 세션 서비스 — `code-session` 화면(R-43~R-58).
@@ -32,6 +34,9 @@ export class CodeSessionService {
     private readonly runs: RunService,
     private readonly agent: AgentService,
     private readonly hub: BrokerHub,
+    /** 이슈 쪽 쓰기 경로. **세션이 직접 UPDATE 하지 않는다** — 전이 검증과 활동 기록이 거기 있다. */
+    private readonly transitions: TransitionService,
+    private readonly comments: CommentService,
   ) {}
 
   /**
@@ -962,6 +967,109 @@ export class CodeSessionService {
       // 남은 것이 없으면 전이 규칙이 풀렸다는 뜻이다 — 화면이 그걸 말할 수 있게 알려 준다
       dodComplete: remaining === 0,
     }
+  }
+
+  /**
+   * 제안된 산출물을 꺼내면서 **누가 누를 수 있는지**를 같이 가린다.
+   *
+   * 세 갈래가 매번 똑같이 반복된다: 턴이 있나 · 이 사람이 세션 주인인가 ·
+   * 그 산출물이 정말 이 턴에서 나온 것인가. 마지막이 제일 중요하다 — 없으면
+   * 남의 턴에서 나온 제안을 id 만 알아도 반영할 수 있다.
+   */
+  private async proposalOf(turnId: string, userId: string, artifactId: string, kind: string) {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
+    if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
+
+    const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 반영할 수 있습니다.' })
+    }
+
+    const artifact = await this.prisma.artifact.findFirst({
+      where: { id: artifactId, kind, runId: turn.runId ?? '' },
+    })
+    if (!artifact) throw new NotFoundException({ code: 'target_gone', message: '제안을 찾을 수 없습니다.' })
+    // 두 번 눌러 두 번 나가지 않게. 화면이 느릴 때 사람은 한 번 더 누른다.
+    if (artifact.accepted) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '이미 반영했습니다.' })
+    }
+
+    return { turn, session, artifact, payload: artifact.payload as any }
+  }
+
+  /**
+   * `POST /api/turns/:turnId/comments/:artifactId/apply` — **제안된 코멘트를 이슈에 붙인다.**
+   *
+   * 쓰기는 `comment.service` 로 넘긴다 — 멘션 알림도 활동 기록도 거기 있다.
+   * 여기서 `prisma.comment.create` 를 부르면 그 둘이 조용히 빠진다.
+   *
+   * **본문 끝에 출처 한 줄을 붙인다.** 코멘트에는 «누가 썼나» 칸이 하나뿐이고,
+   * 누른 사람이 거기 들어간다. 그대로 두면 두 주 뒤에 이슈를 여는 사람은
+   * 이 글을 사람이 앉아서 쓴 것으로 읽는다 — 그건 사실이 아니다.
+   */
+  async applyIssueComment(turnId: string, userId: string, artifactId: string) {
+    const { turn, session, artifact, payload } = await this.proposalOf(turnId, userId, artifactId, 'issue_comment')
+
+    const issue = await this.prisma.issue.findFirst({
+      where: { id: String(payload?.issueId ?? ''), archived: false },
+      select: { id: true, key: true },
+    })
+    if (!issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
+
+    const body = `${String(payload?.body ?? '').trim()}\n\n— 코딩 세션 «${session.title}» 에서 옮겨 적었습니다.`
+    const comment = await this.comments.create(issue.id, userId, body)
+
+    // 어느 실행에서 나온 말인지. 코멘트 자체에는 담을 칸이 없어서 여기 남긴다.
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(), issueId: issue.id, actorKind: 'human', actorId: userId,
+        field: 'comment', after: { commentId: comment.id } as any, refRunId: turn.runId,
+      },
+    })
+    await this.prisma.artifact.update({ where: { id: artifact.id }, data: { accepted: true } })
+
+    return { issueKey: issue.key, commentId: comment.id }
+  }
+
+  /**
+   * `POST /api/turns/:turnId/transitions/:artifactId/apply` — **제안된 상태 이동을 실제로 옮긴다.**
+   *
+   * 전이는 `transition.service` 가 한다. 검증(`dod_checked` 등)·후처리·활동 기록이
+   * 전부 거기 붙어 있고, 세션이 `statusId` 를 직접 쓰면 그게 전부 건너뛰어진다.
+   *
+   * **제안한 뒤에 판이 바뀌었으면 반영하지 않는다.** 사람이 그 사이에 카드를
+   * 옮겼을 수 있고, 그때 이 버튼은 «되돌리기» 가 된다 — 누른 사람이 원한 것이 아니다.
+   */
+  async applyIssueTransition(turnId: string, userId: string, artifactId: string) {
+    const { turn, artifact, payload } = await this.proposalOf(turnId, userId, artifactId, 'issue_transition')
+
+    const issue = await this.prisma.issue.findFirst({
+      where: { id: String(payload?.issueId ?? ''), archived: false },
+      select: { id: true, key: true, statusId: true, version: true },
+    })
+    if (!issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
+
+    if (issue.statusId !== (payload?.fromStatusId ?? null)) {
+      throw new UnprocessableEntityException({
+        code: 'conflict',
+        message: `제안한 뒤에 ${issue.key} 의 상태가 바뀌었습니다. 지금 상태를 보고 다시 판단하세요.`,
+      })
+    }
+
+    // 예외 전이(사유 대고 넘기)는 여기서 열지 않는다 — 규칙을 넘는 판단은 이슈 화면에서,
+    // 사람이 사유를 적어서 한다. AI 가 낸 제안에 사유를 자동으로 붙이면 규칙이 무의미해진다.
+    const result = await this.transitions.transition(issue.id, { to: String(payload?.toStatusId ?? ''), version: issue.version }, userId)
+
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(), issueId: issue.id, actorKind: 'human', actorId: userId,
+        field: 'status', before: payload?.fromName as any, after: payload?.toName as any,
+        refRunId: turn.runId,
+      },
+    })
+    await this.prisma.artifact.update({ where: { id: artifact.id }, data: { accepted: true } })
+
+    return { issueKey: issue.key, to: payload?.toName ?? null, result }
   }
 
   /** `POST /api/turns/:turnId/edits/:editId/apply` — 변경 반영 */

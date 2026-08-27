@@ -616,6 +616,29 @@ export const codeDodCheck = {
   },
 }
 
+/**
+ * 이슈에 남길 코멘트 — 제안이다. 세션에서 한 말은 세션 밖에서 안 보인다.
+ * 자동 승인이 켜져 있어도 사람이 누른다(기획서 §6.1 «공유 상태 변경»).
+ */
+export const codeIssueComment = {
+  id: 'ca-4', kind: 'issue_comment', accepted: false, grounds: [],
+  payload: {
+    issueId: 'i-1', issueKey: 'WGL-142', issueTitle: '색인 저하 상태를 화면이 말하게',
+    body: '저하 상태에서 문자열 검색으로 내려가게 했습니다. 심볼 검색은 여전히 막힙니다 — 색인이 없으면 답할 수 있는 질문이 아니라서, 화면에서 아예 비활성으로 두었습니다.\n\n상한을 넘겨 잘린 경우는 아직 화면이 말하지 않습니다. 서버는 truncated 를 주고 있어서 붙이기만 하면 됩니다.',
+  },
+}
+
+/** 상태 이동 — 제안이다. 보드는 팀이 보는 화면이라 AI 가 카드를 옮기지 않는다. */
+export const codeIssueTransition = {
+  id: 'ca-5', kind: 'issue_transition', accepted: false, grounds: [],
+  payload: {
+    issueId: 'i-1', issueKey: 'WGL-142', issueTitle: '색인 저하 상태를 화면이 말하게',
+    fromStatusId: 'st-2', fromName: '진행 중',
+    toStatusId: 'st-3', toName: '리뷰',
+    why: 'typecheck·test:e2e 가 통과했고 완료 조건 4개 중 2개가 켜졌습니다 — 남은 둘은 리뷰에서 볼 것들입니다.',
+  },
+}
+
 /** 서버와 **같은 순서**로 둔다 — `seq: 'desc'`. 픽스처만 오름차순이면 프리뷰가 앱과 반대로 보인다. */
 export const codeTurns = [
   { id: 'ct-2', seq: 2, input: '에픽 상태 표만 고쳐 줘', runId: 'cr-2', state: 'done', createdAt: '2026-08-26T01:04:00.000Z' },
@@ -856,7 +879,7 @@ export const codeRuns: Record<string, unknown> = {
       { id: 'cs-1', seq: 1, kind: 'read', label: 'README.md 읽음 (218줄)', state: 'done', detail: null },
       { id: 'cs-2', seq: 2, kind: 'read', label: 'AGENTS.md 읽음 (96줄)', state: 'done', detail: null },
     ],
-    artifacts: [{ id: 'ca-1', kind: 'answer', payload: { text: ANSWER_1 }, accepted: false, grounds: [] }, codeEdit, codeDodCheck],
+    artifacts: [{ id: 'ca-1', kind: 'answer', payload: { text: ANSWER_1 }, accepted: false, grounds: [] }, codeEdit, codeDodCheck, codeIssueComment, codeIssueTransition],
   },
   'cr-2': {
     id: 'cr-2', kind: 'session_turn', state: 'running', terminalReason: null,

@@ -178,6 +178,31 @@ export class CodeSessionController {
     )
   }
 
+  /**
+   * AI 가 제안한 코멘트를 이슈에 붙인다.
+   *
+   * **자동 승인이 닿지 않는 자리다**(기획서 §6.1 «공유 상태 변경»). 세션의 자동
+   * 승인은 내 작업 폴더에만 걸린다 — 팀이 읽는 것은 사람이 누른다.
+   */
+  @Post('turns/:turnId/comments/:artifactId/apply')
+  async applyIssueComment(
+    @Req() req: FastifyRequest,
+    @Param('turnId') turnId: string,
+    @Param('artifactId') artifactId: string,
+  ) {
+    return this.sessions.applyIssueComment(turnId, (req as any).userId as string, artifactId)
+  }
+
+  /** AI 가 제안한 상태 이동을 실제로 옮긴다 — 검증·후처리는 전이 규칙이 그대로 돈다. */
+  @Post('turns/:turnId/transitions/:artifactId/apply')
+  async applyIssueTransition(
+    @Req() req: FastifyRequest,
+    @Param('turnId') turnId: string,
+    @Param('artifactId') artifactId: string,
+  ) {
+    return this.sessions.applyIssueTransition(turnId, (req as any).userId as string, artifactId)
+  }
+
   @Post('turns/:turnId/edits/:editId/apply')
   async applyEdit(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('editId') editId: string, @Body() body: { excludeLines?: number[] }) {
     return this.sessions.applyEdit(turnId, editId, (req as any).userId as string, body.excludeLines ?? [])

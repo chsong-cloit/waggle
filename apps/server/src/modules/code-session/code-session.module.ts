@@ -3,6 +3,7 @@ import { CodeSessionService } from './code-session.service.js'
 import { CodeIndexService } from './code-index.service.js'
 import { CodeSessionController } from './code-session.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
+import { WorkModule } from '../work/work.module.js'
 import { AgentService } from './agent.service.js'
 import { McpClient } from './mcp.client.js'
 
@@ -13,7 +14,9 @@ import { McpClient } from './mcp.client.js'
  * LlmModule에서 RunService를 import.
  */
 @Module({
-  imports: [LlmModule],
+  // WorkModule — 이슈 상태·코멘트의 **쓰기 경로는 거기 하나뿐이다.** 세션이 따로
+  // 만들면 전이 검증과 활동 기록을 두 번 짜게 되고, 언젠가 한쪽만 고쳐진다.
+  imports: [LlmModule, WorkModule],
   controllers: [CodeSessionController],
   providers: [CodeSessionService, CodeIndexService, AgentService, McpClient],
   exports: [CodeSessionService, CodeIndexService],

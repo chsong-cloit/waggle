@@ -1011,6 +1011,91 @@ function ArtifactBlock({
     )
   }
 
+  /**
+   * 이슈에 남길 코멘트 — **제안**이다.
+   *
+   * 세션 안에서 한 말은 세션 밖에서 안 보인다. 두 주 뒤에 이슈만 열어 본 사람이
+   * 「왜 이렇게 고쳤지」를 찾을 수 있게, 팀이 보는 자리로 옮기자는 제안이다.
+   *
+   * 본문을 접지 않는다. 접으면 사람은 안 펴고 누른다 — 그러면 확인이 아니라 통과다.
+   */
+  if (artifact.kind === 'issue_comment') {
+    const body = String(p.body ?? '').trim()
+    if (!body) return null
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">이슈에 남길 말</span>
+          <a href={`#/issue?key=${p.issueKey}`} className="font-mono text-mono-sm text-ink-secondary no-underline hover:underline">
+            {p.issueKey}
+          </a>
+        </div>
+
+        <p className="m-0 mt-2 whitespace-pre-wrap text-body-sm text-foreground">{body}</p>
+
+        {artifact.accepted
+          ? <p className="m-0 mt-2 text-label text-ink-secondary">이슈에 남겼습니다.</p>
+          : (
+            <button
+              onClick={() => void call(`/api/turns/${turnId}/comments/${artifact.id}/apply`)}
+              className="mt-3 rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+            >
+              이슈에 남기기
+            </button>
+          )}
+
+        <p className="m-0 mt-1.5 text-label text-ink-secondary">
+          팀이 읽는 자리입니다. 자동 승인이 켜져 있어도 여기는 사람이 누릅니다.
+        </p>
+      </section>
+    )
+  }
+
+  /**
+   * 상태 이동 — **제안**이다.
+   *
+   * 보드는 팀이 보는 화면이다. 카드가 저절로 옮겨 다니면 그 열을 보고 하루를
+   * 계획한 사람의 계획이 말없이 바뀐다. 그래서 여기는 자동 승인이 닿지 않는다.
+   *
+   * 근거를 접지 않는다. 「다 된 것 같아서」로 옮기는 것과 「테스트가 통과해서」로
+   * 옮기는 것은 다른 일이고, 사람이 그걸 가릴 단서가 이 한 줄뿐이다.
+   */
+  if (artifact.kind === 'issue_transition') {
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">상태 이동</span>
+          <a href={`#/issue?key=${p.issueKey}`} className="font-mono text-mono-sm text-ink-secondary no-underline hover:underline">
+            {p.issueKey}
+          </a>
+        </div>
+
+        <p className="m-0 mt-2 flex items-center gap-2 text-body-sm">
+          <span className="rounded-sm bg-inset px-1.5 py-0.5 text-ink-secondary">{p.fromName ?? '상태 없음'}</span>
+          <span aria-hidden="true" className="text-ink-secondary">→</span>
+          <span className="rounded-sm bg-accent-surface px-1.5 py-0.5 font-medium text-foreground">{p.toName}</span>
+        </p>
+
+        {p.why && <p className="m-0 mt-1.5 text-label text-ink-secondary">← {p.why}</p>}
+
+        {artifact.accepted
+          ? <p className="m-0 mt-2 text-label text-ink-secondary">옮겼습니다.</p>
+          : (
+            <button
+              onClick={() => void call(`/api/turns/${turnId}/transitions/${artifact.id}/apply`)}
+              className="mt-3 rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+            >
+              «{p.toName}» 로 옮기기
+            </button>
+          )}
+
+        <p className="m-0 mt-1.5 text-label text-ink-secondary">
+          보드는 팀의 화면입니다. 자동 승인이 켜져 있어도 여기는 사람이 누릅니다.
+        </p>
+      </section>
+    )
+  }
+
   if (artifact.kind === 'plan') {
     const steps: Array<{ text: string; files?: string[] }> = p.steps ?? []
     return (

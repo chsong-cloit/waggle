@@ -7,6 +7,7 @@ import type { BrokerSession } from '../broker/broker.session.js'
 import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
 import { CodeIndexService } from './code-index.service.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
+import { TransitionService } from '../work/transition.service.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
@@ -357,6 +358,43 @@ const TOOLS = [
   {
     type: 'function' as const,
     function: {
+      name: 'propose_comment',
+      description:
+        '이슈에 코멘트를 남기자고 **제안**한다. 직접 쓰지 않는다 — 사람이 «남기기»를 눌러야 이슈에 붙는다. ' +
+        '세션 안에서 한 말은 **세션 밖에서 안 보인다.** 판단의 근거·막힌 지점·다음 사람이 알아야 할 것은 ' +
+        '이걸로 이슈에 옮긴다. 세션 로그를 그대로 옮기지 말고, 이슈만 보는 사람이 읽을 말로 쓴다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          body: { type: 'string', description: '코멘트 본문(마크다운). 이슈만 보는 사람이 읽을 말로' },
+          key: { type: 'string', description: '이슈 키. 비우면 지금 이 이슈' },
+        },
+        required: ['body'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'propose_transition',
+      description:
+        '이슈 상태를 옮기자고 **제안**한다. 직접 옮기지 않는다 — 보드는 팀이 보는 화면이라 사람이 눌러야 움직인다. ' +
+        '어디로 옮길 수 있는지는 read_issue 가 `transitions` 로 알려 준다. 거기 없는 곳은 제안할 수 없다. ' +
+        '검증이 통과했고 완료 조건이 다 켜졌을 때 쓴다 — 「다 된 것 같다」로는 부족하다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', description: '옮길 상태 이름 — read_issue 의 transitions 에 있는 것' },
+          why: { type: 'string', description: '왜 지금 옮겨도 되는지. 돌린 검증과 켜진 완료 조건을 근거로' },
+          key: { type: 'string', description: '이슈 키. 비우면 지금 이 이슈' },
+        },
+        required: ['to', 'why'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
       name: 'propose_command',
       description:
         '명령을 실행하자고 **제안**한다. 실제로 돌리지 않는다 — 사람이 «실행»을 눌러야 나간다.',
@@ -410,6 +448,8 @@ export class AgentService {
     private readonly mcp: McpClient,
     private readonly index: CodeIndexService,
     private readonly keys: LlmKeyService,
+    /** 어디로 옮길 수 있는지를 아는 쪽. **판정은 여기 하나뿐이다** — 세션이 따로 세지 않는다. */
+    private readonly transitions: TransitionService,
   ) {}
 
   /** 설정에 적힌 MCP 서버 — 깨진 JSON 때문에 세션이 안 열리지는 않게. */
@@ -754,6 +794,12 @@ export class AgentService {
           where: { issueId: issue.id }, orderBy: { createdAt: 'asc' }, take: 20,
           select: { body: true, createdAt: true },
         })
+        // **갈 수 있는 곳을 같이 준다.** 안 주면 모델은 상태 이름을 지어내고,
+        // 그 제안은 반영 단계에서 전부 튕긴다 — 사람은 이유를 모른 채 빨간 카드만 본다.
+        //
+        // 상태는 **이름으로** 오간다. 모델에게 `01M0…` 를 주면 그걸 그대로 되돌려 줄 뿐이고,
+        // 사람이 카드에서 읽는 것도 이름이다.
+        const { current, next } = await this.statusChoices(issue.id, issue.statusId, userId)
         await finish(id, 'done', { key, comments: comments.length })
         return {
           key: issue.key,
@@ -761,7 +807,8 @@ export class AgentService {
           description: issue.descript,
           dod: issue.dod,
           level: issue.level,
-          statusId: issue.statusId,
+          status: current,
+          transitions: next.map((t) => t.name),
           assigneeId: issue.assigneeId,
           comments: comments.map((c) => c.body.slice(0, 800)),
         }
@@ -1068,6 +1115,79 @@ export class AgentService {
       return { proposed: true, note: '사람이 «시작»을 눌러야 뜹니다. 뜬 뒤에는 read_process_output 으로 보세요.' }
     }
 
+    /**
+     * 이슈에 코멘트를 **제안**한다.
+     *
+     * 세션 안에서 한 말은 세션 밖에서 안 보인다. 그래서 「왜 이렇게 고쳤는지」가
+     * 세션 로그에만 남고, 두 주 뒤에 이슈만 열어 본 사람은 그걸 못 찾는다.
+     *
+     * **자동 승인이 걸리지 않는다.** 코멘트는 팀이 읽는 것이고, 팀이 읽는 것은
+     * 사람이 눌러야 나간다(기획서 §6.1 «공유 상태 변경»).
+     */
+    if (name === 'propose_comment') {
+      const body = String(args.body ?? '').trim()
+      if (!body) return { error: '코멘트 본문이 비어 있습니다.' }
+      const target = await this.resolveIssue(sessionId, args.key)
+      if ('error' in target) return target
+
+      const id = await step('check', `코멘트 제안 — ${target.key}`)
+      await this.prisma.artifact.create({
+        data: {
+          id: ulid(), runId, kind: 'issue_comment', accepted: false,
+          payload: { issueId: target.id, issueKey: target.key, issueTitle: target.title, body } as any,
+        },
+      })
+      await finish(id, 'done', { key: target.key })
+      return {
+        proposed: true,
+        note: `${target.key} 에 남길 코멘트를 제안했습니다. 사람이 «남기기»를 눌러야 이슈에 붙습니다.`,
+      }
+    }
+
+    /**
+     * 상태 이동을 **제안**한다.
+     *
+     * 보드는 팀이 보는 화면이다. AI 가 카드를 옮기면 그 열을 보고 하루를 계획한
+     * 사람의 계획이 말없이 바뀐다 — 그래서 여기서 나오는 것은 제안뿐이다.
+     *
+     * 갈 수 없는 곳을 제안하면 **여기서 막고 갈 수 있는 곳을 알려 준다.** 반영
+     * 단계까지 들고 가면 사람이 누른 뒤에야 튕기고, 그러면 사람은 이유를 모른다.
+     */
+    if (name === 'propose_transition') {
+      const to = String(args.to ?? '').trim()
+      const why = String(args.why ?? '').trim()
+      if (!to) return { error: '옮길 상태가 없습니다.' }
+      if (!why) return { error: '근거(why)가 없습니다. 왜 지금 옮겨도 되는지 한 문장이 필요합니다.' }
+      const target = await this.resolveIssue(sessionId, args.key)
+      if ('error' in target) return target
+
+      const { current, next } = await this.statusChoices(target.id, target.statusId, userId)
+      const hit = next.find((t) => t.name.toLowerCase() === to.toLowerCase())
+      if (!hit) {
+        return {
+          error: `${target.key} 는 지금 «${current ?? '상태 없음'}» 이고, 여기서 «${to}» 로는 갈 수 없습니다.`,
+          transitions: next.map((t) => t.name),
+        }
+      }
+
+      const id = await step('check', `상태 이동 제안 — ${target.key} · ${current ?? '?'} → ${hit.name}`, { why })
+      await this.prisma.artifact.create({
+        data: {
+          id: ulid(), runId, kind: 'issue_transition', accepted: false,
+          payload: {
+            issueId: target.id, issueKey: target.key, issueTitle: target.title,
+            fromStatusId: target.statusId, fromName: current,
+            toStatusId: hit.statusId, toName: hit.name, why,
+          } as any,
+        },
+      })
+      await finish(id, 'done', { key: target.key, to: hit.name })
+      return {
+        proposed: true,
+        note: `${target.key} 를 «${hit.name}» 로 옮기자고 제안했습니다. 보드는 팀의 화면이라 사람이 눌러야 움직입니다.`,
+      }
+    }
+
     if (name === 'propose_command') {
       // 모델이 한 줄로 줬으면 낱말로 가른다 — 안 그러면 «npm run test» 라는 이름의
       // 실행파일을 찾다가 ENOENT 로 죽고, 그 빈 결과를 모델이 성공으로 읽는다
@@ -1201,6 +1321,9 @@ ${index?.state === 'ready' && index.symbolCount > 0
   긴 파일을 통째로 옮겨 적으면 도중에 빠뜨리기 쉽고, 그렇게 빠뜨린 줄은 삭제로 반영됩니다.
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
 ${denied}
+- 일이 끝났다고 느끼면 **세션 안에서 끝내지 마세요.** 세션에서 한 말은 세션 밖에서 안 보입니다.
+  다음 사람이 알아야 할 것은 propose_comment 로 이슈에 옮기고, 검증이 통과했고 완료 조건이
+  다 켜졌으면 propose_transition 으로 상태 이동을 제안하세요. **둘 다 사람이 눌러야 나갑니다.**
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
 
 답을 쓰는 방식:
@@ -1801,6 +1924,71 @@ ${context || '(없음)'}`
    * 이 세션이 닿는 프로젝트. 에픽에서 유도하고, 에픽이 없으면 가리키는 이슈에서 유도한다.
    * 둘 다 없으면 `null` — 그때는 범위를 좁히지 못하므로 키 하나로만 찾는다.
    */
+  /**
+   * 도구가 가리킨 이슈를 찾는다. **키를 안 주면 «지금 이 이슈»다** —
+   * 대화 중에는 그게 거의 항상 맞고, 매번 키를 되묻는 것은 사람을 지치게 한다.
+   *
+   * 키를 줬으면 **이 세션이 닿는 프로젝트 안에서만** 찾는다. 안 묶으면 세션이
+   * 닿을 이유가 없는 다른 프로젝트의 이슈까지 열린다(`read_issue` 와 같은 규칙).
+   */
+  private async resolveIssue(
+    sessionId: string,
+    rawKey: unknown,
+  ): Promise<{ id: string; key: string; title: string; statusId: string | null } | { error: string }> {
+    const key = String(rawKey ?? '').trim().toUpperCase()
+    const select = { id: true, key: true, title: true, statusId: true } as const
+
+    if (!key) {
+      const session = await this.prisma.workSession.findUnique({
+        where: { id: sessionId }, select: { currentIssueId: true },
+      })
+      if (!session?.currentIssueId) {
+        return { error: '이 세션은 지금 가리키는 이슈가 없습니다. key 를 주거나, 사람이 «지금 이 이슈»를 골라야 합니다.' }
+      }
+      const cur = await this.prisma.issue.findFirst({
+        where: { id: session.currentIssueId, archived: false }, select,
+      })
+      return cur ?? { error: '가리키던 이슈가 사라졌습니다.' }
+    }
+
+    const scope = await this.sessionProjectId(sessionId)
+    const issue = await this.prisma.issue.findFirst({
+      where: { key, archived: false, ...(scope ? { projectId: scope } : {}) }, select,
+    })
+    return issue ?? { error: `${key} 를 찾을 수 없습니다. 이 세션이 닿는 범위 밖일 수 있습니다.` }
+  }
+
+  /**
+   * 지금 상태와 **갈 수 있는 곳**을 이름으로 편다.
+   *
+   * 판정은 `transition.service` 하나뿐이다 — 여기서 조건을 다시 세지 않는다.
+   * 두 군데서 세면 언젠가 화면과 세션이 서로 다른 답을 하고, 그때 어느 쪽이
+   * 맞는지 가릴 방법이 없다.
+   */
+  private async statusChoices(
+    issueId: string,
+    statusId: string | null,
+    userId: string,
+  ): Promise<{ current: string | null; next: Array<{ statusId: string; name: string }> }> {
+    const cur = statusId
+      ? await this.prisma.status.findUnique({ where: { id: statusId }, select: { name: true } })
+      : null
+    const available = await this.transitions.listTransitions(issueId, userId).catch(() => [])
+    if (available.length === 0) return { current: cur?.name ?? null, next: [] }
+
+    // 전이 이름이 아니라 **도착 상태 이름**이다. 「완료로 보내기」가 아니라 「완료」 —
+    // 사람이 보드에서 읽는 열 이름과 같아야 카드가 말이 된다.
+    const names = await this.prisma.status.findMany({
+      where: { id: { in: available.map((t) => t.to) } },
+      select: { id: true, name: true },
+    })
+    const byId = new Map(names.map((n) => [n.id, n.name]))
+    const next = available
+      .map((t) => ({ statusId: t.to, name: byId.get(t.to) ?? '' }))
+      .filter((t) => t.name)
+    return { current: cur?.name ?? null, next }
+  }
+
   private async sessionProjectId(sessionId: string): Promise<string | null> {
     const session = await this.prisma.workSession.findUnique({
       where: { id: sessionId }, select: { epicId: true, currentIssueId: true },

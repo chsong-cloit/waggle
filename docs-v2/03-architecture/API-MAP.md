@@ -245,7 +245,12 @@ created: 2026-08-19
 | 승인 철회·권한 변경 | `PATCH/DELETE /api/grants/:id` | **다음 턴부터 적용** |
 | 제외 경로 | `GET/POST/DELETE /api/grants/exclusions` | 기본 목록은 서버 소유 |
 | 차단 기록 | `GET /api/sessions/:id/denied-access` | |
-| 상태 이동 제안 수락 | `POST /api/issues/:id/transition` | **AI가 직접 못 부른다** — 사람 클릭 |
+| 완료 조건 대조 반영 | `POST /api/turns/:turnId/dod/apply` | `{ artifactId, ids[] }` — **자동 승인 면역**. `met` 인 것만 켜진다 |
+| 이슈 코멘트 제안 수락 | `POST /api/turns/:turnId/comments/:artifactId/apply` | **자동 승인 면역**. 쓰기는 `comment.service` 로 |
+| 상태 이동 제안 수락 | `POST /api/turns/:turnId/transitions/:artifactId/apply` | **자동 승인 면역**. 전이 검증은 그대로 돈다. 제안 뒤 상태가 바뀌었으면 `422 conflict` |
+| 상태 이동(사람이 화면에서) | `POST /api/issues/:id/transition` | **AI가 직접 못 부른다** — 제안만 낸다(§7.1) |
+| 세션이 가리키는 이슈 | `PATCH /api/sessions/:id` `{ currentIssueId }` | 맥락 맨 앞에 실린다. `null` 이면 안 가리킴 |
+| 고를 수 있는 이슈 | `GET /api/sessions/:id/issues` | 세션 경계(에픽이냐 이슈 하나냐)를 서버가 안다 |
 | 이어가기 메모 | `POST /api/sessions/:id/resume-note` | 개인 문서 레일 |
 | 세션 닫기·보관 | `POST /api/sessions/:id/close` | 남은 프로세스 처리 지정 |
 | 세션 이름 변경 | `PATCH /api/sessions/:id` `{ title }` | 자동 생성 이름 덮어쓰기 |
