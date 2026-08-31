@@ -24,6 +24,7 @@ import { IssueAiController } from './issue-ai.controller.js'
 import { BoardAdvancedController } from './board-advanced.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
 import { InboxModule } from '../inbox/inbox.module.js'
+import { StorageModule } from '../storage/storage.module.js'
 
 /**
  * v2 work 모듈 — 프로젝트·이슈·스프린트·에픽.
@@ -34,7 +35,7 @@ import { InboxModule } from '../inbox/inbox.module.js'
  * 3순위: 이슈 CRUD·전이·코멘트·첨부·링크·질의·저장조건·스프린트.
  */
 @Module({
-  imports: [LlmModule, InboxModule],
+  imports: [LlmModule, InboxModule, StorageModule],
   controllers: [
     ProjectController, EpicController, EpicAiController,
     SprintAiController, IssueController, IssueAiController, BoardAdvancedController,

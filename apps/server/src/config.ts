@@ -88,6 +88,37 @@ const schema = z.object({
   SANDBOX_WALL_SECONDS: z.coerce.number().int().positive().default(30),
   SANDBOX_SESSION_WALL_SECONDS: z.coerce.number().int().positive().default(120),
 
+  /**
+   * 첨부 파일이 실제로 놓이는 곳.
+   *
+   * 예전에는 파일 내용이 **DB 안에** 들어갔다. 첨부와 본문이 함께 백업되는 장점이 있었지만,
+   * 대신 `pg_dump` 용량이 첨부 용량과 같이 커지고 미리보기 한 번에 DB 를 읽었다.
+   * 이제 볼륨의 파일로 두고 DB 에는 **내용 해시만** 남긴다 —
+   * 같은 파일을 두 사람이 올리면 해시가 같아 한 벌만 저장된다.
+   *
+   * 백업이 둘로 나뉘는 대가는 `scripts/backup.sh` 가 한 번에 담아 흡수한다.
+   */
+  ATTACHMENT_DIR: z.string().default('/data/attachments'),
+
+  /**
+   * 모델에 **이미지를 실을 수 있는가.**
+   *
+   * `auto` — 기동 때 모델에게 물어본다(`/v1/models`). 판정에 실패하면 «못 싣는다»로 본다.
+   * `on` · `off` — 사람이 못 박는다. 사내 모델이 바뀌는 중이라 자동 판정이 흔들릴 때 쓴다.
+   *
+   * 못 싣는 모델일 때 **기능을 끄지 않는다.** 이미지는 첨부로 남고 글자만 모델에 간다 —
+   * 이 제품의 저하 규칙이 「끄는 대신 낮춘다」이기 때문이다(NFR-4).
+   */
+  LLM_VISION: z.enum(['auto', 'on', 'off']).default('auto'),
+
+  /**
+   * 한 번의 호출에 실을 수 있는 이미지 장수 상한.
+   *
+   * 이미지 한 장이 글 몇 페이지만큼 맥락을 먹는다. 상한이 없으면 첨부가 많은 이슈 하나로
+   * 맥락 창이 통째로 차고, 정작 질문이 잘린다. **조용히 자르지 않고** 넘치면 말한다.
+   */
+  LLM_VISION_MAX_IMAGES: z.coerce.number().int().positive().default(4),
+
   CORS_ORIGINS: z
     .string()
     .default('')
