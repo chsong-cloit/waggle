@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, UnprocessableEntityException } from '@ne
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { josa } from '@waggle/contracts'
+import { SseService } from '../inbox/sse.service.js'
 
 /**
  * 전이 검증이 가리키는 필드의 사람 이름.
@@ -41,7 +42,10 @@ export interface TransitionCheck {
  */
 @Injectable()
 export class TransitionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sse: SseService,
+  ) {}
 
   /** `POST /api/issues/:id/transition` — 상태 전이 */
   async transition(id: string, body: { to: string; version: number; override?: { reason: string } }, actorId: string) {
@@ -192,6 +196,15 @@ export class TransitionService {
         return issueUpdated
       })
 
+      /**
+       * **판은 팀의 화면이다.** 카드가 움직였으면 남의 화면도 따라와야 한다.
+       *
+       * 트랜잭션 **밖에서** 보낸다 — 알림이 실패했다고 이미 성립한 이동을 되돌리면
+       * 사람은 「왜 안 옮겨지지」만 겪고 원인이 알림이라는 것은 아무도 모른다.
+       * 옮긴 본인은 자기 화면에서 이미 결과를 보고 있으므로 뺀다.
+       */
+      await this.sse.broadcast('issue', { id: updated.id, statusId: updated.statusId }, actorId)
+
       return {
         id: updated.id,
         statusId: updated.statusId,
@@ -292,7 +305,7 @@ export class TransitionService {
       case 'assignee_required': return '담당자가 지정되어 있다'
       case 'dod_checked': return '완료 조건 대조'
       case 'size_required': return '크기가 추정되어 있다'
-      case 'subtasks_done': return '하위태스크가 전부 완료'
+      case 'subtasks_done': return '하위 이슈가 전부 완료'
       case 'field_required': return `${FIELD_LABEL[v.field] ?? v.field}${josa(FIELD_LABEL[v.field] ?? v.field ?? '', '이/가')} 채워져 있다`
       default: return String(v?.type ?? '알 수 없는 규칙')
     }
@@ -393,7 +406,7 @@ export class TransitionService {
         where: { parentId: issue.id, archived: false },
         select: { id: true, key: true, statusId: true },
       })
-      if (children.length === 0) return { ok: true, message: '하위태스크가 없습니다.' }
+      if (children.length === 0) return { ok: true, message: '하위 이슈가 없습니다.' }
       const doneIds = (await this.prisma.status.findMany({
         where: { projectId: issue.projectId, category: 'done' },
         select: { id: true },

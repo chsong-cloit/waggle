@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import { TypeBadge, PriorityBadge, DueChip, Avatar } from '@/components/primitives'
@@ -135,6 +136,9 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
   }, [])
 
   useEffect(() => { void load(sprintId) }, [load, sprintId])
+
+  // **판은 팀의 화면이다.** 남이 카드를 옮기면 여기도 따라간다 — 새로 고치라고 하지 않는다.
+  useStream(['issue', 'sprint'], () => { void load(sprintId) })
 
   const active = sprints.find((s) => s.id === sprintId)
 

@@ -84,4 +84,32 @@ export class SseService {
       data: { userId, type, payload: payload as unknown as Record<string, never> },
     })
   }
+
+  /**
+   * **팀이 함께 보는 것이 바뀌었을 때** 전원에게 알린다 — 보드·이슈·스프린트.
+   *
+   * 왜 필요한가: 판은 팀의 화면인데 남이 카드를 옮겨도 내 화면은 그대로였다.
+   * 스탠드업에서 두 사람이 서로 다른 보드를 보면서 둘 다 자기가 맞다고 생각하게 된다.
+   *
+   * 왜 사람 수만큼 줄을 쓰나: 스트림이 사용자당 하나이고(A-16) 커서도 사용자별이라,
+   * 「놓친 것을 이어 받는다」가 성립하려면 각자의 줄에 남아 있어야 한다. 팀 하나짜리
+   * 서버라 사람 수가 두 자리를 넘지 않는다 — 이 값에서 한 줄씩 쓰는 편이 단순하다.
+   *
+   * 실패해도 **부르는 쪽을 실패시키지 않는다.** 알림이 안 갔다고 이슈 이동을 되돌리면
+   * 사람은 「왜 안 옮겨지지」만 겪고 원인은 알림이다.
+   */
+  async broadcast(type: string, payload: Record<string, unknown>, exceptUserId?: string): Promise<void> {
+    try {
+      const users = await this.prisma.user.findMany({
+        where: { active: true, ...(exceptUserId ? { id: { not: exceptUserId } } : {}) },
+        select: { id: true },
+      })
+      if (users.length === 0) return
+      await this.prisma.sseOutbox.createMany({
+        data: users.map((u) => ({ userId: u.id, type, payload: payload as unknown as Record<string, never> })),
+      })
+    } catch (err) {
+      this.logger.warn(`SSE 브로드캐스트 실패: ${String(err)}`)
+    }
+  }
 }

@@ -9,7 +9,7 @@
  */
 
 /** 개발 모드에서는 빈 문자열로 Vite 프록시를 타고, 프로덕션에서는 배포 형상이 채운다. */
-const API_BASE = (import.meta.env?.VITE_API_BASE as string | undefined) ?? ''
+export const API_BASE = (import.meta.env?.VITE_API_BASE as string | undefined) ?? ''
 
 let accessTokenGetter: () => string | null = () => null
 

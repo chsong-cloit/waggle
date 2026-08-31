@@ -7,6 +7,8 @@ import {
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { SearchBox } from '@/components/search-box'
+import { NotificationBell } from '@/components/notification-bell'
 import { useAuth, bootstrap, logout, getMe } from '@/lib/auth'
 
 import { Entry } from '@/screens/entry'
@@ -17,7 +19,7 @@ import { IssueDetail } from '@/screens/issue'
 import { Board } from '@/screens/board'
 import { Backlog } from '@/screens/backlog'
 import { CodeSession } from '@/screens/code-session'
-import { CraftSession } from '@/screens/craft-session'
+import { DocSession } from '@/screens/doc-session'
 import { Knowledge } from '@/screens/knowledge'
 import { Skills } from '@/screens/skills'
 import { Flow } from '@/screens/flow'
@@ -41,15 +43,15 @@ import { Calendar } from '@/screens/calendar'
 const SCREEN_COMPONENTS: Record<ScreenId, () => ReactNode> = {
   entry: Entry,
   today: Today,
-  epics: Epics,
+  epics: () => <Epics initialEpicId={new URLSearchParams(window.location.hash.split('?')[1] || '').get('epic') || undefined} />,
   issues: Issues,
   issue: () => <IssueDetail issueKey={new URLSearchParams(window.location.hash.split('?')[1] || '').get('key') || ''} />,
   board: () => <Board openClose={new URLSearchParams(window.location.hash.split('?')[1] || '').get('close') === '1'} />,
   backlog: Backlog,
   'code-session': CodeSession,
-  'craft-session': CraftSession,
+  'doc-session': DocSession,
   knowledge: () => <Knowledge docId={new URLSearchParams(window.location.hash.split('?')[1] || '').get('doc') || undefined} />,
-  skills: Skills,
+  skills: () => <Skills initialSkillId={new URLSearchParams(window.location.hash.split('?')[1] || '').get('skill') || undefined} />,
   flow: Flow,
   releases: Releases,
   trace: Trace,
@@ -133,6 +135,7 @@ function screenFromHash(fallback: ScreenId): ScreenId {
 export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = {}) {
   const auth = useAuth()
   const [screen, setScreen] = useState<ScreenId>(() => screenFromHash(initialScreen))
+  const [hash, setHash] = useState(() => window.location.hash)
   const [expanded, toggleRail] = useRailExpanded()
 
   /**
@@ -148,7 +151,13 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
 
   useEffect(() => { void bootstrap() }, [])
   useEffect(() => {
-    const onHash = () => setScreen((cur) => screenFromHash(cur))
+    const onHash = () => {
+      setScreen((cur) => screenFromHash(cur))
+      // 표면이 같아도 **질의 문자열이 바뀌면 다른 대상**이다(`#/issue?key=A` → `?key=B`).
+      // 표면 이름만 상태로 두면 그 이동이 화면에 아무 일도 일으키지 않는다 —
+      // 검색으로 이슈를 옮겨 다닐 때 앞의 이슈가 그대로 남아 있었다.
+      setHash(window.location.hash)
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
@@ -237,6 +246,16 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
                   >
                     <Icon paths={icons[s.id as keyof typeof icons] ?? icons.board} className="size-5 flex-none" />
                     {expanded && <span className="truncate text-body-sm">{s.label}</span>}
+                    {/*
+                      브라우저에서는 로컬 폴더를 읽을 수 없어 코딩 세션이 성립하지 않는다.
+                      **들어가서 알게 하지 않는다** — 목록에서 미리 말한다. 막지는 않는다:
+                      열면 이유를 한 줄로 읽을 수 있고, 그게 회색 버튼보다 낫다.
+                    */}
+                    {expanded && s.desktopOnly && !desktop() && (
+                      <span className="ml-auto flex-none rounded-sm bg-inset px-1 text-[0.625rem] text-ink-secondary">
+                        앱 전용
+                      </span>
+                    )}
                   </button>
                 )
               })}
@@ -264,11 +283,18 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
           <span className="text-label font-semibold uppercase tracking-[0.08em] text-ink-secondary">
             {me?.team.name ?? ''}
           </span>
+          {/*
+            검색은 상단에 **상주**한다(R-7 접점 · R-8). 화면마다 다른 자리에 두면
+            사람이 매번 찾아야 하고, 없는 화면에서는 못 찾는다.
+          */}
+          <SearchBox />
           <div className="flex-1" />
           {/*
-            실행·대기·보내지 못한 변경 배지는 T-15(inbox) · T-16(SSE) · T-1B(보류함)이
-            값을 주기 전까지 그리지 않는다 — 서버가 주지 않는 수치를 지어내지 않는다.
+            대기 배지는 이제 서버가 주는 값을 그린다(`GET /api/inbox`).
+            예전에는 「서버가 값을 줄 때까지 안 그린다」고 적혀 있었는데, 서버는
+            이미 주고 있었고 화면만 부르지 않았다 — 그 상태가 v1 의 실패와 같은 모양이었다.
           */}
+          <NotificationBell />
           {/*
             테마는 «내 계정» 쪽에 둔다. 설정 그룹(프로젝트·조직 설정)은 팀장·관리자만
             보이는 조직 설정이라, 거기 두면 팀원은 자기 화면 밝기를 못 바꾼다.
@@ -293,7 +319,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
 
         {/* min-w-0 이 없으면 본문의 긴 줄이 셸 전체를 밀어내 폭이 끝없이 늘어난다 */}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Active />
+          <Active key={hash} />
         </main>
       </div>
     </div>

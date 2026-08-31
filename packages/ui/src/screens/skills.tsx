@@ -51,9 +51,10 @@ interface TestResult {
   steps: Array<{ seq: number; title: string; ask?: string; check?: string }>
 }
 
-export function Skills() {
+/** 검색·딥링크로 들어오면 그 스킬이 이미 열려 있어야 한다. */
+export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
   const [skills, setSkills] = useState<Skill[]>([])
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(initialSkillId ?? null)
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)

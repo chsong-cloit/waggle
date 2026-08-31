@@ -49,7 +49,7 @@ interface DraftResult {
 }
 interface SplitResult {
   runId: string
-  /** 후보 한 장의 모양은 하위태스크 쪼개기와 **같다** — 카드도 같은 것을 쓴다. */
+  /** 후보 한 장의 모양은 하위 이슈 쪼개기와 **같다** — 카드도 같은 것을 쓴다. */
   candidates: SplitCandidate[]
 }
 
@@ -117,13 +117,14 @@ function undatedState(e: EpicBar): { level: 'none' | 'hint' | 'warn'; text: stri
   return { level: 'hint', text: '기간을 정해야 시간축에 오르고 지연을 감지합니다.' }
 }
 
-export function Epics() {
+/** 검색·딥링크로 들어오면 그 에픽이 이미 골라져 있어야 한다 — 목록에 떨궈 놓지 않는다. */
+export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
   const me = getMe()
   const [epics, setEpics] = useState<EpicBar[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [offline, setOffline] = useState(false)
   const [mode, setMode] = useState<ViewMode>('quarter')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialEpicId ?? null)
   const [creating, setCreating] = useState(false)
 
   const load = useCallback(async () => {

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { SseService } from './sse.service.js'
 
 /**
  * 수신함 서비스 — 「홈」의 «나를 기다리는 것» 라우팅.
@@ -9,7 +10,10 @@ import { PrismaService } from '../../prisma.service.js'
  */
 @Injectable()
 export class InboxService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sse: SseService,
+  ) {}
 
   /** 대기 항목 목록 */
   async list(userId: string) {
@@ -35,10 +39,13 @@ export class InboxService {
     if (!item) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (item.userId !== userId) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    return this.prisma.inboxItem.update({
+    const done = await this.prisma.inboxItem.update({
       where: { id: itemId },
       data: { resolvedAt: new Date() },
     })
+    // 배지 숫자는 처리한 그 순간 줄어야 한다. 안 줄면 사람은 같은 것을 다시 누른다.
+    await this.sse.emit(userId, 'inbox', { id: itemId, resolved: true })
+    return done
   }
 
   /** 인라인 반려 — 사유 필수 */
@@ -54,10 +61,13 @@ export class InboxService {
     if (!item) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (item.userId !== userId) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    return this.prisma.inboxItem.update({
+    const done = await this.prisma.inboxItem.update({
       where: { id: itemId },
       data: { resolvedAt: new Date() },
     })
+    // 배지 숫자는 처리한 그 순간 줄어야 한다. 안 줄면 사람은 같은 것을 다시 누른다.
+    await this.sse.emit(userId, 'inbox', { id: itemId, resolved: true })
+    return done
   }
 
   /** 항목 생성 — 다른 모듈이 호출 */
@@ -70,7 +80,7 @@ export class InboxService {
     refKind: string
     refId: string
   }) {
-    return this.prisma.inboxItem.create({
+    const item = await this.prisma.inboxItem.create({
       data: {
         id: ulid(),
         userId: data.userId,
@@ -82,5 +92,14 @@ export class InboxService {
         refId: data.refId,
       },
     })
+
+    /**
+     * **온 것을 그 자리에서 알린다.**
+     *
+     * 없으면 받는 사람은 화면을 새로 고쳐야 알고, 새로 고칠 이유를 모르니 안 고친다.
+     * 승인 요청이 그렇게 며칠 멈춘다 — 팀 문서 유통망의 입구가 여기다.
+     */
+    await this.sse.emit(data.userId, data.kind, { id: item.id, kind: data.kind, title: data.title })
+    return item
   }
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { PRIORITY_LABEL, SIZES, TYPE_LABEL, josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import { TypeBadge } from '@/components/primitives'
@@ -11,7 +12,7 @@ import { CandidateCard, type SplitCandidate } from '@/components/split-candidate
  * `issue` — 이슈 한 장(R-22~R-28).
  *
  * 본문은 **한 장으로 이어 놓는다.** 한때 설명·하위·링크·활동·코멘트를 탭으로 갈라
- * 놓았는데, 탭은 「지금 안 보이는 것은 없는 것」으로 만든다 — 하위태스크가 몇 개인지,
+ * 놓았는데, 탭은 「지금 안 보이는 것은 없는 것」으로 만든다 — 하위 이슈가 몇 개인지,
  * 누가 무슨 코멘트를 남겼는지 보려면 매번 눌러 봐야 했고, 이슈 하나를 파악하려면
  * 탭 다섯 개를 순회해야 했다. 이제 위에서 아래로 쭉 읽고, 머리의 절 이름은
  * **그 자리로 데려다주는 이정표**다 — 가르는 것이 아니라 건너뛰는 것이다.
@@ -47,7 +48,7 @@ interface Issue {
   dueOn: string | null
   version: number
   children: Child[]
-  /** 위로 가는 길 — 하위태스크의 부모, 이슈의 상위 에픽. 없으면 `null`. */
+  /** 위로 가는 길 — 하위 이슈의 부모, 이슈의 상위 에픽. 없으면 `null`. */
   parent: { id: string; key: string; title: string; level: string; type: string } | null
   epic: { id: string; key: string; title: string } | null
 }
@@ -71,7 +72,7 @@ interface AiSummary {
 /** 실행 종류를 사람 말로. 모르는 종류는 원문을 남긴다 — 지어내지 않는다. */
 const RUN_KIND_LABEL: Record<string, string> = {
   epic_split: '이슈로 쪼개기',
-  subtask_split: '하위태스크로 쪼개기',
+  subtask_split: '하위 이슈로 쪼개기',
   issue_draft: '설명 채우기',
   estimate: '크기 추정',
   query_draft: '조건 만들기',
@@ -149,6 +150,9 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   }, [issueKey, me?.projectId])
 
   useEffect(() => { void load() }, [load])
+
+  // 남이 이 이슈를 건드리면 따라간다 — 낡은 값 위에 저장해 충돌을 만들지 않게.
+  useStream(['issue'], () => { void load() })
 
   /**
    * 지금 읽고 있는 절을 이정표가 따라간다. 절 목록을 의존성으로 넘기지 않고
@@ -245,14 +249,14 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const doneChildren = issue.children.filter((c) => c.statusId && doneIds.includes(c.statusId)).length
 
   /**
-   * 에픽은 하위태스크를 갖지 않는다(R-38) — 에픽의 하위는 스토리·태스크이고
+   * 에픽은 하위 이슈를 갖지 않는다(R-38) — 에픽의 하위는 스토리·태스크이고
    * 그건 백로그·에픽 화면에서 단다. 여기에 탭을 그리면 «에픽에 하위 이슈 등록»이라는
    * 있어서는 안 되는 폼이 생기고, 눌러 봐야 서버가 거절한다.
    */
   const isEpic = issue.level === 'epic'
   const SECTIONS: Array<{ id: SectionId; label: string; count?: number }> = [
     { id: 'body', label: '본문' },
-    ...(isEpic ? [] : [{ id: 'children' as SectionId, label: '하위태스크', count: issue.children.length }]),
+    ...(isEpic ? [] : [{ id: 'children' as SectionId, label: '하위 이슈', count: issue.children.length }]),
     { id: 'links', label: '링크', count: links.length },
     { id: 'attachments', label: '첨부', count: attachments.length },
     { id: 'comments', label: '코멘트', count: comments.length },
@@ -335,7 +339,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
         {/* 한 장으로 이어 붙인 본문. `relative` 는 이정표가 절의 위치를 재는 기준이다 — 빼면 스파이가 엉뚱한 절을 가리킨다. */}
         <div ref={scrollRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
           {/*
-            위로 가는 길. 하위태스크를 열었을 때 **어느 이슈의 하위인지**가 없으면
+            위로 가는 길. 하위 이슈를 열었을 때 **어느 이슈의 하위인지**가 없으면
             계층은 화면에서 끊긴다 — 키만 보고는 위가 무엇인지 알 수 없다.
           */}
           <Breadcrumb issue={issue} />
@@ -377,7 +381,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
             {!isEpic && (
               <Section
                 id="children"
-                title="하위태스크"
+                title="하위 이슈"
                 count={issue.children.length > 0 ? `${doneChildren} / ${issue.children.length}` : undefined}
               >
                 <ChildrenSection
@@ -461,7 +465,7 @@ function Section({
  * 빈칸을 읽게 된다. 대신 **지금 어느 단인지**는 언제나 적는다.
  */
 function Breadcrumb({ issue }: { issue: Issue }) {
-  const level = issue.level === 'epic' ? '에픽' : issue.level === 'subtask' ? '하위태스크' : '이슈'
+  const level = issue.level === 'epic' ? '에픽' : issue.level === 'subtask' ? '하위 이슈' : '이슈'
   return (
     <nav aria-label="계층" className="flex flex-wrap items-center gap-1 px-4 pt-3 text-label text-ink-secondary">
       {issue.epic && (
@@ -749,9 +753,9 @@ function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<stri
   )
 }
 
-// ─────────────────────── 하위태스크 절 ───────────────────────
+// ─────────────────────── 하위 이슈 절 ───────────────────────
 
-/** 새 하위태스크의 초안. 타입은 없다 — 서버가 `subtask` 로 고정한다(R-38). */
+/** 새 하위 이슈의 초안. 타입은 없다 — 서버가 `subtask` 로 고정한다(R-38). */
 interface ChildDraft {
   title: string
   assigneeId: string
@@ -762,15 +766,15 @@ interface ChildDraft {
 }
 const EMPTY_CHILD: ChildDraft = { title: '', assigneeId: '', priority: 'normal', size: '', dueOn: '', description: '' }
 
-/** AI 가 낸 하위태스크 후보 — **아직 만들어지지 않았다.** 사람이 고른 것만 만들어진다(R-87). */
+/** AI 가 낸 하위 이슈 후보 — **아직 만들어지지 않았다.** 사람이 고른 것만 만들어진다(R-87). */
 interface SplitResult { runId: string; candidates: SplitCandidate[] }
 
 /**
- * 하위태스크 — **이슈 한 건이다.**
+ * 하위 이슈 — **이슈 한 건이다.**
  *
  * 제목만 받던 시절에는 등록하자마자 그 하위를 열어 담당·크기·기한을 다시 채워야 했다.
  * 등록 자리에서 채울 수 있는 것은 여기서 채운다. 나머지(라벨·완료 조건·링크)는
- * 하위태스크 자신의 한 장에 있다 — 키를 누르면 같은 화면이 열린다.
+ * 하위 이슈 자신의 한 장에 있다 — 키를 누르면 같은 화면이 열린다.
  *
  * 손으로 적는 길 옆에 **AI로 쪼개는 길**을 둔다. 에픽의 «이슈로 쪼개기»와 같은 절차다 —
  * 요청을 자연어로 적고, 후보를 받고, 고른 것만 만들어지고, 10초 안에 되돌린다.
@@ -872,7 +876,7 @@ function ChildrenSection({
   return (
     <section>
       {issue.children.length === 0
-        ? <p className="m-0 text-body-sm text-ink-secondary">하위태스크가 없습니다.</p>
+        ? <p className="m-0 text-body-sm text-ink-secondary">하위 이슈가 없습니다.</p>
         : (
           <table className="w-full border-collapse text-body-sm">
             <thead>
@@ -910,11 +914,11 @@ function ChildrenSection({
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
 
       {/*
-        하위태스크는 **더 아래를 갖지 않는다**(R-38, 2단으로 끝난다).
+        하위 이슈는 **더 아래를 갖지 않는다**(R-38, 2단으로 끝난다).
         폼을 그려 두면 눌러 봐야 서버가 거절한다 — 못 하는 일은 애초에 안 보여 준다.
       */}
       {!canSplit
-        ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">하위태스크는 더 아래를 갖지 않습니다.</p>
+        ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">하위 이슈는 더 아래를 갖지 않습니다.</p>
         : (
           <>
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -924,7 +928,7 @@ function ChildrenSection({
                   onClick={() => setOpen(true)}
                   className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
                 >
-                  하위태스크 등록
+                  하위 이슈 등록
                 </button>
               )}
               {!aiOpen && (
@@ -946,30 +950,30 @@ function ChildrenSection({
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add() }}
                   autoFocus
                   placeholder="제목"
-                  aria-label="하위태스크 제목"
+                  aria-label="하위 이슈 제목"
                   className="w-full rounded-md border border-line bg-canvas px-2.5 py-1 text-body-sm text-foreground"
                 />
 
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <SubField label="담당">
-                    <select value={draft.assigneeId} onChange={(e) => set('assigneeId', e.target.value)} aria-label="하위태스크 담당" className={selectCls}>
+                    <select value={draft.assigneeId} onChange={(e) => set('assigneeId', e.target.value)} aria-label="하위 이슈 담당" className={selectCls}>
                       <option value="">담당 없음</option>
                       {members.filter((m) => m.active).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                     </select>
                   </SubField>
                   <SubField label="우선순위">
-                    <select value={draft.priority} onChange={(e) => set('priority', e.target.value)} aria-label="하위태스크 우선순위" className={selectCls}>
+                    <select value={draft.priority} onChange={(e) => set('priority', e.target.value)} aria-label="하위 이슈 우선순위" className={selectCls}>
                       {Object.entries(PRIORITY_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </select>
                   </SubField>
                   <SubField label="크기">
-                    <select value={draft.size} onChange={(e) => set('size', e.target.value)} aria-label="하위태스크 크기" className={selectCls}>
+                    <select value={draft.size} onChange={(e) => set('size', e.target.value)} aria-label="하위 이슈 크기" className={selectCls}>
                       <option value="">미입력</option>
                       {SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
                     </select>
                   </SubField>
                   <SubField label="종료 예정">
-                    <input type="date" value={draft.dueOn} onChange={(e) => set('dueOn', e.target.value)} aria-label="하위태스크 종료 예정" className={selectCls} />
+                    <input type="date" value={draft.dueOn} onChange={(e) => set('dueOn', e.target.value)} aria-label="하위 이슈 종료 예정" className={selectCls} />
                   </SubField>
                 </div>
 
@@ -978,7 +982,7 @@ function ChildrenSection({
                   onChange={(e) => set('description', e.target.value)}
                   rows={3}
                   placeholder="설명"
-                  aria-label="하위태스크 설명"
+                  aria-label="하위 이슈 설명"
                   className="mt-2 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
                 />
 
@@ -999,7 +1003,7 @@ function ChildrenSection({
                     취소
                   </button>
                   <span className="text-body-sm text-ink-secondary">
-                    타입은 고르지 않습니다 — 하위태스크로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.
+                    타입은 고르지 않습니다 — 하위 이슈로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.
                   </span>
                 </div>
               </div>
@@ -1031,7 +1035,7 @@ function ChildrenSection({
                     disabled={splitting || (needsInstruction && !instruction.trim())}
                     className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
                   >
-                    {splitting ? '후보를 만드는 중…' : '하위태스크 후보 만들기'}
+                    {splitting ? '후보를 만드는 중…' : '하위 이슈 후보 만들기'}
                   </button>
                   <button
                     type="button"
@@ -1051,7 +1055,7 @@ function ChildrenSection({
       {split && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
-          role="dialog" aria-modal="true" aria-label="하위태스크 후보"
+          role="dialog" aria-modal="true" aria-label="하위 이슈 후보"
           onClick={() => setSplit(null)}
           onKeyDown={(e) => { if (e.key === 'Escape') setSplit(null) }}
         >
@@ -1115,7 +1119,7 @@ function ChildrenSection({
           className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
           role="status" aria-live="polite"
         >
-          하위태스크를 만들었습니다.
+          하위 이슈를 만들었습니다.
           <button
             type="button"
             onClick={async () => {

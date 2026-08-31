@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStream } from '@/lib/use-stream'
 import { useAuth, getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 
@@ -75,6 +76,9 @@ export function Today() {
   }, [])
 
   useEffect(() => { if (auth.token) void load() }, [auth.token, load])
+
+  // 「나를 기다리는 것」은 남이 만드는 것이라, 내 화면이 가만히 있으면 영영 안 보인다.
+  useStream(['promotion', 'change', 'inbox', 'mention', 'issue'], () => { if (auth.token) void load() })
 
   if (!auth.user) return null
 

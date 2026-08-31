@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { SIZES, josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import { TypeBadge, DueChip } from '@/components/primitives'
@@ -48,7 +49,7 @@ interface Row {
   rank: number
   version: number
   /**
-   * 이 줄에 딸린 하위태스크. 목록은 **이슈 단계만** 세우므로(자식이 부모와 나란히 서면
+   * 이 줄에 딸린 하위 이슈. 목록은 **이슈 단계만** 세우므로(자식이 부모와 나란히 서면
    * 계층이 평평해진다), 딸린 것이 있다는 사실은 이 숫자로 남긴다.
    */
   children?: { total: number; done: number }
@@ -179,6 +180,9 @@ export function Backlog() {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  // 남이 담거나 뺀 것이 바로 보인다. 두 사람이 서로 다른 목록을 보고 스프린트를 짜지 않게.
+  useStream(['issue', 'sprint'], () => { void load() })
   useEffect(() => {
     if (!projectId) return
     void api.get<StatusRow[]>(`/api/projects/${projectId}/statuses`).then(setStatuses).catch(() => undefined)
@@ -683,7 +687,7 @@ function IssueRow({
       {row.children && row.children.total > 0 && (
         <a
           href={`#/issue?key=${row.key}`}
-          title={`하위태스크 ${row.children.done} / ${row.children.total}`}
+          title={`하위 이슈 ${row.children.done} / ${row.children.total}`}
           className="flex flex-none items-center gap-1 rounded-sm border border-line px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary no-underline hover:text-foreground"
         >
           <Icon paths={icons.decompose} size={10} className="flex-none" />
