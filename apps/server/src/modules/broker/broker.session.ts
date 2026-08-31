@@ -65,6 +65,16 @@ export class BrokerSession {
     return this.hub.call(this.userId, 'read', { path })
   }
 
+  /**
+   * 그림 한 장 — 바이트를 base64 로 받는다.
+   *
+   * `read` 로는 안 된다. utf8 로 읽어서 png 가 깨진 글자로 오거나 실패한다.
+   * 승인 경계 검사는 앱 쪽 `safePath` 가 `read` 와 똑같이 한다.
+   */
+  readImage(path: string): Promise<{ path: string; mimeType: string; base64: string; bytes: number }> {
+    return this.hub.call(this.userId, 'readImage', { path })
+  }
+
   /** 여러 파일을 한 왕복에. 개수 상한은 `readAll` 이 지킨다 — 직접 부르지 말 것. */
   private readMany(paths: string[]): Promise<{ files: BrokerFileMaybe[] }> {
     return this.hub.call(this.userId, 'readMany', { paths })

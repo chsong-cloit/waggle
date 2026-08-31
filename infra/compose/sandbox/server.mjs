@@ -103,8 +103,23 @@ function safePath(root, rel) {
 
 function classify(name) {
   if (name.endsWith('.csv') || name.endsWith('.tsv')) return 'table'
-  if (/\.(png|jpg|jpeg|svg)$/.test(name)) return 'chart'
+  if (/\.(png|jpg|jpeg|webp|gif|svg)$/.test(name)) return 'chart'
   return 'file'
+}
+
+/**
+ * 그림의 실제 형식.
+ *
+ * 예전에는 무엇이든 `data:image/png` 를 붙였다. jpg 를 png 라고 말하면 브라우저는
+ * 대개 눈치껏 그리지만 **모델은 거절한다** — 그림을 실을 수 있게 된 지금은
+ * 이 한 줄이 「보냈는데 못 봤다」의 원인이 된다.
+ */
+function imageMime(name) {
+  if (/\.(jpg|jpeg)$/.test(name)) return 'image/jpeg'
+  if (name.endsWith('.webp')) return 'image/webp'
+  if (name.endsWith('.gif')) return 'image/gif'
+  if (name.endsWith('.svg')) return 'image/svg+xml'
+  return 'image/png'
 }
 
 async function collectArtifacts(dir) {
@@ -118,7 +133,7 @@ async function collectArtifacts(dir) {
     let preview = null
     if (info.size <= MAX_ARTIFACT_PREVIEW) {
       const buf = await readFile(path)
-      preview = kind === 'chart' ? `data:image/png;base64,${buf.toString('base64')}` : buf.toString('utf8')
+      preview = kind === 'chart' ? `data:${imageMime(name)};base64,${buf.toString('base64')}` : buf.toString('utf8')
     }
     out.push({ name, kind, bytes: info.size, preview })
   }

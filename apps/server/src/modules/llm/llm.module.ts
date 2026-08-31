@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 import { RunService } from './run.service.js'
 import { LlmKeyService } from './llm-key.service.js'
+import { LlmStatusController } from './llm-status.controller.js'
 
 /**
  * LLM 모듈 — AI 실행 레일.
@@ -10,6 +11,7 @@ import { LlmKeyService } from './llm-key.service.js'
  * 키는 **사람마다 다르다** — 제공 측이 키로 사용량을 재므로(`LlmKeyService`).
  */
 @Module({
+  controllers: [LlmStatusController],
   providers: [RunService, LlmKeyService],
   exports: [RunService, LlmKeyService],
 })

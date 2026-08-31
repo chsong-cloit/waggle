@@ -3,6 +3,9 @@ import { ulid } from 'ulid'
 import { TYPE_LABEL } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { loadConfig } from '../../config.js'
+import { type VisionImage } from '../llm/vision.js'
+import { AttachmentService } from './attachment.service.js'
 import { IssueService } from './issue.service.js'
 import {
   CITE_RULE,
@@ -19,13 +22,13 @@ import {
 import { normalizeSplitItem, splitItemRule, type SplitItem } from './split-prompt.js'
 
 /**
- * 이슈 AI 서비스 — «AI로 하위태스크 쪼개기».
+ * 이슈 AI 서비스 — «AI로 하위 이슈 쪼개기».
  *
  * 에픽의 «이슈로 쪼개기»와 **같은 뼈대**다: 자연어 요청을 근거로 받아 후보만 만들고,
  * 아무것도 생성하지 않는다. 사람이 고른 것만 만들어지고 10초 안에 되돌릴 수 있다(R-87).
  *
  * 에픽과 다른 것은 근거의 출처뿐이다 — 에픽은 팀 문서를 읽고, 이슈는 **자기 본문**을
- * 먼저 읽는다. 하위태스크로 나눌 재료는 그 이슈의 설명·완료 조건에 이미 적혀 있다.
+ * 먼저 읽는다. 하위 이슈로 나눌 재료는 그 이슈의 설명·완료 조건에 이미 적혀 있다.
  */
 @Injectable()
 export class IssueAiService {
@@ -33,6 +36,7 @@ export class IssueAiService {
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
     private readonly issues: IssueService,
+    private readonly attachments: AttachmentService,
   ) {}
 
   /** `GET /api/issues/:id/split/eligibility` — 근거 0건 판정 */
@@ -46,7 +50,7 @@ export class IssueAiService {
   }
 
   /**
-   * `POST /api/issues/:id/split` — 하위태스크로 쪼개기. **아무것도 만들지 않는다.**
+   * `POST /api/issues/:id/split` — 하위 이슈로 쪼개기. **아무것도 만들지 않는다.**
    *
    * `instruction` 은 사용자가 그 자리에서 적어 준 자연어다. 이것도 근거로 센다 —
    * 설명이 비어 있는 이슈에서 본문만 뒤지면 나오는 답은 제목의 되풀이뿐이다.
@@ -91,7 +95,7 @@ export class IssueAiService {
 
     const said = instruction?.trim()
     const dod = Array.isArray(issue.dod) ? (issue.dod as Array<{ text?: string }>) : []
-    const prompt = `다음 이슈를 하위태스크로 쪼개세요. 하위태스크는 **한 사람이 하루이틀 안에 끝낼 수 있는 실행 단위**입니다. 3~6건이면 충분합니다.
+    const prompt = `다음 이슈를 하위 이슈로 쪼개세요. 하위 이슈는 **한 사람이 하루이틀 안에 끝낼 수 있는 실행 단위**입니다. 3~6건이면 충분합니다.
 
 ${CITE_RULE}
 ${said ? `\n사용자가 이 이슈에 대해 이렇게 적었습니다. **이 뜻을 그대로 살려 쪼개세요.**\n"""${said}"""\n` : ''}
@@ -101,12 +105,12 @@ ${said ? `\n사용자가 이 이슈에 대해 이렇게 적었습니다. **이 �
 이슈 완료 조건:
 ${dod.map((d) => `- ${d.text ?? ''}`).join('\n') || '(없음)'}
 
-${splitItemRule('하위태스크', '- 순서가 있는 일이면 먼저 할 것부터 차례로 내세요.')}
+${splitItemRule('하위 이슈', '- 순서가 있는 일이면 먼저 할 것부터 차례로 내세요.')}
 
 근거 목록:
 ${renderSections(sections)}
 
-이미 있는 하위태스크:
+이미 있는 하위 이슈:
 ${existing.map((c) => `- ${c.key}: ${c.title}`).join('\n') || '(없음)'}
 
 JSON 만 출력하세요.
@@ -114,7 +118,9 @@ JSON 만 출력하세요.
 
     let raw: unknown[] = []
     try {
-      const answer = await this.runs.callLlm(actorId, prompt)
+      // 붙어 있는 스크린샷을 **모델도 본다.** 「이 화면 이상해요」가 가장 흔한 버그 신고
+      // 방식인데, 지금까지 그 그림은 사람만 봤다.
+      const answer = await this.runs.callLlm(actorId, prompt, undefined, await this.images(issueId))
       const parsed = extractJson(answer)
       const list = Array.isArray(parsed)
         ? parsed
@@ -164,7 +170,7 @@ JSON 만 출력하세요.
     return { runId, candidates }
   }
 
-  /** `POST /api/issues/:id/split/create` — 고른 N건을 하위태스크로 만든다(원자적). */
+  /** `POST /api/issues/:id/split/create` — 고른 N건을 하위 이슈로 만든다(원자적). */
   async createPicked(issueId: string, items: SplitItem[], actorId: string): Promise<{
     items: Array<{ id: string; key: string; title: string }>
     undoToken: string
@@ -190,7 +196,7 @@ JSON 만 출력하세요.
 
   private undoStore = new Map<string, { items: string[]; createdAt: number }>()
 
-  /** 쪼갤 수 있는 이슈인가 — 에픽은 에픽 화면이, 하위태스크는 아무도 쪼개지 않는다(R-38). */
+  /** 쪼갤 수 있는 이슈인가 — 에픽은 에픽 화면이, 하위 이슈는 아무도 쪼개지 않는다(R-38). */
   private async mustBeSplittable(issueId: string) {
     const issue = await this.prisma.issue.findUnique({ where: { id: issueId } })
     if (!issue || issue.archived) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
@@ -203,7 +209,7 @@ JSON 만 출력하세요.
     if (issue.level === 'subtask') {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '하위태스크는 더 아래를 갖지 않습니다.',
+        message: '하위 이슈는 더 아래를 갖지 않습니다.',
       })
     }
     return issue
@@ -241,6 +247,17 @@ JSON 만 출력하세요.
     }
 
     out.push(...(await loadDocSections(this.prisma, issue.epicId)))
+    out.push(...(await this.imageSections(issue.id)))
     return out
+  }
+
+  /** 첨부 그림을 근거 절로 — 만드는 규칙은  한 곳에 있다. */
+  private imageSections(issueId: string): Promise<Section[]> {
+    return this.attachments.imageSectionsFor(issueId, loadConfig().LLM_VISION_MAX_IMAGES)
+  }
+
+  /** 모델에 실을 그림. 같은 규칙을 에픽 AI 도 쓴다. */
+  private images(issueId: string): Promise<VisionImage[]> {
+    return this.attachments.imagesFor(issueId, loadConfig().LLM_VISION_MAX_IMAGES)
   }
 }

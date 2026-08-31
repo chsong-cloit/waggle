@@ -35,6 +35,33 @@ export interface Section {
 export const USER_INPUT_KIND = 'user_input'
 
 /**
+ * 그림 근거 — 모델이 **실제로 본 이미지**.
+ *
+ * 이 제품의 불변식은 「근거 없는 AI 산출물은 없다」이고, 그림도 예외가 아니다.
+ * 그림을 보고 답했으면 그 그림이 근거 목록에 있어야 한다 — 없으면 나중에
+ * 「무엇을 보고 이렇게 판단했나」를 되짚을 때 글만 남고 그림은 사라진다.
+ */
+export const IMAGE_KIND = 'image'
+
+/**
+ * 첨부 그림 한 장을 근거 절로 만든다.
+ *
+ * 본문에 그림 자체는 못 넣으므로 **이름과 형식만** 적는다. 모델은 이 번호를 인용하고,
+ * 사람은 되짚기에서 그 첨부를 열어 같은 그림을 본다.
+ */
+export function imageSection(attachmentId: string, filename: string, mimeType: string): Section {
+  return {
+    kind: IMAGE_KIND,
+    docId: attachmentId,
+    docTitle: `그림 · ${filename}`,
+    snapshotId: attachmentId,
+    anchor: 'image',
+    heading: '첨부 이미지',
+    body: `${filename} (${mimeType}) — 이 대화에 함께 실린 그림입니다. 그림에서 실제로 보이는 것만 쓰세요.`,
+  }
+}
+
+/**
  * 사용자가 적은 자연어를 «절» 하나로 만든다.
  *
  * 팀 문서가 0건인 에픽은 근거가 없어 무엇을 물어도 «근거 없음»으로 떨어졌다.
@@ -63,7 +90,7 @@ export const ISSUE_KIND = 'issue'
 /**
  * 이슈(또는 에픽) 한 건을 «절» 하나로 만든다.
  *
- * 하위태스크를 쪼갤 때 가장 확실한 근거는 **그 이슈 본문**이다 — 설명과 완료 조건에
+ * 하위 이슈를 쪼갤 때 가장 확실한 근거는 **그 이슈 본문**이다 — 설명과 완료 조건에
  * 적힌 말이 곧 나눌 대상이다. 문서만 근거로 치면, 문서가 없는 팀에서는 이슈를
  * 아무리 잘 써 놔도 «근거 없음»으로 떨어진다.
  *
@@ -175,6 +202,10 @@ export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string
     if (s.kind === ISSUE_KIND) {
       return { kind: ISSUE_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() || s.docTitle }
     }
+    // 그림의 되짚을 곳은 그 첨부다 — 되짚기 화면이 같은 그림을 다시 연다.
+    if (s.kind === IMAGE_KIND) {
+      return { kind: IMAGE_KIND, refId: s.docId, quote: s.docTitle }
+    }
     return {
       kind: 'doc_section',
       refId: docSectionRef(s.snapshotId, s.anchor),
@@ -251,6 +282,10 @@ export interface ResolvedGround {
   issueId?: string
   issueKey?: string
   issueTitle?: string
+  /** 그림 근거 — 되짚기에서 같은 그림을 다시 열 수 있게. */
+  attachmentId?: string
+  attachmentName?: string
+  attachmentMime?: string
 }
 
 /**
@@ -294,6 +329,22 @@ export async function resolveGround(
     })
     if (!issue) return { ...g, gone: true }
     return { ...g, issueId: issue.id, issueKey: issue.key, issueTitle: issue.title }
+  }
+
+  if (g.kind === IMAGE_KIND) {
+    const attachment = await prisma.attachment.findUnique({
+      where: { id: g.refId },
+      select: { id: true, filename: true, mimeType: true, issueId: true },
+    })
+    // 첨부가 지워졌어도 근거 칩을 지우지 않는다 — 「그때 이 그림을 봤다」는 사실은 남는다.
+    if (!attachment) return { ...g, gone: true }
+    return {
+      ...g,
+      attachmentId: attachment.id,
+      attachmentName: attachment.filename,
+      attachmentMime: attachment.mimeType,
+      issueId: attachment.issueId ?? undefined,
+    }
   }
 
   return { ...g }

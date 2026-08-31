@@ -2,6 +2,9 @@ import { Injectable, NotFoundException, ServiceUnavailableException } from '@nes
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { loadConfig } from '../../config.js'
+import { AttachmentService } from './attachment.service.js'
+import { type VisionImage } from '../llm/vision.js'
 import {
   CITE_RULE,
   dedupeSections,
@@ -37,6 +40,7 @@ export class EpicAiService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
+    private readonly attachments: AttachmentService,
   ) {}
 
   /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
@@ -143,6 +147,9 @@ export class EpicAiService {
       const raw = await this.runs.callLlm(
         actorId,
         draftPrompt({ fields: known, epicTitle: epic.title, context, citeRule: CITE_RULE, instruction }),
+        undefined,
+        // 에픽에 붙인 사진 — 화이트보드를 찍어 올린 것이 여기로 들어온다.
+        await this.images(epicId),
       )
       const json = extractJson(raw)
       if (json && typeof json === 'object' && !Array.isArray(json)) parsed = json as Record<string, unknown>
@@ -296,7 +303,7 @@ JSON 만 출력하세요.
 
     let candidates: any[] = []
     try {
-      const raw = await this.runs.callLlm(actorId, prompt)
+      const raw = await this.runs.callLlm(actorId, prompt, undefined, await this.images(epicId))
       const parsed = extractJson(raw)
       const list = Array.isArray(parsed) ? parsed : (parsed as { issues?: unknown } | null)?.issues
       if (Array.isArray(list)) candidates = list as any[]
@@ -479,6 +486,19 @@ JSON 만 출력하세요.
   private async buildSections(epicId: string, instruction?: string): Promise<Section[]> {
     const docs = await this.loadSections(epicId)
     const said = instruction?.trim()
-    return said ? [userInstructionSection(epicId, said), ...docs] : docs
+    const base = said ? [userInstructionSection(epicId, said), ...docs] : docs
+    // 에픽에 붙인 사진도 근거다 — 회의실 화이트보드를 찍어 올리는 것이 가장 자연스러운
+    // 입력 방식인데, 지금까지 그 사진은 사람만 봤다.
+    return [...base, ...(await this.imageSections(epicId))]
+  }
+
+  /** 첨부 그림을 근거 절로. 규칙은 `AttachmentService` 한 곳에 있다(이슈 AI 와 공유). */
+  private imageSections(epicId: string): Promise<Section[]> {
+    return this.attachments.imageSectionsFor(epicId, loadConfig().LLM_VISION_MAX_IMAGES)
+  }
+
+  /** 모델에 실을 그림. */
+  private images(epicId: string): Promise<VisionImage[]> {
+    return this.attachments.imagesFor(epicId, loadConfig().LLM_VISION_MAX_IMAGES)
   }
 }

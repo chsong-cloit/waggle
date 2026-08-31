@@ -4,7 +4,7 @@ import { IssueAiService } from './issue-ai.service.js'
 import type { SplitItem } from './split-prompt.js'
 
 /**
- * 이슈 AI 컨트롤러 — «AI로 하위태스크 쪼개기».
+ * 이슈 AI 컨트롤러 — «AI로 하위 이슈 쪼개기».
  *
  * 에픽 쪼개기(`/api/epics/:id/split`)와 **같은 모양의 길**이다: 후보 → 사람이 고름 →
  * 만들기 → 10초 되돌리기. 화면마다 절차가 다르면 사용자가 매번 다시 배워야 한다.
@@ -19,7 +19,7 @@ export class IssueAiController {
     return this.issueAi.eligibility(id)
   }
 
-  /** `POST /api/issues/:id/split` — 하위태스크 후보 만들기 (생성 안 함) */
+  /** `POST /api/issues/:id/split` — 하위 이슈 후보 만들기 (생성 안 함) */
   @Post('issues/:id/split')
   async split(
     @Req() req: FastifyRequest,

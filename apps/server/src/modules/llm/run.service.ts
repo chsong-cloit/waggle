@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
+import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { LlmKeyService } from './llm-key.service.js'
+import { isRenderableImage, toContentParts, visionAvailable, type VisionImage } from './vision.js'
 
 /**
  * AI 실행 렀 — Run → RunStep → Artifact + Provenance(근거 필수).
@@ -183,9 +184,19 @@ export class RunService {
    * 이름으로 부르는가»가 프롬프트만큼 중요하다. 뒤에 선택 인자로 달아 두면 빠뜨린
    * 자리가 조용히 공용 키로 나간다.
    */
-  async callLlm(userId: string, prompt: string, systemPrompt?: string): Promise<string> {
+  async callLlm(
+    userId: string,
+    prompt: string,
+    systemPrompt?: string,
+    /**
+     * 함께 볼 그림. **모델이 못 읽으면 조용히 빠진다** — 대신 뺐다는 사실을
+     * `lastVisionNote` 로 남겨, 부르는 쪽이 사람에게 말할 수 있게 한다.
+     */
+    images?: VisionImage[],
+  ): Promise<string> {
     const config = loadConfig()
     const apiKey = await this.keys.keyFor(userId)
+    const content = await this.buildUserContent(prompt, images ?? [], apiKey)
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -196,7 +207,7 @@ export class RunService {
         model: config.LLM_MODEL_TEXT,
         messages: [
           ...(systemPrompt ? [{ role: 'system' as const, content: systemPrompt }] : []),
-          { role: 'user' as const, content: prompt },
+          { role: 'user' as const, content },
         ],
         temperature: 0.3,
         max_tokens: config.LLM_MAX_TOKENS,
@@ -220,6 +231,51 @@ export class RunService {
       throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 잘렸습니다. LLM_MAX_TOKENS 를 올리세요.`)
     }
     return text
+  }
+
+  /**
+   * 마지막 호출에서 **그림에 무슨 일이 있었는지.**
+   *
+   * 사람에게 말할 거리다. 그림을 붙였는데 모델이 못 봤으면 그 사실을 알아야
+   * 답을 어디까지 믿을지 정할 수 있다 — 조용히 빼면 사람은 봤다고 믿는다.
+   */
+  lastVisionNote: string | null = null
+
+  /**
+   * 사용자 메시지 본문을 만든다 — 글만이거나, 글 + 그림이거나.
+   *
+   * 세 가지를 여기서 막는다.
+   *  ① 모델이 못 읽는 형식(SVG·PDF)은 애초에 안 싣는다 — 「보냈는데 못 봤다」가 제일 나쁘다
+   *  ② 모델이 이미지를 아예 못 받으면 글자만 보낸다 — 기능을 끄지 않고 낮춘다
+   *  ③ 장수 상한을 넘으면 **조용히 자르지 않고** 자른 사실을 남긴다
+   */
+  private async buildUserContent(prompt: string, images: VisionImage[], apiKey: string): Promise<unknown> {
+    this.lastVisionNote = null
+    if (images.length === 0) return prompt
+
+    const config = loadConfig()
+    const usable = images.filter((i) => isRenderableImage(i.mimeType))
+    const dropped = images.length - usable.length
+
+    if (usable.length === 0) {
+      this.lastVisionNote = `그림 ${images.length}장은 모델이 읽는 형식이 아니라 싣지 않았습니다.`
+      return prompt
+    }
+
+    if (!(await visionAvailable(apiKey))) {
+      this.lastVisionNote = `이 모델은 그림을 읽지 못해 글자만 보냈습니다 (그림 ${usable.length}장).`
+      return prompt
+    }
+
+    const capped = usable.slice(0, config.LLM_VISION_MAX_IMAGES)
+    const notes: string[] = []
+    if (dropped > 0) notes.push(`${dropped}장은 형식이 맞지 않아 제외`)
+    if (usable.length > capped.length) {
+      notes.push(`상한 ${config.LLM_VISION_MAX_IMAGES}장을 넘어 ${usable.length - capped.length}장 제외`)
+    }
+    if (notes.length > 0) this.lastVisionNote = `그림 ${capped.length}장을 실었습니다 — ${notes.join(' · ')}.`
+
+    return toContentParts(prompt, capped)
   }
 
   // ===== P6: 런 추가 =====
@@ -249,33 +305,94 @@ export class RunService {
   }
 
   /** `POST /api/runs/:id/sandbox` — 격리 실행 (네트워크 차단) */
+  /**
+   * `POST /api/runs/:id/sandbox` — 격리된 곳에서 코드를 돌린다.
+   *
+   * ⚠ **예전 구현은 API 컨테이너 안에서 `execSync('node -e "…"')` 를 했다.**
+   * 주석에는 「네트워크 차단」이라 적혀 있었지만 사실이 아니었다 — API 컨테이너의
+   * 자식 프로세스는 망도, 파일 시스템도, 환경변수(`DATABASE_URL`·`SESSION_SECRET`)도
+   * 전부 볼 수 있었다. 게다가 인용 부호 처리(`code.replace(/"/g, '\"')`)는 아무것도
+   * 바꾸지 않는 코드라(JS 에서 `'\"'` 는 그냥 `"`), 로그인한 사람이면 누구나
+   * 셸 명령을 서버에서 돌릴 수 있었다.
+   *
+   * 격리는 **이 코드가 아니라 배포 형상**이 한다. 그래서 실제 격리 컨테이너로 보낸다:
+   * `sandbox` 는 `internal: true` 망에만 붙어 나갈 경로가 구조적으로 없고,
+   * 읽기 전용 루트·CPU·메모리·벽시계 상한·실행별 임시 디렉터리를 강제한다(A-15).
+   */
   async sandbox(id: string, code: string) {
     const run = await this.prisma.run.findUnique({ where: { id } })
     if (!run) throw new NotFoundException({ code: 'target_gone', message: '실행을 찾을 수 없습니다.' })
 
-    // 네트워크 차단 — 코드를 자식 프로세스로 실행 (네트워크 접근 불가)
-    const { execSync } = await import('node:child_process')
-    let stdout = '', stderr = '', exitCode = 0
-    
+    const config = loadConfig()
+    let result: { stdout: string; stderr: string; exitCode: number; artifacts?: unknown[] }
     try {
-      stdout = execSync(`node -e "${code.replace(/"/g, '\"')}"`, {
-        timeout: 10_000,
-        env: { ...process.env, NODE_OPTIONS: '' },
-        encoding: 'utf-8',
-        stdio: ['pipe', 'pipe', 'pipe'],
+      const res = await fetch(`${config.SANDBOX_URL}/execute`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code }),
+        signal: AbortSignal.timeout((config.SANDBOX_WALL_SECONDS + 10) * 1_000),
       })
-    } catch (e: any) {
-      stdout = e.stdout ?? ''
-      stderr = e.stderr ?? ''
-      exitCode = e.status ?? 1
+      if (!res.ok) {
+        const body = await res.text().catch(() => '')
+        throw new Error(`격리 실행기가 거절했습니다 ${res.status} ${body.slice(0, 200)}`)
+      }
+      const data = (await res.json()) as Record<string, unknown>
+      result = {
+        stdout: String(data.stdout ?? ''),
+        stderr: String(data.stderr ?? ''),
+        exitCode: Number(data.exitCode ?? 0),
+        artifacts: Array.isArray(data.artifacts) ? data.artifacts : [],
+      }
+    } catch (e) {
+      // **여기서 대신 돌리지 않는다.** 격리가 안 되면 실행도 안 된다 —
+      // 「격리된 곳에서만 돈다」는 화면의 약속이고, 약속을 못 지키면 실행을 접는다.
+      throw new ServiceUnavailableException({
+        code: 'sandbox_unavailable',
+        message: '격리 실행기에 연결할 수 없어 코드를 실행하지 않았습니다.',
+        detail: String(e instanceof Error ? e.message : e),
+      })
     }
 
-    // 결과를 artifact로 기록
-    await this.createArtifact(id, 'sandbox_result', { stdout, stderr, exitCode } as any, [
-      { kind: 'code', refId: 'user_input', quote: code.slice(0, 200) },
-    ])
+    await this.createArtifact(
+      id,
+      'sandbox_result',
+      { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, artifacts: result.artifacts } as any,
+      [{ kind: 'code', refId: 'user_input', quote: code.slice(0, 200) }],
+    )
 
-    return { runId: id, result: { stdout, stderr, exitCode, code }, networkBlocked: true }
+    return { runId: id, result: { ...result, code }, networkBlocked: true }
   }
 
+  /**
+   * 실행이 만든 **그림 산출물**을 모델이 볼 수 있는 모양으로 꺼낸다.
+   *
+   * 왜 필요한가: 격리 실행은 표와 그래프를 png 로 돌려주고 화면은 그것을 그린다.
+   * 그런데 **정작 그것을 만든 AI 는 자기 그래프를 못 봤다** — 축 라벨이 잘려도,
+   * 범례가 겹쳐도 알 수 없었다. 다음 턴에 이 그림을 실어 주면 스스로 고칠 수 있다.
+   */
+  async runImages(runId: string, limit: number): Promise<VisionImage[]> {
+    const artifacts = await this.prisma.artifact.findMany({
+      where: { runId, kind: 'sandbox_result' },
+      orderBy: { id: 'desc' },
+    })
+    const out: VisionImage[] = []
+    for (const artifact of artifacts) {
+      const payload = artifact.payload as { artifacts?: Array<Record<string, unknown>> } | null
+      for (const item of payload?.artifacts ?? []) {
+        if (out.length >= limit) return out
+        const preview = typeof item.preview === 'string' ? item.preview : ''
+        const match = preview.match(/^data:(image\/[a-z+]+);base64,(.+)$/)
+        if (!match) continue
+        if (!isRenderableImage(match[1])) continue
+        out.push({
+          mimeType: match[1],
+          data: Buffer.from(match[2], 'base64'),
+          label: String(item.name ?? '그래프'),
+          sourceKind: 'artifact',
+          sourceId: artifact.id,
+        })
+      }
+    }
+    return out
+  }
 }

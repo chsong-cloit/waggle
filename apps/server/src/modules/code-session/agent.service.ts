@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
+import { visionAvailable } from '../llm/vision.js'
 import { BrokerHub, BrokerUnavailable } from '../broker/broker.hub.js'
 import type { BrokerSession } from '../broker/broker.session.js'
 import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
@@ -86,6 +87,21 @@ const TOOLS = [
     function: {
       name: 'read_file',
       description: '파일 하나를 읽는다. 판단의 근거가 되므로 고친다고 말하기 전에 반드시 읽는다.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', description: '작업 폴더 기준 상대 경로' } },
+        required: ['path'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'read_image',
+      description:
+        '그림 파일을 **눈으로 본다**(png · jpg · webp · gif). 시안·화면 캡처·오류 사진처럼 ' +
+        '글로 옮기면 사라지는 것을 볼 때 쓴다. 읽고 나면 그림이 대화에 붙어 그 다음 답에서 참조할 수 있다. ' +
+        '코드나 텍스트 파일에는 쓰지 말 것 — 그건 read_file 이다.',
       parameters: {
         type: 'object',
         properties: { path: { type: 'string', description: '작업 폴더 기준 상대 경로' } },
@@ -418,7 +434,7 @@ const TOOLS = [
  */
 /** 계획 모드에서 부를 수 있는 것 — 읽는 도구와 «계획 끝» 신호뿐. */
 const PLAN_ALLOWED = new Set([
-  'list_files', 'read_file', 'read_issue', 'search_code', 'repo_map',
+  'list_files', 'read_file', 'read_image', 'read_issue', 'search_code', 'repo_map',
   'git_status', 'git_diff', 'git_log',
   // 조사와 할 일 정리는 계획을 세우는 일 자체다 — 막으면 계획을 세울 수 없다
   'probe', 'write_todos',
@@ -547,6 +563,8 @@ export class AgentService {
           data: { id: ulid(), runId, kind: 'note', payload: { text: err } as any },
         })
       }
+      // 그림을 실을 수 있는 모델인지 판단할 때 쓴다 — 판정도 그 사람 이름으로 나간다.
+      const apiKey = await this.keys.keyFor(session.ownerId)
       const context = await this.buildContext(sessionId)
       // **색인이 있다는 걸 모델이 알아야 쓴다.** 도구 목록에 있다고 쓰는 게 아니라,
       // 「지금 그게 쓸모 있는 상태인가」를 알아야 파일을 하나씩 여는 대신 부른다.
@@ -680,11 +698,40 @@ export class AgentService {
             })
           }
 
+          /*
+            그림은 도구 결과에 못 담는다 — 도구 응답은 글자만 담는 규약이다.
+            그래서 결과에서 떼어 내 **사용자 메시지로 이어 붙인다.** 모델이 그림을
+            못 읽는 형상이면 붙이지 않고, 그 사실을 글로 말한다 — 조용히 빼면
+            모델은 봤다고 여기고 답하고, 사람은 그 답을 믿는다.
+          */
+          const picture = (result as { __image?: { path: string; mimeType: string; base64: string } })?.__image
+          const visible = { ...(result as object) } as Record<string, unknown>
+          delete visible.__image
+
           messages.push({
             role: 'tool', tool_call_id: call.id, name,
             // ① Budget Reduction — 도구 출력 1건의 상한
-            content: JSON.stringify(post.message ? { ...(result as object), hookNote: post.message } : result).slice(0, TOOL_OUTPUT_BUDGET),
+            content: JSON.stringify(post.message ? { ...visible, hookNote: post.message } : visible).slice(0, TOOL_OUTPUT_BUDGET),
           })
+
+          if (picture) {
+            if (await visionAvailable(apiKey)) {
+              messages.push({
+                role: 'user',
+                content: [
+                  { type: 'text', text: `[그림: ${picture.path}]` },
+                  { type: 'image_url', image_url: { url: `data:${picture.mimeType};base64,${picture.base64}` } },
+                ],
+              })
+            } else {
+              messages.push({
+                role: 'user',
+                content:
+                  `[그림: ${picture.path}] — 지금 모델은 그림을 읽지 못합니다. ` +
+                  '내용을 봤다고 가정하지 말고, 필요하면 사람에게 무엇이 보이는지 물어보세요.',
+              })
+            }
+          }
         }
       }
 
@@ -855,6 +902,36 @@ export class AgentService {
       } catch (e) {
         const msg = String(e instanceof Error ? e.message : e)
         // 막힌 접근은 **조용히 실패하지 않는다** — 무엇을 읽으려 했는지 남는다(시안 Code8)
+        if (/작업공간 밖|경로/.test(msg)) {
+          await this.prisma.deniedAccess.create({
+            data: { id: ulid(), sessionId, path, reason: 'out_of_scope' },
+          })
+        }
+        await finish(id, 'failed', { path, error: msg })
+        return { error: msg }
+      }
+    }
+
+    /**
+     * 그림을 본다.
+     *
+     * 도구 결과에 그림을 넣을 수는 없다 — 도구 응답은 글자만 담는 규약이다. 그래서
+     * 결과에는 「붙였습니다」만 적고, **부르는 쪽이 그림을 사용자 메시지로 이어 붙인다.**
+     * 그 배선은 `__image` 를 보고 판단한다(아래 턴 루프).
+     */
+    if (name === 'read_image') {
+      const path = String(args.path ?? '')
+      const id = await step('step', `그림 보기 — ${path}`)
+      try {
+        const r = await broker.readImage(at(path))
+        await finish(id, 'done', { path, bytes: r.bytes })
+        return {
+          path,
+          note: '그림을 대화에 붙였습니다. 이어지는 답에서 이 그림을 참조할 수 있습니다.',
+          __image: { path, mimeType: r.mimeType, base64: r.base64 },
+        }
+      } catch (e) {
+        const msg = String(e instanceof Error ? e.message : e)
         if (/작업공간 밖|경로/.test(msg)) {
           await this.prisma.deniedAccess.create({
             data: { id: ulid(), sessionId, path, reason: 'out_of_scope' },

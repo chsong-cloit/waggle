@@ -78,6 +78,24 @@ const POST_BYTE_BUDGET = 4 * 1024 * 1024
 
 /** 한 파일의 상한. `read`·`readMany` 가 같은 값을 쓴다. */
 const READ_BYTE_CAP = 512 * 1024
+
+/**
+ * 그림 한 장의 상한.
+ *
+ * base64 로 부풀면 4/3 배가 되고, 그 전부가 맥락 창을 먹는다. 큰 그림 두 장이면
+ * 정작 질문이 잘린다 — 그럴 바에는 「너무 큽니다」라고 말하는 편이 낫다.
+ */
+const IMAGE_BYTE_CAP = 4 * 1024 * 1024
+
+/** 모델이 실제로 읽는 형식만. svg·pdf 는 그림처럼 보여도 대개 무시된다. */
+function imageMime(path: string): string | null {
+  const ext = path.toLowerCase().split('.').pop() ?? ''
+  const map: Record<string, string> = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+    webp: 'image/webp', gif: 'image/gif',
+  }
+  return map[ext] ?? null
+}
 /** `readMany` 한 번에 받는 경로 수. 서버(`readAll`)도 이보다 크게 안 보낸다. */
 const READ_MANY_CAP = BROKER_READ_MANY_CAP
 
@@ -163,6 +181,33 @@ async function execute(command: BrokerCommand, workdir: string): Promise<BrokerR
       case 'tree': {
         const tree = await listTree(workdir).catch(() => [])
         return ok(command, { tree })
+      }
+
+      /**
+       * 그림 한 장 — 바이트를 base64 로.
+       *
+       * `read` 와 **같은 경로 검사**를 지난다(`safePath`). 승인하지 않은 폴더의
+       * 그림은 여기로도 안 나간다 — 새 도구가 승인 경계를 우회하는 문이 되면 안 된다.
+       */
+      case 'readImage': {
+        const path = String(a.path ?? '')
+        const abs = safePath(workdir, path)
+        if (!abs) return bad(command, '작업공간 밖의 경로입니다')
+        const mime = imageMime(path)
+        // 모델이 실제로 읽는 형식만 내보낸다. svg·pdf 를 그림이라고 보내면
+        // 「보냈는데 못 봤다」가 되고, 그건 사람이 답을 믿게 만드는 제일 나쁜 결과다.
+        if (!mime) return bad(command, '그림 형식이 아닙니다 (png · jpg · webp · gif 만)')
+        try {
+          const info = await stat(abs)
+          if (info.isDirectory()) return bad(command, '폴더입니다. 파일 경로를 주세요.')
+          if (info.size > IMAGE_BYTE_CAP) {
+            return bad(command, `그림이 너무 큽니다 (${Math.round(info.size / 1024)}KB · 상한 ${IMAGE_BYTE_CAP / 1024}KB)`)
+          }
+          const buf = await readFile(abs)
+          return ok(command, { path, mimeType: mime, base64: buf.toString('base64'), bytes: info.size })
+        } catch (e) {
+          return bad(command, e instanceof Error ? e.message : '읽을 수 없습니다')
+        }
       }
 
       case 'read': {
