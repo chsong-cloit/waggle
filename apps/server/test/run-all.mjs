@@ -14,15 +14,23 @@ import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 
 process.env.WAGGLE_E2E_API ??= 'http://localhost:53000'
-process.env.WAGGLE_E2E_KC ??= 'http://localhost:58080'
 
 const only = process.argv.slice(2)
-const files = readdirSync('test')
+/**
+ * `test/` **바로 아래**만 본다. `_v1/` 은 들어오지 않는다.
+ *
+ * v1 스위트는 Keycloak·JWT 클레임·없어진 라우트를 향해 있어 v2 에서 돌지 않는다.
+ * 목록에 남겨 두면 「18스위트 통과」 같은 문장이 문서에 적히고, 실제로 그랬다.
+ * 돌지 않는 시험은 목록에 없어야 한다 — 참고 자료로는 `test/_v1/` 에 남아 있다.
+ */
+const files = readdirSync('test', { withFileTypes: true })
+  .filter((e) => e.isFile())
+  .map((e) => e.name)
   .filter((f) => f.endsWith('.e2e.mjs') || f.endsWith('.unit.ts'))
   .filter((f) => only.length === 0 || only.some((o) => f.includes(o)))
   .sort()
 
-console.log(`대상 스택 — api=${process.env.WAGGLE_E2E_API} kc=${process.env.WAGGLE_E2E_KC}`)
+console.log(`대상 스택 — api=${process.env.WAGGLE_E2E_API}`)
 
 const results = []
 for (const f of files) {
