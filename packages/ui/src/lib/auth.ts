@@ -1,5 +1,6 @@
 import { useSyncExternalStore, useCallback } from 'react'
 import { api, setAccessTokenGetter, type ApiError } from '@/lib/api'
+import { resetStream } from '@/lib/stream'
 import type { User, Landing } from '@waggle/contracts'
 
 /**
@@ -79,6 +80,24 @@ export async function login(loginId: string, password: string): Promise<Landing>
   return res.landing
 }
 
+/**
+ * 초대를 받아 비밀번호를 정한다 — 그리고 **바로 로그인된다.**
+ *
+ * 정한 다음 로그인 화면으로 돌려보내면 방금 정한 것을 한 번 더 쳐야 하고,
+ * 그 한 번이 오타를 만든다. 첫인상이 「비밀번호가 틀렸습니다」가 되지 않게 한다.
+ */
+export async function acceptInvite(token: string, password: string): Promise<Landing> {
+  const res = await api.post<{ token: string; expiresAt: string; user: User; landing: Landing }>(
+    '/api/auth/accept-invite',
+    { token, password },
+  )
+  sessionStorage.setItem('waggle-token', res.token)
+  state = { ...state, token: res.token }
+  meData = await api.get<MeResponse>('/api/me')
+  emit({ user: res.user, token: res.token, loading: false, error: null })
+  return res.landing
+}
+
 /** 로그아웃 */
 export async function logout(): Promise<void> {
   try {
@@ -87,6 +106,8 @@ export async function logout(): Promise<void> {
     // 오프라인이어도 로컬 세션은 지운다
   }
   sessionStorage.removeItem('waggle-token')
+  // 스트림 커서를 버린다 — 다음 사람이 앞사람의 이벤트를 이어받지 않게.
+  resetStream()
   meData = null
   emit({ user: null, token: null, loading: false, error: null })
 }

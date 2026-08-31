@@ -3,6 +3,8 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { SectionHeading } from '@/components/primitives'
+import { desktop } from '@waggle/contracts/desktop'
+import { API_BASE } from '@/lib/api'
 
 /**
  * `my-settings` — 내 설정.
@@ -228,7 +230,55 @@ export function MySettings() {
             </div>
           </div>
         </section>
+
+        <BuildInfo />
       </div>
     </div>
+  )
+}
+
+/**
+ * 버전 — **앱과 서버 두 개를 나란히.**
+ *
+ * 자동 업데이트 채널이 없어 앱 버전은 사람마다 갈린다. 그래서 「서버만 올렸는데
+ * 구버전 앱이 붙어 나는 오류」가 생기는데, 화면이 두 버전을 말하지 않으면
+ * 지원하는 쪽이 그 상황을 재현할 수 없다 — 「저는 되는데요」로 끝난다.
+ *
+ * 서버 주소도 같이 적는다. 앱은 주소를 묻지 않으므로(A-18) 사람은 자기가 어느
+ * 서버에 붙어 있는지 확인할 방법이 없었다.
+ */
+function BuildInfo() {
+  const [server, setServer] = useState<{ build: string; uptimeSeconds: number } | null>(null)
+  const [reachable, setReachable] = useState(true)
+
+  useEffect(() => {
+    api
+      .get<{ build: string; uptimeSeconds: number }>('/api/health')
+      .then(setServer)
+      .catch(() => setReachable(false))
+  }, [])
+
+  const app = desktop()
+  const rows: Array<[string, string]> = [
+    ['앱', app ? `${app.version} · ${app.platform}` : '웹 브라우저'],
+    ['서버', reachable ? (server?.build ?? '확인 중') : '연결 안 됨'],
+    ['서버 주소', API_BASE || '이 페이지와 같은 곳'],
+  ]
+
+  return (
+    <section className="mt-6">
+      <SectionHeading>버전</SectionHeading>
+      <dl className="m-0 mt-2 grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="m-0 text-label text-ink-secondary">{k}</dt>
+            <dd className="m-0 break-all font-mono text-mono-sm text-foreground">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="m-0 mt-2 text-label text-ink-secondary">
+        문제를 알릴 때 이 세 줄을 함께 적어 주세요 — 앱과 서버의 버전이 다르면 증상이 달라집니다.
+      </p>
+    </section>
   )
 }

@@ -16,9 +16,18 @@ import { Public } from '../auth/public.decorator.js'
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * 이 서버가 어느 빌드인가.
+   *
+   * 앱은 사람마다 버전이 갈린다(자동 업데이트가 없다). 그래서 「서버만 올렸는데
+   * 구버전 앱이 붙어 나는 오류」가 생기는데, 화면이 두 버전을 말하지 않으면
+   * 지원하는 쪽이 그 상황을 재현할 수 없다. 배포 때 `WAGGLE_BUILD` 를 넣는다.
+   */
+  private readonly build = process.env.WAGGLE_BUILD?.trim() || 'dev'
+
   @Public()
   @Get()
-  async health(): Promise<{ status: 'ok'; db: 'ok'; uptimeSeconds: number }> {
+  async health(): Promise<{ status: 'ok'; db: 'ok'; uptimeSeconds: number; build: string }> {
     try {
       await this.prisma.$queryRaw`SELECT 1`
     } catch (error) {
@@ -29,6 +38,6 @@ export class HealthController {
         detail: error instanceof Error ? error.message : String(error),
       })
     }
-    return { status: 'ok', db: 'ok', uptimeSeconds: Math.round(process.uptime()) }
+    return { status: 'ok', db: 'ok', uptimeSeconds: Math.round(process.uptime()), build: this.build }
   }
 }

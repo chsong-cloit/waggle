@@ -5,6 +5,8 @@ import { RunService } from '../llm/run.service.js'
 import { AgentService } from './agent.service.js'
 import { normalizeCommand } from './command.js'
 import { BrokerHub } from '../broker/broker.hub.js'
+import { loadConfig } from '../../config.js'
+import { FALLBACK_CONTEXT_TOKENS } from './context.js'
 import { expandSkillCommand } from '../skill/skill-command.js'
 import { TransitionService } from '../work/transition.service.js'
 import { CommentService } from '../work/comment.service.js'
@@ -340,6 +342,59 @@ export class CodeSessionService {
    * 세션을 넘어 일이 이어지는 유일한 장치다. 사람이 손으로 적는 메모와 다르게,
    * 이건 **지난 세션이 스스로 남긴 것**이다.
    */
+  /**
+   * `GET /api/sessions/:id/git` — **지금 어느 브랜치 위에서 도는가.**
+   *
+   * 에이전트는 이미 git 을 읽는다(`git_status` · `git_diff` · `enter_worktree`).
+   * 그런데 **사람은 못 봤다** — 세션이 격리 트리(`agent/*`)로 옮겨 갔는지, 내 브랜치를
+   * 직접 고치고 있는지 화면 어디에도 없었다. 「어디에 쓰고 있는가」를 모르는 채로
+   * 「반영」을 누르는 상태였다.
+   *
+   * 커밋 메시지 초안도 같이 준다. GitLab 연동은 범위 밖이지만, 그 경계에서 사람이
+   * 하는 일은 **이슈 키를 복사해 커밋 메시지에 붙이는 것**이다 — 이 제품이 없애려던
+   * 복붙이 마지막 한 걸음에서 되살아난다. 초안을 만들어 두면 복사 한 번으로 끝난다.
+   */
+  async git(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
+
+    // 세션이 지금 가리키는 이슈 — 커밋 메시지의 키가 여기서 온다. 옮겨 다니는 포인터다.
+    const issue = session.currentIssueId
+      ? await this.prisma.issue.findUnique({
+          where: { id: session.currentIssueId },
+          select: { key: true, title: true },
+        })
+      : null
+
+    const broker = this.hub.for(userId)
+    let branch: string | null = null
+    let changed = 0
+    let reachable = true
+    try {
+      // `--short --branch` 의 첫 줄은 `## main...origin/main` 이고 나머지가 변경 파일이다.
+      const r = await broker.exec('git', ['status', '--short', '--branch'])
+      const lines = r.stdout.split('\n').filter((l) => l.trim().length > 0)
+      const head = lines.find((l) => l.startsWith('##'))
+      branch = head ? (head.replace(/^##\s*/, '').split(/\.{3}|\s/)[0] || null) : null
+      changed = lines.filter((l) => !l.startsWith('##')).length
+    } catch {
+      // 앱이 안 붙어 있거나 git 저장소가 아니다. **없는 값을 지어내지 않는다.**
+      reachable = false
+    }
+
+    const key = issue?.key
+    const title = issue?.title ?? ''
+    return {
+      reachable,
+      branch,
+      changed,
+      issueKey: key ?? null,
+      // 이슈가 안 걸린 세션에서는 키 없이 만든다 — 지어낸 키를 넣는 것보다 낫다.
+      commitMessage: key ? `${key} ${title}`.trim() : title || null,
+    }
+  }
+
   async progress(id: string, userId: string) {
     const broker = this.hub.for(userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
@@ -1231,6 +1286,50 @@ export class CodeSessionService {
         ? { state: codeIndex.state, symbolCount: codeIndex.symbolCount ?? 0, fileCount: codeIndex.fileCount ?? 0 }
         : null,
       conventions: conventions.map((c) => ({ id: c.refId })),
+      budget: await this.contextBudget(id, items),
+    }
+  }
+
+  /**
+   * 맥락이 창의 얼마를 먹고 있는가.
+   *
+   * **왜 필요한가**
+   * 세션을 열면 그 에픽의 팀 문서 전부와 하위 이슈 전부가 실린다. 에픽이 길어지면
+   * 계속 커지고, 어느 날 상한에 닿는다. 규칙은 「조용히 자르지 않는다」이므로 그날
+   * 세션은 그냥 **안 열린다** — 사용자에게는 「잘 쓰던 게 갑자기 안 된다」로 보이고,
+   * 원인이 「에픽이 자란 것」이라는 걸 짐작할 방법이 없다.
+   *
+   * 그래서 벽에 부딪히기 **전에** 보이게 한다. 값은 어림이다 — 정확한 토큰 수는
+   * 모델이 세지만, 여기서 필요한 것은 「거의 찼는가」이지 정확한 숫자가 아니다.
+   * **넉넉히 잡는다**: 적게 잡으면 「들어갈 줄 알았는데 넘쳤다」가 되고 그건 지금과 같다.
+   */
+  private async contextBudget(sessionId: string, items: Array<{ kind: string; refId: string }>) {
+    const config = loadConfig()
+    const limit = config.LLM_CONTEXT_TOKENS > 0 ? config.LLM_CONTEXT_TOKENS : FALLBACK_CONTEXT_TOKENS
+
+    // 문서 절은 실제 길이를 잰다 — 이게 맥락의 대부분이다.
+    const docIds = items.filter((i) => i.kind === 'doc_snapshot').map((i) => i.refId)
+    const snapshots = docIds.length > 0
+      ? await this.prisma.docSnapshot.findMany({ where: { id: { in: docIds } }, select: { body: true } })
+      : []
+    const docChars = snapshots.reduce((sum, s) => sum + s.body.length, 0)
+
+    // 이슈·코멘트·컨벤션은 건당 어림. 본문을 다 읽어 재면 이 조회 하나가 무거워진다.
+    const issueCount = items.filter((i) => i.kind === 'issue').length
+    const otherCount = items.filter((i) => i.kind !== 'doc_snapshot' && i.kind !== 'issue').length
+
+    // 한글은 글자당 토큰이 영어보다 크다. 1.4 는 그 쪽에 넉넉히 잡은 값이다.
+    const used = Math.ceil(docChars * 1.4 + issueCount * 400 + otherCount * 250)
+
+    return {
+      used,
+      limit,
+      // 화면이 임계값을 다시 정하지 않게 서버가 판정까지 내려 준다 —
+      // 두 곳이 정하면 「경고는 안 떴는데 실패했다」가 생긴다.
+      level: used > limit * 0.9 ? 'full' : used > limit * 0.7 ? 'near' : 'ok',
+      docs: docIds.length,
+      issues: issueCount,
+      sessionId,
     }
   }
 

@@ -83,6 +83,12 @@ export class CodeSessionController {
     return this.sessions.checkpoint(id, body.turnId, (req as any).userId as string)
   }
 
+  /** 지금 어느 브랜치 위에서 도는가 + 커밋 메시지 초안. */
+  @Get('sessions/:id/git')
+  async git(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.git(id, (req as any).userId as string)
+  }
+
   @Get('sessions/:id/repo-map')
   async repoMap(@Req() req: FastifyRequest, @Param('id') id: string, @Query('mentioned') mentioned?: string) {
     void req

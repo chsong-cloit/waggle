@@ -29,6 +29,18 @@ export class AuthController {
     const token = extractToken(req)
     if (token) await this.auth.logout(token)
   }
+
+  /**
+   * `POST /api/auth/accept-invite` — 초대를 받아 **본인이** 비밀번호를 정한다.
+   *
+   * @Public 이어야 한다 — 초대를 받는 사람은 아직 로그인할 수 없다. 그게 요점이다.
+   */
+  @Public()
+  @Post('accept-invite')
+  @HttpCode(200)
+  async acceptInvite(@Body() body: { token?: string; password?: string }) {
+    return this.auth.acceptInvite(String(body?.token ?? ''), String(body?.password ?? ''))
+  }
 }
 
 /**
@@ -125,10 +137,16 @@ export class MeController {
     return this.auth.updateMember(userId(req), role(req), id, body)
   }
 
-  @Post('members/:id/password')
+  /**
+   * `POST /api/members/:id/invite` — 초대를 다시 만든다.
+   *
+   * 비밀번호를 잊었을 때도 이 길을 쓴다. 새 비밀번호를 관리자가 지어 주는 대신
+   * 링크를 주면, **관리자가 남의 비밀번호를 아는 상태**가 다시 생기지 않는다.
+   */
+  @Post('members/:id/invite')
   @HttpCode(200)
-  async resetMemberPassword(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { password?: string }) {
-    return this.auth.resetMemberPassword(role(req), id, body?.password)
+  async reissueInvite(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.auth.reissueInvite(role(req), id)
   }
 
   @Get('members')

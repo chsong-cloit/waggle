@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useAuth, login as doLogin } from '@/lib/auth'
+import { useAuth, login as doLogin, acceptInvite } from '@/lib/auth'
 import { ApiError } from '@/lib/api'
 import { Icon, icons } from '@/components/icon'
 
@@ -57,8 +57,22 @@ const TONE: Record<Tone, { bar: string; fg: string; surface: string }> = {
   info: { bar: 'border-l-running', fg: 'text-running', surface: 'bg-running-surface' },
 }
 
+/**
+ * 초대 토큰은 주소에서 온다 — `#/entry?invite=…`.
+ *
+ * 관리자가 만든 링크를 그대로 열면 이 화면이 **비밀번호를 정하는 모드**로 뜬다.
+ * 아이디를 묻지 않는다: 토큰이 이미 누구인지 알고 있고, 물어보면 틀리게 칠 수 있다.
+ */
+function inviteFromHash(): string | null {
+  const q = window.location.hash.split('?')[1]
+  if (!q) return null
+  const token = new URLSearchParams(q).get('invite')
+  return token && token.trim() ? token : null
+}
+
 export function Entry() {
   const auth = useAuth()
+  const [invite] = useState<string | null>(() => inviteFromHash())
   const [loginId, setLoginId] = useState('')
   const [password, setPassword] = useState('')
   const [shown, setShown] = useState(false)
@@ -94,6 +108,9 @@ export function Entry() {
   }
 
   const tone = notice ? TONE[notice.tone] : null
+
+  // 초대 링크로 들어왔으면 로그인 폼 대신 **비밀번호를 정하는 화면**을 보여 준다.
+  if (invite) return <AcceptInvite token={invite} />
 
   return (
     <div className="drag-region flex h-full items-center justify-center bg-canvas">
@@ -187,6 +204,93 @@ export function Entry() {
           </form>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * 초대를 받아 **본인이** 비밀번호를 정한다.
+ *
+ * 아이디를 묻지 않는다 — 토큰이 이미 누구인지 알고 있고, 물어보면 틀리게 칠 수 있다.
+ * 두 번 치게 하는 것은 남긴다: 여기서 오타가 나면 다음 화면이 「비밀번호가 틀렸습니다」다.
+ *
+ * 실패 사유를 「없는 초대」와 「만료된 초대」로 나누지 않는다 — 나눠 알려 주면
+ * 토큰을 넣어 보며 유효한 것을 찾을 수 있다. 서버도 같은 규칙으로 답한다.
+ */
+function AcceptInvite({ token }: { token: string }) {
+  const [password, setPassword] = useState('')
+  const [again, setAgain] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const mismatch = again.length > 0 && password !== again
+  const tooShort = password.length > 0 && password.length < 8
+  const ready = password.length >= 8 && password === again && !busy
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!ready) return
+    setBusy(true)
+    setError(null)
+    try {
+      await acceptInvite(token, password)
+      // 로그인까지 끝났다. 주소에 토큰을 남기지 않는다 — 이력·리퍼러에 남는다.
+      window.location.hash = ''
+    } catch (e) {
+      setError((e as ApiError).text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="drag-region flex h-full items-center justify-center bg-canvas">
+      <form onSubmit={submit} className="no-drag flex w-95 flex-col gap-3 rounded-lg border border-border bg-card p-6">
+        <div className="flex items-center gap-2">
+          <Icon paths={icons.code} size={24} className="text-accent" />
+          <span className="text-heading text-foreground">Waggle</span>
+        </div>
+        <p className="m-0 text-body-sm text-ink-secondary">
+          비밀번호를 정하면 바로 시작합니다. <strong className="font-semibold text-foreground">관리자는 이 값을 모릅니다.</strong>
+        </p>
+
+        {error && (
+          <p className="m-0 rounded-sm border-l-2 border-l-danger bg-danger-surface px-3 py-2 text-body-sm text-danger">
+            {error}
+          </p>
+        )}
+
+        <label className="text-label text-ink-secondary" htmlFor="invite-pw">새 비밀번호</label>
+        <input
+          id="invite-pw"
+          type="password"
+          autoFocus
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground"
+        />
+        {tooShort && <p className="m-0 text-label text-ink-secondary">8자 이상이어야 합니다.</p>}
+
+        <label className="text-label text-ink-secondary" htmlFor="invite-pw2">다시 한 번</label>
+        <input
+          id="invite-pw2"
+          type="password"
+          autoComplete="new-password"
+          value={again}
+          onChange={(e) => setAgain(e.target.value)}
+          className="rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground"
+        />
+        {mismatch && <p className="m-0 text-label text-danger">두 칸이 서로 다릅니다.</p>}
+
+        <button
+          type="submit"
+          disabled={!ready}
+          className="mt-1 rounded-md bg-accent px-3 py-2 text-body-sm font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+        >
+          {busy ? '정하는 중…' : '비밀번호 정하고 시작'}
+        </button>
+      </form>
     </div>
   )
 }

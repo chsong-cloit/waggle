@@ -24,6 +24,19 @@ interface Skill {
   createdAt: string
 }
 interface Member { id: string; name: string; loginId: string; role: string; active: boolean }
+interface Invite { token: string; expiresAt: string }
+
+/**
+ * 초대 링크의 주소.
+ *
+ * **지금 이 창의 주소를 그대로 쓴다.** 서버가 만들지 않는 이유는, 서버는 사람이 어느
+ * 주소로 들어오는지 모르기 때문이다 — 웹은 정적 호스트에 있고 앱은 전용 스킴에 있다.
+ * 관리자가 보고 있는 주소가 팀원이 쓸 주소와 같다.
+ */
+function inviteUrl(token: string): string {
+  const base = window.location.href.split('#')[0]
+  return `${base}#/entry?invite=${encodeURIComponent(token)}`
+}
 
 const ROLE_LABEL: Record<string, string> = { admin: '관리자', lead: '팀장', member: '팀원' }
 
@@ -33,7 +46,7 @@ export function Admin() {
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [preview, setPreview] = useState<{ skill: Skill; steps: Array<{ title: string }> } | null>(null)
   const [draft, setDraft] = useState({ loginId: '', name: '', role: 'member' })
-  const [issued, setIssued] = useState<{ loginId: string; name: string; password: string } | null>(null)
+  const [issued, setIssued] = useState<{ loginId: string; name: string; url: string; expiresAt: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
   const me = getMe()
@@ -67,8 +80,8 @@ export function Admin() {
 
   /* ── 팀 계정 ───────────────────────────────────────
    *
-   * 발급된 비밀번호는 **여기서 한 번만** 보인다. 서버가 평문을 갖고 있지 않으므로
-   * 이 화면을 떠나면 다시 볼 수 없다 — 그래서 지우기 전에 사람이 닫아야 한다.
+   * 초대 링크는 **여기서 한 번만** 보인다. 서버는 토큰의 해시만 갖고 있으므로
+   * 이 화면을 떠나면 다시 볼 수 없다 — 잃어버리면 링크를 다시 만든다.
    */
   const addMember = async () => {
     const loginId = draft.loginId.trim().toLowerCase()
@@ -78,10 +91,10 @@ export function Admin() {
     }
     setBusy(true)
     try {
-      const r = await api.post<{ member: Member; password: string }>('/api/members', {
+      const r = await api.post<{ member: Member; invite: Invite }>('/api/members', {
         loginId, name: draft.name.trim(), role: draft.role,
       })
-      setIssued({ loginId: r.member.loginId, name: r.member.name, password: r.password })
+      setIssued({ loginId: r.member.loginId, name: r.member.name, url: inviteUrl(r.invite.token), expiresAt: r.invite.expiresAt })
       setDraft({ loginId: '', name: '', role: 'member' })
       setNote(null)
       await load()
@@ -101,10 +114,11 @@ export function Admin() {
     }
   }
 
-  const resetPassword = async (m: Member) => {
+  /** 비밀번호를 새로 지어 주지 않는다 — 링크를 주고 본인이 정하게 한다. */
+  const reissueInvite = async (m: Member) => {
     try {
-      const r = await api.post<{ loginId: string; password: string }>(`/api/members/${m.id}/password`, {})
-      setIssued({ loginId: r.loginId, name: m.name, password: r.password })
+      const r = await api.post<{ loginId: string; name: string; invite: Invite }>(`/api/members/${m.id}/invite`, {})
+      setIssued({ loginId: r.loginId, name: m.name, url: inviteUrl(r.invite.token), expiresAt: r.invite.expiresAt })
       setNote(null)
     } catch (e) {
       setNote({ tone: 'bad', text: (e as ApiError).text })
@@ -143,6 +157,8 @@ export function Admin() {
       )}
 
       <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
+        <AiStatus onError={(m) => setNote({ tone: 'bad', text: m })} />
+
         <section>
           <div className="flex items-center gap-2">
             <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포됨</h2>
@@ -246,24 +262,34 @@ export function Admin() {
             <span className="font-mono text-mono-sm text-ink-secondary">{members.length}</span>
             <span className="h-px flex-1 bg-line" />
           </div>
-          {/* 발급된 비밀번호 — 서버는 평문을 갖고 있지 않으므로 이 자리가 유일하다. */}
+          {/*
+            초대 링크 — **비밀번호는 관리자가 모른다.**
+
+            예전에는 관리자가 만든 비밀번호가 여기 떴고, 그걸 메신저로 보내는 것이
+            유일한 전달 경로였다. 그러면 두 가지가 따라온다: 관리자가 남의 비밀번호를
+            아는 상태가 만들어지고, **비밀번호를 채팅에 붙이는 관행이 제품 때문에** 생긴다.
+            링크를 보내고 본인이 정하게 하면 둘 다 없어진다.
+          */}
           {issued && (
             <div className="mt-2 rounded-md border border-accent bg-accent-surface px-3 py-2">
               <p className="m-0 text-body-sm text-foreground">
-                <strong>{issued.name}</strong>({issued.loginId})의 비밀번호입니다. <strong>이 화면에만 보입니다</strong> — 본인에게 전달하세요.
+                <strong>{issued.name}</strong>({issued.loginId})의 초대 링크입니다.
+                <strong> 이 화면에만 보입니다</strong> — 본인에게 전달하세요. 비밀번호는 본인이 정합니다.
               </p>
               <div className="mt-1 flex items-center gap-2">
-                <code className="rounded-sm bg-code-surface px-2 py-1 font-mono text-mono text-foreground">{issued.password}</code>
+                <code className="min-w-0 flex-1 truncate rounded-sm bg-code-surface px-2 py-1 font-mono text-mono-sm text-foreground">{issued.url}</code>
                 <button
-                  onClick={() => { void navigator.clipboard?.writeText(issued.password) }}
-                  className="rounded-md border border-line px-2 py-1 text-body-sm text-ink-secondary hover:text-foreground"
+                  onClick={() => { void navigator.clipboard?.writeText(issued.url) }}
+                  className="flex-none rounded-md border border-line px-2 py-1 text-body-sm text-ink-secondary hover:text-foreground"
                 >복사</button>
-                <div className="flex-1" />
                 <button
                   onClick={() => setIssued(null)}
-                  className="rounded-md px-2 py-1 text-body-sm text-ink-secondary hover:text-foreground"
+                  className="flex-none rounded-md px-2 py-1 text-body-sm text-ink-secondary hover:text-foreground"
                 >닫기</button>
               </div>
+              <p className="m-0 mt-1 text-label text-ink-secondary">
+                {new Date(issued.expiresAt).toLocaleString('ko-KR')} 까지 유효하고, 한 번 쓰면 끝납니다.
+              </p>
             </div>
           )}
 
@@ -331,9 +357,9 @@ export function Admin() {
                   <td className="px-2 py-1.5 text-right">
                     <div className="flex items-center justify-end gap-1">
                       <button
-                        onClick={() => void resetPassword(m)}
+                        onClick={() => void reissueInvite(m)}
                         className="rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:bg-inset hover:text-foreground"
-                      >비밀번호 재발급</button>
+                      >초대 링크 다시 만들기</button>
                       <button
                         onClick={() => void patchMember(m, { active: !m.active })}
                         className="rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:bg-inset hover:text-foreground"
@@ -350,5 +376,126 @@ export function Admin() {
         </section>
       </div>
     </div>
+  )
+}
+
+/**
+ * AI 진단 — **바꾸지 않는다. 보여 주기만 한다.**
+ *
+ * 주소·모델은 서버 환경변수라 화면에서 못 바꾼다(A-18). 그 결정은 그대로 두되,
+ * 「지금 무엇에 붙어 있는가」조차 화면이 말하지 않던 상태는 고친다 — 모델을 바꾼 뒤
+ * 「AI가 이상하다」는 말이 오면 관리자가 서버에 들어가 `.env` 를 열어 봐야 했다.
+ *
+ * 「연결됨」만 보여 주지 않는다. 주소가 살아 있어도 **모델 이름이 그 서버에 없으면**
+ * 실제 요청에서만 실패하고 화면에는 「근거 없음」으로 보인다. 그래서 한 번 불러 보는
+ * 버튼을 같이 둔다 — 기획(F-01)이 원래 설치 마법사에 두려던 그 버튼이다.
+ */
+interface AiStatusData {
+  baseUrl: string
+  hasApiKey: boolean
+  modelCode: string
+  modelText: string
+  maxTokens: number
+  contextTokens: number
+  reachable: boolean
+  latencyMs: number
+  vision: 'auto' | 'on' | 'off'
+  visionMaxImages: number
+}
+
+function AiStatus({ onError }: { onError: (m: string) => void }) {
+  const [data, setData] = useState<AiStatusData | null>(null)
+  const [probe, setProbe] = useState<{ ok: boolean; answer?: string; error?: string; latencyMs: number } | null>(null)
+  const [vision, setVision] = useState<{ supported: boolean; latencyMs: number } | null>(null)
+  const [busy, setBusy] = useState<'probe' | 'vision' | null>(null)
+
+  const load = useCallback(async () => {
+    try { setData(await api.get<AiStatusData>('/api/admin/llm-status')) }
+    catch (e) { onError((e as ApiError).text) }
+  }, [onError])
+
+  useEffect(() => { void load() }, [load])
+
+  if (!data) return null
+
+  const rows: Array<[string, string]> = [
+    ['주소', data.baseUrl],
+    ['키', data.hasApiKey ? '설정됨' : '없음 — 제공 측이 키를 요구하면 호출이 거절됩니다'],
+    ['코드 모델', data.modelCode],
+    ['글 모델', data.modelText],
+    ['출력 상한', `${data.maxTokens.toLocaleString()} 토큰`],
+    ['맥락 창', data.contextTokens === 0 ? '모델에게 물어봄' : `${data.contextTokens.toLocaleString()} 토큰`],
+    ['그림', data.vision === 'off' ? '보내지 않음' : data.vision === 'on' ? '보냄(고정)' : '자동 판정'],
+  ]
+
+  return (
+    <section className="mb-6">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">AI</h2>
+        <span
+          className={cn(
+            'rounded-sm px-1.5 py-0.5 text-label',
+            data.reachable ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
+          )}
+        >
+          {data.reachable ? `연결됨 · ${data.latencyMs}ms` : '연결 안 됨'}
+        </span>
+        <span className="h-px flex-1 bg-line" />
+        <button
+          onClick={async () => {
+            setBusy('probe'); setProbe(null)
+            try { setProbe(await api.post('/api/admin/llm-probe', {})) }
+            catch (e) { onError((e as ApiError).text) }
+            finally { setBusy(null) }
+          }}
+          disabled={busy !== null}
+          className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+        >
+          {busy === 'probe' ? '부르는 중…' : '이 모델로 한 번 시험'}
+        </button>
+        <button
+          onClick={async () => {
+            setBusy('vision'); setVision(null)
+            try { setVision(await api.post('/api/admin/vision-probe', {})) }
+            catch (e) { onError((e as ApiError).text) }
+            finally { setBusy(null) }
+          }}
+          disabled={busy !== null}
+          className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+        >
+          {busy === 'vision' ? '보는 중…' : '그림을 읽는지 확인'}
+        </button>
+      </div>
+
+      <dl className="m-0 mt-2 grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 rounded-lg border border-line bg-panel p-3">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="m-0 text-label text-ink-secondary">{k}</dt>
+            <dd className="m-0 break-all font-mono text-mono-sm text-foreground">{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {probe && (
+        <p className={cn('m-0 mt-2 rounded-md border border-line p-2 text-body-sm',
+          probe.ok ? 'bg-panel text-foreground' : 'bg-danger-surface text-danger')}>
+          {probe.ok
+            ? `답했습니다 (${probe.latencyMs}ms) — ${probe.answer}`
+            : `부르지 못했습니다 (${probe.latencyMs}ms) — ${probe.error}`}
+        </p>
+      )}
+
+      {vision && (
+        <p className="m-0 mt-2 rounded-md border border-line bg-panel p-2 text-body-sm text-foreground">
+          {vision.supported
+            ? `그림을 읽습니다 — 한 번에 ${data.visionMaxImages}장까지 싣습니다.`
+            : '그림을 읽지 못합니다 — 스크린샷을 붙여도 글자만 모델에 갑니다. 기능은 그대로 돕니다.'}
+        </p>
+      )}
+
+      <p className="m-0 mt-2 text-label text-ink-secondary">
+        이 값들은 서버 설정입니다. 바꾸려면 <span className="font-mono">infra/compose/.env</span> 를 고치고 스택을 다시 띄우세요.
+      </p>
+    </section>
   )
 }

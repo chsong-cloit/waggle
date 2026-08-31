@@ -73,6 +73,8 @@ interface Context {
   notes: Array<{ id: string }>
   conventions: Array<{ id: string }>
   codeIndex: { state: string; symbolCount: number; fileCount: number } | null
+  /** 맥락이 창의 얼마를 먹는가. 서버가 어림해 판정까지 내려 준다. */
+  budget?: { used: number; limit: number; level: 'ok' | 'near' | 'full'; docs: number; issues: number }
 }
 interface EpicRow { id: string; title: string }
 
@@ -1624,10 +1626,13 @@ function RightRail({
               <p className="m-0 mt-1 text-label text-ink-secondary">
                 에픽 단위 · 승인본만 흐릅니다.
               </p>
+              {context.budget && <ContextBudget budget={context.budget} />}
             </>
           )
           : <p className="m-0 mt-1 text-body-sm text-ink-secondary">아직 없습니다.</p>}
       </section>
+
+      <GitPane sessionId={session.id} />
 
       <section className="mt-3 border-t border-line pt-3">
         <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">코드 인덱스</p>
@@ -2062,6 +2067,136 @@ function AccessPane({
           어떤 경로에 접근하려 했는지 기록됩니다 — 조용히 실패하지 않습니다.
         </p>
       </section>
+    </div>
+  )
+}
+
+/**
+ * 지금 어느 브랜치 위에서 도는가 — 그리고 커밋 메시지 초안.
+ *
+ * **왜 브랜치를 보여 주나**
+ * 에이전트는 이미 git 을 읽고 격리 트리(`agent/*`)까지 만든다. 그런데 사람은 그걸
+ * 못 봤다 — 내 브랜치를 직접 고치는 중인지, 격리 트리로 옮겨 갔는지 모르는 채로
+ * 「반영」을 눌러 왔다. 어디에 쓰고 있는지는 승인의 전제다.
+ *
+ * **왜 커밋 메시지인가**
+ * GitLab 연동은 범위 밖이다. 그런데 파일이 바뀐 다음 사람이 하는 일은 브랜치를 만들고
+ * **이슈 키를 복사해 커밋 메시지에 붙이는 것**이다 — 이 제품이 없애려던 복붙이
+ * 마지막 한 걸음에서 되살아난다. 연동 없이도 그 한 번은 없앨 수 있다.
+ */
+function GitPane({ sessionId }: { sessionId: string }) {
+  const [git, setGit] = useState<{
+    reachable: boolean
+    branch: string | null
+    changed: number
+    issueKey: string | null
+    commitMessage: string | null
+  } | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    const load = () => {
+      api.get<NonNullable<typeof git>>(`/api/sessions/${sessionId}/git`)
+        .then((r) => { if (alive) setGit(r) })
+        .catch(() => { if (alive) setGit(null) })
+    }
+    load()
+    // 브랜치는 세션 도중에 바뀐다(격리 트리로 옮겨 갈 때). 가끔 다시 본다.
+    const t = setInterval(load, 15_000)
+    return () => { alive = false; clearInterval(t) }
+  }, [sessionId])
+
+  if (!git) return null
+
+  return (
+    <section className="mt-3 border-t border-line pt-3">
+      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">git</p>
+      {!git.reachable ? (
+        <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+          git 상태를 읽지 못했습니다 — 앱이 붙어 있지 않거나 저장소가 아닙니다.
+        </p>
+      ) : (
+        <>
+          <p className="m-0 mt-1 text-body-sm text-foreground">
+            <span className="font-mono text-mono-sm">{git.branch ?? '(브랜치 없음)'}</span>
+            <span className="ml-1.5 text-ink-secondary">
+              {git.changed > 0 ? `변경 ${git.changed}개` : '변경 없음'}
+            </span>
+          </p>
+          {git.branch?.startsWith('agent/') && (
+            <p className="m-0 mt-1 text-label text-ink-secondary">
+              격리 트리입니다 — 사람의 작업 트리는 건드리지 않습니다.
+            </p>
+          )}
+          {git.commitMessage && (
+            <div className="mt-2">
+              <button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(git.commitMessage ?? '')
+                    setCopied(true)
+                    setTimeout(() => setCopied(false), 1500)
+                  } catch { /* 클립보드가 막혀 있으면 아래 원문을 직접 고르면 된다 */ }
+                }}
+                className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+              >
+                {copied ? '복사했습니다' : '커밋 메시지 복사'}
+              </button>
+              <p className="m-0 mt-1 select-all font-mono text-mono-sm text-ink-secondary">{git.commitMessage}</p>
+              {!git.issueKey && (
+                <p className="m-0 mt-1 text-label text-ink-secondary">
+                  이 세션이 가리키는 이슈가 없어 키를 넣지 못했습니다.
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+/**
+ * 맥락이 창의 얼마를 먹는가 — **벽에 부딪히기 전에 보인다.**
+ *
+ * 세션을 열면 그 에픽의 팀 문서 전부와 하위 이슈 전부가 실린다. 에픽이 길어지면
+ * 계속 커지고 어느 날 상한에 닿는다. 규칙은 「조용히 자르지 않는다」이므로 그날
+ * 세션은 그냥 안 열린다 — 사용자에게는 「잘 쓰던 게 갑자기 안 된다」로 보이고,
+ * 원인이 「에픽이 자란 것」이라는 걸 짐작할 방법이 없다.
+ *
+ * 숫자는 어림이다. 여기서 필요한 것은 정확한 토큰 수가 아니라 **거의 찼는가**다.
+ */
+function ContextBudget({ budget }: { budget: NonNullable<Context['budget']> }) {
+  const pct = Math.min(100, Math.round((budget.used / budget.limit) * 100))
+  const tone =
+    budget.level === 'full' ? 'text-danger' : budget.level === 'near' ? 'text-accent' : 'text-ink-secondary'
+
+  return (
+    <div className="mt-2">
+      <div className="flex items-center gap-1.5">
+        <span className={cn('font-mono text-mono-sm', tone)}>{pct}%</span>
+        <span className="text-label text-ink-secondary">
+          {(budget.used / 1000).toFixed(0)}k / {(budget.limit / 1000).toFixed(0)}k 토큰 (어림)
+        </span>
+      </div>
+      {/* 2px 막대는 색만 있는 신호라 위 숫자가 같은 말을 한다 — 색 단독 전달 금지 */}
+      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-inset" aria-hidden="true">
+        <div
+          className={cn(
+            'h-full',
+            budget.level === 'full' ? 'bg-danger' : budget.level === 'near' ? 'bg-accent' : 'bg-success',
+          )}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      {budget.level !== 'ok' && (
+        <p className="m-0 mt-1 text-label text-ink-secondary">
+          {budget.level === 'full'
+            ? '거의 찼습니다. 이대로 커지면 세션이 열리지 않습니다 — 에픽에서 끝난 이슈를 정리하거나, 이 에픽을 쪼개세요.'
+            : `문서 ${budget.docs}건 · 이슈 ${budget.issues}건이 실려 있습니다. 에픽이 더 자라면 상한에 닿습니다.`}
+        </p>
+      )}
     </div>
   )
 }

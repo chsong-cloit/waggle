@@ -261,8 +261,17 @@ export class AuthService {
       })
     }
 
-    // 안 주면 만들어 준다. 관리자가 매번 비밀번호를 지어내게 하지 않는다.
-    const password = body.password?.trim() || randomBytes(6).toString('hex')
+    /**
+     * **비밀번호를 만들지 않는다.**
+     *
+     * 예전에는 관리자가 만든 비밀번호가 화면에 한 번 뜨고, 그걸 메신저로 보내는 것이
+     * 유일한 전달 경로였다. 그러면 관리자가 남의 비밀번호를 아는 상태가 만들어지고,
+     * 무엇보다 **비밀번호를 채팅에 붙이는 관행이 제품 때문에** 생긴다.
+     *
+     * 대신 초대를 만든다. 링크를 받은 본인이 비밀번호를 정한다.
+     * 그때까지 이 계정으로는 로그인할 수 없다 — 아무도 모르는 값을 해시로 넣어 둔다.
+     */
+    const invite = this.newInvite()
     const user = await this.prisma.user.create({
       data: {
         id: ulid(),
@@ -270,13 +279,90 @@ export class AuthService {
         name: body.name.trim(),
         role: body.role,
         active: true,
-        passwordHash: await bcrypt.hash(password, loadConfig().BCRYPT_ROUNDS),
+        // 로그인 불가 상태. 초대를 받아야 진짜 비밀번호가 앉는다.
+        passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), loadConfig().BCRYPT_ROUNDS),
+        inviteHash: invite.hash,
+        inviteExpiresAt: invite.expiresAt,
       },
       select: { id: true, name: true, loginId: true, role: true, active: true },
     })
 
-    // **여기서만 평문이 나간다.** 저장하지 않으므로 잃어버리면 다시 발급해야 한다.
-    return { member: user, password }
+    // **여기서만 토큰 평문이 나간다.** 해시만 저장하므로 잃어버리면 다시 발급해야 한다.
+    return { member: user, invite: { token: invite.token, expiresAt: invite.expiresAt.toISOString() } }
+  }
+
+  /** 초대 유효 기간. 채팅 로그에 영원히 유효한 링크가 남지 않게 짧게 둔다. */
+  private static readonly INVITE_HOURS = 72
+
+  private newInvite(): { token: string; hash: string; expiresAt: Date } {
+    const token = randomBytes(24).toString('base64url')
+    return {
+      token,
+      hash: createHash('sha256').update(token).digest('hex'),
+      expiresAt: new Date(Date.now() + AuthService.INVITE_HOURS * 3_600_000),
+    }
+  }
+
+  /**
+   * `POST /api/members/:id/invite` — 초대를 **다시** 만든다.
+   *
+   * 비밀번호를 잊었을 때도 이 길을 쓴다. 관리자가 새 비밀번호를 지어 주는 대신
+   * 링크를 주면, 관리자가 남의 비밀번호를 아는 상태가 다시 생기지 않는다.
+   */
+  async reissueInvite(actorRole: string, id: string) {
+    if (actorRole !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '관리자만 초대를 만들 수 있습니다.' })
+    }
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true, loginId: true, name: true } })
+    if (!user) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+
+    const invite = this.newInvite()
+    await this.prisma.user.update({
+      where: { id },
+      data: { inviteHash: invite.hash, inviteExpiresAt: invite.expiresAt },
+    })
+    return { loginId: user.loginId, name: user.name, invite: { token: invite.token, expiresAt: invite.expiresAt.toISOString() } }
+  }
+
+  /**
+   * `POST /api/auth/accept-invite` — 초대를 받아 **본인이** 비밀번호를 정한다.
+   *
+   * 성공하면 바로 로그인된다. 비밀번호를 정한 다음 다시 로그인 화면으로 보내면
+   * 방금 정한 것을 한 번 더 치게 되고, 그 한 번이 오타를 만든다.
+   */
+  async acceptInvite(token: string, password: string) {
+    const hash = createHash('sha256').update(token).digest('hex')
+    const user = await this.prisma.user.findFirst({ where: { inviteHash: hash } })
+
+    // **왜 안 되는지 구분하지 않는다.** 「없는 초대」와 「만료된 초대」를 나눠 알려 주면
+    // 토큰을 넣어 보며 유효한 것을 찾을 수 있다.
+    if (!user || !user.inviteExpiresAt || user.inviteExpiresAt.getTime() < Date.now()) {
+      throw new UnauthorizedException({
+        code: 'invite_invalid',
+        message: '이 초대는 쓸 수 없습니다. 관리자에게 새 링크를 요청하세요.',
+      })
+    }
+    if (!user.active) {
+      throw new ForbiddenException({ code: 'account_disabled', message: '이 계정은 사용할 수 없습니다.' })
+    }
+    if (password.length < 8) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '비밀번호는 8자 이상이어야 합니다.',
+      })
+    }
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: await bcrypt.hash(password, loadConfig().BCRYPT_ROUNDS),
+        // **한 번 쓰면 끝난다.** 링크가 남아 있는 채팅 로그로 다시 들어올 수 없게.
+        inviteHash: null,
+        inviteExpiresAt: null,
+      },
+    })
+
+    return this.login(user.loginId, password)
   }
 
   /** `PATCH /api/members/:id` — 이름·역할·사용 여부. */
@@ -325,21 +411,11 @@ export class AuthService {
     })
   }
 
-  /** `POST /api/members/:id/password` — 비밀번호 재발급. 화면에 한 번만 보인다. */
-  async resetMemberPassword(actorRole: string, id: string, password?: string) {
-    if (actorRole !== 'admin') {
-      throw new ForbiddenException({ code: 'forbidden', message: '관리자만 비밀번호를 재발급할 수 있습니다.' })
-    }
-    const target = await this.prisma.user.findUnique({ where: { id } })
-    if (!target) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-
-    const next = password?.trim() || randomBytes(6).toString('hex')
-    await this.prisma.user.update({
-      where: { id },
-      data: { passwordHash: await bcrypt.hash(next, loadConfig().BCRYPT_ROUNDS) },
-    })
-    return { loginId: target.loginId, password: next }
-  }
+  /*
+   * `resetMemberPassword` 는 없앴다 — 관리자가 새 비밀번호를 지어 화면에 띄우던 길이다.
+   * 지금은 `reissueInvite` 가 그 자리를 대신한다: 링크를 주고 본인이 정하게 하면
+   * **관리자가 남의 비밀번호를 아는 상태**가 아예 생기지 않는다.
+   */
 
   async updateProfile(userId: string, body: { name?: string; email?: string }) {
     const data: any = {}
