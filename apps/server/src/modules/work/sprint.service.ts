@@ -19,12 +19,12 @@ const PLANNING_SELECT = {
 } as const
 
 /**
- * 계획 목록이 세는 것은 **이슈 단계**다 — 하위태스크는 부모 줄 안에서 센다.
+ * 계획 목록이 세는 것은 **이슈 단계**다 — 하위 이슈는 부모 줄 안에서 센다.
  *
  * 자식이 부모와 나란히 서면 「부모는 스프린트에 있는데 자식은 백로그에 있는」 줄이 생기고,
  * 크기 합계는 같은 일을 두 번 센다. 계층이 목록에서 평평해지면 무엇이 무엇의 일부인지 읽을 수 없다.
  *
- * 접는 것은 **부모가 살아 있을 때뿐이다.** 부모가 없거나(떼어냄) 부모가 보관된 하위태스크는
+ * 접는 것은 **부모가 살아 있을 때뿐이다.** 부모가 없거나(떼어냄) 부모가 보관된 하위 이슈는
  * 그대로 선다 — 접어 둔 부모가 사라지면 자식은 어느 목록에도 안 뜨고, 그건 일이 사라진 것이다.
  */
 const PLANNING_ROWS = {
@@ -378,7 +378,7 @@ export class SprintService {
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '스프린트를 찾을 수 없습니다.' })
 
     // 담긴 포인트 합계. **목록과 같은 규칙으로 센다** — 화면이 더한 합계와 막대가
-    // 다르면 어느 쪽이 맞는지 알 수 없다(하위태스크를 두 번 세던 자리다).
+    // 다르면 어느 쪽이 맞는지 알 수 없다(하위 이슈를 두 번 세던 자리다).
     const issues = await this.prisma.issue.findMany({
       where: { sprintId, ...PLANNING_ROWS },
       select: { size: true },
@@ -474,7 +474,7 @@ export class SprintService {
   /**
    * 줄마다 «하위 몇 / 몇»을 붙인다.
    *
-   * 하위태스크를 목록에서 뺐으면 **그 자리에 있다는 사실은 남겨야** 한다 — 안 그러면
+   * 하위 이슈를 목록에서 뺐으면 **그 자리에 있다는 사실은 남겨야** 한다 — 안 그러면
    * 하위가 딸린 줄과 없는 줄이 똑같아 보이고, 빠진 일이 어디로 갔는지 알 수 없다.
    */
   private async withChildren<T extends { id: string; projectId: string }>(rows: T[]) {

@@ -1,11 +1,11 @@
 import { Controller, Get, Post, Body, Param, Req, Query } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
-import { GeneralSessionService } from './general-session.service.js'
+import { DocSessionService } from './doc-session.service.js'
 
-/** 일반 세션 컨트롤러 — T-71~T-72 */
-@Controller('api/general-sessions')
-export class GeneralSessionController {
-  constructor(private readonly sessions: GeneralSessionService) {}
+/** 문서 세션 컨트롤러 — T-71~T-72 */
+@Controller('api/doc-sessions')
+export class DocSessionController {
+  constructor(private readonly sessions: DocSessionService) {}
 
   @Post()
   async create(@Req() req: FastifyRequest, @Body() body: { epicId: string; title?: string }) {

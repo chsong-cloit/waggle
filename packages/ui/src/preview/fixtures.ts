@@ -446,7 +446,7 @@ export const impact = { columnsBefore: 4, columnsAfter: 3, strandedIssues: [{ id
 
 export const releases = [
   { id: 'rel-1', name: '0.9.0', state: 'in_progress' as const, releasedAt: null, description: '세션 근거 표시와 상태 교체 안전 장치', issueCount: 24 },
-  { id: 'rel-2', name: '0.8.2', state: 'released' as const, releasedAt: '2026-08-07T08:00:00.000Z', description: '보드 스윔레인 성능', issueCount: 11 },
+  { id: 'rel-2', name: '0.8.2', state: 'released' as const, releasedAt: '2026-08-07T08:00:00.000Z', description: '보드 분류 성능', issueCount: 11 },
   { id: 'rel-3', name: '1.0.0', state: 'planned' as const, releasedAt: null, description: '지식 승격 흐름 완성', issueCount: 0 },
 ]
 
@@ -531,13 +531,13 @@ export const splitResult = {
   ],
 }
 
-/** 이슈 → 하위태스크 쪼개기. 타입 칸이 없다 — 하위는 타입을 고르지 않는다(R-38). */
+/** 이슈 → 하위 이슈 쪼개기. 타입 칸이 없다 — 하위는 타입을 고르지 않는다(R-38). */
 export const subtaskSplitResult = {
   runId: 'r-215',
   candidates: [
     {
       title: '인용 길이 상한을 서버 응답에서 자른다',
-      description: '컨텍스트 API가 문단 전체를 그대로 실어 보내 화면이 감당하지 못한다. 응답 단계에서 240자로 자르고 잘렸는지 여부를 함께 내려, 화면이 말줄임을 그릴 수 있게 한다. 화면 쪽 표시는 다음 하위태스크에서 한다.',
+      description: '컨텍스트 API가 문단 전체를 그대로 실어 보내 화면이 감당하지 못한다. 응답 단계에서 240자로 자르고 잘렸는지 여부를 함께 내려, 화면이 말줄임을 그릴 수 있게 한다. 화면 쪽 표시는 다음 하위 이슈에서 한다.',
       dod: [
         { id: 's-1', text: '240자를 넘는 인용은 truncated=true 와 함께 온다', checked: false },
         { id: 's-2', text: '자르는 위치가 글자 중간이 아니라 어절 경계다', checked: false },
@@ -557,7 +557,7 @@ export const subtaskSplitResult = {
     },
     {
       title: '인용문 240자 상한',
-      description: '이미 같은 제목의 하위태스크가 있습니다.',
+      description: '이미 같은 제목의 하위 이슈가 있습니다.',
       dod: [],
       size: 2,
       grounds: [{ id: 'g-12', kind: 'issue', refId: 'i-1', quote: '인용은 원문 그대로여야 한다.' }],
@@ -730,7 +730,7 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "| 4 컨텍스트 번들 | FR-4 | 완료 |",
+            text: "| 4 컨텍스트 | FR-4 | 완료 |",
             no: 12
       },
       {
@@ -905,15 +905,15 @@ export const codeProcesses = [
 ]
 export const codeProgress = { path: '.waggle/PROGRESS.md', content: '', hasProgress: false }
 
-/** 일반 세션 한 장 — 산출물 본문도 마크다운이다(코딩 세션과 같은 렌더러를 쓴다). */
-export const craftSession = {
-  id: 'gs-1', kind: 'general', title: '스프린트 24 회고 초안', closedAt: null, createdAt: '2026-08-26T00:30:00.000Z',
+/** 문서 세션 한 장 — 산출물 본문도 마크다운이다(코딩 세션과 같은 렌더러를 쓴다). */
+export const docSession = {
+  id: 'gs-1', kind: 'doc', title: '스프린트 24 회고 초안', closedAt: null, createdAt: '2026-08-26T00:30:00.000Z',
   turns: [
     { id: 'gt-1', seq: 1, input: '스프린트 24 회고 초안 잡아 줘', runId: 'gr-1', state: 'done', createdAt: '2026-08-26T00:31:00.000Z' },
   ],
 }
 
-export const craftRun = {
+export const docRun = {
   id: 'gr-1', state: 'done', terminalReason: null,
   steps: [
     { id: 'gs-s1', seq: 1, kind: 'read', label: '스프린트 24 이슈 34건 읽음', state: 'done', detail: null },

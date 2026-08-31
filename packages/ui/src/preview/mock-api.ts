@@ -31,7 +31,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
     const b = JSON.parse(String(body ?? '{}'))
     return { id: 'i-new', key: 'WGL-170', title: b.title ?? '새 이슈', type: b.type ?? 'task', version: 0 }
   }],
-  // 하위태스크 AI 쪼개기 — 후보만 만들고 아무것도 생성하지 않는다
+  // 하위 이슈 AI 쪼개기 — 후보만 만들고 아무것도 생성하지 않는다
   ['GET', /^\/api\/issues\/[^/]+\/split\/eligibility$/, () => ({ ok: true })],
   ['POST', /^\/api\/issues\/split\/undo$/, () => null],
   ['POST', /^\/api\/issues\/[^/]+\/split\/create$/, (_m, body) => ({
@@ -90,12 +90,12 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/api\/sessions\/([^/]+)$/, (m) => ({ ...f.codeSession, id: m[1] })],
   ['GET', /^\/api\/grants\/exclusions/, () => []],
 
-  // 일반 세션 — 코딩 세션과 같은 답 렌더러를 쓴다. 여기도 비워 두면 «불러오는 중»에 멈춘다.
-  ['GET', /^\/api\/general-sessions$/, () => [{ ...f.craftSession, turns: undefined, running: true }]],
-  ['POST', /^\/api\/general-sessions$/, () => ({ id: 'gs-1' })],
-  ['POST', /^\/api\/general-sessions\/[^/]+\/turns$/, () => ({ id: 'gt-2' })],
-  ['POST', /^\/api\/general-sessions\/[^/]+\/close$/, () => ({ ok: true })],
-  ['GET', /^\/api\/general-sessions\/([^/]+)$/, (m) => ({ ...f.craftSession, id: m[1] })],
+  // 문서 세션 — 코딩 세션과 같은 답 렌더러를 쓴다. 여기도 비워 두면 «불러오는 중»에 멈춘다.
+  ['GET', /^\/api\/doc-sessions$/, () => [{ ...f.docSession, turns: undefined, running: true }]],
+  ['POST', /^\/api\/doc-sessions$/, () => ({ id: 'gs-1' })],
+  ['POST', /^\/api\/doc-sessions\/[^/]+\/turns$/, () => ({ id: 'gt-2' })],
+  ['POST', /^\/api\/doc-sessions\/[^/]+\/close$/, () => ({ ok: true })],
+  ['GET', /^\/api\/doc-sessions\/([^/]+)$/, (m) => ({ ...f.docSession, id: m[1] })],
 
   ['GET', /^\/api\/skills$/, () => f.skills],
   ['POST', /^\/api\/skills\/draft-from-artifacts$/, () => f.runResult],
@@ -129,7 +129,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['PATCH', /^\/api\/projects\/[^/]+$/, () => ({ version: 7 })],
   ['GET', /^\/api\/projects\/[^/]+$/, () => f.project],
 
-  ['GET', /^\/api\/runs\/([^/]+)$/, (m) => f.codeRuns[m[1]] ?? (m[1] === 'gr-1' ? f.craftRun : f.runDetail)],
+  ['GET', /^\/api\/runs\/([^/]+)$/, (m) => f.codeRuns[m[1]] ?? (m[1] === 'gr-1' ? f.docRun : f.runDetail)],
   ['GET', /^\/api\/runs$/, () => f.runs],
   ['GET', /^\/api\/audit$/, () => f.audit],
 ]

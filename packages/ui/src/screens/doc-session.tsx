@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { useStream } from '@/lib/use-stream'
 import { useStickToBottom } from '@/lib/stick-to-bottom'
 import { useSlashSkills } from '@/components/slash-skills'
 import { Icon, icons } from '@/components/icon'
@@ -8,7 +9,7 @@ import { AutoTextarea } from '@/components/primitives'
 import { Markdown } from '@/components/markdown'
 
 /**
- * `craft-session` — 일반 세션(R-77~R-79). 시안 Gen1~4.
+ * `doc-session` — 문서 세션(R-77~R-79). 시안 Gen1~4.
  *
  * 코딩 세션과 갈라지는 지점 하나 — **로컬 폴더를 한 번도 묻지 않는다.**
  * 여기서 도는 것은 글이지 코드가 아니다. 근거는 팀 문서·이슈·코멘트이고,
@@ -37,7 +38,7 @@ const STEP_STATE_LABEL: Record<string, string> = {
   queued: '대기', running: '진행 중', done: '완료', failed: '실패', skipped: '건너뜀',
 }
 
-export function CraftSession() {
+export function DocSession() {
   const [sessions, setSessions] = useState<Session[]>([])
   const [skills, setSkills] = useState<Skill[]>([])
   const [epics, setEpics] = useState<EpicRow[]>([])
@@ -59,7 +60,7 @@ export function CraftSession() {
 
   const load = useCallback(async () => {
     try {
-      const list = await api.get<Session[]>('/api/general-sessions')
+      const list = await api.get<Session[]>('/api/doc-sessions')
       setSessions(list)
       setOffline(false); setFailed(null)
       setOpenId((cur) => cur ?? list.find((s) => !s.closedAt)?.id ?? null)
@@ -78,6 +79,9 @@ export function CraftSession() {
     const t = setInterval(() => void load(), 6000)
     return () => clearInterval(t)
   }, [anyRunning, load])
+
+  // 턴이 끝나면 폴링을 기다리지 않고 바로 따라온다.
+  useStream(['session'], () => { void load() })
 
   useEffect(() => {
     void api.get<Skill[]>('/api/skills').then(setSkills).catch(() => undefined)
@@ -168,9 +172,9 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
   const [title, setTitle] = useState('')
   const [err, setErr] = useState<string | null>(null)
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 일반 세션">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 문서 세션">
       <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
-        <h2 className="m-0 text-body font-semibold text-foreground">새 일반 세션</h2>
+        <h2 className="m-0 text-body font-semibold text-foreground">새 문서 세션</h2>
         {epics.length === 0
           ? (
             <>
@@ -196,7 +200,7 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
                 <button
                   onClick={async () => {
                     try {
-                      const s = await api.post<{ id: string }>('/api/general-sessions', { epicId, title: title.trim() })
+                      const s = await api.post<{ id: string }>('/api/doc-sessions', { epicId, title: title.trim() })
                       onCreated(s.id)
                     } catch (e) { setErr((e as ApiError).message) }
                   }}
@@ -258,13 +262,16 @@ function SessionView({
 
   const load = useCallback(async () => {
     try {
-      setSession(await api.get<Session & { turns: Turn[] }>(`/api/general-sessions/${sessionId}`))
+      setSession(await api.get<Session & { turns: Turn[] }>(`/api/doc-sessions/${sessionId}`))
     } catch (e) {
       setNote((e as ApiError).message)
     }
   }, [sessionId])
 
   useEffect(() => { void load() }, [load])
+
+  // 턴이 끝나면 이 화면도 따라간다 — 예전에는 사람이 세션을 다시 눌러야 답이 보였다.
+  useStream(['session'], () => { void load() })
 
   if (!session) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
 
@@ -279,7 +286,7 @@ function SessionView({
         {!closed && (
           <button
             onClick={async () => {
-              try { await api.post(`/api/general-sessions/${sessionId}/close`, {}); await load(); onChanged() }
+              try { await api.post(`/api/doc-sessions/${sessionId}/close`, {}); await load(); onChanged() }
               catch (e) { setNote((e as ApiError).message) }
             }}
             className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset"
@@ -355,7 +362,7 @@ function SessionView({
     if (!input.trim()) return
     setBusy(true); setNote(null)
     try {
-      await api.post(`/api/general-sessions/${sessionId}/turns`, { input: input.trim() })
+      await api.post(`/api/doc-sessions/${sessionId}/turns`, { input: input.trim() })
       setInput('')
       await load()
       onChanged() // 목록의 «도는 중» 표식도 바로 켜지게
@@ -486,6 +493,22 @@ function ArtifactBlock({ artifact, onError }: { artifact: RunArtifact; onError: 
       </div>
 
       {p.text && <Markdown text={String(p.text)} size="md" className="mt-2" />}
+
+      {/*
+        격리 실행이 만든 그림. **예전에는 서버가 돌려주는데 화면이 안 그렸다** —
+        「표·그래프를 반환한다」가 계약인데 사람 눈에는 아무것도 안 보였다.
+        AI 도 다음 턴에 이 그림을 본다(자기가 만든 축이 잘렸는지 스스로 짚게).
+      */}
+      {Array.isArray(p.artifacts) && p.artifacts.filter((a: any) => a?.kind === 'chart' && a?.preview).map((a: any) => (
+        <figure key={String(a.name)} className="m-0 mt-2">
+          <img
+            src={String(a.preview)}
+            alt={`격리 실행이 만든 그림 — ${String(a.name)}`}
+            className="max-w-full rounded-md border border-line bg-canvas"
+          />
+          <figcaption className="mt-1 text-label text-ink-secondary">{String(a.name)}</figcaption>
+        </figure>
+      ))}
 
       {Array.isArray(p.table) && p.table.length > 0 && (
         <table className="mt-2 w-full border-collapse text-body-sm">

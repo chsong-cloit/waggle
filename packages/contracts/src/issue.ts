@@ -23,7 +23,7 @@ export const TYPE_LEVEL: Readonly<Record<IssueType, IssueLevel>> = Object.freeze
   subtask: 'subtask',
 })
 
-/** 등록 화면의 타입 선택지. **하위태스크는 여기 없다.** */
+/** 등록 화면의 타입 선택지. **하위 이슈는 여기 없다.** */
 export const CREATABLE_TYPES = Object.freeze(['story', 'task', 'bug'] as const)
 
 /**

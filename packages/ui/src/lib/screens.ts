@@ -15,7 +15,7 @@ export type ScreenId =
   | 'board'
   | 'backlog'
   | 'code-session'
-  | 'craft-session'
+  | 'doc-session'
   | 'knowledge'
   | 'skills'
   | 'flow'
@@ -37,6 +37,14 @@ export interface ScreenDef {
   kbd?: string
   /** 권한 — `member` 이상이면 전체, `lead` 이상, `admin` 전용 */
   minRole?: 'member' | 'lead' | 'admin'
+  /**
+   * 데스크탑 앱에서만 되는 화면.
+   *
+   * 웹과 데스크탑이 **같은 코드베이스**라 레일이 똑같이 보인다. 코딩 세션은 로컬
+   * 폴더를 읽어야 해서 브라우저에서는 성립하지 않는데, 지금은 들어가 봐야 그 사실을 안다.
+   * 목록에서 미리 말한다 — **막지는 않는다.** 열어서 이유를 읽는 편이 낫다.
+   */
+  desktopOnly?: boolean
 }
 
 /** 그룹 머리 — 레일이 펴졌을 때만 보인다. `always` 는 머리가 없다. */
@@ -69,8 +77,8 @@ export const SCREENS: readonly ScreenDef[] = [
   { id: 'knowledge', label: '팀 문서', group: 'knowledge', kbd: 'd' },
   { id: 'skills', label: '스킬', group: 'knowledge', kbd: 's' },
   // 세션
-  { id: 'code-session', label: '코딩 세션', group: 'session', kbd: 'a' },
-  { id: 'craft-session', label: '일반 세션', group: 'session', kbd: 'w' },
+  { id: 'code-session', label: '코딩 세션', group: 'session', kbd: 'a', desktopOnly: true },
+  { id: 'doc-session', label: '문서 세션', group: 'session', kbd: 'w' },
   // 기록
   { id: 'trace', label: '실행 이력', group: 'record', kbd: 'j' },
   // 일정

@@ -4,7 +4,7 @@ import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
 
 /**
- * AI 쪼개기 후보 한 장 — 에픽 → 이슈, 이슈 → 하위태스크가 **같은 카드**를 쓴다.
+ * AI 쪼개기 후보 한 장 — 에픽 → 이슈, 이슈 → 하위 이슈가 **같은 카드**를 쓴다.
  *
  * 한때 후보는 제목 한 줄이었다. 제목만 보고 고르면 무엇이 만들어지는지 모른 채
  * 고르는 것이고, 만들고 나서 설명과 완료 조건을 사람이 처음부터 적어야 했다 —
@@ -18,7 +18,7 @@ export interface SplitCandidate {
   description: string
   dod: Array<{ id: string; text: string; checked: boolean }>
   size: number | null
-  /** 에픽 → 이슈에만 있다. 하위태스크는 타입을 고르지 않는다(R-38). */
+  /** 에픽 → 이슈에만 있다. 하위 이슈는 타입을 고르지 않는다(R-38). */
   type?: string
   grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
   /** 이미 같은 제목이 있다. 고를 수 없게 잠근다 — 켜 두면 «만들기»가 중복을 만든다. */

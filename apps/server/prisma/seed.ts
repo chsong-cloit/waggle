@@ -119,7 +119,7 @@ async function main(): Promise<void> {
       { id: ulid(), projectId, key: 'story', name: '스토리', level: 'standard', builtin: true },
       { id: ulid(), projectId, key: 'task', name: '태스크', level: 'standard', builtin: true },
       { id: ulid(), projectId, key: 'bug', name: '버그', level: 'standard', builtin: true },
-      { id: ulid(), projectId, key: 'subtask', name: '하위태스크', level: 'subtask', builtin: true },
+      { id: ulid(), projectId, key: 'subtask', name: '하위 이슈', level: 'subtask', builtin: true },
     ],
   })
   console.log('✓ 기본 이슈 타입 4개 생성 (story·task·bug·subtask)')

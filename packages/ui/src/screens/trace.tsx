@@ -33,7 +33,7 @@ interface AuditRow {
 interface Member { id: string; name: string }
 
 const RUN_KIND_LABEL: Record<string, string> = {
-  epic_draft: '에픽 채우기', split: '이슈로 쪼개기', subtask_split: '하위태스크로 쪼개기', estimate: '크기 추정',
+  epic_draft: '에픽 채우기', split: '이슈로 쪼개기', subtask_split: '하위 이슈로 쪼개기', estimate: '크기 추정',
   issue_draft: '설명 채우기', session_turn: '세션 턴', skill: '스킬 실행',
   retro: '회고 초안', notes: '릴리스 설명', rule: '자동화 규칙',
   query_draft: '조건 만들기', skill_draft: '스킬 초안',
@@ -258,7 +258,7 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
                     }}
                     className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                   >
-                    그때 것 보기
+                    승인 당시 원문
                   </button>
                 </li>
               ))}

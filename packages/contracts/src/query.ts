@@ -58,7 +58,7 @@ export const PRIORITY_LABEL: Readonly<Record<string, string>> = Object.freeze({
   highest: '최고', high: '높음', normal: '보통', low: '낮음', lowest: '최저',
 })
 export const TYPE_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  story: '스토리', task: '태스크', bug: '버그', subtask: '하위태스크',
+  story: '스토리', task: '태스크', bug: '버그', subtask: '하위 이슈',
 })
 export const CATEGORY_LABEL: Readonly<Record<string, string>> = Object.freeze({
   todo: '할 일', doing: '진행 중', done: '완료',

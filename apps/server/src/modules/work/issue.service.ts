@@ -106,7 +106,7 @@ export class IssueService {
    *
    * 강제하는 것은 타입·부모·에픽 스코프뿐이고, 나머지 칸은 일반 이슈와 같다.
    * 제목만 받던 시절에는 등록하자마자 그 하위를 열어 담당·크기·기한을 다시
-   * 채워야 했다 — 하위태스크도 이슈 한 건이다.
+   * 채워야 했다 — 하위 이슈도 이슈 한 건이다.
    */
   async createSubtask(projectId: string, actorId: string, body: {
     parentId: string
@@ -185,11 +185,11 @@ export class IssueService {
   }
 
   /**
-   * 하위태스크 **N건을 한 번에** 만든다(원자적) — AI 쪼개기에서 사람이 고른 후보가 온다.
+   * 하위 이슈 **N건을 한 번에** 만든다(원자적) — AI 쪼개기에서 사람이 고른 후보가 온다.
    *
    * 한 건짜리는 `createSubtask` 다. 강제하는 규칙(타입 `subtask` 고정 · 부모 검증 ·
-   * 상태·에픽 상속)은 **같다** — 갈라 놓으면 「손으로 만든 하위태스크와 AI 가 만든
-   * 하위태스크가 다르게 생긴」 상태가 된다.
+   * 상태·에픽 상속)은 **같다** — 갈라 놓으면 「손으로 만든 하위 이슈와 AI 가 만든
+   * 하위 이슈가 다르게 생긴」 상태가 된다.
    *
    * 도중에 실패하면 한 건도 만들지 않는다. 반쯤 만들어진 목록은 되돌릴 수도, 다시
    * 만들 수도 없다 — 사용자는 무엇이 들어갔는지 세어 봐야 한다.
@@ -211,7 +211,7 @@ export class IssueService {
 
     const wanted = items.filter((i) => i.title?.trim())
     if (wanted.length === 0) {
-      throw new UnprocessableEntityException({ code: 'validation_failed', message: '만들 하위태스크가 없습니다.' })
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '만들 하위 이슈가 없습니다.' })
     }
 
     const epicId = parent.level === 'epic' ? parent.id : parent.epicId
@@ -271,7 +271,7 @@ export class IssueService {
     })
     if (!issue) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    // 하위태스크는 이슈 한 장의 일부다 — 「2 / 3」을 세려면 여기 같이 와야 한다
+    // 하위 이슈는 이슈 한 장의 일부다 — 「2 / 3」을 세려면 여기 같이 와야 한다
     const children = await this.prisma.issue.findMany({
       where: { parentId: issue.id, archived: false },
       // 행에 보여 줄 것까지 함께 가져온다 — 담당·우선순위·크기·기한을 보려고
@@ -284,9 +284,9 @@ export class IssueService {
       orderBy: [{ rank: 'asc' }, { createdAt: 'asc' }],
     })
     /*
-      위로 가는 길 — 하위태스크를 열면 **어느 이슈의 하위인지**가 화면에 있어야 한다.
+      위로 가는 길 — 하위 이슈를 열면 **어느 이슈의 하위인지**가 화면에 있어야 한다.
       `parentId` 만 주던 때에는 키도 제목도 모르니 화면이 위를 그릴 수 없었고,
-      하위태스크는 한 장에 갇혀 계층이 어디서 끊겼는지 알 수 없었다.
+      하위 이슈는 한 장에 갇혀 계층이 어디서 끊겼는지 알 수 없었다.
     */
     const parent = issue.parentId
       ? await this.prisma.issue.findUnique({
@@ -546,7 +546,7 @@ export class IssueService {
   }
 
   /**
-   * `POST /api/issues/:id/reorder-children` — 하위태스크 순서.
+   * `POST /api/issues/:id/reorder-children` — 하위 이슈 순서.
    *
    * 예전에는 **받은 것을 그대로 돌려주기만 했다** — 화면은 저장됐다고 믿고,
    * 새로고침하면 순서가 돌아왔다. 저장하지 않으면서 성공을 반환하는 것이
