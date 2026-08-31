@@ -10,7 +10,9 @@ pnpm typecheck                # 전체 typecheck (contracts 빌드 후 4패키�
 pnpm build                    # UI 빌드
 pnpm build:desktop            # 데스크톱 빌드
 pnpm e2e:up                   # E2E 전용 스택 기동 (스텁 LLM, 포트 53000/58080)
-pnpm test:e2e                 # 서버 E2E (18스위트) — 위 스택을 향해 실행
+pnpm test:e2e                 # v2 스모크 (test/v2-core.e2e.mjs) — 위 스택을 향해 실행
+pnpm test:unit                # 스택 없이 도는 단위 시험 12개
+pnpm check                    # 타입 + 배선 + 화면 도달성 + 용어 (스택 불필요)
 pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
 ```
@@ -74,7 +76,9 @@ apps/
 | `convention` | 팀 컨벤션 | 골격 |
 
 - Prisma 스키마: `prisma/schema.prisma` (55개+ 모델, forward-only)
-- E2E 테스트: `test/*.e2e.mjs` (18스위트) — 러너는 `test/run-all.mjs`
+- E2E: `test/v2-core.e2e.mjs` — 러너는 `test/run-all.mjs` (`test/` **바로 아래만** 본다)
+- ⚠ v1 스위트 19개는 `test/_v1/` 에 있고 **돌지 않는다** — Keycloak·JWT 클레임·없어진 라우트.
+  목록에 남겨 두면 「18스위트 통과」 같은 문장이 문서에 적힌다(실제로 그랬다).
 - 단위 테스트: `test/*.unit.ts` (`context.unit.ts`, `grounding.unit.ts`)
 
 ### @waggle/ui (`packages/ui/`)
