@@ -137,6 +137,11 @@ export function Issues() {
 
   useEffect(() => { void run(node, sort) }, [run, node, sort])
 
+  /** 목록을 다시 받는다 — 이름을 바꾸거나 지운 뒤. 칩 줄이 옛 이름을 들고 있으면 안 된다. */
+  const reloadFilters = useCallback(async () => {
+    try { setFilters(await api.get<SavedFilter[]>('/api/saved-filters')) } catch { /* 칩 줄은 없어도 목록은 쓴다 */ }
+  }, [])
+
   useEffect(() => {
     void (async () => {
       const projectId = getMe()?.projectId
@@ -242,7 +247,11 @@ export function Issues() {
         {mode === 'nl' && <NaturalMode onApply={(n) => { setNode(n); setMode('chips') }} disabled={offline} />}
 
         {filters.length > 0 && mode === 'chips' && (
-          <SavedFilters filters={filters} onPick={(f) => setNode(toGroup(f.where))} />
+          <SavedFilters
+            filters={filters}
+            onPick={(f) => setNode(toGroup(f.where))}
+            onChanged={() => void reloadFilters()}
+          />
         )}
       </div>
 
@@ -745,29 +754,164 @@ function NaturalMode({ onApply, disabled }: { onApply: (n: QueryGroup) => void; 
   )
 }
 
-function SavedFilters({ filters, onPick }: { filters: SavedFilter[]; onPick: (f: SavedFilter) => void }) {
+/**
+ * 저장한 조건 — 고르는 것 **말고도** 관리한다.
+ *
+ * 지금까지 저장은 되는데 그 뒤가 없었다. 이름을 잘못 지어도 못 고치고, 안 쓰는 것을
+ * 못 지우고, 남의 팀 조건을 내 것으로 가져올 수도 없었다. 조건은 쌓이기만 하는데
+ * 줄일 방법이 없으면 칩 줄이 금방 못 읽는 상태가 된다.
+ *
+ * **할 수 있는 일이 소유에 따라 갈린다.** 내 것은 고치고 지운다. 남의 팀 조건은
+ * 구독하거나 복제한다 — 남의 조건을 내가 고치면 그 사람 화면이 말없이 바뀐다.
+ */
+function SavedFilters({ filters, onPick, onChanged }: {
+  filters: SavedFilter[]
+  onPick: (f: SavedFilter) => void
+  onChanged: () => void
+}) {
+  const myId = getMe()?.user.id
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setErr(null)
+    try {
+      await fn()
+      onChanged()
+      setOpenId(null); setRenaming(null)
+    } catch (e) {
+      setErr((e as ApiError).text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const mine = filters.filter((f) => !f.shared)
   const team = filters.filter((f) => f.shared)
+
   const group = (label: string, list: SavedFilter[]) => list.length > 0 && (
     <div className="flex items-center gap-2">
       <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">{label}</span>
       {list.map((f) => (
-        <button
-          key={f.id}
-          onClick={() => onPick(f)}
-          className="rounded-md border border-line bg-panel px-2.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
-        >
-          {f.name}
-          {f.subscribed && <span className="ml-1.5 text-ink-secondary">구독 중</span>}
-        </button>
+        <span key={f.id} className="inline-flex items-stretch overflow-hidden rounded-md border border-line bg-panel">
+          <button
+            onClick={() => onPick(f)}
+            className="px-2.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            {f.name}
+            {f.subscribed && <span className="ml-1.5 text-ink-secondary">구독 중</span>}
+          </button>
+          <button
+            aria-label={`${f.name} 관리`}
+            aria-expanded={openId === f.id}
+            onClick={() => { setOpenId(openId === f.id ? null : f.id); setRenaming(null); setErr(null) }}
+            className="border-l border-line px-1.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            ⋯
+          </button>
+        </span>
       ))}
     </div>
   )
+
+  const open = filters.find((f) => f.id === openId)
+  const isOwner = open ? open.ownerId === myId : false
+
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-      {group('내 조건', mine)}
-      {group('팀 공유', team)}
+    <div className="mt-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {group('내 조건', mine)}
+        {group('팀 공유', team)}
+      </div>
+
+      {open && (
+        <div className="mt-2 max-w-lg rounded-md border border-line bg-panel p-2.5">
+          <div className="flex items-center gap-2">
+            <span className="text-body-sm font-semibold text-foreground">{open.name}</span>
+            <span className="text-label text-ink-secondary">{isOwner ? '내 조건' : '남이 공유한 조건'}</span>
+            <div className="flex-1" />
+            <button onClick={() => setOpenId(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+          </div>
+
+          {err && <p className="m-0 mt-1.5 text-label text-danger">{err}</p>}
+
+          {renaming === open.id ? (
+            <div className="mt-2 flex gap-2">
+              <input
+                autoFocus
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && draft.trim()) void run(() => api.patch(`/api/saved-filters/${open.id}`, { name: draft.trim() }))
+                  if (e.key === 'Escape') setRenaming(null)
+                }}
+                className="flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
+              />
+              <button
+                disabled={busy || !draft.trim()}
+                onClick={() => void run(() => api.patch(`/api/saved-filters/${open.id}`, { name: draft.trim() }))}
+                className="rounded-md bg-accent px-2 py-1 text-label text-accent-fg disabled:opacity-50"
+              >
+                저장
+              </button>
+            </div>
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {isOwner ? (
+                <>
+                  <Act disabled={busy} onClick={() => { setRenaming(open.id); setDraft(open.name) }}>이름 바꾸기</Act>
+                  <Act disabled={busy} onClick={() => void run(() => api.patch(`/api/saved-filters/${open.id}`, { shared: !open.shared }))}>
+                    {open.shared ? '팀 공유 끄기' : '팀에 공유'}
+                  </Act>
+                  <Act disabled={busy} tone="danger" onClick={() => void run(() => api.delete(`/api/saved-filters/${open.id}`))}>삭제</Act>
+                </>
+              ) : (
+                <Act disabled={busy} onClick={() => void run(() =>
+                  open.subscribed
+                    ? api.delete(`/api/saved-filters/${open.id}/subscribe`)
+                    : api.post(`/api/saved-filters/${open.id}/subscribe`),
+                )}>
+                  {open.subscribed ? '구독 끄기' : '구독'}
+                </Act>
+              )}
+              <Act disabled={busy} onClick={() => void run(() => api.post(`/api/saved-filters/${open.id}/clone`))}>내 것으로 복제</Act>
+            </div>
+          )}
+
+          {!isOwner && (
+            <p className="m-0 mt-2 text-label text-ink-secondary">
+              남이 만든 조건은 고치거나 지울 수 없습니다. 바꿔서 쓰려면 복제하세요.
+            </p>
+          )}
+        </div>
+      )}
     </div>
+  )
+}
+
+/** 관리 패널의 작은 버튼 하나. 지우는 것만 색이 다르다 — 되돌릴 수 없는 것은 눈에 띄어야 한다. */
+function Act({ children, onClick, disabled, tone }: {
+  children: React.ReactNode
+  onClick: () => void
+  disabled?: boolean
+  tone?: 'danger'
+}) {
+  return (
+    <button
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'rounded-md border px-2 py-1 text-label disabled:opacity-50',
+        tone === 'danger'
+          ? 'border-line text-danger hover:bg-danger-surface'
+          : 'border-line text-foreground hover:bg-inset',
+      )}
+    >
+      {children}
+    </button>
   )
 }
 

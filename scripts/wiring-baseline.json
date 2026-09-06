@@ -3,8 +3,6 @@
   "routes": [
     "DELETE /api/calendar/events/:id",
     "DELETE /api/epics/:id/deps",
-    "DELETE /api/saved-filters/:id",
-    "DELETE /api/saved-filters/:id/subscribe",
     "DELETE /api/sessions/:id/grants/:grantId",
     "GET /api/docs/snapshot/:snapshotId/section/:anchor",
     "GET /api/issues/:id/calendar-links",
@@ -20,7 +18,6 @@
     "GET /api/sessions/:id/tree",
     "GET /api/skills/:id/versions/:v",
     "PATCH /api/calendar/events/:id",
-    "PATCH /api/saved-filters/:id",
     "POST /api/checkpoints/:id/revert",
     "POST /api/epics/:id/deps",
     "POST /api/epics/:id/split/dedupe",
@@ -28,8 +25,6 @@
     "POST /api/issues/:id/transition/check",
     "POST /api/issues/query/parse",
     "POST /api/runs/:id/sandbox",
-    "POST /api/saved-filters/:id/clone",
-    "POST /api/saved-filters/:id/subscribe",
     "POST /api/sessions/:id/turns/:turnId/cancel",
     "POST /api/skills/:id/run",
     "PUT /api/me/home-layout"
