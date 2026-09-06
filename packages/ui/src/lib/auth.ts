@@ -1,6 +1,7 @@
 import { useSyncExternalStore, useCallback } from 'react'
 import { api, setAccessTokenGetter, type ApiError } from '@/lib/api'
 import { resetStream } from '@/lib/stream'
+import { setTheme } from '@/lib/theme'
 import type { User, Landing } from '@waggle/contracts'
 
 /**
@@ -24,6 +25,7 @@ export interface MeResponse {
   aiConnected: boolean
   permissions: string[]
   projectId: string
+  preferences: { theme: 'system' | 'light' | 'dark'; presenceOptOut: boolean }
 }
 
 let state: AuthState = { user: null, token: null, loading: true, error: null }
@@ -54,6 +56,9 @@ export async function bootstrap(): Promise<void> {
   try {
     const me = await api.get<MeResponse>('/api/me')
     meData = me
+    // 테마는 사람 것이지 브라우저 것이 아니다 — 다른 자리에서 바꿔 뒀으면 여기서 따라간다.
+    // `persist:false` 로 되돌려 보내지 않는다. 그러면 부팅마다 쓰기가 한 번씩 나간다.
+    setTheme(me.preferences.theme, false)
     emit({ user: me.user, token, loading: false, error: null })
   } catch (e) {
     const err = e as ApiError
@@ -114,6 +119,19 @@ export async function logout(): Promise<void> {
 
 export function getMe(): MeResponse | null {
   return meData
+}
+
+/**
+ * 부팅 응답을 다시 받는다 — 내 이름·설정을 고친 뒤에.
+ *
+ * 이름은 이 화면 말고도 레일·헤더·담당 칸에 뜬다. 고친 화면만 새 이름을 들고 나머지가
+ * 옛 이름을 들고 있으면, 사람은 저장이 됐는지 알 수 없다.
+ */
+export async function refreshMe(): Promise<void> {
+  if (!state.token) return
+  const me = await api.get<MeResponse>('/api/me')
+  meData = me
+  emit({ ...state, user: me.user })
 }
 
 function subscribe(onChange: () => void): () => void {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { getMe } from '@/lib/auth'
+import { getMe, refreshMe } from '@/lib/auth'
 import { SectionHeading } from '@/components/primitives'
+import { useTheme } from '@/lib/theme'
 import { desktop } from '@waggle/contracts/desktop'
 import { API_BASE } from '@/lib/api'
 
@@ -231,10 +232,221 @@ export function MySettings() {
           </div>
         </section>
 
+        <Profile onSaved={(t) => setNote({ tone: 'ok', text: t })} onFailed={(t) => setNote({ tone: 'bad', text: t })} />
+        <Preferences onSaved={(t) => setNote({ tone: 'ok', text: t })} onFailed={(t) => setNote({ tone: 'bad', text: t })} />
+        <Notifications />
         <BuildInfo />
       </div>
     </div>
   )
+}
+
+/**
+ * 이름과 메일 주소.
+ *
+ * **이름은 화면 어디서나 사람을 가리키는 유일한 표시다** — 담당·보고자·감사 기록이
+ * 전부 이름으로 뜬다. 그런데 지금까지 본인이 고칠 길이 없어서, 시드가 넣은 이름이
+ * 틀리면 관리자에게 부탁해야 했다. 서버에는 `PATCH /api/me/profile` 이 이미 있었다.
+ *
+ * 저장하면 **부팅 응답을 다시 받는다.** 이름은 레일·헤더에도 뜨므로, 이 화면만
+ * 바뀌고 나머지가 옛 이름을 들고 있으면 사람이 저장이 됐는지 알 수 없다.
+ */
+function Profile({ onSaved, onFailed }: { onSaved: (t: string) => void; onFailed: (t: string) => void }) {
+  const me = getMe()
+  const [name, setName] = useState(me?.user.name ?? '')
+  const [email, setEmail] = useState(me?.user.email ?? '')
+  const [busy, setBusy] = useState(false)
+
+  const dirty = name.trim() !== (me?.user.name ?? '') || email.trim() !== (me?.user.email ?? '')
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      await api.patch('/api/me/profile', { name: name.trim(), email: email.trim() })
+      await refreshMe()
+      onSaved('프로필을 저장했습니다.')
+    } catch (e) {
+      onFailed((e as ApiError).text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="mt-8 max-w-2xl">
+      <SectionHeading>프로필</SectionHeading>
+      <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+        이름은 담당·보고자·기록에 <strong className="font-semibold text-foreground">그대로 뜹니다</strong>.
+        로그인 아이디는 바꿀 수 없습니다.
+      </p>
+
+      <div className="mt-3 flex max-w-sm flex-col gap-2">
+        <label className="text-label text-ink-secondary" htmlFor="me-name">이름</label>
+        <input
+          id="me-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={40}
+          className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
+        />
+
+        <label className="mt-1 text-label text-ink-secondary" htmlFor="me-email">메일 주소</label>
+        <input
+          id="me-email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="비워 두면 지웁니다"
+          className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
+        />
+
+        <dl className="m-0 mt-1 grid grid-cols-[5rem_1fr] gap-x-3">
+          <dt className="m-0 text-label text-ink-secondary">로그인 아이디</dt>
+          <dd className="m-0 font-mono text-mono-sm text-ink-secondary">{me?.user.loginId}</dd>
+        </dl>
+
+        <div>
+          <button
+            onClick={() => void save()}
+            disabled={busy || !dirty || name.trim().length === 0}
+            className="mt-1 rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+          >
+            {busy ? '저장 중' : '프로필 저장'}
+          </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * 테마와 「보고 있는 중」 표시.
+ *
+ * 테마는 **저장하는 즉시 적용한다** — 「저장했습니다」만 뜨고 화면이 그대로면 사람은
+ * 저장이 안 된 줄 안다.
+ */
+function Preferences({ onSaved, onFailed }: { onSaved: (t: string) => void; onFailed: (t: string) => void }) {
+  const me = getMe()
+  // 테마는 **모듈 스토어**에서 읽는다. 상단 바에도 같은 스위치가 있어서, 여기서
+  // 따로 state 를 들면 한쪽을 눌렀을 때 다른 쪽이 옛 값에 머문다.
+  // 서버 저장도 `setTheme` 안에서 한다 — 두 스위치가 같은 길을 지난다.
+  const [theme, setTheme] = useTheme()
+  const [optOut, setOptOut] = useState(me?.preferences.presenceOptOut ?? false)
+  const [busy, setBusy] = useState(false)
+
+  const savePresence = async (next: boolean) => {
+    setBusy(true)
+    try {
+      await api.patch('/api/me/preferences', { presenceOptOut: next })
+      await refreshMe()
+      onSaved('설정을 저장했습니다.')
+    } catch (e) {
+      // 실패했으면 화면을 서버 값으로 되돌린다 — 안 되돌리면 「켠 대로 보이는데
+      // 저장은 안 된」 상태가 남는다.
+      setOptOut(me?.preferences.presenceOptOut ?? false)
+      onFailed((e as ApiError).text)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="mt-8 max-w-2xl">
+      <SectionHeading>화면과 표시</SectionHeading>
+
+      <div className="mt-3 flex flex-col gap-3">
+        <div>
+          <span className="text-label text-ink-secondary">테마</span>
+          <div className="mt-1 flex gap-1" role="group" aria-label="테마">
+            {([['system', '시스템'], ['light', '밝게'], ['dark', '어둡게']] as const).map(([v, label]) => (
+              <button
+                key={v}
+                disabled={busy}
+                aria-pressed={theme === v}
+                onClick={() => setTheme(v)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-label disabled:opacity-50',
+                  theme === v ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="flex max-w-md items-start gap-2">
+          <input
+            type="checkbox"
+            checked={optOut}
+            disabled={busy}
+            onChange={(e) => { setOptOut(e.target.checked); void savePresence(e.target.checked) }}
+            className="mt-0.5"
+          />
+          <span>
+            <span className="text-body-sm text-foreground">보고 있는 중을 남에게 알리지 않기</span>
+            <span className="mt-0.5 block text-label text-ink-secondary">
+              켜면 내가 어느 이슈를 열어 두고 있는지 팀에 뜨지 않습니다. 내 화면에서는 남이 그대로 보입니다.
+            </span>
+          </span>
+        </label>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * 무엇이 나에게 알림으로 오는가.
+ *
+ * **읽기 전용이다.** 어떤 사건이 누구에게 가는지는 팀의 알림 스킴이 정하고, 개인이
+ * 끄고 켜는 것이 아니다. 그래도 보여 주는 이유는 「왜 나는 이 알림을 못 받았나」를
+ * 사람이 혼자 확인할 수 있어야 하기 때문이다 — 지금은 물어볼 곳이 없다.
+ */
+function Notifications() {
+  const [subs, setSubs] = useState<Array<{ event: string; enabled: boolean; blockedByScheme: boolean }> | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    void api.get<{ subscriptions: Array<{ event: string; enabled: boolean; blockedByScheme: boolean }> }>('/api/me/notifications')
+      .then((r) => setSubs(r.subscriptions))
+      .catch(() => setFailed(true))
+  }, [])
+
+  if (failed) return null
+
+  return (
+    <section className="mt-8 max-w-2xl">
+      <SectionHeading>알림</SectionHeading>
+      <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+        어떤 일이 나에게 오는지는 <strong className="font-semibold text-foreground">팀의 알림 규칙</strong>이 정합니다.
+        여기서는 지금 규칙을 확인만 합니다.
+      </p>
+
+      {subs === null
+        ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">불러오는 중…</p>
+        : (
+          <ul className="m-0 mt-3 list-none rounded-md border border-line bg-panel">
+            {subs.map((s) => (
+              <li key={s.event} className="flex items-center gap-2 border-b border-line px-3 py-1.5 text-body-sm last:border-b-0">
+                <span className="flex-1 text-foreground">{NOTIFY_LABEL[s.event] ?? s.event}</span>
+                {s.blockedByScheme
+                  ? <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">팀 규칙에서 꺼짐</span>
+                  : <span className="flex-none rounded-sm bg-success-surface px-1.5 py-0.5 text-label text-success">받음</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
+  )
+}
+
+/** 사건 이름을 사람 말로. `issue.assigned` 가 그대로 뜨면 읽는 사람이 코드를 봐야 한다. */
+const NOTIFY_LABEL: Record<string, string> = {
+  'issue.assigned': '나에게 이슈가 배정될 때',
+  'issue.transitioned': '내 이슈의 상태가 바뀔 때',
+  'issue.commented': '내 이슈에 코멘트가 달릴 때',
+  'doc.promoted': '문서가 팀 문서로 승격될 때',
+  'approval.created': '내 승인이 필요할 때',
 }
 
 /**

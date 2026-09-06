@@ -44,6 +44,19 @@ export const MeResponse = z
     permissions: z.array(z.string().min(1)),
     /** 전원 자동 참여. 고르는 절차가 없어 서버가 그냥 내려준다. */
     projectId: Ulid,
+    /**
+     * 나에게만 적용되는 값. **부팅 응답에 같이 실어 준다.**
+     *
+     * 따로 `GET /api/me/preferences` 를 두면 내 설정 화면이 열릴 때마다 한 번 더
+     * 물어야 하고, 그 사이 화면은 기본값을 그렸다가 다시 그린다 — 깜빡인다(R-1).
+     */
+    preferences: z
+      .object({
+        theme: z.enum(['system', 'light', 'dark']),
+        /** 「지금 보고 있는 중」을 남에게 알리지 않는다. */
+        presenceOptOut: z.boolean(),
+      })
+      .strict(),
   })
   .strict()
 export type MeResponse = z.infer<typeof MeResponse>

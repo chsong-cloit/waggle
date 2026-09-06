@@ -13,6 +13,39 @@ import { currentProjectId } from '../../current-project.js'
  * A-18: 팀·계정·역할은 서버 구축 시점에 고정된다. 앱에 만드는 화면이 없다.
  * 토큰은 랜덤 32바이트 → base64url. 해시(SHA-256)만 DB에 저장한다.
  */
+/** 계약(`MeResponse`)이 인정하는 테마. 여기 없는 값은 저장하지 않는다. */
+const THEMES = ['system', 'light', 'dark']
+
+/**
+ * 홈 섹션 — **순서가 곧 이 배열의 순서다.**
+ *
+ * `waiting` 은 항상 맨 앞이다. 「나를 기다리는 것」은 처리하기 전까지 내려가지 않는
+ * 것이 홈의 규칙이라(R-10), 사람이 내려 두면 그 규칙이 사라진다.
+ *
+ * **아직 홈 화면은 이 순서를 읽지 않는다.** 지금 홈은 「일정」과 「스프린트」를 한 줄에
+ * 나란히 놓는 짜인 배치라, 자유 재정렬을 받으려면 레이아웃부터 다시 정해야 한다.
+ * 그래서 `PUT /api/me/home-layout` 은 아직 화면에 안 붙어 있다(배선 기준선에 있다).
+ * 여기 있는 것은 **그때까지 쓰레기 값이 쌓이지 않게** 하는 검증이다.
+ */
+const HOME_SECTIONS = ['waiting', 'myIssues', 'schedule', 'sprint'] as const
+const PINNED_SECTION = 'waiting'
+
+/**
+ * 저장된 배치를 **믿지 않고 다시 세운다.**
+ *
+ * 저장은 사람이 그때 본 섹션 목록으로 한다. 그 뒤에 섹션이 늘거나 없어지면 저장된
+ * 배열은 낡는다 — 새 섹션이 홈에서 통째로 빠지거나, 없는 섹션 자리가 남는다.
+ * 그래서 쓸 때마다 **지금 있는 섹션**과 맞춘다: 아는 것만 순서대로, 빠진 것은 뒤에.
+ */
+function normalizeHomeLayout(raw: unknown): string[] {
+  const saved = Array.isArray(raw)
+    ? raw.map((w) => (typeof w === 'string' ? w : (w as { id?: unknown })?.id)).filter((id): id is string => typeof id === 'string')
+    : []
+  const known = saved.filter((id) => (HOME_SECTIONS as readonly string[]).includes(id) && id !== PINNED_SECTION)
+  const rest = HOME_SECTIONS.filter((id) => id !== PINNED_SECTION && !known.includes(id))
+  return [PINNED_SECTION, ...new Set([...known, ...rest])]
+}
+
 @Injectable()
 export class AuthService {
   constructor(private readonly prisma: PrismaService) {}
@@ -121,11 +154,14 @@ export class AuthService {
     aiConnected: boolean
     permissions: string[]
     projectId: string
+    /** 내 설정 화면이 «지금 값»을 그릴 수 있게. 없으면 화면이 기본값을 지어내야 한다. */
+    preferences: { theme: string; presenceOptOut: boolean }
   }> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } })
     if (!user || !user.active) return null as never
 
     const team = await this.prisma.team.findFirst()
+    const pref = await this.prisma.userPreference.findUnique({ where: { userId } })
 
     // AI 연결 여부 — LLM 단일 포트에 헬스 체크(A-3)
     const aiConnected = await this.checkAiConnected()
@@ -146,6 +182,11 @@ export class AuthService {
       aiConnected,
       permissions,
       projectId: await currentProjectId(this.prisma),
+      preferences: {
+        // 계약 밖 값이 예전에 들어갔을 수 있다 — 화면에 그대로 내보내면 부팅이 계약을 어긴다.
+        theme: (THEMES.includes(pref?.theme ?? '') ? pref!.theme : 'system') as 'system' | 'light' | 'dark',
+        presenceOptOut: (pref?.notifications as any)?.presenceOptOut ?? false,
+      },
     }
   }
 
@@ -187,7 +228,6 @@ export class AuthService {
 
   // ===== P7: 내 설정 =====
 
-  /** `PATCH /api/me/profile` — 프로필 수정 */
   /** `GET /api/members` — 팀 사람 목록. 비활성도 남긴다(과거 담당을 지우지 않는다). */
   async members(): Promise<Array<{ id: string; name: string; loginId: string; role: string; active: boolean }>> {
     const users = await this.prisma.user.findMany({
@@ -419,8 +459,31 @@ export class AuthService {
 
   async updateProfile(userId: string, body: { name?: string; email?: string }) {
     const data: any = {}
-    if (body.name !== undefined) data.name = body.name
-    if (body.email !== undefined) data.email = body.email
+
+    if (body.name !== undefined) {
+      // 이름은 화면 어디서나 사람을 가리키는 유일한 표시다 — 담당·보고자·감사 기록이
+      // 전부 이름으로 뜬다. 빈 이름을 받으면 그 사람이 «누구»인지 말할 수 없게 된다.
+      const name = body.name.trim()
+      if (name.length === 0 || name.length > 40) {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '이름은 1~40자로 적어 주세요.' })
+      }
+      data.name = name
+    }
+
+    if (body.email !== undefined) {
+      // 빈 문자열은 «지운다»는 뜻이다. 형식은 최소한만 본다 — 사내 주소 규칙을 모르는
+      // 채로 촘촘하게 막으면 정상 주소를 거절한다.
+      const email = body.email.trim()
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '메일 주소 형식이 아닙니다.' })
+      }
+      data.email = email || null
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '바꿀 내용이 없습니다.' })
+    }
+
     return this.prisma.user.update({ where: { id: userId }, data, select: { id: true, name: true, email: true } })
   }
 
@@ -429,11 +492,18 @@ export class AuthService {
     const existing = await this.prisma.userPreference.findUnique({ where: { userId } })
     const current = (existing?.notifications as any) ?? {}
     if (body.presenceOptOut !== undefined) current.presenceOptOut = body.presenceOptOut
-    
+
     const data: any = {}
-    if (body.theme !== undefined) data.theme = body.theme
+    if (body.theme !== undefined) {
+      // 계약이 세 값으로 못 박혀 있다(`MeResponse.preferences.theme`). 여기서 안 막으면
+      // 아무 문자열이나 들어가고, 부팅 응답이 자기 계약을 어기게 된다.
+      if (!THEMES.includes(body.theme)) {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '테마 값이 올바르지 않습니다.' })
+      }
+      data.theme = body.theme
+    }
     data.notifications = current
-    
+
     const pref = await this.prisma.userPreference.upsert({
       where: { userId },
       create: { userId, ...data },
@@ -455,14 +525,16 @@ export class AuthService {
 
   /** `PUT /api/me/home-layout` — 홈 위젯 순서 (대기 제거 불가, UserPreference에 저장) */
   async updateHomeLayout(userId: string, widgets: Array<{ id: string; order: number }>) {
-    if (!widgets.some((w) => w.id === 'waiting')) {
-      widgets.unshift({ id: 'waiting', order: -1 })
-    }
+    // 받은 것을 그대로 믿지 않는다. 모르는 섹션 이름이 들어오면 홈이 빈 자리를 그리고,
+    // 「대기」가 빠지면 처리 안 한 것이 화면에서 사라진다. 읽을 때와 **같은 함수**로
+    // 세운다 — 저장하는 쪽과 읽는 쪽이 다르게 판단하면 그 차이는 화면에서 안 보인다.
+    const order = normalizeHomeLayout([...widgets].sort((a, b) => a.order - b.order).map((w) => w.id))
+
     await this.prisma.userPreference.upsert({
       where: { userId },
-      create: { userId, homeLayout: widgets as any },
-      update: { homeLayout: widgets as any },
+      create: { userId, homeLayout: order as any },
+      update: { homeLayout: order as any },
     })
-    return { widgets }
+    return { widgets: order.map((id, i) => ({ id, order: i })) }
   }
 }

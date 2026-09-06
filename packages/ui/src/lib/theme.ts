@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { api, getAccessToken } from '@/lib/api'
 
 /**
  * 테마 선택 — 시스템 / 라이트 / 다크.
@@ -59,7 +60,20 @@ function snapshot(): ThemeChoice {
   return current
 }
 
-export function setTheme(next: ThemeChoice): void {
+/**
+ * @param persist 서버에도 남길 것인가. 기본은 «남긴다».
+ *
+ * **왜 서버에도 남기나** — 이 값은 사람 것이지 브라우저 것이 아니다. 회사 PC 에서
+ * 어둡게 해 뒀는데 노트북에서 다시 밝게 뜨면, 사람은 설정이 안 먹었다고 읽는다.
+ *
+ * **그런데 `localStorage` 도 계속 쓴다.** 첫 페인트 «전»에 칠하는 것은
+ * `public/theme-init.js` 이고, 그때는 아직 서버에 물어볼 수 없다. 서버 값은 부팅
+ * 응답으로 와서 로컬을 덮는다(`bootstrap`).
+ *
+ * 서버 저장은 **실패해도 조용히 넘어간다.** 테마는 편의 설정이라, 저장에 실패했다고
+ * 방금 칠한 화면을 되돌리면 그게 더 이상하다.
+ */
+export function setTheme(next: ThemeChoice, persist = true): void {
   try {
     window.localStorage.setItem(THEME_KEY, next)
   } catch {
@@ -68,6 +82,11 @@ export function setTheme(next: ThemeChoice): void {
   current = next
   paint(next)
   for (const notify of listeners) notify()
+
+  // 로그인 전(로그인 화면·시안 프리뷰)에는 남길 곳이 없다.
+  if (persist && getAccessToken()) {
+    void api.patch('/api/me/preferences', { theme: next }).catch(() => undefined)
+  }
 }
 
 function subscribe(onChange: () => void): () => void {
