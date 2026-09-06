@@ -80,6 +80,32 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return parsed as T
 }
 
+/**
+ * 인증이 필요한 파일을 **그릴 수 있는 주소**로 바꾼다.
+ *
+ * `<img src="/api/...">` 는 헤더를 못 실어서 401 로 끝난다. 토큰을 주소에 붙이면
+ * 프록시 로그·이력에 남는다 — 스트림에서 `EventSource` 를 버린 것과 같은 이유다.
+ * 그래서 여기서 한 번 받아 `blob:` 주소로 바꾼다.
+ *
+ * **다 쓰면 `URL.revokeObjectURL` 로 놓아야 한다.** 안 놓으면 탭을 닫을 때까지
+ * 그림이 메모리에 남는다.
+ */
+export async function blobUrl(path: string): Promise<string> {
+  const token = accessTokenGetter()
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    })
+  } catch {
+    throw new ApiError(0, { code: 'unreachable', message: '서버에 연결할 수 없습니다' })
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, { code: 'target_gone', message: '파일을 가져오지 못했습니다.' })
+  }
+  return URL.createObjectURL(await res.blob())
+}
+
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}),

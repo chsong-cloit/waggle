@@ -11,6 +11,9 @@ import {
   docSectionRef,
   extractJson,
   parseDocSectionRef,
+  imageGroundRef,
+  parseImageGroundRef,
+  imageSection,
   renderSections,
   resolveCites,
   toGrounds,
@@ -77,4 +80,29 @@ test('빈 절은 제목으로 대체 인용된다', () => {
 test('같은 절을 여러 후보가 인용해도 근거 행은 하나', () => {
   const s1 = sec(1)
   assert.equal(dedupeSections([s1, sec(2), { ...s1 }]).length, 2)
+})
+
+/* ── 그림 근거 ─────────────────────────────────────────
+ *
+ * 그림 근거의 refId 는 **첨부 id 하나가 아니라 «첨부 id + 내용 해시»** 다.
+ * 첨부를 지우면 행은 없어지지만 파일은 남으므로, 해시가 있어야 「그때 본 그림」을
+ * 다시 꺼낼 수 있다. 여기서 지키는 것은 그 표기가 왕복한다는 것 하나다.
+ */
+
+test('그림 근거는 첨부 id 와 해시를 함께 적는다', () => {
+  assert.equal(imageGroundRef('att1', 'abc123'), 'att1#abc123')
+  assert.deepEqual(parseImageGroundRef('att1#abc123'), { attachmentId: 'att1', sha256: 'abc123' })
+})
+
+test('해시가 없으면 첨부 id 만 적는다 — 옛 첨부는 아직 해시가 없다', () => {
+  assert.equal(imageGroundRef('att1', null), 'att1')
+  assert.deepEqual(parseImageGroundRef('att1'), { attachmentId: 'att1', sha256: null })
+})
+
+test('imageSection 이 만든 근거는 해시를 잃지 않는다', () => {
+  const [g] = toGrounds([imageSection('att9', 'bug.png', 'image/png', 'deadbeef')])
+  assert.equal(g.kind, 'image')
+  assert.equal(g.refId, 'att9#deadbeef')
+  // 첨부 행이 지워져도 「무엇이었는지」가 남아야 한다 — 이름은 quote 로 간다.
+  assert.match(g.quote, /bug\.png/)
 })

@@ -24,6 +24,11 @@ export interface VisionImage {
   /** 근거를 되짚을 수 있게 — 어디서 온 그림인가. */
   sourceKind: 'attachment' | 'artifact' | 'file'
   sourceId: string
+  /**
+   * 내용 해시. **원본 행이 지워져도 근거가 이 그림을 다시 찾게 하는 열쇠다**
+   * (`imageGroundRef`). 아직 옮기지 않은 옛 첨부는 없을 수 있어 선택 항목이다.
+   */
+  sourceSha?: string | null
 }
 
 /**

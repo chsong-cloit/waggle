@@ -3,7 +3,7 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { FileStoreService } from '../storage/file-store.service.js'
 import { isRenderableImage, type VisionImage } from '../llm/vision.js'
-import { imageSection, type Section } from '../llm/grounding.js'
+import { imageSection, parseImageGroundRef, IMAGE_KIND, type Section } from '../llm/grounding.js'
 
 /**
  * 첨부 서비스 — `issue` 화면(R-26).
@@ -98,8 +98,30 @@ export class AttachmentService {
 
     if (attachment.sha256) {
       const stillUsed = await this.prisma.attachment.count({ where: { sha256: attachment.sha256 } })
-      if (stillUsed === 0) await this.files.remove(attachment.sha256)
+      if (stillUsed === 0 && !(await this.usedAsGround(attachment.sha256))) {
+        await this.files.remove(attachment.sha256)
+      }
     }
+  }
+
+  /**
+   * 이 그림이 **AI 산출물의 근거**로 쓰였는가.
+   *
+   * 쓰였으면 첨부를 지워도 파일을 지우지 않는다. 근거는 「그때 이 그림을 보고 만들었다」는
+   * 기록이고, 파일을 지우면 그 기록이 가리키는 곳이 빈다 — 「근거 없는 산출물은 없다」
+   * (A-12)가 **첨부 삭제 한 번으로 깨진다.**
+   *
+   * 문서 근거가 편집 중 본문 대신 승인 스냅샷을 가리키는 것과 같은 이유다: 근거로 쓰인
+   * 순간 그 내용은 **누구의 소유도 아닌 기록**이 된다.
+   *
+   * 판정은 refId 로 한다 — `첨부id#해시` 표기라 해시가 뒤에 붙는다(`imageGroundRef`).
+   */
+  private async usedAsGround(sha256: string): Promise<boolean> {
+    const hit = await this.prisma.provenance.findFirst({
+      where: { kind: IMAGE_KIND, refId: { endsWith: `#${sha256}` } },
+      select: { id: true },
+    })
+    return hit !== null
   }
 
   /** `GET /api/attachments/:id` — 내려받기 */
@@ -145,6 +167,38 @@ export class AttachmentService {
   }
 
   /**
+   * `GET /api/grounds/:id/image` — **근거로 쓰인 그림**을 파일로.
+   *
+   * 첨부 내려받기(`GET /api/attachments/:id`)와 따로 두는 이유는 하나다: 저쪽은 첨부 행이
+   * 있어야 하고, 여기는 **행이 없어도 나와야 한다.** 첨부를 지운 뒤에도 되짚기가
+   * 「그때 본 그림」을 보여 줄 수 있어야 A-12 가 유지된다.
+   *
+   * 파일이 살아 있는 것은 `remove()` 가 근거로 쓰인 해시를 지우지 않기 때문이다.
+   */
+  async groundImage(refId: string): Promise<{ filename: string; mimeType: string; data: Buffer }> {
+    const { attachmentId, sha256 } = parseImageGroundRef(refId)
+
+    const attachment = await this.prisma.attachment.findUnique({ where: { id: attachmentId } })
+    if (attachment) {
+      const data = await this.contentOf(attachment)
+      if (data) return { filename: attachment.filename, mimeType: attachment.mimeType, data }
+    }
+
+    // 첨부는 없고 보관된 파일만 남은 경우. 이름은 남기지 못하므로 해시 앞자리를 쓴다 —
+    // 「무엇인지 모를 파일」보다는 「어느 내용인지 특정되는 파일」이 낫다.
+    if (!sha256) {
+      throw new NotFoundException({ code: 'target_gone', message: '이 근거의 그림은 보관되어 있지 않습니다.' })
+    }
+    let data: Buffer
+    try {
+      data = await this.files.read(sha256)
+    } catch {
+      throw new NotFoundException({ code: 'target_gone', message: '이 근거의 그림은 보관되어 있지 않습니다.' })
+    }
+    return { filename: `${sha256.slice(0, 12)}.img`, mimeType: sniffMime(data), data }
+  }
+
+  /**
    * 이 이슈(에픽 포함)에 붙은 **그림**을 모델에 실을 수 있는 모양으로.
    *
    * **한 곳에만 둔다.** 에픽 AI 와 이슈 AI 가 각자 만들면 「에픽에서는 사진이 보이는데
@@ -157,7 +211,7 @@ export class AttachmentService {
     const rows = await this.prisma.attachment.findMany({
       where: { issueId },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, filename: true, mimeType: true },
+      select: { id: true, filename: true, mimeType: true, sha256: true },
     })
     const out: VisionImage[] = []
     for (const row of rows) {
@@ -171,6 +225,7 @@ export class AttachmentService {
         label: row.filename,
         sourceKind: 'attachment',
         sourceId: row.id,
+        sourceSha: row.sha256,
       })
     }
     return out
@@ -184,8 +239,28 @@ export class AttachmentService {
    */
   async imageSectionsFor(issueId: string, limit: number): Promise<Section[]> {
     const images = await this.imagesFor(issueId, limit)
-    return images.map((i) => imageSection(i.sourceId, i.label, i.mimeType))
+    return images.map((i) => imageSection(i.sourceId, i.label, i.mimeType, i.sourceSha ?? null))
   }
+}
+
+/**
+ * 내용 앞머리로 형식을 가린다.
+ *
+ * 첨부 행이 지워진 근거 그림에는 **이름이 없다** — 이름이 곧 확장자였으므로 `guessMime`
+ * 을 쓸 수 없다. 그림 네 형식은 앞 몇 바이트가 고정이라 내용만으로 갈린다.
+ * 못 가리면 png 로 우기지 않고 `octet-stream` 으로 둔다 — 브라우저가 잘못 그리는 것보다
+ * 「못 열었다」가 낫다.
+ */
+function sniffMime(data: Buffer): string {
+  if (data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return 'image/png'
+  }
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg'
+  if (data.length >= 6 && data.subarray(0, 6).toString('ascii').startsWith('GIF8')) return 'image/gif'
+  if (data.length >= 12 && data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return 'image/webp'
+  }
+  return 'application/octet-stream'
 }
 
 /** 확장자로 짐작한다 — 브라우저가 파일을 열 수 있게 하는 최소한의 성의. */

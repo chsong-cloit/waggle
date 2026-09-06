@@ -49,16 +49,45 @@ export const IMAGE_KIND = 'image'
  * 본문에 그림 자체는 못 넣으므로 **이름과 형식만** 적는다. 모델은 이 번호를 인용하고,
  * 사람은 되짚기에서 그 첨부를 열어 같은 그림을 본다.
  */
-export function imageSection(attachmentId: string, filename: string, mimeType: string): Section {
+export function imageSection(
+  attachmentId: string,
+  filename: string,
+  mimeType: string,
+  sha256: string | null,
+): Section {
   return {
     kind: IMAGE_KIND,
-    docId: attachmentId,
+    docId: imageGroundRef(attachmentId, sha256),
     docTitle: `그림 · ${filename}`,
     snapshotId: attachmentId,
     anchor: 'image',
     heading: '첨부 이미지',
     body: `${filename} (${mimeType}) — 이 대화에 함께 실린 그림입니다. 그림에서 실제로 보이는 것만 쓰세요.`,
   }
+}
+
+/**
+ * `image` 근거의 refId 표기 — «첨부 id + 내용 해시».
+ *
+ * 첨부 id 만 적으면 **첨부를 지우는 순간 근거가 죽는다.** 그런데 근거는 「그때 이 그림을
+ * 봤다」는 기록이므로, 원본을 지웠다고 해서 사라지면 안 된다(A-12).
+ *
+ * 첨부 파일은 T6 이후 **내용 해시가 이름인 파일**로 저장된다. 해시를 함께 적어 두면
+ * 첨부 행이 없어져도 파일에서 같은 그림을 다시 꺼낼 수 있다 — 문서 근거가 편집 중
+ * 본문 대신 **승인 스냅샷**을 가리키는 것과 같은 이유다.
+ *
+ * 둘 다 적는 이유: 첨부가 살아 있으면 「원본 첨부 열기」로 이슈까지 갈 수 있어야 하고,
+ * 죽었으면 그림만이라도 나와야 한다.
+ */
+export function imageGroundRef(attachmentId: string, sha256: string | null): string {
+  return sha256 ? `${attachmentId}#${sha256}` : attachmentId
+}
+
+/** 표기 해석. 해시가 없는 옛 근거(첨부 id 단독)도 읽을 수 있게 둔다. */
+export function parseImageGroundRef(refId: string): { attachmentId: string; sha256: string | null } {
+  const i = refId.indexOf('#')
+  if (i <= 0) return { attachmentId: refId, sha256: null }
+  return { attachmentId: refId.slice(0, i), sha256: refId.slice(i + 1) }
 }
 
 /**
@@ -286,6 +315,14 @@ export interface ResolvedGround {
   attachmentId?: string
   attachmentName?: string
   attachmentMime?: string
+  /** 그림 근거의 내용 해시. 첨부가 지워져도 이것으로 파일을 꺼낸다. */
+  imageSha?: string
+  /**
+   * 원본 첨부는 지워졌고 **보관된 그림만** 남았다.
+   *
+   * 화면이 이것을 알아야 「원본 첨부 열기」를 내밀지 않는다 — 눌러도 갈 곳이 없다.
+   */
+  attachmentGone?: boolean
 }
 
 /**
@@ -332,18 +369,33 @@ export async function resolveGround(
   }
 
   if (g.kind === IMAGE_KIND) {
+    const { attachmentId, sha256 } = parseImageGroundRef(g.refId)
     const attachment = await prisma.attachment.findUnique({
-      where: { id: g.refId },
-      select: { id: true, filename: true, mimeType: true, issueId: true },
+      where: { id: attachmentId },
+      select: { id: true, filename: true, mimeType: true, issueId: true, sha256: true },
     })
+
+    if (attachment) {
+      return {
+        ...g,
+        attachmentId: attachment.id,
+        attachmentName: attachment.filename,
+        attachmentMime: attachment.mimeType,
+        imageSha: attachment.sha256 ?? sha256 ?? undefined,
+        issueId: attachment.issueId ?? undefined,
+      }
+    }
+
     // 첨부가 지워졌어도 근거 칩을 지우지 않는다 — 「그때 이 그림을 봤다」는 사실은 남는다.
-    if (!attachment) return { ...g, gone: true }
+    // 해시가 있으면 파일이 남아 있으므로 그림 자체를 계속 보여 줄 수 있다. 해시가 없는
+    // 옛 근거만 «사라짐»이다.
+    if (!sha256) return { ...g, gone: true }
     return {
       ...g,
-      attachmentId: attachment.id,
-      attachmentName: attachment.filename,
-      attachmentMime: attachment.mimeType,
-      issueId: attachment.issueId ?? undefined,
+      attachmentGone: true,
+      imageSha: sha256,
+      // 이름은 근거를 만들 때 quote 에 넣어 뒀다 — 첨부 행이 없어도 「무엇이었는지」는 남는다.
+      attachmentName: g.quote.replace(/^그림 · /, '') || '이름 없는 그림',
     }
   }
 

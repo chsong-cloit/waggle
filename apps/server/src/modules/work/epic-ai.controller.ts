@@ -1,9 +1,10 @@
-import { Controller, Get, Post, Body, Param, Req, HttpCode } from '@nestjs/common'
-import type { FastifyRequest } from 'fastify'
+import { Controller, Get, Post, Body, Param, Req, Res, HttpCode, NotFoundException } from '@nestjs/common'
+import type { FastifyRequest, FastifyReply } from 'fastify'
 import { EpicAiService } from './epic-ai.service.js'
+import { AttachmentService } from './attachment.service.js'
 import { RunService } from '../llm/run.service.js'
 import { PrismaService } from '../../prisma.service.js'
-import { resolveGround } from '../llm/grounding.js'
+import { resolveGround, IMAGE_KIND } from '../llm/grounding.js'
 
 /**
  * 에픽 AI 컨트롤러 — «AI로 채우기» · «이슈로 쪼개기» · 근거 조회 · 실행 이력.
@@ -17,6 +18,7 @@ export class EpicAiController {
     private readonly epicAi: EpicAiService,
     private readonly runs: RunService,
     private readonly prisma: PrismaService,
+    private readonly attachments: AttachmentService,
   ) {}
 
   /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
@@ -87,6 +89,26 @@ export class EpicAiController {
       return { code: 'target_gone', message: '대상이 사라졌습니다.' }
     }
     return resolved
+  }
+
+  /**
+   * `GET /api/grounds/:id/image` — 근거로 쓰인 그림.
+   *
+   * **첨부가 지워진 뒤에도 나온다.** 근거는 「그때 이 그림을 보고 만들었다」는 기록이라
+   * 원본을 지웠다고 사라지면 안 된다(A-12). 파일이 남아 있는 것은 첨부 삭제가 근거로
+   * 쓰인 해시를 건너뛰기 때문이다(`AttachmentService.usedAsGround`).
+   */
+  @Get('grounds/:id/image')
+  async groundImage(@Param('id') id: string, @Res() reply: FastifyReply) {
+    const provenance = await this.prisma.provenance.findUnique({ where: { id } })
+    if (!provenance || provenance.kind !== IMAGE_KIND) {
+      throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    }
+    const file = await this.attachments.groundImage(provenance.refId)
+    void reply
+      .header('content-type', file.mimeType)
+      .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
+      .send(file.data)
   }
 
   /** `GET /api/runs/:runId` — 실행 이력 */

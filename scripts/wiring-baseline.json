@@ -7,7 +7,6 @@
     "DELETE /api/saved-filters/:id/subscribe",
     "DELETE /api/sessions/:id/grants/:grantId",
     "GET /api/docs/snapshot/:snapshotId/section/:anchor",
-    "GET /api/grounds/:id",
     "GET /api/issues/:id/calendar-links",
     "GET /api/me/notifications",
     "GET /api/projects/:id/reports/metrics",

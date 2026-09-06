@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, blobUrl } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
@@ -37,6 +37,11 @@ const RUN_KIND_LABEL: Record<string, string> = {
   issue_draft: '설명 채우기', session_turn: '세션 턴', skill: '스킬 실행',
   retro: '회고 초안', notes: '릴리스 설명', rule: '자동화 규칙',
   query_draft: '조건 만들기', skill_draft: '스킬 초안',
+}
+/** 근거 종류를 사람 말로. 표에 `doc_section` 이 그대로 뜨면 읽는 사람이 코드를 봐야 한다. */
+const GROUND_KIND_LABEL: Record<string, string> = {
+  doc_section: '문서 절', issue: '이슈', image: '그림', user_input: '적어 준 말',
+  run: '다른 실행', symbol: '코드', calendar_event: '일정',
 }
 const RUN_STATE_LABEL: Record<string, string> = {
   queued: '대기', running: '도는 중', awaiting: '되묻는 중', done: '완료', failed: '실패', cancelled: '취소됨',
@@ -213,9 +218,10 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
   const [err, setErr] = useState<string | null>(null)
   const [openStep, setOpenStep] = useState<string | null>(null)
   const [compare, setCompare] = useState<{ ground: Ground; then: string; now: string } | null>(null)
+  const [image, setImage] = useState<{ groundId: string; label: string } | null>(null)
 
   useEffect(() => {
-    setRun(null); setErr(null); setCompare(null)
+    setRun(null); setErr(null); setCompare(null); setImage(null)
     void api.get<RunDetail>(`/api/runs/${runId}`).then(setRun).catch((e) => setErr((e as ApiError).message))
   }, [runId])
 
@@ -248,23 +254,34 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
               {grounds.map((g) => (
                 <li key={g.id} className="flex items-center gap-2 border-b border-line py-1.5 text-body-sm last:border-b-0">
                   <span className="flex-1 truncate text-foreground">{g.quote || g.refId}</span>
-                  <span className="flex-none text-label text-ink-secondary">{g.kind}</span>
-                  <button
-                    onClick={async () => {
-                      try {
-                        const r = await api.get<{ then?: string; now?: string; body?: string }>(`/api/runs/${runId}/grounds/${run.artifacts.find((a) => a.grounds.some((x) => x.id === g.id))?.id ?? ''}`)
-                        setCompare({ ground: g, then: r.then ?? r.body ?? '', now: r.now ?? '' })
-                      } catch (e) { setErr((e as ApiError).message) }
-                    }}
-                    className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
-                  >
-                    승인 당시 원문
-                  </button>
+                  <span className="flex-none text-label text-ink-secondary">{GROUND_KIND_LABEL[g.kind] ?? g.kind}</span>
+                  {g.kind === 'image' ? (
+                    <button
+                      onClick={() => setImage({ groundId: g.id, label: g.quote || g.refId })}
+                      className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                    >
+                      그때 본 그림
+                    </button>
+                  ) : (
+                    <button
+                      onClick={async () => {
+                        try {
+                          const r = await api.get<{ then?: string; now?: string; body?: string }>(`/api/runs/${runId}/grounds/${run.artifacts.find((a) => a.grounds.some((x) => x.id === g.id))?.id ?? ''}`)
+                          setCompare({ ground: g, then: r.then ?? r.body ?? '', now: r.now ?? '' })
+                        } catch (e) { setErr((e as ApiError).message) }
+                      }}
+                      className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                    >
+                      승인 당시 원문
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
       </Section>
+
+      {image && <GroundImage groundId={image.groundId} label={image.label} onClose={() => setImage(null)} />}
 
       {compare && (
         <div className="mt-2 rounded-lg border border-line bg-panel p-3">
@@ -369,5 +386,73 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       </div>
       <div className="mt-1.5">{children}</div>
     </section>
+  )
+}
+
+/**
+ * 근거로 쓰인 그림 한 장.
+ *
+ * **첨부가 지워진 뒤에도 뜬다.** 근거는 「그때 이 그림을 보고 만들었다」는 기록이라
+ * 원본을 지웠다고 사라지면 되짚기가 성립하지 않는다(A-12). 서버는 근거로 쓰인 파일을
+ * 첨부 삭제에서 건너뛰고, 여기서는 그 파일을 `grounds/:id/image` 로 가져온다.
+ *
+ * 원본이 없어졌으면 **그 사실을 적는다** — 「원본 첨부 열기」를 내밀어 놓고 눌렀을 때
+ * 아무 일도 안 일어나는 것이 제일 나쁘다.
+ */
+function GroundImage({ groundId, label, onClose }: { groundId: string; label: string; onClose: () => void }) {
+  const [src, setSrc] = useState<string | null>(null)
+  const [meta, setMeta] = useState<{ attachmentGone?: boolean; issueId?: string; attachmentId?: string } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+
+  useEffect(() => {
+    let url: string | null = null
+    let alive = true
+
+    void api.get<{ attachmentGone?: boolean; issueId?: string; attachmentId?: string }>(`/api/grounds/${groundId}`)
+      .then((r) => { if (alive) setMeta(r) })
+      .catch(() => undefined)
+
+    void blobUrl(`/api/grounds/${groundId}/image`)
+      .then((u) => {
+        url = u
+        // 이미 닫혔으면 바로 놓는다 — 안 그러면 탭을 닫을 때까지 남는다.
+        if (alive) setSrc(u)
+        else URL.revokeObjectURL(u)
+      })
+      .catch((e) => { if (alive) setFailed((e as ApiError).text) })
+
+    return () => {
+      alive = false
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [groundId])
+
+  return (
+    <div className="mt-2 rounded-lg border border-line bg-panel p-3">
+      <div className="flex items-center gap-2">
+        <span className="text-body-sm font-semibold text-foreground">{label}</span>
+        <span className="text-label text-ink-secondary">실행이 본 그림</span>
+        <div className="flex-1" />
+        <button onClick={onClose} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+      </div>
+
+      {meta?.attachmentGone && (
+        <p className="m-0 mt-2 rounded-md bg-warning-surface px-2 py-1 text-label text-warning">
+          원본 첨부는 삭제되었습니다 — 근거로 보관된 그림입니다.
+        </p>
+      )}
+
+      {failed
+        ? <p className="m-0 mt-2 text-body-sm text-danger">{failed}</p>
+        : src
+          ? <img src={src} alt={label} className="mt-2 max-h-[28rem] max-w-full rounded-md border border-line object-contain" />
+          : <p className="m-0 mt-2 text-body-sm text-ink-secondary">불러오는 중…</p>}
+
+      {meta?.issueId && !meta.attachmentGone && (
+        <p className="m-0 mt-2 text-label text-ink-secondary">
+          <a href={`#issue?id=${meta.issueId}`} className="text-accent hover:underline">원본이 붙은 이슈 열기</a>
+        </p>
+      )}
+    </div>
   )
 }
