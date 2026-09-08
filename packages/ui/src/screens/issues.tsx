@@ -924,10 +924,14 @@ function SaveCondition({ node, onSaved, disabled }: { node: QueryGroup; onSaved:
   const save = async () => {
     if (!name.trim()) { setErr('조건 이름을 입력하세요.'); return }
     try {
-      const r = await api.post<{ id: string; name: string; shared: boolean }>('/api/saved-filters', {
+      // **서버가 준 것을 그대로 쓴다.** 예전에는 응답을 `{id,name,shared}` 로만 받고
+      // `ownerId: ''` 를 지어내 붙였다. 그러면 방금 저장한 조건이 «남의 것»이 되어
+      // 이름 바꾸기·삭제·팀 공유가 사라진다 — 새로고침해야 돌아오는 종류의 버그라
+      // 사람은 「내가 뭘 잘못 눌렀나」로 읽는다. 없는 값을 채워 넣지 않는다.
+      const saved = await api.post<SavedFilter>('/api/saved-filters', {
         name: name.trim(), where: node, shared,
       })
-      onSaved({ ...r, where: node, ownerId: '', subscribed: false })
+      onSaved(saved)
       setOpen(false); setName(''); setErr(null)
     } catch (e) {
       setErr((e as ApiError).message)

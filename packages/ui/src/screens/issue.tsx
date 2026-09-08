@@ -407,7 +407,10 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
             </Section>
 
             <Section id="activity" title="활동" count={activities.length > 0 ? String(activities.length) : undefined}>
-              <ActivitySection activities={activities} members={members} />
+              <ActivitySection
+                activities={activities} members={members}
+                statuses={statuses} epics={epics} sprints={sprints}
+              />
             </Section>
           </div>
         </div>
@@ -1257,7 +1260,7 @@ const FIELD_LABEL: Record<string, string> = {
   title: '제목', description: '설명', priority: '우선순위', size: '크기',
   sprintId: '스프린트', epicId: '에픽', dueOn: '종료 예정', startsOn: '시작 예정',
   dod: '완료 조건', labels: '라벨', archived: '보관', bulk_update: '일괄 편집',
-  transition_override: '예외 전이',
+  transition_override: '예외 전이', comment: '코멘트',
 }
 
 const ACTOR_STYLE: Record<string, { label: string; cls: string }> = {
@@ -1267,7 +1270,39 @@ const ACTOR_STYLE: Record<string, { label: string; cls: string }> = {
   automation: { label: '자동화', cls: 'bg-warning-surface text-warning' },
 }
 
-function ActivitySection({ activities, members }: { activities: Activity[]; members: Member[] }) {
+function ActivitySection({ activities, members, statuses, epics, sprints }: {
+  activities: Activity[]
+  members: Member[]
+  statuses: StatusRow[]
+  epics: EpicRow[]
+  sprints: SprintRow[]
+}) {
+  /**
+   * **이름을 되찾는다.**
+   *
+   * 활동 기록은 바뀐 값을 «있는 그대로» 담는다 — 상태·담당·에픽·스프린트는 그 값이
+   * id 다. 그래서 화면에는 이렇게 떴다:
+   *
+   *   상태: 01M1AK8HXHZBRVPH51RCTR5K7F → 01M1AK8HXHMBJ2GRMN6H1JAFMB
+   *
+   * 기록이 남아 있어도 사람이 못 읽으면 남지 않은 것과 같다. 이 화면은 이미 상태·팀원·
+   * 에픽·스프린트 목록을 들고 있으므로(오른쪽 레일이 그걸로 고르개를 그린다) 여기서 푼다.
+   *
+   * **못 찾으면 원래 값을 그대로 둔다.** 지워진 스프린트를 가리키는 옛 기록까지
+   * 「알 수 없음」으로 덮으면, 그때 무엇이었는지 되짚을 단서가 사라진다.
+   */
+  const nameOf = (field: string, v: unknown): string | null => {
+    if (typeof v !== 'string' || !v) return null
+    switch (field) {
+      case 'status': case 'statusId': return statuses.find((x) => x.id === v)?.name ?? null
+      case 'assignee': case 'assigneeId': return members.find((x) => x.id === v)?.name ?? null
+      case 'epicId': return epics.find((x) => x.id === v)?.title ?? null
+      case 'sprintId': return sprints.find((x) => x.id === v)?.name ?? null
+      default: return null
+    }
+  }
+  const show = (field: string, v: unknown): string => nameOf(field, v) ?? fmt(v)
+
   const [actor, setActor] = useState('')
   const [field, setField] = useState('')
 
@@ -1321,7 +1356,7 @@ function ActivitySection({ activities, members }: { activities: Activity[]; memb
                         ? <span className="text-ink-secondary"> — 사유: {(a.after as { reason?: string })?.reason ?? '없음'}</span>
                         : (a.before !== undefined || a.after !== undefined) && (
                           <span className="text-ink-secondary">
-                            : {fmt(a.before)} → {fmt(a.after)}
+                            : {show(a.field, a.before)} → {show(a.field, a.after)}
                           </span>
                         )}
                     </td>

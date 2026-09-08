@@ -10,20 +10,28 @@ import { PrismaService } from '../../prisma.service.js'
 export class SavedFilterService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * 화면에 돌려주는 **한 가지 모양.**
+   *
+   * 예전에는 `list` 만 온전했고 `create`·`update`·`clone` 은 `{id,name,shared}` 만
+   * 돌려줬다. 화면은 그 응답을 그대로 목록에 얹으므로 `ownerId` 가 빠진 행이 하나
+   * 생기고, 그러면 **방금 저장한 조건이 「남의 것」으로 보인다** — 이름 바꾸기·삭제·
+   * 팀 공유가 사라지고 구독 버튼이 뜬다. 새로고침해야 고쳐지는 종류의 버그라
+   * 「내가 뭘 잘못 눌렀나」로 읽힌다.
+   *
+   * 쓰기 응답이 읽기 응답과 다른 모양이면 언제든 다시 어긋난다. 한 군데서 만든다.
+   */
+  private shape(f: { id: string; name: string; where: unknown; shared: boolean; ownerId: string }, subscribed: boolean) {
+    return { id: f.id, name: f.name, where: f.where, shared: f.shared, ownerId: f.ownerId, subscribed }
+  }
+
   /** `GET /api/saved-filters` — 내 필터 + 공유 필터 */
   async list(userId: string) {
     const filters = await this.prisma.savedQuery.findMany({
       where: { OR: [{ ownerId: userId }, { shared: true }] },
       include: { subs: { where: { userId } } },
     })
-    return filters.map((f: any) => ({
-      id: f.id,
-      name: f.name,
-      where: f.where,
-      shared: f.shared,
-      ownerId: f.ownerId,
-      subscribed: f.subs.length > 0,
-    }))
+    return filters.map((f: any) => this.shape(f, f.subs.length > 0))
   }
 
   /** `POST /api/saved-filters` — 저장 */
@@ -37,7 +45,7 @@ export class SavedFilterService {
         shared: body.shared ?? false,
       },
     })
-    return { id: filter.id, name: filter.name, shared: filter.shared }
+    return this.shape(filter, false)
   }
 
   /** `PATCH /api/saved-filters/:id` — 수정 (본인만) */
@@ -55,7 +63,10 @@ export class SavedFilterService {
         ...(body.shared !== undefined ? { shared: body.shared } : {}),
       },
     })
-    return { id: updated.id, name: updated.name, shared: updated.shared }
+    const subscribed = await this.prisma.savedQuerySubscription.count({
+      where: { queryId: filterId, userId },
+    })
+    return this.shape(updated, subscribed > 0)
   }
 
   /** `DELETE /api/saved-filters/:id` — 삭제 (본인만) */
@@ -104,6 +115,6 @@ export class SavedFilterService {
         shared: false,
       },
     })
-    return { id: cloned.id, name: cloned.name }
+    return this.shape(cloned, false)
   }
 }
