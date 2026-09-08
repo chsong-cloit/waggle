@@ -310,7 +310,9 @@ function SessionView({
               ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 입력하세요. 로컬 폴더 접근은 필요하지 않습니다.</p>
               : (
                 <ul className="m-0 flex list-none flex-col gap-4">
-                  {[...session.turns].sort((a, b) => a.seq - b.seq).map((t) => <TurnBlock key={t.id} turn={t} onChanged={() => void load()} />)}
+                  {[...session.turns].sort((a, b) => a.seq - b.seq).map((t) => (
+                    <TurnBlock key={t.id} sessionId={sessionId} turn={t} onChanged={() => void load()} />
+                  ))}
                 </ul>
               )}
           </div>
@@ -375,14 +377,17 @@ function SessionView({
   }
 }
 
-function TurnBlock({ turn, onChanged }: { turn: Turn; onChanged: () => void }) {
+function TurnBlock({ sessionId, turn, onChanged }: { sessionId: string; turn: Turn; onChanged: () => void }) {
   const [run, setRun] = useState<RunDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [stopping, setStopping] = useState(false)
 
+  // `turn.state` 도 같이 본다 — 멈춤을 누르면 실행은 바뀌는데 `runId` 는 그대로라,
+  // 이것만 없으면 방금 멈춘 턴이 화면에서는 계속 「도는 중」으로 남는다.
   useEffect(() => {
     if (!turn.runId) return
     void api.get<RunDetail>(`/api/runs/${turn.runId}`).then(setRun).catch(() => setRun(null))
-  }, [turn.runId])
+  }, [turn.runId, turn.state])
 
   return (
     <li>
@@ -396,6 +401,32 @@ function TurnBlock({ turn, onChanged }: { turn: Turn; onChanged: () => void }) {
         <div className="min-w-0 flex-1">
           {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
           {!run && <p className="m-0 text-body-sm text-ink-secondary">아직 결과가 없습니다.</p>}
+          {/*
+            **멈출 길을 준다.**
+
+            실행이 죽어도 턴은 `running` 으로 남는다. 그러면 세션은 영원히 「도는 중」이고
+            (실제로 6일짜리가 있었다), 빠져나올 방법은 세션을 통째로 닫는 것뿐이었다 —
+            그때까지의 대화가 같이 사라진다.
+          */}
+          {turn.state === 'running' && (
+            <button
+              disabled={stopping}
+              onClick={async () => {
+                setStopping(true); setErr(null)
+                try {
+                  await api.post(`/api/doc-sessions/${sessionId}/turns/${turn.id}/cancel`, {})
+                  onChanged()
+                } catch (e) {
+                  setErr((e as ApiError).message)
+                } finally {
+                  setStopping(false)
+                }
+              }}
+              className="ml-2 rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-50"
+            >
+              {stopping ? '멈추는 중' : '멈춤'}
+            </button>
+          )}
 
           {run && (
             <>

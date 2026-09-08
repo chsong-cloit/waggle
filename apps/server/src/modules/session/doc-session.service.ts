@@ -76,6 +76,34 @@ export class DocSessionService {
     return session
   }
 
+  /**
+   * `POST /api/doc-sessions/:id/turns/:turnId/cancel` — **도는 턴을 멈춘다.**
+   *
+   * 없던 기능이다. 그래서 턴 하나가 죽으면 그 세션은 영원히 「도는 중」으로 남았고
+   * (실제로 6일짜리가 있었다), 화면에서 빠져나올 길은 **세션을 통째로 닫는 것**뿐이었다.
+   * 그때까지의 대화가 같이 사라진다.
+   *
+   * 코딩 세션은 이걸 이미 갖고 있다(`code-session.service.cancelTurn`). 같은 자리에
+   * 같은 이름으로 둔다 — 두 세션의 «멈춤»이 다른 모양이면 사람이 둘을 따로 외워야 한다.
+   */
+  async cancelTurn(id: string, turnId: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 중단할 수 있습니다.' })
+
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
+    if (!turn || turn.sessionId !== id) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
+    if (turn.state !== 'running') {
+      throw new UnprocessableEntityException({ code: 'turn_not_running', message: '실행 중인 턴만 중단할 수 있습니다.' })
+    }
+
+    if (turn.runId) await this.runs.failRun(turn.runId, 'cancelled')
+
+    return this.prisma.sessionTurn.update({
+      where: { id: turnId }, data: { state: 'cancelled' }, select: { id: true, state: true },
+    })
+  }
+
   async createTurn(id: string, userId: string, input: string) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })

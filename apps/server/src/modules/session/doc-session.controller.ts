@@ -27,6 +27,12 @@ export class DocSessionController {
     return this.sessions.createTurn(id, (req as any).userId as string, body.input)
   }
 
+  /** 도는 턴을 멈춘다 — 코딩 세션과 같은 모양. */
+  @Post(':id/turns/:turnId/cancel')
+  async cancelTurn(@Req() req: FastifyRequest, @Param('id') id: string, @Param('turnId') turnId: string) {
+    return this.sessions.cancelTurn(id, turnId, (req as any).userId as string)
+  }
+
   @Post(':id/close')
   async close(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.sessions.close(id, (req as any).userId as string)
