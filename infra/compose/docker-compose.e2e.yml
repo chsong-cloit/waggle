@@ -24,9 +24,40 @@
 name: waggle-e2e
 
 services:
+  # DB 는 앱 스택에서 빠져나갔다(`docker-compose.db.yml`). 그래서 여기서 **직접 세운다.**
+  #
+  # 그 파일을 `-f` 로 겹치면 안 된다 — 거기 볼륨은 이름이 `waggle_pgdata` 로 못 박혀
+  # 있어서, E2E 가 **개발 DB 를 그대로 잡는다.** 테스트가 남의 데이터를 지우게 된다.
+  #
+  # 자격 증명을 `${...}` 로 두지 않는 것도 같은 이유다(LLM_* 와 같다). 같은 디렉터리의
+  # `.env` 가 주입되면 여기 뜬 postgres 의 비밀번호와 앱이 쓰는 비밀번호가 어긋난다.
   postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: waggle
+      POSTGRES_PASSWORD: waggle_dev_only
+      POSTGRES_DB: waggle
+      WAGGLE_APP_PASSWORD: waggle_app_dev_only
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro,z
     ports: !override
       - '127.0.0.1:${E2E_POSTGRES_PORT:-55432}:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U waggle -d waggle']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # 기본 스택의 migrate 는 postgres 를 기다리지 않는다 — 거기서는 DB 가 다른 스택이라
+  # 이미 떠 있는 것이 전제다. E2E 는 방금 같이 띄웠으므로 여기서만 기다리게 한다.
+  migrate:
+    environment:
+      DATABASE_URL_OWNER: postgresql://waggle:waggle_dev_only@postgres:5432/waggle?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   llm:
     ports: !override
@@ -34,6 +65,7 @@ services:
 
   api:
     environment:
+      DATABASE_URL: postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public
       LLM_BASE_URL: http://llm:8000/v1
       LLM_MODEL_CODE: waggle-stub-code
       LLM_MODEL_TEXT: waggle-stub-text
@@ -50,6 +82,7 @@ services:
 
   worker:
     environment:
+      DATABASE_URL: postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public
       LLM_BASE_URL: http://llm:8000/v1
       LLM_MODEL_CODE: waggle-stub-code
       LLM_MODEL_TEXT: waggle-stub-text
@@ -61,3 +94,17 @@ services:
   sandbox:
     build: !reset null
     image: ${E2E_SANDBOX_IMAGE:-waggle-sandbox:latest}
+
+# **망도 볼륨도 갈라 놓는다.** 기본 스택은 `waggle-net` 을 external 로 쓰고 첨부 볼륨
+# 이름을 `waggle_attachments` 로 못 박는다 — 그대로 두면 E2E 컨테이너가 개발 스택과
+# 같은 망에 들어가 `postgres` 라는 이름이 둘이 되고, 첨부도 같은 볼륨에 쌓인다.
+networks:
+  default:
+    name: waggle-e2e-net
+    external: false
+
+volumes:
+  pgdata:
+    name: waggle-e2e_pgdata
+  attachments:
+    name: waggle-e2e_attachments

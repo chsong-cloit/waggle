@@ -117,8 +117,20 @@ if (docId) {
 
 console.log('\n④ 첨부')
 
+// **재료를 스스로 만든다.** 예전에는 이미 있는 이슈를 하나 집어 왔는데, 시드는 이슈를
+// 0개 만든다 — 깨끗한 DB 에서는 이 절이 통째로 「이슈가 없습니다」로 끝났다.
+// 남이 남긴 데이터에 기대는 검사는 처음 돌리는 사람에게만 빨갛게 보인다.
 const issues = await call(tokens.member, 'GET', '/api/issues?limit=1')
-const anyIssue = (issues.body?.items ?? issues.body ?? [])[0]
+let anyIssue = (issues.body?.items ?? issues.body ?? [])[0]
+
+if (!anyIssue?.id) {
+  const made = await call(tokens.member, 'POST', '/api/issues', {
+    type: 'task',
+    title: `E2E 첨부용 이슈 ${stamp}`,
+  })
+  check(made.status === 200 || made.status === 201, '첨부를 붙일 이슈를 만든다', `받은 것: ${made.status} ${made.text?.slice(0, 120)}`)
+  anyIssue = made.body
+}
 
 if (anyIssue?.id) {
   // 1×1 투명 PNG. 내용을 아는 바이트라 왕복이 어긋나면 바로 보인다.
