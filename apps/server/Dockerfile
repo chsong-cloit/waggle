@@ -39,6 +39,15 @@ RUN rm -rf /out/node_modules/@waggle/contracts && \
 FROM node:24-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
+# 첨부가 놓이는 곳(`ATTACHMENT_DIR`). **이미지 안에 미리 만들어 둔다.**
+#
+# 여기 볼륨이 붙는데, 마운트 지점이 이미지에 없으면 Docker 가 `root:root` 로 만든다.
+# 그런데 프로세스는 `node` 로 돈다 — 그래서 첫 업로드가 `EACCES: mkdir /data/attachments/..`
+# 로 죽었다. 새로 설치한 사람은 예외 없이 밟는 길이었고, 증상은 「그림만 올리면 500」이라
+# 원인이 권한이라는 단서가 응답에 없다.
+#
+# 미리 만들고 주인을 정해 두면 Docker 가 그 소유·권한을 볼륨에 그대로 옮긴다.
+RUN mkdir -p /data/attachments && chown -R node:node /data
 # 루트로 돌지 않는다.
 USER node
 COPY --from=build --chown=node:node /out/node_modules ./node_modules

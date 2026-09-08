@@ -27,6 +27,12 @@ export class SseService {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     })
+    // **헤더를 지금 내보낸다.** `writeHead` 는 헤더를 «정할» 뿐이고, Node 는 첫 본문
+    // 바이트가 나갈 때까지 들고 있는다. 여기서 첫 쓰기는 15초 뒤 하트비트라,
+    // 붙는 쪽은 그때까지 연결이 열린 줄 모른다 — 4초쯤에서 포기하는 클라이언트에게는
+    // 그냥 «안 붙는 스트림» 이다. 여는 주석 한 줄을 같이 보내 프록시의 버퍼도 민다.
+    reply.raw.flushHeaders()
+    reply.raw.write(': open\n\n')
 
     // 하트비트 — 15초마다 빈 줄 전송 (프록시 타임아웃 방지)
     const heartbeat = setInterval(() => {
