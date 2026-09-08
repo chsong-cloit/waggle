@@ -72,7 +72,26 @@ export class DocService {
   }
 
   /** `GET /api/docs/:id` — 문서 상세 (body + 현재 스냅샷) */
-  async get(id: string) {
+  /**
+   * **개인 문서는 주인만 본다.**
+   *
+   * 지금까지 `get`·`update`·`diff` 는 요청자를 아예 안 받았다. 그래서 id 만 알면
+   * 남의 개인 문서를 읽을 수도, 고칠 수도 있었다. 검색은 제대로 걸러 내고 있었기
+   * 때문에 「검색에 안 나오니 안전하다」로 보였지만, id 는 승격 요청·알림·주소창
+   * 어디서든 새어 나간다.
+   *
+   * `review`·`team` 은 막지 않는다 — 그건 팀에 내놓기로 한 문서이고, 그게 승격의 뜻이다.
+   *
+   * 없는 것처럼 답한다(404). 403 은 «있긴 있다»를 알려 주는 셈이라, 개인 문서에서는
+   * 그 한 조각도 주지 않는다.
+   */
+  private mine(doc: { state: string; authorId: string }, userId?: string): void {
+    if (doc.state !== 'personal') return
+    if (userId && doc.authorId === userId) return
+    throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+  }
+
+  async get(id: string, userId?: string) {
     const doc = await this.prisma.doc.findUnique({
       where: { id },
       include: {
@@ -84,6 +103,7 @@ export class DocService {
       },
     })
     if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    this.mine(doc, userId)
 
     const currentSnapshot = doc.snapshots[0] ?? null
 
@@ -108,9 +128,10 @@ export class DocService {
   }
 
   /** `PATCH /api/docs/:id` — 본문 편집 (수정본 저장) */
-  async update(id: string, body: { title?: string; content?: string }, version: number) {
+  async update(id: string, body: { title?: string; content?: string }, version: number, userId?: string) {
     const doc = await this.prisma.doc.findUnique({ where: { id } })
     if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    this.mine(doc, userId)
     if (doc.version !== version) {
       throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
     }
@@ -254,11 +275,18 @@ export class DocService {
   }
 
   /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
-  async reject(id: string, rejecterId: string, rejecterRole: string, reason: string) {
+  /**
+   * `reason` 은 **없이도 들어온다.** 화면이 늘 채워 보내더라도 API 는 그렇지 않다 —
+   * 몸통을 통째로 비워 부르면 `undefined` 가 그대로 온다. 예전에는 그걸 `.trim()` 해서
+   * 500 이 났다. 「사유는 필수」라고 말해야 하는 자리에서 서버가 터진 셈이라,
+   * 부르는 쪽은 무엇이 잘못됐는지 알 수 없었다.
+   */
+  async reject(id: string, rejecterId: string, rejecterRole: string, reason?: string) {
     const doc = await this.prisma.doc.findUnique({ where: { id } })
     if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (doc.state !== 'review') throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 대기 상태만 반려할 수 있습니다.' })
-    if (!reason.trim()) throw new UnprocessableEntityException({ code: 'validation_failed', message: '반려 사유는 필수입니다.' })
+    const why = reason?.trim() ?? ''
+    if (!why) throw new UnprocessableEntityException({ code: 'validation_failed', message: '반려 사유는 필수입니다.' })
     if (rejecterRole !== 'lead' && rejecterRole !== 'admin') {
       throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 반려할 수 있습니다.' })
     }
@@ -269,7 +297,7 @@ export class DocService {
       select: { id: true, state: true },
     })
 
-    await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'rejected', reason.trim())
+    await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'rejected', why)
 
     // **사유를 남긴다.** 화면은 「사유가 이력에 남는다」고 약속한다(시안 Know5).
     // 받아 놓고 버리면 그 약속이 거짓이 되고, 작성자는 왜 돌아왔는지 알 수 없다.
@@ -281,7 +309,7 @@ export class DocService {
         action: 'doc.rejected',
         targetKind: 'doc',
         targetId: id,
-        detail: { reason } as any,
+        detail: { reason: why } as any,
       },
     })
 
@@ -289,7 +317,7 @@ export class DocService {
   }
 
   /** `GET /api/docs/:id/diff` — 수정본 vs 현재 스냅샷 대조 */
-  async diff(id: string) {
+  async diff(id: string, userId?: string) {
     const doc = await this.prisma.doc.findUnique({
       where: { id },
       include: {
@@ -300,6 +328,7 @@ export class DocService {
       },
     })
     if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    this.mine(doc, userId)
 
     const approvedBody = doc.snapshots[0]?.body ?? ''
     const draftBody = doc.body

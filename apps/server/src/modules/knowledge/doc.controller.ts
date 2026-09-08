@@ -25,14 +25,14 @@ export class DocController {
 
   /** `GET /api/docs/:id` — 상세 */
   @Get('docs/:id')
-  async get(@Param('id') id: string) {
-    return this.docs.get(id)
+  async get(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.get(id, (req as any).userId as string)
   }
 
   /** `PATCH /api/docs/:id` — 본문 편집 */
   @Patch('docs/:id')
-  async update(@Param('id') id: string, @Body() body: { title?: string; content?: string; version: number }) {
-    return this.docs.update(id, { title: body.title, content: body.content }, body.version)
+  async update(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { title?: string; content?: string; version: number }) {
+    return this.docs.update(id, { title: body.title, content: body.content }, body.version, (req as any).userId as string)
   }
 
   /** `DELETE /api/docs/:id` — 삭제 */
@@ -57,16 +57,16 @@ export class DocController {
 
   /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
   @Post('docs/:id/reject')
-  async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason: string }) {
+  async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason?: string }) {
     const userId = (req as any).userId as string
     const user = await this.docs.getUserRole(userId)
-    return this.docs.reject(id, userId, user?.role ?? 'member', body.reason)
+    return this.docs.reject(id, userId, user?.role ?? 'member', body?.reason)
   }
 
   /** `GET /api/docs/:id/diff` — 수정본 대조 */
   @Get('docs/:id/diff')
-  async diff(@Param('id') id: string) {
-    return this.docs.diff(id)
+  async diff(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.diff(id, (req as any).userId as string)
   }
 
   /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
