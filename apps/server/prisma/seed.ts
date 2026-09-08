@@ -104,14 +104,33 @@ async function main(): Promise<void> {
     { id: doingId, name: '진행 중' },
     { id: doneId, name: '완료' },
   ]
+  /**
+   * **완료로 가는 선에는 완료 조건 검증을 건다.**
+   *
+   * 화면은 이미 약속하고 있다 — 보드는 「완료 이동 시 완료 조건 자동 대조」를 한다고
+   * 적혀 있고(SURFACES §3.6), 이슈 한 장은 완료 조건 «0 / 3» 을 눈앞에 띄운다.
+   * 그런데 시드가 만드는 전이는 검증이 비어 있어서, 갓 설치한 서버에서는 0/3 짜리
+   * 이슈가 아무 저항 없이 완료로 넘어갔다. **약속이 기본값에 없었다.**
+   *
+   * 완료 조건이 **한 줄도 없는** 이슈는 이 검증에 걸리지 않는다(`workflow.service`
+   * 가 `dod.length > 0` 일 때만 본다). 그래서 조건을 안 쓰는 팀은 아무 영향이 없다.
+   *
+   * 제약이 싫으면 워크플로 편집기에서 뺀다 — 없는 것을 만들게 하는 것보다
+   * 있는 것을 줄이는 편이 쉽다는 위의 원칙 그대로다.
+   */
   await prisma.transition.createMany({
     data: statuses.flatMap((from) =>
       statuses
         .filter((to) => to.id !== from.id)
-        .map((to) => ({ id: ulid(), projectId, fromStatusId: from.id, toStatusId: to.id, name: to.name })),
+        .map((to) => ({
+          id: ulid(), projectId, fromStatusId: from.id, toStatusId: to.id, name: to.name,
+          validators: to.id === doneId
+            ? [{ type: 'dod_checked', message: '완료 조건을 다 채워야 완료로 옮길 수 있습니다.' }]
+            : [],
+        })),
     ),
   })
-  console.log('✓ 기본 전이 6개 생성 (상태 3개 사이 전부)')
+  console.log('✓ 기본 전이 6개 생성 (완료로 가는 2개에는 완료 조건 검증)')
 
   // ── 기본 이슈 타입 4개
   await prisma.issueTypeDef.createMany({
