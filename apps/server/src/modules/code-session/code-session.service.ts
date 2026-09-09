@@ -1277,11 +1277,51 @@ export class CodeSessionService {
     // 지도는 앱이 들고 있다. 앱이 꺼져 있으면 «없음» 으로 보인다 — 사실이 그렇다.
     const codeIndex = broker.available() ? await broker.indexStatus().catch(() => null) : null
 
+    /**
+     * **제목을 같이 준다.**
+     *
+     * 예전에는 `id` 만 줬고 화면은 개수만 띄웠다 — 「문서 3 · 이슈 12」. 그런데 F-06 이
+     * 약속한 것은 「상단에 실린 것이 칩으로 보임. **클릭하면 원문**」이다.
+     * 무엇이 실렸는지 모르면 사람은 결국 이슈 화면을 따로 열어 확인하고, 그 순간
+     * 「붙여넣지 않는다」는 이 제품의 약속이 반쯤 무너진다.
+     */
+    const [docTitles, issueRows, noteTitles] = await Promise.all([
+      this.prisma.docSnapshot.findMany({
+        where: { id: { in: docs.map((d) => d.refId) } },
+        select: { id: true, docId: true, doc: { select: { title: true } } },
+      }),
+      this.prisma.issue.findMany({
+        where: { id: { in: issues.map((i) => i.refId) } },
+        select: { id: true, key: true, title: true },
+      }),
+      this.prisma.doc.findMany({
+        where: { id: { in: notes.map((n) => n.refId) } },
+        select: { id: true, title: true },
+      }),
+    ])
+    const docBy = new Map(docTitles.map((d) => [d.id, d]))
+    const issueBy = new Map(issueRows.map((i) => [i.id, i]))
+    const noteBy = new Map(noteTitles.map((n) => [n.id, n]))
+
     return {
-      docs: docs.map((d) => ({ id: d.refId, kind: d.kind })),
-      issues: issues.map((i) => ({ id: i.refId })),
+      docs: docs.map((d) => ({
+        id: d.refId, kind: d.kind,
+        title: docBy.get(d.refId)?.doc.title ?? null,
+        // 원문은 문서 화면이 연다 — 스냅샷 id 가 아니라 문서 id 로 간다.
+        link: docBy.get(d.refId) ? `#/knowledge?doc=${docBy.get(d.refId)!.docId}` : null,
+      })),
+      issues: issues.map((i) => ({
+        id: i.refId,
+        title: issueBy.get(i.refId)?.title ?? null,
+        key: issueBy.get(i.refId)?.key ?? null,
+        link: issueBy.get(i.refId) ? `#/issue?key=${issueBy.get(i.refId)!.key}` : null,
+      })),
       comments: comments.map((c) => ({ id: c.id })),
-      notes: notes.map((n) => ({ id: n.refId })),
+      notes: notes.map((n) => ({
+        id: n.refId,
+        title: noteBy.get(n.refId)?.title ?? null,
+        link: noteBy.get(n.refId) ? `#/knowledge?doc=${n.refId}` : null,
+      })),
       codeIndex: codeIndex && codeIndex.state !== 'none'
         ? { state: codeIndex.state, symbolCount: codeIndex.symbolCount ?? 0, fileCount: codeIndex.fileCount ?? 0 }
         : null,

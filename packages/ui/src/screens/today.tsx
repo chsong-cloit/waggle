@@ -38,6 +38,7 @@ interface HomeResponse {
   myIssues: MyIssueRow[] | null
   schedule: ScheduleRow[] | null
   sprint: SprintSummary | null
+  teamDocs: { count: number } | null
   errors: Array<{ section: string; code: string; message: string }>
 }
 
@@ -321,6 +322,29 @@ export function Today() {
           </div>
 
           <div className="w-80 flex-none">
+            {/*
+              **이 팀이 아는 것.**
+
+              처음 들어온 사람이 제일 먼저 묻는 것은 「우리 팀 컨벤션 문서 어디 있어요?」다.
+              그런데 물을 필요가 없다 — 승인된 문서는 이미 그 사람의 AI 에 실려 있다.
+              그 사실을 숫자로 띄워 두면 묻는 대신 눌러 본다.
+
+              승인본만 센다. 개인 문서와 검토 중은 세션에 안 흐르므로, 그것까지 세면
+              이 카드가 「AI 가 아는 것」을 부풀려 말하게 된다.
+            */}
+            {home?.teamDocs && home.teamDocs.count > 0 && (
+              <a
+                href="#/knowledge"
+                className="mb-3 flex items-center gap-3 rounded-lg border border-border bg-card p-3 no-underline hover:border-accent"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 text-body-sm font-medium text-foreground">이 팀이 아는 것 {home.teamDocs.count}건</p>
+                  <p className="m-0 mt-0.5 text-label text-ink-secondary">내 AI 세션에 이미 실려 있습니다.</p>
+                </div>
+                <span aria-hidden="true" className="flex-none text-ink-secondary">→</span>
+              </a>
+            )}
+
             <Section title="이번 스프린트" error={sectionError('sprint')} onRetry={load} loading={loading && !home}>
               {home && (home.sprint ? (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">

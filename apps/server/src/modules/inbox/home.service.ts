@@ -13,12 +13,14 @@ export class HomeService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /api/home` — 4섹션 + errors[] */
+  /** `GET /api/home` — 5섹션 + errors[] */
   async getHome(userId: string): Promise<{
     waiting: unknown[] | null
     myIssues: unknown[] | null
     schedule: unknown[] | null
     sprint: unknown | null
+    /** 이 팀이 아는 것 — 승인된 팀 문서 수. **AI 가 이미 읽고 있는 것**이 몇 건인지. */
+    teamDocs: { count: number } | null
     errors: Array<{ section: string; code: string; message: string }>
   }> {
     const errors: Array<{ section: string; code: string; message: string }> = []
@@ -26,6 +28,7 @@ export class HomeService {
     let myIssues: unknown[] | null = null
     let schedule: unknown[] | null = null
     let sprint: unknown | null = null
+    let teamDocs: { count: number } | null = null
 
     // ① 나를 기다리는 것 — inbox 항목
     try {
@@ -59,7 +62,23 @@ export class HomeService {
       this.logger.warn(`홈 sprint 섹션 실패: ${String(e)}`)
     }
 
-    return { waiting, myIssues, schedule, sprint, errors }
+    /**
+     * ⑤ 이 팀이 아는 것.
+     *
+     * 처음 들어온 사람이 제일 먼저 물어야 하는 것은 「우리 팀 컨벤션 문서 어디 있어요?」가
+     * **아니라** 「내 AI 는 이미 무엇을 아는가」다. 그 숫자를 홈에 두면 묻지 않아도 된다.
+     *
+     * 승인본만 센다 — 개인 문서와 검토 중은 세션에 안 흐른다. 여기 숫자가 AI 가 읽는
+     * 것과 다르면 이 카드는 거짓말이 된다.
+     */
+    try {
+      teamDocs = { count: await this.prisma.doc.count({ where: { state: 'team' } }) }
+    } catch (e) {
+      errors.push({ section: 'teamDocs', code: 'unreachable', message: '팀 문서 수를 불러오지 못했습니다.' })
+      this.logger.warn(`홈 teamDocs 섹션 실패: ${String(e)}`)
+    }
+
+    return { waiting, myIssues, schedule, sprint, teamDocs, errors }
   }
 
   private async getWaiting(userId: string) {

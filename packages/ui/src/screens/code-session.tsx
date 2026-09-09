@@ -66,11 +66,12 @@ interface Checkpoint {
   createdAt: string
 }
 interface Progress { path: string; content: string; hasProgress: boolean }
+interface ContextRef { id: string; title?: string | null; key?: string | null; link?: string | null }
 interface Context {
-  docs: Array<{ id: string; kind: string }>
-  issues: Array<{ id: string }>
+  docs: Array<ContextRef & { kind: string }>
+  issues: ContextRef[]
   comments: Array<{ id: string }>
-  notes: Array<{ id: string }>
+  notes: ContextRef[]
   conventions: Array<{ id: string }>
   codeIndex: { state: string; symbolCount: number; fileCount: number } | null
   /** 맥락이 창의 얼마를 먹는가. 서버가 어림해 판정까지 내려 준다. */
@@ -1632,11 +1633,22 @@ function RightRail({
         {context
           ? (
             <>
+              {/*
+                **무엇이 실렸는지 열어 볼 수 있어야 한다.**
+
+                예전에는 개수만 있었다 — 「문서 3 · 이슈 12」. 그런데 이 자리의 약속은
+                「실린 것이 칩으로 보임. **클릭하면 원문**」이다. 무엇이 실렸는지 모르면
+                사람은 결국 이슈 화면을 따로 열어 확인하고, 그 순간 「붙여넣지 않는다」는
+                이 제품의 약속이 반쯤 무너진다.
+
+                코멘트·컨벤션은 여는 자리가 따로 없어 숫자로만 둔다 — 없는 링크를
+                만들어 붙이지 않는다.
+              */}
               <ul className="m-0 mt-1 list-none text-body-sm text-foreground">
-                <li>문서 {context.docs.length}</li>
-                <li>이슈 {context.issues.length}</li>
+                <ContextGroup label="문서" items={context.docs} />
+                <ContextGroup label="이슈" items={context.issues} />
                 <li>코멘트 {context.comments.length}</li>
-                <li>개인 문서 {context.notes.length}</li>
+                <ContextGroup label="개인 문서" items={context.notes} />
                 <li>컨벤션 {context.conventions.length}</li>
               </ul>
               <p className="m-0 mt-1 text-label text-ink-secondary">
@@ -2183,6 +2195,48 @@ function GitPane({ sessionId }: { sessionId: string }) {
  *
  * 숫자는 어림이다. 여기서 필요한 것은 정확한 토큰 수가 아니라 **거의 찼는가**다.
  */
+/**
+ * 실린 것 한 묶음 — 개수를 누르면 목록이 펴지고, 항목을 누르면 원문으로 간다.
+ *
+ * 기본은 접힌 상태다. 에픽에 이슈가 서른 개면 레일이 그걸로 가득 차고, 이 레일에서
+ * 제일 자주 보는 것은 「지금 이 이슈」다 — 그걸 밀어내면 안 된다.
+ */
+function ContextGroup({ label, items }: { label: string; items: ContextRef[] }) {
+  const [open, setOpen] = useState(false)
+  const openable = items.some((i) => i.link)
+
+  if (items.length === 0 || !openable) return <li>{label} {items.length}</li>
+
+  return (
+    <li>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="rounded px-0 text-body-sm text-foreground hover:underline"
+      >
+        {label} {items.length}
+        <span aria-hidden="true" className="ml-1 text-ink-secondary">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <ul className="m-0 mb-1 ml-2 mt-0.5 list-none border-l border-line pl-2">
+          {items.map((i) => (
+            <li key={i.id} className="truncate py-0.5">
+              {i.link
+                ? (
+                  <a href={i.link} className="text-label text-ink-secondary no-underline hover:text-foreground hover:underline">
+                    {i.key ? <span className="font-mono">{i.key} </span> : null}
+                    {i.title ?? i.id}
+                  </a>
+                )
+                : <span className="text-label text-ink-secondary">{i.title ?? i.id}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  )
+}
+
 function ContextBudget({ budget }: { budget: NonNullable<Context['budget']> }) {
   const pct = Math.min(100, Math.round((budget.used / budget.limit) * 100))
   const tone =
