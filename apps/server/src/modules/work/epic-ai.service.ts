@@ -234,6 +234,10 @@ export class EpicAiService {
       grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
       duplicateOf?: string
     }>
+    /** 후보가 비었을 때 **왜** 비었는가. 있으면 화면이 그 사유를 띄운다. */
+    reason?: string
+    /** 후보는 나왔는데 근거를 못 대 버린 건수. `reason === 'no_cites'` 일 때만 뜻이 있다. */
+    dropped?: number
   }> {
     const epic = await this.prisma.issue.findUnique({ where: { id: epicId } })
     if (!epic || epic.level !== 'epic') {
@@ -268,7 +272,7 @@ export class EpicAiService {
         input: { epicTitle: epic.title } as any,
       })
       await this.runs.completeRun(runId)
-      return { runId, candidates: [] }
+      return { runId, candidates: [], reason: 'no_sections' }
     }
 
     const context = renderSections(sections)
@@ -302,13 +306,25 @@ JSON 만 출력하세요.
     })
 
     let candidates: any[] = []
+    /**
+     * **왜 비었는지를 들고 나온다.**
+     *
+     * 예전에는 세 갈래가 전부 «빈 후보»로 무너졌다 — 모델이 JSON 을 안 냈을 때,
+     * 후보는 냈는데 근거를 못 댔을 때, 진짜로 낼 게 없을 때. 화면에는 셋 다
+     * 「후보 0건 — 아직 만들어지지 않았습니다」로 떴다. **«아직»이 아니라 끝난 것이고**,
+     * 사람은 2분을 기다린 뒤 그 문장을 보고 또 기다린다.
+     *
+     * 산출물도 단계도 안 남아 실행 이력으로도 못 따라갔다. 조용한 실패다.
+     */
+    let failure: 'llm_failed' | 'unparsable' | null = null
     try {
       const raw = await this.runs.callLlm(actorId, prompt, undefined, await this.images(epicId))
       const parsed = extractJson(raw)
       const list = Array.isArray(parsed) ? parsed : (parsed as { issues?: unknown } | null)?.issues
       if (Array.isArray(list)) candidates = list as any[]
+      else failure = 'unparsable'
     } catch {
-      // 파싱 실패 → 빈 후보
+      failure = 'llm_failed'
     }
 
     // 근거 해석 + 중복 판정. 근거를 못 댄 후보는 버린다 — 후보 목록에 남으면
@@ -318,8 +334,15 @@ JSON 만 출력하세요.
       .filter(({ c, cites }) => typeof c?.title === 'string' && c.title.trim() !== '' && cites.length > 0)
 
     if (cited.length === 0) {
-      await this.runs.completeRun(runId)
-      return { runId, candidates: [] }
+      // 무엇 때문에 비었는지 **셋을 구분해서** 남긴다. 화면이 그대로 읽어 준다.
+      const dropped = candidates.length
+      const reason = failure ?? (dropped > 0 ? 'no_cites' : 'empty')
+      // 호출 자체가 깨진 것은 **실패로 남긴다** — 실행 이력에서 «완료»로 보이면
+      // 나중에 되짚을 때 아무 일도 없었던 것이 된다. 산출물로는 못 남긴다(A-12:
+      // 근거 없는 산출물은 저장하지 않는다). `terminalReason` 이 그 자리다.
+      if (reason === 'llm_failed' || reason === 'unparsable') await this.runs.failRun(runId, reason)
+      else await this.runs.completeRun(runId)
+      return { runId, candidates: [], reason, dropped }
     }
 
     // 모델 응답을 그대로 저장하지 않고 정규화한다 — 산출물에 남는 후보와 화면에 뜬

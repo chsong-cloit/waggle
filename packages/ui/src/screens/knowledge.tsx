@@ -295,6 +295,8 @@ function DocDetail({
   const [doc, setDoc] = useState<DocFull | null>(null)
   const [body, setBody] = useState('')
   const [view, setView] = useState<View>('edit')
+  /** 본문 탭에서 승인본을 볼지 고치는 중을 볼지. 갈라졌을 때만 고를 수 있다. */
+  const [side, setSide] = useState<'draft' | 'approved'>('draft')
   const [diff, setDiff] = useState<DiffResult | null>(null)
   const [history, setHistory] = useState<HistoryRow[]>([])
   const [attachments, setAttachments] = useState<AttachmentRow[]>([])
@@ -369,6 +371,23 @@ function DocDetail({
             팀에 올리기
           </button>
         )}
+        {/*
+          **한 번 승인받고 굳지 않게.**
+
+          팀 문서를 고치면 본문과 승인본이 갈라진다. 예전에는 그 차이를 승인으로 보낼
+          길이 없어서, 사람이 읽는 글과 AI 가 근거로 읽는 스냅샷이 서로 다른 채로
+          영원히 고정됐다. 달라졌을 때만 뜬다 — 같은 것을 다시 올리면 승인자의
+          «나를 기다리는 것» 에 아무 차이 없는 항목이 쌓인다.
+        */}
+        {doc.state === 'team' && doc.approvedBody !== null && doc.body !== doc.approvedBody && (
+          <button
+            onClick={() => void act('promote', {}, '변경 승인을 요청했습니다.')}
+            disabled={offline}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            변경 승인 요청
+          </button>
+        )}
         {doc.state === 'review' && canApprove && (
           <>
             <button onClick={() => setRejecting(true)} disabled={offline} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
@@ -429,6 +448,41 @@ function DocDetail({
         <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
           {view === 'edit' && (
             <>
+              {/*
+                **원래 것 / 고치는 중.**
+
+                AI 가 읽는 것은 살아 있는 본문이 아니라 승인 시점의 스냅샷이다. 고치는
+                동안에도 세션의 근거는 안 바뀐다 — 그 사실을 글로만 적어 두면 아무도
+                안 믿는다. 지금 AI 가 무엇을 읽고 있는지 **여기서 바로 보게** 한다.
+                승인본이 있고 실제로 달라졌을 때만 뜬다.
+              */}
+              {doc.approvedBody !== null && doc.body !== doc.approvedBody && (
+                <div className="mb-2 flex items-center gap-1">
+                  {([['draft', '고치는 중'], ['approved', '원래 것']] as const).map(([id, label]) => (
+                    <button
+                      key={id}
+                      onClick={() => setSide(id)}
+                      aria-pressed={side === id}
+                      className={cn(
+                        'rounded-md border px-2.5 py-1 text-label',
+                        side === id ? 'border-accent bg-accent-surface text-foreground' : 'border-line text-ink-secondary hover:bg-inset',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <span className="ml-1 text-label text-ink-secondary">
+                    {side === 'approved' ? 'AI 가 지금 읽고 있는 것입니다.' : 'AI 는 아직 이걸 읽지 않습니다.'}
+                  </span>
+                </div>
+              )}
+              {side === 'approved'
+                ? (
+                  <pre className="m-0 w-full overflow-auto rounded-md border border-line bg-inset px-3 py-2 font-mono text-mono-sm text-ink-secondary" style={{ minHeight: '28rem' }}>
+                    {doc.approvedBody}
+                  </pre>
+                )
+                : (
               <textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
@@ -437,6 +491,7 @@ function DocDetail({
                 disabled={offline}
                 className="w-full rounded-md border border-line bg-canvas px-3 py-2 font-mono text-mono-sm text-foreground"
               />
+                )}
               <div className="mt-2 flex items-center gap-2">
                 <button onClick={() => void save()} disabled={!dirty || offline} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
                   저장

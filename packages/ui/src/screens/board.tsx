@@ -542,7 +542,7 @@ function PlanSprint({
               {busy && !candidates ? 'AI가 쪼개는 중…' : candidates ? '다시 짜기' : '스토리로 쪼개기'}
             </button>
             {busy && !candidates && (
-              <span className="text-label text-ink-secondary" aria-live="polite">30초 안팎 걸립니다.</span>
+              <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다.</span>
             )}
           </div>
 

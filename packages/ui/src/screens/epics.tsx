@@ -51,6 +51,27 @@ interface SplitResult {
   runId: string
   /** 후보 한 장의 모양은 하위 이슈 쪼개기와 **같다** — 카드도 같은 것을 쓴다. */
   candidates: SplitCandidate[]
+  /** 비었을 때 **왜** 비었는가. 서버가 갈래를 구분해 준다. */
+  reason?: string
+  /** 근거를 못 대 버려진 후보 수(`no_cites`). */
+  dropped?: number
+}
+
+/**
+ * 후보가 왜 비었는지를 사람 말로.
+ *
+ * 예전에는 무엇이 일어났든 「후보 0건 — 아직 만들어지지 않았습니다」였다.
+ * **«아직»이 아니라 끝난 것이다.** 2분을 기다린 사람이 그 문장을 보고 또 기다렸다.
+ */
+function emptyReason(r: SplitResult): string {
+  switch (r.reason) {
+    case 'llm_failed': return 'AI 호출이 실패했습니다 — 잠시 뒤 다시 시도하세요.'
+    case 'unparsable': return 'AI 응답을 후보 목록으로 읽지 못했습니다 — 다시 시도하면 대개 풀립니다.'
+    case 'no_cites': return `후보 ${r.dropped ?? 0}건이 나왔지만 근거를 대지 못해 전부 버렸습니다 — 에픽의 «AI에게 줄 근거»를 더 구체적으로 적으면 붙습니다.`
+    case 'no_sections': return '근거가 없어 후보를 만들지 않았습니다 — «AI에게 줄 근거»를 채우거나 이 에픽의 팀 문서를 먼저 승인하세요.'
+    case 'empty': return 'AI 가 후보를 하나도 내지 않았습니다 — 에픽의 목표·범위를 채우고 다시 시도하세요.'
+    default: return '후보가 없습니다.'
+  }
 }
 
 const DAY = 86_400_000
@@ -888,7 +909,7 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
               {running === 'split' ? '후보를 만드는 중…' : '이슈로 쪼개기'}
             </button>
             {running && (
-              <span className="text-label text-ink-secondary" aria-live="polite">30초 안팎 걸립니다 — 끝나면 창이 뜹니다.</span>
+              <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다 — 끝나면 창이 뜹니다. 창을 떠나도 실행은 계속됩니다.</span>
             )}
             {!running && aiReason && <span className="text-label text-ink-secondary">{aiReason}</span>}
           </div>
@@ -988,8 +1009,10 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
           >
             <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
               <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
-              <p className="m-0 min-w-0 flex-1 truncate text-body-sm text-foreground">
-                <b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.
+              <p className="m-0 min-w-0 flex-1 text-body-sm text-foreground">
+                {split.candidates.length > 0
+                  ? <><b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.</>
+                  : emptyReason(split)}
               </p>
               <button
                 onClick={() => setSplit(null)}

@@ -1047,7 +1047,7 @@ function ChildrenSection({
                   >
                     닫기
                   </button>
-                  {splitting && <span className="text-label text-ink-secondary" aria-live="polite">30초 안팎 걸립니다 — 끝나면 창이 뜹니다.</span>}
+                  {splitting && <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다 — 끝나면 창이 뜹니다. 창을 떠나도 실행은 계속됩니다.</span>}
                 </div>
               </div>
             )}

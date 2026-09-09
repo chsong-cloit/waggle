@@ -154,12 +154,34 @@ export class DocService {
     return { id }
   }
 
-  /** `POST /api/docs/:id/promote` — 승격 요청 (personal → review) */
+  /**
+   * `POST /api/docs/:id/promote` — 승격 요청.
+   *
+   * `personal → review` 와 **`team → review`(수정본)** 둘 다 받는다.
+   *
+   * 예전에는 개인 문서만 받았다. 그래서 팀 문서를 한 번 승인받고 나면 **다시 고칠 수
+   * 없었다** — 본문은 고쳐지고 「승인본과 대조」는 차이를 정확히 보여 주는데, 그 차이를
+   * 승인으로 보낼 길이 없었다. 결과는 조용한 갈라짐이다: 사람이 화면에서 읽는 본문과
+   * AI 가 근거로 읽는 스냅샷이 **서로 다른 채로 영원히 고정된다.**
+   *
+   * 문서 유통망이 이 제품의 축인데 그 축이 한 번 쓰고 굳었다.
+   *
+   * 안 바뀐 것을 다시 올리지는 않는다 — 승인자의 «나를 기다리는 것» 에 아무 차이도
+   * 없는 항목이 쌓이면 그 목록을 안 보게 된다.
+   */
   async promote(id: string, userId: string) {
-    const doc = await this.prisma.doc.findUnique({ where: { id } })
+    const doc = await this.prisma.doc.findUnique({
+      where: { id },
+      include: { snapshots: { orderBy: { approvedAt: 'desc' }, take: 1 } },
+    })
     if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 요청할 수 있습니다.' })
-    if (doc.state !== 'personal') throw new UnprocessableEntityException({ code: 'invalid_state', message: '개인 문서만 승격 요청할 수 있습니다.' })
+    if (doc.state === 'review') {
+      throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 검토 중입니다.' })
+    }
+    if (doc.state === 'team' && doc.body === (doc.snapshots[0]?.body ?? '')) {
+      throw new UnprocessableEntityException({ code: 'no_change', message: '승인본과 달라진 것이 없습니다.' })
+    }
 
     const updated = await this.prisma.doc.update({
       where: { id },

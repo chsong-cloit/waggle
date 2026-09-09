@@ -25,7 +25,6 @@
     "POST /api/issues/:id/transition/check",
     "POST /api/issues/query/parse",
     "POST /api/runs/:id/sandbox",
-    "POST /api/sessions/:id/turns/:turnId/cancel",
     "POST /api/skills/:id/run",
     "PUT /api/me/home-layout"
   ]

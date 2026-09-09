@@ -816,6 +816,11 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
               <div className="mb-2 flex items-center gap-2">
                 <span className="text-body-sm text-ink-secondary">{RUN_STATE_LABEL[run.state] ?? run.state}</span>
                 {run.terminalReason && <span className="text-body-sm text-warning">{run.terminalReason}</span>}
+                {/*
+                  **둘은 다른 일이다.** 「탐색 중지」는 갈래 조사만 접고 턴은 계속 돈다.
+                  예전에는 이것만 있어서, 실행이 죽은 채 `running` 으로 굳은 턴을
+                  화면에서 끝낼 방법이 없었다 — 세션을 통째로 닫는 것 말고는.
+                */}
                 <button
                   onClick={async () => {
                     try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); onChanged() }
@@ -823,8 +828,19 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
                   }}
                   className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                 >
-                  중지
+                  탐색 중지
                 </button>
+                {turn.state === 'running' && (
+                  <button
+                    onClick={async () => {
+                      try { await api.post(`/api/sessions/${sessionId}/turns/${turn.id}/cancel`, {}); onChanged() }
+                      catch (e) { setErr((e as ApiError).message) }
+                    }}
+                    className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                  >
+                    멈춤
+                  </button>
+                )}
               </div>
             )}
             {done && run.state !== 'done' && (
