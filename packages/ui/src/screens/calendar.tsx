@@ -40,6 +40,7 @@ export function Calendar() {
   const [base, setBase] = useState(() => new Date())
   const [mode, setMode] = useState<'month' | 'week'>('month')
   const [items, setItems] = useState<CalItem[]>([])
+  const [editing, setEditing] = useState<CalItem | null>(null)
   const [layers, setLayers] = useState<Set<Layer>>(new Set(['event', 'sprint', 'issue']))
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
@@ -173,7 +174,12 @@ export function Calendar() {
                   </button>
                 </div>
                 <ul className="m-0 mt-1 list-none">
-                  {list.slice(0, 4).map((i) => <DayItem key={`${i.id}-${ymd(d)}`} item={i} layer={layerOf(i)} day={ymd(d)} />)}
+                  {list.slice(0, 4).map((i) => (
+                    <DayItem
+                      key={`${i.id}-${ymd(d)}`} item={i} layer={layerOf(i)} day={ymd(d)}
+                      onEdit={layerOf(i) === 'event' ? setEditing : undefined}
+                    />
+                  ))}
                   {list.length > 4 && (
                     <li className="px-1 text-label text-ink-secondary">+{list.length - 4}건</li>
                   )}
@@ -196,12 +202,20 @@ export function Calendar() {
           onCreated={() => { setCreating(null); void load() }}
         />
       )}
+
+      {editing && (
+        <EditEvent
+          item={editing}
+          onCancel={() => setEditing(null)}
+          onDone={() => { setEditing(null); void load() }}
+        />
+      )}
     </div>
   )
 }
 
 /** 겹마다 **형태가 다르다** — 색만으로 갈라 놓으면 흑백·색각 이상에서 사라진다. */
-function DayItem({ item, layer, day }: { item: CalItem; layer: Layer; day: string }) {
+function DayItem({ item, layer, day, onEdit }: { item: CalItem; layer: Layer; day: string; onEdit?: (i: CalItem) => void }) {
   const start = item.startsAt ? ymd(new Date(item.startsAt)) : null
   const end = item.endsAt ? ymd(new Date(item.endsAt)) : start
   const isStart = day === start
@@ -237,8 +251,85 @@ function DayItem({ item, layer, day }: { item: CalItem; layer: Layer; day: strin
     <li className="px-0.5 py-0.5 text-label text-foreground">
       {href
         ? <a href={href} className="block truncate text-foreground no-underline hover:underline">{body}</a>
-        : body}
+        /*
+          팀 일정은 **누르면 고칠 수 있다.** 예전에는 만들기만 되고 고치거나 지울 길이
+          없었다 — 시각을 잘못 적으면 그 줄이 그대로 굳었다. 스프린트·이슈 층은 여기서
+          만든 것이 아니므로 각자의 화면으로 보낸다(위의 `href`).
+        */
+        : onEdit
+          ? (
+            <button
+              onClick={() => onEdit(item)}
+              className="block w-full truncate rounded px-0 text-left text-foreground hover:bg-inset"
+            >
+              {body}
+            </button>
+          )
+          : body}
     </li>
+  )
+}
+
+/**
+ * 있는 일정을 고치거나 지운다.
+ *
+ * 예전에는 «새 일정» 만 있었다. 시각을 잘못 적거나 취소된 회의가 생기면 그 줄이
+ * 달력에 그대로 굳었고, 사람은 달력을 못 믿게 된다 — 안 지워지는 일정이 하나라도
+ * 있으면 나머지도 의심한다.
+ */
+function EditEvent({ item, onCancel, onDone }: { item: CalItem; onCancel: () => void; onDone: () => void }) {
+  const at = item.startsAt ? new Date(item.startsAt) : new Date()
+  const [title, setTitle] = useState(item.title)
+  const [day, setDay] = useState(ymd(at))
+  const [time, setTime] = useState(at.toISOString().slice(11, 16))
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setErr(null)
+    try { await fn(); onDone() }
+    catch (e) { setErr((e as ApiError).message); setBusy(false) }
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="일정 고치기">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">일정 고치기</h2>
+        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+        <label className="mt-3 block text-label text-ink-secondary">제목</label>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <div className="mt-2 flex gap-2">
+          <label className="flex-1">
+            <span className="block text-label text-ink-secondary">날짜</span>
+            <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground" />
+          </label>
+          <label className="flex-1">
+            <span className="block text-label text-ink-secondary">시각</span>
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground" />
+          </label>
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <button
+            onClick={() => void run(() => api.delete(`/api/calendar/events/${item.id}`))}
+            disabled={busy}
+            className="rounded-md border border-line px-3 py-1.5 text-label text-danger hover:bg-inset disabled:opacity-60"
+          >
+            지우기
+          </button>
+          <div className="flex-1" />
+          <button onClick={onCancel} disabled={busy} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60">취소</button>
+          <button
+            onClick={() => void run(() => api.patch(`/api/calendar/events/${item.id}`, {
+              title: title.trim(), startsAt: `${day}T${time}:00.000Z`,
+            }))}
+            disabled={busy || !title.trim()}
+            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            저장
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 

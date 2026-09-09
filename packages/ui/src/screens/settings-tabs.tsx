@@ -772,6 +772,18 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
   return (
     <div className="flex flex-col gap-3">
       <Note note={note} />
+      {/*
+        **아직 도는 물건이 아니라고 말한다.**
+
+        규칙을 저장하고 시험 실행까지는 되는데, **이벤트가 났을 때 규칙을 돌리는 곳이
+        서버에 없다.** 켜도 아무 일이 안 일어난다. 이 사실을 안 적으면 사람은 규칙을
+        만들어 켜 놓고 「왜 안 돌지」를 며칠 뒤에 발견한다 — 그때는 규칙을 의심하지
+        제품을 의심하지 않는다. 만드는 버튼을 달지 않는 것도 같은 이유다.
+      */}
+      <p className="m-0 rounded-md border border-line bg-warning-surface px-2.5 py-1.5 text-body-sm text-foreground">
+        자동화는 <b>아직 돌지 않습니다.</b> 규칙을 저장하고 «시험 실행»으로 영향을 미리 볼 수는
+        있지만, 이벤트가 났을 때 규칙을 실행하는 부분이 아직 없습니다 — 켜 두어도 동작하지 않습니다.
+      </p>
       {rules.length === 0
         ? <p className="m-0 text-body-sm text-ink-secondary">아직 규칙이 없습니다.</p>
         : (

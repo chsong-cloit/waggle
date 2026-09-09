@@ -1,7 +1,6 @@
 {
   "_": "지금 화면이 안 부르는 라우트. **줄이기만 한다.** 붙이면 여기서 지운다 — 검사가 지우라고 말해 준다. 새로 늘어나면 검사가 실패한다.",
   "routes": [
-    "DELETE /api/calendar/events/:id",
     "DELETE /api/epics/:id/deps",
     "DELETE /api/sessions/:id/grants/:grantId",
     "GET /api/docs/snapshot/:snapshotId/section/:anchor",
@@ -17,7 +16,6 @@
     "GET /api/sessions/:id/repo-map",
     "GET /api/sessions/:id/tree",
     "GET /api/skills/:id/versions/:v",
-    "PATCH /api/calendar/events/:id",
     "POST /api/checkpoints/:id/revert",
     "POST /api/epics/:id/deps",
     "POST /api/epics/:id/split/dedupe",
