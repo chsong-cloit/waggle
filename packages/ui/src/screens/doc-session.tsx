@@ -296,6 +296,7 @@ function SessionView({
         )}
       </header>
 
+      <RefIssues sessionId={sessionId} onError={setNote} />
       <DataFiles sessionId={sessionId} onError={setNote} />
 
       {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{note}</p>}
@@ -503,6 +504,72 @@ function AskStep({
       <p className="m-0 mt-1 text-label text-ink-secondary">
         답하지 않으면 실행이 대기 상태로 남습니다 — 「홈」에도 나타납니다.
       </p>
+    </div>
+  )
+}
+
+/**
+ * 참조할 이슈 좁히기 (F-08 ②).
+ *
+ * 기본은 **줄기의 이슈 전부**다. 흐름이 「줄기의 팀 지식 + 줄기 하위 작업 전부」를
+ * 적재한다고 했고, 안 싣고 있던 것이 버그였다 — 이슈 번호를 대고 물으면 「그게
+ * 무엇인지 모르겠다」가 돌아왔다.
+ *
+ * 좁히는 것은 사람이 정한다. 줄기에 이슈가 서른 개면 전부 싣는 것이 오히려 맥락을
+ * 흐린다. **비우면 좁히지 않음** 이다 — 「하나도 안 봄」이 아니다.
+ */
+function RefIssues({ sessionId, onError }: { sessionId: string; onError: (m: string) => void }) {
+  const [data, setData] = useState<{ candidates: Array<{ id: string; key: string; title: string }>; picked: string[] } | null>(null)
+  const [open, setOpen] = useState(false)
+
+  const load = useCallback(async () => {
+    try { setData(await api.get(`/api/doc-sessions/${sessionId}/issues`)) } catch { /* 줄기가 없으면 없는 대로 */ }
+  }, [sessionId])
+  useEffect(() => { void load() }, [load])
+
+  if (!data || data.candidates.length === 0) return null
+
+  const toggle = async (id: string) => {
+    const next = data.picked.includes(id) ? data.picked.filter((x) => x !== id) : [...data.picked, id]
+    try { await api.put(`/api/doc-sessions/${sessionId}/issues`, { issueIds: next }); await load() }
+    catch (e) { onError((e as ApiError).message) }
+  }
+
+  return (
+    <div className="flex-none border-b border-line px-4 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">참조 이슈</span>
+        <span className="text-label text-ink-secondary">
+          {data.picked.length === 0 ? `줄기 전체 ${data.candidates.length}건` : `고른 ${data.picked.length}건`}
+        </span>
+        <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+          {open ? '닫기' : '좁히기'}
+        </button>
+        {data.picked.length > 0 && (
+          <button
+            onClick={async () => {
+              try { await api.put(`/api/doc-sessions/${sessionId}/issues`, { issueIds: [] }); await load() }
+              catch (e) { onError((e as ApiError).message) }
+            }}
+            className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            전체로
+          </button>
+        )}
+      </div>
+      {open && (
+        <ul className="m-0 mt-1.5 max-h-40 list-none overflow-auto">
+          {data.candidates.map((c) => (
+            <li key={c.id} className="py-0.5">
+              <label className="flex items-center gap-2 text-label text-foreground">
+                <input type="checkbox" checked={data.picked.includes(c.id)} onChange={() => void toggle(c.id)} />
+                <span className="font-mono text-ink-secondary">{c.key}</span>
+                <span className="truncate">{c.title}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

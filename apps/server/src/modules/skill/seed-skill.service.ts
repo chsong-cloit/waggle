@@ -9,10 +9,13 @@ import { PrismaService } from '../../prisma.service.js'
 /** 화면이 그리는 단계의 모양 — `SkillVersion.steps` 의 원소. */
 interface SkillStep {
   title: string
-  inputs?: unknown
+  /** «필요한 값» — `expandSkillCommand` 가 목록으로 읽는다. **문자열 배열이어야 한다.** */
+  inputs?: string[]
   grounds?: string[]
   ask?: string
   check?: string
+  /** 이 단계의 지시문. 화면은 안 그리고 프롬프트가 읽는다. */
+  note?: string
 }
 
 /**
@@ -92,7 +95,7 @@ export class SeedSkillService implements OnModuleInit {
     return {
       name,
       descript: typeof head?.description === 'string' ? head.description.trim() : '',
-      steps: this.steps(head?.steps, m[2]),
+      steps: this.steps(head?.steps, m[2], head?.params),
     }
   }
 
@@ -107,20 +110,46 @@ export class SeedSkillService implements OnModuleInit {
    * 원문을 버리지는 않는다 — 선언과 그 단계의 지시문을 `inputs` 에 담아 둔다.
    * 화면은 이 칸을 그리지 않고, 실행하는 쪽은 여기서 원래 뜻을 되찾는다.
    */
-  private steps(raw: unknown, body: string): SkillStep[] {
+  private steps(raw: unknown, body: string, params: unknown): SkillStep[] {
     if (!Array.isArray(raw)) return []
+    /**
+     * **`inputs` 는 문자열 배열이어야 한다.**
+     *
+     * 처음에는 여기에 `{ declaration, instructions }` 객체를 넣었다. 그런데 프롬프트를
+     * 만드는 쪽(`expandSkillCommand`)은 객체를 받으면 **키를 «필요한 값» 으로 읽는다** —
+     * 그래서 모델에게 「필요한 값: declaration, instructions」가 갔다. 있지도 않은 값을
+     * 되묻게 만든 셈이다.
+     *
+     * 머리말의 `params` 가 이미 라벨과 도움말을 들고 있다. 그걸 그대로 흘린다.
+     */
+    const needs = this.params(params)
     return raw.map((r, i) => {
       const d = (r ?? {}) as Record<string, unknown>
       const id = typeof d.id === 'string' ? d.id : `${i + 1}단계`
       const rules = Array.isArray(d.rules) ? d.rules.map(String) : []
       const tools = Array.isArray(d.allowed_tools) ? d.allowed_tools.map(String) : []
+      const note = this.section(body, id)
       return {
         title: typeof d.kind === 'string' && d.kind !== 'step' ? `${id} (${d.kind})` : id,
         // 이 단계가 손댈 수 있는 도구 = 근거로 삼을 수 있는 것. 없으면 화면이 «선언 없음»으로 경고한다.
         ...(tools.length > 0 ? { grounds: tools } : {}),
         ...(rules.length > 0 ? { check: rules.join(' · ') } : {}),
-        inputs: { declaration: d, instructions: this.section(body, id) },
+        // 필요한 값은 스킬 전체의 것이라 **첫 단계에만** 단다. 단계마다 달면 같은 말이 넷이 된다.
+        ...(i === 0 && needs.length > 0 ? { inputs: needs } : {}),
+        ...(note ? { note } : {}),
       }
+    })
+  }
+
+  /** 머리말의 `params` 를 「이름 — 라벨: 도움말」 한 줄씩으로. 없으면 빈 목록. */
+  private params(raw: unknown): string[] {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
+    return Object.entries(raw as Record<string, unknown>).map(([key, v]) => {
+      const d = (v ?? {}) as Record<string, unknown>
+      const label = typeof d.label === 'string' ? d.label : key
+      const help = typeof d.help === 'string' ? ` — ${d.help}` : ''
+      const need = d.required === true ? ' (필수)' : ''
+      return `${key}: ${label}${need}${help}`
     })
   }
 

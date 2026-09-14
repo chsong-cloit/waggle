@@ -72,6 +72,11 @@ export async function expandSkillCommand(
       if (st.check) note.push(`검사 — ${String(st.check)}`)
       if (st.ask) note.push(`되물을 것 — ${String(st.ask)}`)
       lines.push(`${i + 1}. ${String(st.title ?? `단계 ${i + 1}`)}${note.length > 0 ? ` (${note.join(' / ')})` : ''}`)
+      // 단계에 적힌 지시문 — 함께 실려 오는 스킬은 여기에 실제 절차가 있다.
+      // 제목만 주면 「gather」 한 단어라 모델이 무엇을 모으라는 건지 모른다.
+      if (typeof st.note === 'string' && st.note.trim()) {
+        lines.push(...st.note.trim().split('\n').map((l) => `   ${l}`))
+      }
     })
   }
 

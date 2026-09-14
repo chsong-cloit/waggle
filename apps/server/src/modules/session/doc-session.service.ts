@@ -228,7 +228,7 @@ export class DocSessionService {
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId } })
       if (!session) throw new Error('세션이 사라졌습니다.')
 
-      const sections = await this.buildSections(session.epicId, prompt)
+      const sections = await this.buildSections(session.epicId, prompt, sessionId)
       const history = await this.recentTurns(sessionId, turnId)
 
       /**
@@ -303,10 +303,88 @@ export class DocSessionService {
   }
 
   /** 근거 목록 — 사용자가 적은 것 + 이 에픽의 팀 문서 승인본. */
-  private async buildSections(epicId: string | null, prompt: string): Promise<Section[]> {
+  private async buildSections(epicId: string | null, prompt: string, sessionId?: string): Promise<Section[]> {
     const out: Section[] = [userInstructionSection(epicId ?? 'session', prompt)]
     out.push(...(await loadDocSections(this.prisma, epicId)))
+    if (sessionId) out.push(...(await this.issueSections(epicId, sessionId)))
     return out
+  }
+
+  /**
+   * 줄기의 **하위 작업**을 근거로 싣는다 (F-08 ①).
+   *
+   * 안 싣고 있었다. 흐름은 「줄기의 팀 지식 **+ 줄기 하위 작업 전부**」를 적재한다고
+   * 했는데 문서만 실었다 — 그래서 「WGL-4 를 추정해 줘」에 「WGL-4 가 무엇인지 알 수
+   * 없다」가 돌아왔다. 이슈 번호를 아는 사람에게 그 답은 제품이 고장 난 것으로 읽힌다.
+   *
+   * **고른 것이 있으면 그것만** 싣는다(F-08 ②). 줄기에 이슈가 서른 개면 전부 싣는
+   * 것이 오히려 맥락을 흐린다 — 좁히는 것은 사람이 정한다.
+   */
+  private async issueSections(epicId: string | null, sessionId: string): Promise<Section[]> {
+    if (!epicId) return []
+    const picked = await this.prisma.contextItem.findMany({
+      where: { sessionId, kind: 'issue', excluded: false },
+      select: { refId: true },
+    })
+    const issues = await this.prisma.issue.findMany({
+      where: picked.length > 0
+        ? { id: { in: picked.map((p) => p.refId) }, archived: false }
+        : { epicId, archived: false, level: { not: 'epic' } },
+      select: { id: true, key: true, title: true, descript: true, dod: true },
+      orderBy: { key: 'asc' },
+      take: 30,
+    })
+    return issues.map((i) => {
+      const dod = (Array.isArray(i.dod) ? i.dod : []) as Array<{ text?: string; checked?: boolean }>
+      const lines = [i.descript?.trim() || '(설명 없음)']
+      if (dod.length > 0) {
+        lines.push('', '완료 조건:', ...dod.map((d) => `- [${d.checked ? 'x' : ' '}] ${String(d.text ?? '')}`))
+      }
+      return {
+        kind: 'issue',
+        docId: i.id, docTitle: `${i.key} ${i.title}`,
+        snapshotId: i.id, anchor: i.key,
+        heading: `${i.key} ${i.title}`,
+        body: lines.join('\n').slice(0, 2_000),
+      }
+    })
+  }
+
+  /** `GET /api/doc-sessions/:id/issues` — 좁힐 수 있는 이슈 후보와 지금 고른 것 */
+  async refIssues(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '소유자만 볼 수 있습니다.' })
+    }
+    if (!session.epicId) return { candidates: [], picked: [] }
+    const [candidates, picked] = await Promise.all([
+      this.prisma.issue.findMany({
+        where: { epicId: session.epicId, archived: false, level: { not: 'epic' } },
+        select: { id: true, key: true, title: true }, orderBy: { key: 'asc' },
+      }),
+      this.prisma.contextItem.findMany({ where: { sessionId: id, kind: 'issue', excluded: false }, select: { refId: true } }),
+    ])
+    return { candidates, picked: picked.map((p) => p.refId) }
+  }
+
+  /**
+   * `PUT /api/doc-sessions/:id/issues` — 참조할 이슈를 좁힌다 (F-08 ②).
+   *
+   * 빈 목록은 «좁히지 않음» 이다 — 줄기의 이슈 전부가 실린다. 「하나도 안 봄」이
+   * 아니다. 아무것도 안 보고 싶으면 줄기 없는 세션을 열면 된다.
+   */
+  async setRefIssues(id: string, userId: string, issueIds: string[]) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '소유자만 바꿀 수 있습니다.' })
+    }
+    await this.prisma.contextItem.deleteMany({ where: { sessionId: id, kind: 'issue' } })
+    if (issueIds.length > 0) {
+      await this.prisma.contextItem.createMany({
+        data: issueIds.map((refId) => ({ id: ulid(), sessionId: id, kind: 'issue', refId })),
+      })
+    }
+    return { picked: issueIds }
   }
 
   /**

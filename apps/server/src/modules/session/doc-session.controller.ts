@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Param, Req, Query } from '@nestjs/common'
+import { Controller, Get, Post, Put, Delete, Body, Param, Req, Query } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { DocSessionService } from './doc-session.service.js'
 
@@ -31,6 +31,17 @@ export class DocSessionController {
   @Post(':id/turns/:turnId/cancel')
   async cancelTurn(@Req() req: FastifyRequest, @Param('id') id: string, @Param('turnId') turnId: string) {
     return this.sessions.cancelTurn(id, turnId, (req as any).userId as string)
+  }
+
+  /** 참조할 이슈를 좁힌다 (F-08 ②) — 비우면 줄기의 이슈 전부가 실린다. */
+  @Get(':id/issues')
+  async refIssues(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.refIssues(id, (req as any).userId as string)
+  }
+
+  @Put(':id/issues')
+  async setRefIssues(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { issueIds?: string[] }) {
+    return this.sessions.setRefIssues(id, (req as any).userId as string, body.issueIds ?? [])
   }
 
   /** 데이터 파일 — 올리기·목록·빼기 (F-08 ⑤) */
