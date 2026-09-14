@@ -16,6 +16,7 @@ import {
   renderSections,
   resolveCites,
   toGrounds,
+  groundLabel,
   userInstructionSection,
   type Section,
 } from '../llm/grounding.js'
@@ -160,7 +161,10 @@ JSON 만 출력하세요.
       return {
         ...item,
         grounds: cites
-          .map((sec) => byRef.get(keyOf(toGrounds([sec])[0])))
+          .map((sec) => {
+            const g = byRef.get(keyOf(toGrounds([sec])[0]!))
+            return g ? { ...g, label: groundLabel(sec) } : undefined
+          })
           .filter((g): g is NonNullable<typeof g> => g !== undefined),
         ...(dup ? { duplicateOf: dup.key } : {}),
       }
@@ -171,12 +175,16 @@ JSON 만 출력하세요.
   }
 
   /** `POST /api/issues/:id/split/create` — 고른 N건을 하위 이슈로 만든다(원자적). */
-  async createPicked(issueId: string, items: SplitItem[], actorId: string): Promise<{
+  async createPicked(issueId: string, items: SplitItem[], actorId: string, runId?: string): Promise<{
     items: Array<{ id: string; key: string; title: string }>
     undoToken: string
   }> {
     await this.mustBeSplittable(issueId)
     const created = await this.issues.createSubtasksBulk(issueId, items, actorId)
+
+    // 후보를 실제로 썼다는 사실을 실행에 남긴다 — 되짚기가 「반영 안 됨」이라고
+    // 적으면, 나중에 「이 초안을 진짜 썼나」에 기록이 아니라고 답한다.
+    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'candidate')
 
     const undoToken = ulid()
     this.undoStore.set(undoToken, { items: created.map((c) => c.id), createdAt: Date.now() })

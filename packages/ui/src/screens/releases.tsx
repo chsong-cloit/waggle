@@ -50,6 +50,9 @@ export function Releases() {
   }, [projectId])
 
   useEffect(() => { void load() }, [load])
+
+  /** 지금 열린 릴리스. 목록에 없으면 `undefined` — 없는 것을 여는 자리를 없앤다. */
+  const openRelease = openId ? releases.find((r) => r.id === openId) : undefined
   useEffect(() => {
     if (!projectId) return
     void api.get<StatusRow[]>(`/api/projects/${projectId}/statuses`).then(setStatuses).catch(() => undefined)
@@ -82,34 +85,59 @@ export function Releases() {
               <span className={cn('block text-body-sm', openId === r.id && 'font-semibold')}>{r.name}</span>
               <span className="block font-mono text-mono-sm text-ink-secondary">
                 {STATE_LABEL[r.state] ?? r.state}
-                {r.releasedAt ? ` · ${new Date(r.releasedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : r.dueOn ? ` · ${r.dueOn.slice(5).replace('-', '/')} 예정` : ''}
+                {r.releasedAt ? ` · ${new Date(r.releasedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : r.dueOn ? ` · ${day(r.dueOn)} 예정` : ''}
               </span>
             </button>
           ))}
         </div>
       </nav>
 
-      {!openId
+      {/*
+        고른 릴리스가 목록에 **아직/이미 없을 수 있다** — 방금 만든 것이 목록에 들어오기
+        전이거나, 다른 사람이 지운 뒤다. 예전에는 `find(...)!` 로 단언하고 넘겼는데
+        그러면 `release.notes` 에서 터지며 **화면이 통째로 하얘졌다.** 단언은 사실이
+        아니었다. 없으면 없다고 말하고 목록은 계속 쓸 수 있게 둔다.
+      */}
+      {!openRelease
         ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
-            <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '릴리스를 고르거나 새로 만드세요.'}</p>
-            <p className="m-0 text-body-sm text-ink-secondary">무엇을 언제 내보냈는지가 여기 남습니다.</p>
+            <p className="m-0 text-body text-foreground">
+              {openId ? '이 릴리스를 불러오지 못했습니다.' : failed && !offline ? failed : '릴리스를 고르거나 새로 만드세요.'}
+            </p>
+            <p className="m-0 text-body-sm text-ink-secondary">
+              {openId ? '목록에서 다시 고르거나 새로 고쳐 보세요.' : '무엇을 언제 내보냈는지가 여기 남습니다.'}
+            </p>
           </div>
         )
-        : <ReleaseDetail key={openId} release={releases.find((r) => r.id === openId)!} statuses={statuses} offline={offline} onChanged={() => void load()} />}
+        : <ReleaseDetail key={openRelease.id} release={openRelease} statuses={statuses} offline={offline} onChanged={() => void load()} />}
 
       {creating && (
         <NewRelease
           projectId={projectId}
           onCancel={() => setCreating(false)}
-          onCreated={(id) => { setCreating(false); setOpenId(id); void load() }}
+          // 목록에 들어온 **뒤에** 연다 — 순서가 반대면 한 프레임 동안 없는 것을 연다.
+          onCreated={async (id) => { setCreating(false); await load(); setOpenId(id) }}
         />
       )}
     </div>
   )
 }
 
-function NewRelease({ projectId, onCancel, onCreated }: { projectId: string; onCancel: () => void; onCreated: (id: string) => void }) {
+/**
+ * 날짜 한 칸 — «9/14».
+ *
+ * 서버는 날짜 칸도 ISO **일시**로 준다(`2026-09-14T00:00:00.000Z`). 예전에는
+ * `slice(5)` 로 앞 5글자만 떼서 붙였는데, 그러면 화면에 «09/14T00:00:00.000Z 예정»
+ * 이 그대로 찍혔다 — 날짜 칸은 날짜로 읽혀야 한다.
+ */
+function day(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })
+}
+
+function NewRelease({ projectId, onCancel, onCreated }: { projectId: string; onCancel: () => void; onCreated: (id: string) => void | Promise<void> }) {
   const [name, setName] = useState('')
   const [dueOn, setDueOn] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -129,7 +157,7 @@ function NewRelease({ projectId, onCancel, onCreated }: { projectId: string; onC
               if (!name.trim()) { setErr('릴리스 이름을 입력하세요.'); return }
               try {
                 const r = await api.post<{ id: string }>(`/api/projects/${projectId}/releases`, { name: name.trim(), dueOn: dueOn || undefined })
-                onCreated(r.id)
+                await onCreated(r.id)
               } catch (e) { setErr((e as ApiError).message) }
             }}
             disabled={!name.trim()}
@@ -177,7 +205,7 @@ function ReleaseDetail({
         <h1 className="m-0 text-heading text-foreground">{release.name}</h1>
         <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{STATE_LABEL[release.state] ?? release.state}</span>
         {release.dueOn && !released && (
-          <span className="font-mono text-mono-sm text-ink-secondary">예정 {release.dueOn.slice(5).replace('-', '/')}</span>
+          <span className="font-mono text-mono-sm text-ink-secondary">예정 {day(release.dueOn)}</span>
         )}
         <div className="flex-1" />
         {!released && (

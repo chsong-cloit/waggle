@@ -448,6 +448,8 @@ function PlanSprint({
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [undoToken, setUndoToken] = useState<string | null>(null)
+  /** 이 후보를 낸 실행 — 만들 때 같이 보내 되짚기에 «반영됨»을 남긴다. */
+  const [runId, setRunId] = useState<string | null>(null)
 
   const said = instruction.trim()
 
@@ -459,6 +461,7 @@ function PlanSprint({
         `/api/sprints/${sprintId}/plan`, { instruction: said },
       )
       setCandidates(res.candidates)
+      setRunId(res.runId)
       // 이미 있는 것과 제목이 같은 후보는 꺼 둔다 — 같은 일을 두 번 만들지 않는다
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
       if (res.candidates.length === 0) setErr('쪼갤 거리를 찾지 못했습니다. 무엇을 할지 조금 더 구체적으로 적어 보세요.')
@@ -473,7 +476,7 @@ function PlanSprint({
     try {
       const items = candidates.filter((_, i) => picked.has(i))
       const res = await api.post<{ items: unknown[]; undoToken: string }>(
-        `/api/sprints/${sprintId}/plan/commit`, { items },
+        `/api/sprints/${sprintId}/plan/commit`, { items, runId },
       )
       setUndoToken(res.undoToken)
       setCandidates(null)

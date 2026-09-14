@@ -93,7 +93,16 @@ export class HomeService {
       title: i.title,
       deepLink: i.deepLink,
       notice: i.notice,
-      inlineApprovable: ['promotion', 'change', 'question'].includes(i.kind),
+      /*
+        **그 자리에서 처리할 수 있는 것만** 승인/반려 단추를 단다.
+
+        전에는 `change`·`question` 도 켜 뒀는데, `change` 는 ««X» 팀 문서가
+        되었습니다» 같은 **결과 알림**이다 — 이미 끝난 일에 「승인」을 내밀면
+        사람은 자기가 뭘 승인하는지 모르는 채 누른다. `question` 은 그런 항목을
+        만드는 코드가 아예 없다. 지금 실제로 처리할 수 있는 것은 팀 문서 승인
+        요청(`promotion`) 하나뿐이다. 나머지는 «→»로 그 자리에 데려다준다.
+      */
+      inlineApprovable: i.kind === 'promotion' && i.refKind === 'doc' && !!i.refId,
       createdAt: i.createdAt.toISOString(),
     }))
   }

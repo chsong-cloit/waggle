@@ -34,9 +34,9 @@ export class IssueAiController {
   async createPicked(
     @Req() req: FastifyRequest,
     @Param('id') id: string,
-    @Body() body: { items: SplitItem[] },
+    @Body() body: { items: SplitItem[]; runId?: string },
   ) {
-    return this.issueAi.createPicked(id, body.items ?? [], (req as any).userId as string)
+    return this.issueAi.createPicked(id, body.items ?? [], (req as any).userId as string, body.runId)
   }
 
   /** `POST /api/issues/split/undo` — 10초 되돌리기 */

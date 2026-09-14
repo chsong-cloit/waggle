@@ -243,6 +243,38 @@ export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string
   })
 }
 
+/**
+ * 근거 칩에 적을 **사람 말**.
+ *
+ * 저장된 근거 행이 들고 있는 것은 `스냅샷#앵커` 같은 기계 주소다. 그대로 화면에 내면
+ * 칩에 ULID 가 찍히고, 「어느 팀 문서 어느 문단에서 왔나」(R-16)를 알려면 되짚기까지
+ * 가야 한다 — 근거를 그 자리에서 확인하라고 만든 칩이 확인을 미루는 셈이다.
+ * 절을 아직 손에 들고 있는 자리에서 이름을 같이 실어 보낸다.
+ */
+export function groundLabel(s: Section): string {
+  if (s.kind === USER_INPUT_KIND) return '내가 적은 내용'
+  if (s.kind === ISSUE_KIND || s.kind === IMAGE_KIND) return s.docTitle
+  return s.heading ? `${s.docTitle} § ${s.heading}` : s.docTitle
+}
+
+/**
+ * 저장된 근거 행에 이름을 붙여 화면으로 내보낸다.
+ *
+ * 짝은 `toGrounds` 가 만드는 그 키로 맞춘다 — 순서에 기대면 근거가 접힌(중복 제거된)
+ * 자리에서 이름이 한 칸씩 밀린다.
+ */
+export function withLabels<T extends { kind: string; refId: string }>(
+  saved: readonly T[],
+  cites: readonly Section[],
+): Array<T & { label: string }> {
+  const keyOf = (g: { kind: string; refId: string }) => `${g.kind}:${g.refId}`
+  const byKey = new Map(cites.map((sec) => [keyOf(toGrounds([sec])[0]!), sec]))
+  return saved.map((g) => {
+    const sec = byKey.get(keyOf(g))
+    return { ...g, label: sec ? groundLabel(sec) : g.refId }
+  })
+}
+
 /** 여러 후보가 같은 절을 인용할 때 근거 행이 중복되지 않게 접는다. */
 export function dedupeSections(cites: Section[]): Section[] {
   const seen = new Set<string>()

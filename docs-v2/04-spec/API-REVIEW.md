@@ -34,7 +34,7 @@ created: 2026-08-19
 | 컨트롤 | API | |
 |---|---|---|
 | 4개 섹션 로드 | `GET /api/home` (부분 실패 허용) | ✅ |
-| 인라인 승인·반려 | `POST /api/approvals/:id/approve` · `/reject` | ✅ |
+| 인라인 승인·반려 | `POST /api/inbox/:id/approve` · `/reject` | ✅ 대상을 실제로 처리함(팀 문서 승격) |
 | 항목 → 처리 지점 | 응답의 `deepLink` | ✅ |
 | 일정 → 이슈·에픽 만들기 | `POST /api/issues` · `/api/epics` (`source`) | ✅ |
 | AI 미연결 배너 | `GET /api/me`의 `aiConnected` + `ai.availability` 이벤트 | ✅ |

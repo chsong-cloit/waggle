@@ -103,33 +103,81 @@ export class ReportReleaseService {
     throw new Error(`알 수 없는 리포트 종류: ${kind}`)
   }
 
-  /** `GET /api/reports/events?on=` — 꺾임 사건 */
+  /**
+   * `GET /api/reports/events?on=` — **그날 무슨 일이 있었나**.
+   *
+   * 추이가 꺾인 날의 점을 누르면 여기로 온다. 답해야 하는 것은 둘이다 —
+   * 「그날 일이 늘었나」(작업 추가)와 「끝난 게 되돌아왔나」(되돌아간 카드).
+   *
+   * 예전에는 `AuditEvent` 에서 `issue.created`·`issue.transitioned` 를 찾았다.
+   * **그 행을 쓰는 코드가 저장소에 하나도 없었다** — 그래서 어느 날을 눌러도
+   * 늘 「기록된 사건이 없습니다」였다. 실제 기록은 이슈의 생성 시각과 활동 이력에
+   * 있으므로 거기서 읽는다. 되짚기 화면(`audit`)과 회고 초안이 이미 쓰는 그 두 곳이다.
+   */
   async getEvents(projectId: string, on?: string) {
-    // AuditEvent에 projectId가 없으므로 — targetKind='issue'로 필터링 후 Issue의 projectId로 교차
-    const where: any = { action: { in: ['issue.created', 'issue.transitioned', 'issue.transition_override'] } }
-    if (on) {
-      const date = new Date(on)
-      where.createdAt = { gte: new Date(date.getTime() - 86400000), lte: new Date(date.getTime() + 86400000) }
-    }
-    const events = await this.prisma.auditEvent.findMany({
-      where: { ...where, targetKind: 'issue' },
+    // 하루는 그 날 00:00 부터 다음 날 00:00 직전까지. 없으면 오늘로 본다.
+    const day = on ? new Date(on) : new Date()
+    const from = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()))
+    const to = new Date(from.getTime() + 86_400_000)
+
+    const [created, statuses] = await Promise.all([
+      this.prisma.issue.findMany({
+        where: { projectId, archived: false, createdAt: { gte: from, lt: to } },
+        select: { id: true, key: true, title: true, createdAt: true },
+      }),
+      this.prisma.status.findMany({ where: { projectId }, select: { id: true, name: true, category: true } }),
+    ])
+    const nameOf = new Map(statuses.map((st) => [st.id, st.name]))
+    const doneIds = new Set(statuses.filter((st) => st.category === 'done').map((st) => st.id))
+
+    const moved = await this.prisma.activity.findMany({
+      where: {
+        createdAt: { gte: from, lt: to },
+        field: { in: ['status', 'transition_override'] },
+        issue: { projectId, archived: false },
+      },
       orderBy: { createdAt: 'desc' },
-      take: 100,
-      select: { id: true, action: true, targetId: true, detail: true, createdAt: true },
+      take: 200,
+      select: {
+        id: true, field: true, before: true, after: true, createdAt: true,
+        issue: { select: { id: true, key: true, title: true } },
+      },
     })
 
-    // projectId로 교차 필터링
-    const issueIds = events.map((e) => e.targetId).filter(Boolean)
-    if (issueIds.length > 0) {
-      const issues = await this.prisma.issue.findMany({
-        where: { id: { in: issueIds }, projectId },
-        select: { id: true },
+    type Row = {
+      id: string; action: string; targetId: string; key: string; title: string
+      detail: unknown; createdAt: Date
+    }
+    const rows: Row[] = []
+
+    for (const i of created) {
+      rows.push({
+        id: `created:${i.id}`, action: 'issue.created', targetId: i.id,
+        key: i.key, title: i.title, detail: null, createdAt: i.createdAt,
       })
-      const issueIdSet = new Set(issues.map((i) => i.id))
-      return events.filter((e) => issueIdSet.has(e.targetId))
     }
 
-    return events
+    for (const a of moved) {
+      if (!a.issue) continue
+      const before = typeof a.before === 'string' ? a.before : null
+      const after = typeof a.after === 'string' ? a.after : null
+      rows.push({
+        id: a.id,
+        action: a.field === 'transition_override' ? 'issue.transition_override' : 'issue.transitioned',
+        targetId: a.issue.id,
+        key: a.issue.key,
+        title: a.issue.title,
+        detail: {
+          from: before ? nameOf.get(before) ?? null : null,
+          to: after ? nameOf.get(after) ?? null : null,
+          // 완료에서 나온 이동 — 추이가 꺾이는 진짜 이유다. 화면이 따로 표시한다.
+          back: !!(before && after && doneIds.has(before) && !doneIds.has(after)),
+        },
+        createdAt: a.createdAt,
+      })
+    }
+
+    return rows.sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()).slice(0, 100)
   }
 
   /**
@@ -336,61 +384,70 @@ export class ReportReleaseService {
     const weight = new Map(issues.map((i) => [i.id, weightOf(i)]))
 
     const start = sprint.startsOn
-    const end = sprint.endsOn < new Date() ? sprint.endsOn : new Date()
+    const now = new Date()
+    const end = sprint.endsOn < now ? sprint.endsOn : now
     const points: Array<{ day: number; date: string; scope: number; remaining: number }> = []
-    const doneAt = new Map<string, Date>()
-    for (const t of transitions) {
-      if (!t.issueId) continue
-      const after = typeof t.after === 'string' ? t.after : ''
-      if (doneIds.has(after)) doneAt.set(t.issueId, t.createdAt)
-      else doneAt.delete(t.issueId) // 되돌아가면 다시 남은 양으로 돌아온다
-    }
+    const doneAt = doneDates(transitions, doneIds)
 
     for (let d = 0; ; d++) {
-      const at = new Date(start.getTime() + d * 86_400_000)
-      if (at > end) break
+      const dayStart = new Date(start.getTime() + d * 86_400_000)
+      if (dayStart > end) break
+      /*
+        그 날의 **끝**으로 센다.
+
+        하루의 시작으로 세면 오늘 일어난 일이 오늘 칸에 안 잡힌다 — 오늘 이슈를 담고
+        오늘 완료로 옮겨도 그래프 오른쪽 끝은 어제 그대로다. 사람이 제일 많이 보는
+        칸이 늘 하루 뒤처져 있으면, 방금 한 일이 반영 안 된 것을 보고 제품을 의심한다.
+        아직 안 끝난 오늘은 «지금»까지만 센다.
+      */
+      const at = new Date(Math.min(dayStart.getTime() + 86_400_000 - 1, now.getTime()))
       const scope = issues.filter((i) => i.createdAt <= at).reduce((n, i) => n + (weight.get(i.id) ?? 1), 0)
       const finished = issues
         .filter((i) => { const t = doneAt.get(i.id); return t && t <= at })
         .reduce((n, i) => n + (weight.get(i.id) ?? 1), 0)
-      points.push({ day: d + 1, date: at.toISOString().slice(0, 10), scope, remaining: scope - finished })
+      points.push({ day: d + 1, date: dayStart.toISOString().slice(0, 10), scope, remaining: scope - finished })
     }
 
     return { kind: 'burndown', total, done: doneWeight, remaining: total - doneWeight, unsized, points }
   }
 
+  /**
+   * `kind=throughput` — 날마다 **몇 건 생기고 몇 건 끝났나**.
+   *
+   * 끝난 날은 **상태 이력에서** 읽는다. 예전에는 «완료 상태면 만든 날에 끝난 것으로
+   * 친다»로 단순화해 뒀는데, 그러면 어제 만들어 오늘 끝낸 일이 어제 칸에 찍힌다 —
+   * 처리량 그래프가 실제로 일한 날을 가리키지 않으면 그 그래프로는 아무것도 못 읽는다.
+   * 완료로 갔다가 되돌아온 카드는 끝난 것으로 세지 않는다(`doneDates`).
+   */
   private async throughput(projectId: string, sprintId?: string) {
     const where: any = { projectId, archived: false }
     if (sprintId) where.sprintId = sprintId
-    const issues = await this.prisma.issue.findMany({ where, select: { statusId: true, createdAt: true } })
-    
-    // 완료 상태
+    const issues = await this.prisma.issue.findMany({ where, select: { id: true, createdAt: true } })
+
     const doneStatuses = await this.prisma.status.findMany({ where: { projectId, category: 'done' }, select: { id: true } })
     const doneIds = new Set(doneStatuses.map((s) => s.id))
-    
-    // 일별 완료수 — createdAt 기준
-    const byDay: Array<{ date: string; created: number; done: number }> = []
+
+    const transitions = issues.length === 0 ? [] : await this.prisma.activity.findMany({
+      where: { issueId: { in: issues.map((i) => i.id) }, field: 'status' },
+      select: { issueId: true, after: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    const doneAt = doneDates(transitions, doneIds)
+
     const dayMap = new Map<string, { created: number; done: number }>()
-    
-    for (const issue of issues) {
-      const day = issue.createdAt.toISOString().slice(0, 10)
-      if (!dayMap.has(day)) dayMap.set(day, { created: 0, done: 0 })
-      dayMap.get(day)!.created++
+    const bucket = (day: string) => {
+      let row = dayMap.get(day)
+      if (!row) { row = { created: 0, done: 0 }; dayMap.set(day, row) }
+      return row
     }
-    
-    // 완료된 이슈는 transition 이력에서 done 시점 추정 — 단순화: statusId가 done이면 createdAt을 완료일로 간주
-    for (const issue of issues) {
-      if (issue.statusId && doneIds.has(issue.statusId)) {
-        const day = issue.createdAt.toISOString().slice(0, 10)
-        if (dayMap.has(day)) dayMap.get(day)!.done++
-      }
-    }
-    
-    for (const [date, counts] of dayMap) {
-      byDay.push({ date, ...counts })
-    }
-    byDay.sort((a, b) => a.date.localeCompare(b.date))
-    
+
+    for (const issue of issues) bucket(issue.createdAt.toISOString().slice(0, 10)).created++
+    for (const at of doneAt.values()) bucket(at.toISOString().slice(0, 10)).done++
+
+    const byDay = [...dayMap.entries()]
+      .map(([date, counts]) => ({ date, ...counts }))
+      .sort((a, b) => a.date.localeCompare(b.date))
+
     return { kind: 'throughput', total: issues.length, byDay }
   }
 
@@ -528,4 +585,27 @@ export class ReportReleaseService {
     return JSON.stringify(data)
   }
 
+}
+
+/**
+ * 이슈별 **끝난 시각** — 상태 이력을 훑어서 잡는다.
+ *
+ * 완료로 갔다가 되돌아온 카드는 다시 «안 끝남»이 된다. 마지막 이동만 보는 것이
+ * 아니라 시간 순으로 훑으며 지웠다 다시 넣는 이유다 — 완료 → 되돌림 → 완료 를
+ * 거친 카드의 끝난 날은 **마지막으로 완료된 날**이어야 한다.
+ *
+ * 부르는 쪽은 `createdAt` 오름차순으로 정렬된 이력을 준다.
+ */
+function doneDates(
+  transitions: ReadonlyArray<{ issueId: string | null; after: unknown; createdAt: Date }>,
+  doneIds: ReadonlySet<string>,
+): Map<string, Date> {
+  const at = new Map<string, Date>()
+  for (const t of transitions) {
+    if (!t.issueId) continue
+    const after = typeof t.after === 'string' ? t.after : ''
+    if (doneIds.has(after)) at.set(t.issueId, t.createdAt)
+    else at.delete(t.issueId) // 되돌아가면 다시 남은 양으로 돌아온다
+  }
+  return at
 }

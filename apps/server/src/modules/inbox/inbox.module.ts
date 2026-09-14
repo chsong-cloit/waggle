@@ -1,8 +1,9 @@
-import { Module } from '@nestjs/common'
+import { Module, forwardRef } from '@nestjs/common'
 import { HomeService } from './home.service.js'
 import { InboxService } from './inbox.service.js'
 import { SseService } from './sse.service.js'
 import { InboxController } from './inbox.controller.js'
+import { KnowledgeModule } from '../knowledge/knowledge.module.js'
 
 /**
  * v2 inbox 모듈 — 홈·수신함·SSE.
@@ -11,6 +12,9 @@ import { InboxController } from './inbox.controller.js'
  * 수신함은 별도 화면이 아니라 「홈」의 «나를 기다리는 것»으로 흡수.
  */
 @Module({
+  // «나를 기다리는 것» 의 인라인 승인이 실제 문서 승인을 부른다(컨트롤러에서).
+  // 팀 문서 쪽도 승인 요청을 여기 넣으므로 모듈끼리는 서로를 쓴다 — forwardRef.
+  imports: [forwardRef(() => KnowledgeModule)],
   controllers: [InboxController],
   providers: [HomeService, InboxService, SseService],
   exports: [InboxService, SseService],

@@ -20,7 +20,7 @@ export interface SplitCandidate {
   size: number | null
   /** 에픽 → 이슈에만 있다. 하위 이슈는 타입을 고르지 않는다(R-38). */
   type?: string
-  grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
+  grounds: Array<{ id: string; kind: string; refId: string; quote: string; label?: string }>
   /** 이미 같은 제목이 있다. 고를 수 없게 잠근다 — 켜 두면 «만들기»가 중복을 만든다. */
   duplicateOf?: string
 }
@@ -110,8 +110,8 @@ export function CandidateCard({
             onClick={() => setOpenGround(openGround === g.id ? null : g.id)}
             className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground"
           >
-            {/* 사용자 입력·이슈는 되짚을 문서가 없다 — ULID 를 보여 줘 봐야 읽을 수 없다 */}
-            {g.kind === 'user_input' ? '근거 · 내가 적은 내용' : g.kind === 'issue' ? '근거 · 이 이슈' : `근거 · ${g.refId}`}
+            {/* 서버가 사람 말로 된 이름을 같이 준다. ULID 는 마지막 수단이다 — 읽을 수 없다. */}
+            근거 · {g.label ?? (g.kind === 'user_input' ? '내가 적은 내용' : g.kind === 'issue' ? '이 이슈' : g.refId)}
           </button>
         ))}
       </div>

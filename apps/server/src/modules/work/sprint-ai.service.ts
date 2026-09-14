@@ -8,6 +8,7 @@ import {
   renderSections,
   resolveCites,
   toGrounds,
+  withLabels,
   userInstructionSection,
   type Section,
 } from '../llm/grounding.js'
@@ -158,6 +159,9 @@ JSON 만 출력하세요.
     )
     await this.runs.completeRun(runId)
 
+    // 칩에 ULID 가 아니라 문서 이름이 찍히게 이름을 실어 보낸다.
+    const shown = withLabels(saved.grounds, sections)
+
     const candidates = cited.map(({ c }) => {
       const title = String(c.title).trim()
       const dup = existing.find((e) => e.title.trim() === title)
@@ -174,7 +178,7 @@ JSON 만 출력하세요.
         assigneeId: byName.get(name) ?? null,
         assigneeName: byName.has(name) ? name : null,
         epicId: epicByTitle.get(epicTitle) ?? null,
-        grounds: saved.grounds,
+        grounds: shown,
         ...(dup ? { duplicateOf: dup.key } : {}),
       }
     })
@@ -200,6 +204,7 @@ JSON 만 출력하세요.
       assigneeId?: string | null
       epicId?: string | null
     }>,
+    runId?: string,
   ): Promise<{ items: Array<{ id: string; key: string; title: string }>; undoToken: string }> {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
@@ -257,6 +262,9 @@ JSON 만 출력하세요.
       }
       return out
     })
+
+    // 후보를 실제로 썼다는 사실을 실행에 남긴다 — 안 남기면 되짚기가 «반영 안 됨»이라 적는다.
+    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'sprint_plan')
 
     const undoToken = ulid()
     this.undoStore.set(undoToken, { ids: created.map((c) => c.id), createdAt: Date.now() })

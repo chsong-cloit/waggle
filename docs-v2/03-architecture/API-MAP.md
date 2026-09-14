@@ -87,8 +87,12 @@ created: 2026-08-19
 | 컨트롤 | 메서드 · 경로 | 요청 | 응답 | 비고 |
 |---|---|---|---|---|
 | 화면 진입 | `GET /api/home` | — | `{ waiting[], myIssues[], schedule[], sprint }` | **섹션별로 부분 실패 허용** — 실패 섹션은 `null` + `errors[]` |
-| 대기 인라인 «승인» | `POST /api/approvals/:id/approve` | — | `{ item }` | 그 자리에서 확정 표시 |
-| 대기 인라인 «반려» | `POST /api/approvals/:id/reject` | `{ reason }` | `{ item }` | **사유 필수** — 빈값은 `422` |
+| 대기 인라인 «승인» | `POST /api/inbox/:id/approve` | — | `{ item }` | **대상을 실제로 처리한다** — 지금은 팀 문서 승격(`promotion`)이 유일. 대상 처리에 실패하면 줄도 안 닫힌다 |
+| 대기 인라인 «반려» | `POST /api/inbox/:id/reject` | `{ reason }` | `{ item }` | **사유 필수** — 빈값은 `422`. 사유는 작성자의 «나를 기다리는 것» 에 그대로 간다 |
+
+> **승인 단추는 처리할 수 있는 줄에만 붙는다.** `GET /api/home` 의 `waiting[].inlineApprovable`
+> 이 그것을 정하고, 지금 참인 것은 `kind: "promotion"` 뿐이다. 결과 알림(«팀 문서가
+> 되었습니다»)에 승인 단추를 달면 사람은 이미 끝난 일을 승인하게 된다.
 | 대기 항목 클릭 | (클라이언트 라우팅) | — | — | `item.deepLink`가 처리 지점을 준다 |
 | 일정 «이슈로» / «에픽으로» | `POST /api/issues` / `POST /api/epics` | `{ ..., source:{ kind:"calendar", eventId } }` | `{ item }` | **근거에 원본 일정 링크**가 붙는다 |
 | AI 미연결 배너 | `GET /api/me` 의 `aiConnected` | — | — | **재연결 API 없음** — 서버 설정이다 |
@@ -137,6 +141,12 @@ created: 2026-08-19
 | **«AI로 채우기»** | `POST /api/epics/:id/draft` | `{ fields:["goal","scope","dod"], instruction? }` | `{ runId, drafts[{ field, text, items?, reason?, grounds[] }] }` | 세 칸을 **한 번의 호출로 함께** 낸다 — 따로 부르면 세 칸이 같은 문장이 된다 · 완료 조건은 `text` 가 아니라 **`items[]`**(체크 가능한 항목 2~5개) · **근거 없는 항목은 `text:null, reason:"no_grounds"`** · 지시문·다른 칸을 되풀이한 항목은 `reason:"echo"` 로 버린다 |
 | 팀 문서 0건 판정 | `GET /api/epics/:id/draft/eligibility` | — | `{ ok:false, reason:"no_team_docs" }` | 버튼 비활성 근거 |
 | 근거 칩 → 문단 | `GET /api/grounds/:id` | — | `{ docId, snapshotId, anchor, quote }` | **인용 문단**을 준다 (이름만 주지 않는다) |
+
+> **근거 칩에는 `label` 이 같이 온다.** 초안·후보 응답의 `grounds[]` 는 저장된
+> `refId`(= `스냅샷#앵커` 같은 기계 주소) 말고 «문서이름 § 문단제목» 을 함께 싣는다.
+> 화면이 `refId` 를 그대로 찍으면 칩에 ULID 가 보이고, 「어느 팀 문서 어느 문단에서
+> 왔나」(R-16)를 확인하려면 되짚기까지 가야 한다 — 그 자리에서 확인하라고 만든 칩이
+> 확인을 미루게 된다.
 | 근거 → 실행 | `GET /api/runs/:runId` | — | `{ run }` | 실행 이력으로 |
 | 초안 «넣기» | `PATCH /api/epics/:id` | `{ goal, groundsRef, version }` | `{ epic }` | 근거가 함께 저장된다 |
 | 초안 «버리기» | (클라이언트) | — | — | 10초 되돌리기 |
@@ -317,13 +327,14 @@ created: 2026-08-19
 
 | 컨트롤 | 메서드 · 경로 | 비고 |
 |---|---|---|
-| 지표 | `GET /api/reports/:kind?sprintId=&epicId=&componentId=` | `kind`: burndown·throughput·cfd·control·epic·version·sprint |
-| 꺾임 사건 | `GET /api/reports/events?on=` | 이슈 추가·상태 역행·예외 완료 |
+| 지표 | `GET /api/reports/:kind?sprintId=&epicId=&componentId=` | `kind`: burndown·throughput·cfd·control·epic·version·sprint. **하루는 그 날의 끝으로 센다** — 시작으로 세면 오늘 한 일이 오늘 칸에 안 잡힌다. `throughput` 의 «완료»는 상태 이력의 완료 시각 기준(만든 날 아님) |
+| 꺾임 사건 | `GET /api/reports/events?on=` | 그날의 이슈 추가·상태 전이·예외 완료. **이슈의 생성 시각과 활동 이력에서 읽는다** — `AuditEvent` 에는 이슈 생명주기를 쓰는 코드가 없다. 전이 행은 `detail.from`·`detail.to` 와 완료에서 나온 이동인지(`detail.back`)를 함께 준다 |
 | 회고 초안 | `POST /api/reports/retro-draft` | **사실만** · 근거 필수 |
 | 릴리스 CRUD | `GET/POST/PATCH /api/releases` | |
 | 이슈 담기·빼기 | `POST/DELETE /api/releases/:id/issues` | 이슈의 `fixVersion`과 **양방향** |
 | 설명 초안 | `POST /api/releases/:id/notes-draft` | 완료 이슈 근거 |
-| 실행 목록·상세 | `GET /api/runs` · `GET /api/runs/:id` | 스냅샷·스킬·입력·도구 호출·승인 |
+| 실행 목록·상세 | `GET /api/runs` · `GET /api/runs/:id` | 스냅샷·스킬·입력·도구 호출·승인. `kind` 는 `epic_draft`·`split`·`subtask_split`·`issue_draft`·`issue_estimate`·`sprint_plan`·`session_turn`·`query_draft`·`skill_draft` |
+| 산출물 «썼다» 표시 | `POST /api/runs/:runId/artifacts/:artifactId/accept` | `204`. 초안을 화면이 제 API 로 반영할 때(에픽 PATCH 등) 서버는 그 사실을 모른다 — 반영한 화면이 여기를 두드린다. 서버가 직접 만드는 것(후보 → 이슈 생성)은 그 자리에서 스스로 표시한다 |
 | 전체 이력 | `GET /api/audit?from=&to=&actor=&action=` | **팀장 이상** |
 | 캘린더 | `GET /api/calendar?from=&to=` | 팀 일정 + **이슈 기간 레이어**(기간 막대 · 종료일만이면 점) |
 | 일정 CRUD | `POST/PATCH/DELETE /api/calendar/events` | |

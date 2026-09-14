@@ -32,11 +32,21 @@ interface AuditRow {
 }
 interface Member { id: string; name: string }
 
+/**
+ * 실행 종류를 사람 말로 — **그리고 이 목록이 「행위」 거르개의 선택지다.**
+ *
+ * 그래서 여기 없는 값이 서버에 있으면 표에 `sprint_plan` 같은 날것이 찍히고,
+ * 여기에만 있는 값은 **아무것도 안 걸리는 선택지**가 된다. 전에는 둘 다 있었다 —
+ * `estimate`(실제 값은 `issue_estimate`)·`retro`·`notes`·`rule` 은 그런 값을
+ * 만드는 코드가 아예 없어서 골라도 늘 빈 목록이었고, `sprint_plan` 은 빠져 있었다.
+ * 고르면 아무것도 안 나오는 거르개는 「기록이 없다」는 거짓말을 한다.
+ *
+ * 서버가 만드는 값과 **같게 둔다**(`createRun({ kind })`).
+ */
 const RUN_KIND_LABEL: Record<string, string> = {
-  epic_draft: '에픽 채우기', split: '이슈로 쪼개기', subtask_split: '하위 이슈로 쪼개기', estimate: '크기 추정',
-  issue_draft: '설명 채우기', session_turn: '세션 턴', skill: '스킬 실행',
-  retro: '회고 초안', notes: '릴리스 설명', rule: '자동화 규칙',
-  query_draft: '조건 만들기', skill_draft: '스킬 초안',
+  epic_draft: '에픽 채우기', split: '이슈로 쪼개기', subtask_split: '하위 이슈로 쪼개기',
+  issue_estimate: '크기 추정', issue_draft: '설명 채우기', sprint_plan: '주기 계획',
+  session_turn: '세션 턴', query_draft: '조건 만들기', skill_draft: '스킬 초안',
 }
 /** 근거 종류를 사람 말로. 표에 `doc_section` 이 그대로 뜨면 읽는 사람이 코드를 봐야 한다. */
 const GROUND_KIND_LABEL: Record<string, string> = {

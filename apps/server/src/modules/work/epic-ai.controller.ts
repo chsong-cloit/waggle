@@ -121,6 +121,19 @@ export class EpicAiController {
     return run
   }
 
+  /**
+   * `POST /api/runs/:runId/artifacts/:artifactId/accept` — 이 산출물을 **썼다**.
+   *
+   * 초안을 «넣기» 로 반영하는 것은 화면이 자기 API(에픽 PATCH 등)로 한다 — 서버는
+   * 그 초안이 쓰였는지 모른다. 그래서 되짚기가 늘 «반영 안 됨»이었다. 반영한 화면이
+   * 여기를 한 번 두드려 사실을 남긴다.
+   */
+  @Post('runs/:runId/artifacts/:artifactId/accept')
+  @HttpCode(204)
+  async acceptArtifact(@Param('runId') runId: string, @Param('artifactId') artifactId: string) {
+    await this.runs.acceptArtifact(runId, artifactId)
+  }
+
   // ===== P6: 런 추가 =====
 
   @Post('runs/:id/answer')

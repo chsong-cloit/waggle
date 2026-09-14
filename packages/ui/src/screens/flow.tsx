@@ -36,7 +36,12 @@ interface RetroDraft {
   facts: Array<{ text: string; ground: string }>
   note: string
 }
-interface DayEvent { id: string; action: string; targetId: string; detail: unknown; createdAt: string }
+interface DayEvent {
+  id: string; action: string; targetId: string; createdAt: string
+  key?: string; title?: string
+  /** 전이일 때만 — 어디서 어디로, 그리고 완료에서 되돌아온 것인가. */
+  detail?: { from?: string | null; to?: string | null; back?: boolean } | null
+}
 
 /** 누적 흐름 — 각 날에 어느 상태에 몇 건이 쌓여 있었나. 층이 두꺼워지면 거기서 막힌 것이다. */
 interface Cfd { kind: 'cfd'; points: Array<{ date: string; counts: Record<string, number> }> }
@@ -260,6 +265,16 @@ export function Flow() {
                   {dayEvents.rows.map((e) => (
                     <li key={e.id} className="flex items-center gap-2 border-b border-line py-1 last:border-b-0 text-body-sm">
                       <span className="text-foreground">{ACTION_LABEL[e.action] ?? e.action}</span>
+                      {/* 어느 카드인지 말하지 않으면 «무슨 일이 있었나»에 답한 것이 아니다 */}
+                      {e.key && <span className="font-mono text-mono-sm text-ink-secondary">{e.key}</span>}
+                      {e.title && <span className="min-w-0 truncate text-ink-secondary">{e.title}</span>}
+                      {e.detail?.from && e.detail?.to && (
+                        <span className="flex-none text-label text-ink-secondary">{e.detail.from} → {e.detail.to}</span>
+                      )}
+                      {/* 추이가 꺾이는 진짜 이유 — 눈에 띄게 둔다 */}
+                      {e.detail?.back && (
+                        <span className="flex-none rounded-sm border border-warning bg-warning-surface px-1.5 py-0.5 text-label text-warning">되돌아감</span>
+                      )}
                       <div className="flex-1" />
                       <span className="font-mono text-mono-sm text-ink-secondary">
                         {new Date(e.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}

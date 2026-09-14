@@ -23,7 +23,7 @@ type ViewMode = 'quarter' | 'half' | 'year'
 const MONTHS: Record<ViewMode, number> = { quarter: 3, half: 6, year: 12 }
 const MODE_LABEL: Record<ViewMode, string> = { quarter: '분기', half: '반기', year: '연' }
 
-interface Ground { id: string; kind: string; refId: string; quote: string }
+interface Ground { id: string; kind: string; refId: string; quote: string; label?: string }
 interface DodItem { id: string; text: string; checked: boolean }
 interface EpicBar {
   id: string; key: string; title: string; goal: string; scope: string
@@ -44,6 +44,8 @@ interface DraftResult {
     /** 완료 조건만 항목 배열로 온다 — 문장 하나로 받던 때에는 체크할 수 없는 줄이 생겼다. */
     items?: DodItem[]
     reason?: string
+    /** «넣기» 를 누르면 이 id 로 되짚기에 «반영됨»을 남긴다. */
+    artifactId?: string
     grounds: Ground[]
   }>
 }
@@ -685,7 +687,7 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
    * 예전에는 서버에만 적어서, goal·scope 는 입력칸이 안 바뀌고 dod 는 문자열로
    * 저장돼 보이는 곳조차 없었다(이슈 화면은 그 문자열에 크래시했다).
    */
-  const applyDraft = (d: { field: string; text: string | null; items?: DodItem[] }) => {
+  const applyDraft = (d: { field: string; text: string | null; items?: DodItem[]; artifactId?: string }) => {
     if (d.field === 'dod') {
       /*
         완료 조건은 **항목 여러 개**다. 예전에는 문장 하나를 통째로 한 줄에 밀어
@@ -700,6 +702,14 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
       if (d.field === 'goal') setGoal(d.text)
       if (d.field === 'scope') setScope(d.text)
       void patch({ [d.field]: d.text })
+    }
+    /*
+      **쓴 것은 썼다고 남긴다.** 반영은 에픽 PATCH 로 하므로 서버는 그 초안이
+      쓰였는지 모른다 — 남기지 않으면 되짚기가 영영 «반영 안 됨»이라고 적는다.
+      실패해도 반영을 되돌리지 않는다: 기록이 안 남은 것이 반영을 취소할 이유는 아니다.
+    */
+    if (draft && d.artifactId) {
+      void api.post(`/api/runs/${draft.runId}/artifacts/${d.artifactId}/accept`, {}).catch(() => undefined)
     }
     dismissDraft(d.field)
   }
@@ -1030,8 +1040,8 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
                       d.grounds.map((g) => (
                         <button key={g.id} onClick={() => setOpenGround(openGround === g.id ? null : g.id)}
                           className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground">
-                          {/* 사용자 입력은 되짚을 문서가 없다 — ULID 를 보여 줘 봐야 읽을 수 없다 */}
-                          {g.kind === 'user_input' ? '근거 · 내가 적은 내용' : `근거 · ${g.refId}`}
+                          {/* 서버가 사람 말로 된 이름을 같이 준다. ULID 는 마지막 수단이다 — 읽을 수 없다. */}
+                          근거 · {g.label ?? (g.kind === 'user_input' ? '내가 적은 내용' : g.refId)}
                         </button>
                       ))
                     ) : (

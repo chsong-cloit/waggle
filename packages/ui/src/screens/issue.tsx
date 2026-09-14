@@ -525,22 +525,41 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
   const [aiNote, setAiNote] = useState<string | null>(null)
   useEffect(() => { setDesc(issue.description) }, [issue.description])
 
+  /**
+   * 방금 받은 초안 — **저장될 때 「썼다」를 남기려고** 들고 있는다.
+   *
+   * 채우기만 하고 안 저장할 수도 있으니 받자마자 «반영됨»으로 표시하면 거짓말이다.
+   * 저장한 글이 초안 그대로일 때만 남긴다.
+   */
+  const [aiDraft, setAiDraft] = useState<{ runId: string; artifactId: string; text: string } | null>(null)
+
   const fillWithAi = async () => {
     setAiBusy(true); setAiNote(null)
     try {
-      const r = await api.post<{ drafts: Array<{ field: string; text: string | null; reason?: string; grounds: unknown[] }> }>(
-        `/api/issues/${issue.id}/draft`, { fields: ['description'] },
-      )
+      const r = await api.post<{
+        runId: string | null
+        drafts: Array<{ field: string; text: string | null; reason?: string; artifactId?: string; grounds: unknown[] }>
+      }>(`/api/issues/${issue.id}/draft`, { fields: ['description'] })
       const d = r.drafts?.find((x) => x.field === 'description')
       if (!d) setAiNote('AI가 연결되지 않았습니다. 관리자에게 문의하세요.')
       else if (d.reason === 'no_grounds') setAiNote('근거 없음 — 이 팀에 아직 공유된 문서가 없습니다.')
       else if (d.reason) setAiNote('초안을 만들지 못했습니다.')
-      else if (d.text) setDesc(d.text)
+      else if (d.text) {
+        setDesc(d.text)
+        setAiDraft(r.runId && d.artifactId ? { runId: r.runId, artifactId: d.artifactId, text: d.text } : null)
+      }
     } catch (e) {
       setAiNote((e as ApiError).message)
     } finally {
       setAiBusy(false)
     }
+  }
+
+  /** 저장한 글이 초안 그대로면 되짚기에 «반영됨»을 남긴다. 실패해도 저장은 되돌리지 않는다. */
+  const markUsed = (saved: string) => {
+    if (!aiDraft || saved !== aiDraft.text) return
+    void api.post(`/api/runs/${aiDraft.runId}/artifacts/${aiDraft.artifactId}/accept`, {}).catch(() => undefined)
+    setAiDraft(null)
   }
 
   return (
@@ -569,7 +588,7 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
         <textarea
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
-          onBlur={() => { if (desc !== issue.description) void onPatch({ description: desc }) }}
+          onBlur={() => { if (desc !== issue.description) { void onPatch({ description: desc }); markUsed(desc) } }}
           rows={6}
           aria-label="설명"
           className="mt-2 w-full rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground"
@@ -904,7 +923,7 @@ function ChildrenSection({
     try {
       const items = split.candidates.filter((_, i) => picked.has(i))
         .map((c) => ({ title: c.title, description: c.description, dod: c.dod, size: c.size }))
-      const res = await api.post<{ undoToken: string }>(`/api/issues/${issue.id}/split/create`, { items })
+      const res = await api.post<{ undoToken: string }>(`/api/issues/${issue.id}/split/create`, { items, runId: split?.runId })
       setSplit(null); setInstruction(''); setAiOpen(false)
       setUndoToken(res.undoToken)
       setTimeout(() => setUndoToken(null), 10_000)

@@ -1,7 +1,8 @@
 import { Controller, Get, Post, Body, Param, Req, Res, Headers } from '@nestjs/common'
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import { HomeService } from './home.service.js'
-import { InboxService } from './inbox.service.js'
+import { InboxService, type InboxRow } from './inbox.service.js'
+import { DocService } from '../knowledge/doc.service.js'
 import { SseService } from './sse.service.js'
 
 /**
@@ -18,7 +19,31 @@ export class InboxController {
     private readonly homeSvc: HomeService,
     private readonly inboxSvc: InboxService,
     private readonly sseSvc: SseService,
+    /*
+      인라인 승인이 **실제 문서 승인**을 부른다.
+
+      서비스가 아니라 여기서 잇는 이유: `DocService` 는 승인 요청을 넣으려고
+      `InboxService` 를 쓴다. 두 서비스가 서로를 import 하면 ESM 이 초기화 전에
+      닿아 부팅이 죽는다(«Cannot access 'InboxService' before initialization»).
+      컨트롤러는 아무도 import 하지 않으므로 여기서 잇는 것은 고리를 만들지 않는다.
+    */
+    private readonly docs: DocService,
   ) {}
+
+  /**
+   * 수신함 한 줄이 가리키는 것을 실제로 처리한다.
+   *
+   * 지금 그 자리에서 처리할 수 있는 것은 팀 문서 승인 요청뿐이다 —
+   * 그래서 홈도 그 종류에만 단추를 단다(`home.service` 의 `inlineApprovable`).
+   */
+  private settle(userId: string, reason?: string) {
+    return async (item: InboxRow) => {
+      if (item.kind !== 'promotion' || item.refKind !== 'doc' || !item.refId) return
+      const role = (await this.docs.getUserRole(userId))?.role ?? 'member'
+      if (reason === undefined) await this.docs.approve(item.refId, userId, role)
+      else await this.docs.reject(item.refId, userId, role, reason)
+    }
+  }
 
   /** `GET /api/home` — 홈 4섹션 */
   @Get('home')
@@ -38,14 +63,14 @@ export class InboxController {
   @Post('inbox/:id/approve')
   async approve(@Req() req: FastifyRequest, @Param('id') id: string) {
     const userId = (req as any).userId as string
-    return this.inboxSvc.approve(userId, id)
+    return this.inboxSvc.approve(userId, id, this.settle(userId))
   }
 
   /** `POST /api/inbox/:id/reject` — 인라인 반려 (사유 필수) */
   @Post('inbox/:id/reject')
   async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason: string }) {
     const userId = (req as any).userId as string
-    return this.inboxSvc.reject(userId, id, body.reason)
+    return this.inboxSvc.reject(userId, id, body.reason, this.settle(userId, body.reason))
   }
 
   /**

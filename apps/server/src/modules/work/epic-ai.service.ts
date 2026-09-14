@@ -14,6 +14,8 @@ import {
   resolveCites,
   toGrounds,
   userInstructionSection,
+  withLabels,
+  groundLabel,
   type Section,
 } from '../llm/grounding.js'
 import { normalizeDod, normalizeSplitItem, splitItemRule } from './split-prompt.js'
@@ -89,7 +91,8 @@ export class EpicAiService {
       /** 완료 조건만 항목 배열로 온다 — 화면의 체크박스 목록에 그대로 앉는다. */
       items?: Array<{ id: string; text: string; checked: boolean }>
       reason?: string
-      grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
+      artifactId?: string
+      grounds: Array<{ id: string; kind: string; refId: string; quote: string; label?: string }>
     }>
   }> {
     const epic = await this.prisma.issue.findUnique({ where: { id: epicId } })
@@ -163,6 +166,8 @@ export class EpicAiService {
       text: string | null
       items?: Array<{ id: string; text: string; checked: boolean }>
       reason?: string
+      /** 화면이 «넣기» 를 누르면 이 id 로 «반영됨»을 남긴다. */
+      artifactId?: string
       grounds: any[]
     }> = []
 
@@ -206,10 +211,12 @@ export class EpicAiService {
       )
 
       taken.push(text)
+      // 칩에 ULID 가 아니라 문서 이름이 찍히게 이름을 실어 보낸다.
+      const shown = withLabels(saved.grounds, cites)
       drafts.push(
         field.list
-          ? { field: field.key, text: null, items, grounds: saved.grounds }
-          : { field: field.key, text, grounds: saved.grounds },
+          ? { field: field.key, text: null, items, artifactId: saved.artifactId, grounds: shown }
+          : { field: field.key, text, artifactId: saved.artifactId, grounds: shown },
       )
     }
 
@@ -379,7 +386,10 @@ JSON 만 출력하세요.
     const result = normalized.map(({ candidate, cites }) => ({
       ...candidate,
       grounds: cites
-        .map((sec) => byRef.get(keyOf(toGrounds([sec])[0])))
+        .map((sec) => {
+          const g = byRef.get(keyOf(toGrounds([sec])[0]!))
+          return g ? { ...g, label: groundLabel(sec) } : undefined
+        })
         .filter((g): g is NonNullable<typeof g> => g !== undefined),
     }))
 
@@ -415,7 +425,7 @@ JSON 만 출력하세요.
     dod: Array<{ id: string; text: string; checked: boolean }>
     size: number | null
     type: string
-  }>, _runId: string, actorId: string): Promise<{
+  }>, runId: string, actorId: string): Promise<{
     items: Array<{ id: string; key: string; title: string }>
     undoToken: string
   }> {
@@ -466,6 +476,10 @@ JSON 만 출력하세요.
       }
       return results
     })
+
+    // 이 후보를 **실제로 썼다**는 사실을 실행에 남긴다 — 되짚기가 「반영 안 됨」으로
+    // 읽으면 나중에 「이 AI 초안을 진짜 썼나」에 기록이 아니라고 답한다.
+    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'candidate')
 
     // 되돌리기 토큰 — 10초 내 되돌리기 가능
     const undoToken = ulid()

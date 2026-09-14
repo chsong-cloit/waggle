@@ -804,13 +804,14 @@ export class IssueService {
     // 컨텍스트 — 에픽 goal·scope, 형제 이슈
     let context = `이슈 제목: ${issue.title}
 타입: ${issue.typeKey}`
-    if (issue.epicId) {
-      const epic = await this.prisma.issue.findUnique({ where: { id: issue.epicId }, select: { title: true, goal: true, scope: true } })
-      if (epic) context += `
+    // 근거 칩에도 이 제목을 쓴다 — 블록 밖에서 잡는다.
+    const epic = issue.epicId
+      ? await this.prisma.issue.findUnique({ where: { id: issue.epicId }, select: { title: true, goal: true, scope: true } })
+      : null
+    if (epic) context += `
 에픽: ${epic.title}
 에픽 목표: ${epic.goal}
 에픽 범위: ${epic.scope}`
-    }
     // 형제는 **같은 에픽 안**에서만 찾는다. epicId 가 없을 때 undefined 를 넣으면
     // Prisma 가 조건을 통째로 지워 «아무 이슈 5개»가 형제 행세를 했다 — 그걸 근거로
     // 만든 초안은 그럴듯한 헛소리다.
@@ -837,11 +838,18 @@ ${siblings.map((s) => `- ${s.title}: ${s.descript.slice(0, 100)}`).join('')}`
 ${context}`
       try {
         const text = await runs.callLlm(userId, llmPrompt, `당신은 숙련된 개발 매니저입니다. 이슈의 ${field}을(를) 간결하게 작성하세요.`)
-        // 근거 — 에픽 + 형제 이슈
+        // 근거 — 에픽 + 형제 이슈.
+        // `label` 은 저장하지 않고 화면으로만 내보낸다 — 칩에 ULID 가 찍히면
+        // 「무엇을 읽고 썼나」를 그 자리에서 확인할 수 없다.
         const grounds: any[] = []
-        if (issue.epicId) grounds.push({ kind: 'issue', refId: issue.epicId, quote: '에픽' })
+        const labels = new Map<string, string>()
+        if (issue.epicId) {
+          grounds.push({ kind: 'issue', refId: issue.epicId, quote: '에픽' })
+          labels.set(issue.epicId, epic?.title ? `에픽 «${epic.title}»` : '이 에픽')
+        }
         for (const sib of siblings) {
           grounds.push({ kind: 'issue', refId: sib.id, quote: sib.title })
+          labels.set(sib.id, sib.title)
         }
 
         // 에픽에도 안 붙고 형제도 없는 이슈 — 컨텍스트가 제목뿐이다. 그걸로 만든 문장은
@@ -852,7 +860,12 @@ ${context}`
         }
 
         const saved = await runs.createArtifact(runId, field, { text } as any, grounds)
-        drafts.push({ field, text, grounds: saved.grounds })
+        drafts.push({
+          field, text,
+          // 화면이 이 초안을 실제로 저장하면 이 id 로 «반영됨»을 남긴다.
+          artifactId: saved.artifactId,
+          grounds: saved.grounds.map((g) => ({ ...g, label: labels.get(g.refId) ?? g.refId })),
+        })
       } catch {
         drafts.push({ field, text: null, reason: 'llm_error', grounds: [] })
       }

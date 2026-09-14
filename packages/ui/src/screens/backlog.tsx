@@ -525,8 +525,15 @@ export function Backlog() {
                   <Bar label="이번" value={cap.totalSize} />
                   {cap.pastThroughput.map((p) => <Bar key={p.sprint} label={p.sprint} value={p.points} muted />)}
                   {/* 무엇끼리 견주는지는 막대마다 적지 않고 여기서 한 번 말한다 */}
-                  {cap.pastThroughput.length > 0 && (
+                  {cap.pastThroughput.length > 0 ? (
                     <span className="self-center text-label text-ink-secondary">이번은 담긴 포인트 · 지난은 완료 포인트</span>
+                  ) : (
+                    /*
+                      막대가 하나뿐일 때 «비교가 없는 것»과 «비교가 고장 난 것»은 화면에서
+                      똑같이 보인다. 첫 주기라 견줄 것이 없다는 사실을 적어 둔다 —
+                      적지 않으면 이 자리를 보고 기능이 빠졌다고 읽는다.
+                    */
+                    <span className="self-center text-label text-ink-secondary">끝난 주기가 아직 없어 견줄 값이 없습니다</span>
                   )}
                   {/* 크기 없는 이슈는 0으로 들어간다 — 막대가 낮은 이유를 숨기지 않는다 */}
                   {cap.pastThroughput.some((p) => p.unsized > 0) && (

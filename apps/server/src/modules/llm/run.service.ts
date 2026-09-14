@@ -178,6 +178,25 @@ export class RunService {
   }
 
   /**
+   * 산출물을 «반영됨»으로 표시한다.
+   *
+   * 되짚기 화면은 산출물마다 «반영됨 / 반영 안 됨»을 적는다. 이 표시를 켜는 곳이
+   * 코딩 세션에만 있어서, **후보로 이슈를 7건 만들어도 그 실행은 «반영 안 됨»** 이었다.
+   * 사후에 「이 AI 초안을 진짜 썼나」를 물으면 기록이 아니라고 답하는 셈이다 —
+   * 안 쓴 것과 쓴 것을 구분하지 못하면 되짚기는 있으나 마나다.
+   *
+   * 이미 켜진 것을 다시 켜도 문제없다(멱등).
+   */
+  async acceptArtifact(runId: string, artifactId: string): Promise<void> {
+    await this.prisma.artifact.updateMany({ where: { id: artifactId, runId }, data: { accepted: true } })
+  }
+
+  /** 같은 실행에서 그 종류의 산출물을 전부 «반영됨»으로. 후보 한 벌이 한 행인 경우에 쓴다. */
+  async acceptArtifactsOfKind(runId: string, kind: string): Promise<void> {
+    await this.prisma.artifact.updateMany({ where: { runId, kind }, data: { accepted: true } })
+  }
+
+  /**
    * LLM 호출 — 텍스트 생성.
    *
    * `userId` 가 **맨 앞의 필수 인자**인 이유: 제공 측이 키로 사용량을 재므로 «누구

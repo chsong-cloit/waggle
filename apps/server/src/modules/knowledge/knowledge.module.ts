@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common'
+import { Module, forwardRef } from '@nestjs/common'
 import { DocService } from './doc.service.js'
 import { DocController } from './doc.controller.js'
 import { InboxModule } from '../inbox/inbox.module.js'
@@ -12,7 +12,9 @@ import { InboxModule } from '../inbox/inbox.module.js'
  */
 @Module({
   // 승인 요청·결과를 상대의 «나를 기다리는 것» 에 넣기 위해.
-  imports: [InboxModule],
+  // 수신함 쪽도 이 모듈을 쓴다(인라인 승인) — **양쪽 다** forwardRef 여야 한다.
+  // 한쪽만 감싸면 남은 쪽이 먼저 평가되며 «before initialization» 로 죽는다.
+  imports: [forwardRef(() => InboxModule)],
   controllers: [DocController],
   providers: [DocService],
   exports: [DocService],

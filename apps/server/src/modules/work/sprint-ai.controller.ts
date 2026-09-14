@@ -28,10 +28,10 @@ export class SprintAiController {
   async commit(
     @Req() req: FastifyRequest,
     @Param('id') id: string,
-    @Body() body: { items: Array<Record<string, any>> },
+    @Body() body: { items: Array<Record<string, any>>; runId?: string },
   ) {
     const actorId = (req as any).userId as string
-    return this.sprintAi.commit(id, actorId, (body.items ?? []) as any)
+    return this.sprintAi.commit(id, actorId, (body.items ?? []) as any, body.runId)
   }
 
   /** `POST /api/sprints/plan/undo` — 10초 되돌리기 */
