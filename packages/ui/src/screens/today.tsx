@@ -33,7 +33,14 @@ interface SprintSummary {
   id: string; name: string; endsOn: string; daysLeft: number
   sizeCommitted: number; sizeDone: number
 }
-/** 절 이름 — 차례를 바꿀 때만 쓴다. 절 자체는 자기 제목을 들고 있다. */
+/**
+ * 주 열에 놓이는 절과 그 이름.
+ *
+ * **차례를 바꿀 수 있는 절의 목록이기도 하다.** 서버가 주는 `homeLayout` 에는
+ * «이번 스프린트»처럼 오른쪽 레일에 사는 것도 섞여 오는데, 그걸 거르지 않으면
+ * 차례 목록에 이름만 뜨고 아래에는 아무것도 안 그려진다 — 눌러도 안 움직이는
+ * 줄이 하나 생기는 셈이다.
+ */
 const SECTION_LABEL: Record<string, string> = {
   waiting: '나를 기다리는 것', myIssues: '내 이슈', schedule: '오늘 일정',
 }
@@ -66,12 +73,17 @@ export function Today() {
   const [layout, setLayout] = useState<string[]>(() => getMe()?.homeLayout ?? ['waiting', 'myIssues', 'schedule'])
   const [editing, setEditing] = useState(false)
 
+  /** 주 열이 실제로 그리는 절만 차례의 대상이다([[SECTION_LABEL]]). */
+  const columnOrder = layout.filter((id) => id in SECTION_LABEL)
+
   const move = async (at: number, dir: -1 | 1) => {
     const to = at + dir
     // 0번은 «나를 기다리는 것» — 서버가 어차피 맨 앞으로 되돌린다. 여기서도 못 민다.
-    if (at <= 0 || to <= 0 || to >= layout.length) return
-    const next = [...layout]
-    ;[next[at], next[to]] = [next[to]!, next[at]!]
+    if (at <= 0 || to <= 0 || to >= columnOrder.length) return
+    const shown = [...columnOrder]
+    ;[shown[at], shown[to]] = [shown[to]!, shown[at]!]
+    // 레일 것(스프린트)은 건드리지 않고 뒤에 붙여 보낸다 — 서버가 아는 목록을 줄이지 않는다.
+    const next = [...shown, ...layout.filter((id) => !(id in SECTION_LABEL))]
     setLayout(next)
     try { await api.put('/api/me/home-layout', { widgets: next.map((id, i) => ({ id, order: i })) }) }
     catch { setLayout(layout) }
@@ -386,13 +398,25 @@ export function Today() {
           </button>
         </div>
 
-        {layout.map((id, at) => (
+        {columnOrder.map((id, at) => (
           <Fragment key={id}>
             {editing && at > 0 && (
-              <div className="flex items-center gap-1">
-                <span className="text-label text-ink-secondary">{SECTION_LABEL[id] ?? id}</span>
-                <button onClick={() => void move(at, -1)} disabled={at <= 1} className="rounded-md border border-border px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40">위로</button>
-                <button onClick={() => void move(at, 1)} disabled={at >= layout.length - 1} className="rounded-md border border-border px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40">아래로</button>
+              // 아래 절에 붙은 손잡이처럼 보이게 둔다 — 버튼 두 개만 떠 있으면
+              // 어느 절을 미는 건지 알 수 없다.
+              <div className="-mb-2 flex items-center gap-1 rounded-t-lg border border-b-0 border-border bg-inset px-2 py-1">
+                <span className="text-label text-ink-secondary">「{SECTION_LABEL[id]}」 절</span>
+                <button
+                  onClick={() => void move(at, -1)}
+                  disabled={at <= 1}
+                  aria-label={`「${SECTION_LABEL[id]}」 절을 위로`}
+                  className="rounded-md border border-border bg-card px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40"
+                >위로</button>
+                <button
+                  onClick={() => void move(at, 1)}
+                  disabled={at >= columnOrder.length - 1}
+                  aria-label={`「${SECTION_LABEL[id]}」 절을 아래로`}
+                  className="rounded-md border border-border bg-card px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40"
+                >아래로</button>
               </div>
             )}
             {BLOCKS[id]}

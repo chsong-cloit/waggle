@@ -117,7 +117,7 @@ created: 2026-08-19
 | 테마 | `PATCH /api/me/preferences` | `{ theme:"light"\|"dark"\|"system" }` | 즉시 반영 · 재로그인 후 유지 |
 | 알림 구독 | `GET/PUT /api/me/notifications` | `{ subscriptions[{ event, enabled }] }` | **스킴이 안 보낸 것은 `enabled` 변경 불가** — 응답에 `blockedByScheme:true` |
 | 프라이버시 | `PATCH /api/me/preferences` | `{ presenceOptOut }` | |
-| 홈 위젯 구성 | `GET/PUT /api/me/home-layout` | `{ widgets[{ id, order }] }` | **«나를 기다리는 것»은 제거 불가** — 서버가 강제 |
+| 홈 위젯 구성 | `PUT /api/me/home-layout` (읽기는 `GET /api/me` 의 `homeLayout`) | `{ widgets[{ id, order }] }` | 주 열의 절(`waiting`·`myIssues`·`schedule`)만 대상 — 「이번 스프린트」는 레일 카드라 제외. **«나를 기다리는 것»은 제거 불가** — 서버가 강제 |
 
 ---
 

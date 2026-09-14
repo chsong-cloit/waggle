@@ -53,7 +53,7 @@
 | `PATCH /api/me/profile` | B | 표시명·아바타 수정 | |
 | `PATCH /api/me/preferences` | B | 테마(light/dark/system)·프라이버시(presenceOptOut) | 즉시 반영, 재로그인 후 유지 |
 | `GET /api/me/notifications` | B | 알림 구독 목록. 스킴이 안 보낸 이벤트는 `enabled` 변경 불가 → `blockedByScheme:true` | |
-| `PUT /api/me/home-layout` | B | 홈 위젯 순서. «나를 기다리는 것»은 **제거 불가** — 서버가 강제 | |
+| `PUT /api/me/home-layout` | B | 홈 주 열 절의 차례(`waiting`·`myIssues`·`schedule`). «나를 기다리는 것»은 **제거 불가** — 서버가 강제 | |
 
 **필요 작업**:
 - `auth.service.ts`에 `updateProfile`, `updatePreferences`, `getNotifications`, `updateHomeLayout` 메서드 추가

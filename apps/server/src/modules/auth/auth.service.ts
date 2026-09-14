@@ -22,12 +22,11 @@ const THEMES = ['system', 'light', 'dark']
  * `waiting` 은 항상 맨 앞이다. 「나를 기다리는 것」은 처리하기 전까지 내려가지 않는
  * 것이 홈의 규칙이라(R-10), 사람이 내려 두면 그 규칙이 사라진다.
  *
- * **아직 홈 화면은 이 순서를 읽지 않는다.** 지금 홈은 「일정」과 「스프린트」를 한 줄에
- * 나란히 놓는 짜인 배치라, 자유 재정렬을 받으려면 레이아웃부터 다시 정해야 한다.
- * 그래서 `PUT /api/me/home-layout` 은 아직 화면에 안 붙어 있다(배선 기준선에 있다).
- * 여기 있는 것은 **그때까지 쓰레기 값이 쌓이지 않게** 하는 검증이다.
+ * **여기 있는 것은 주 열의 절뿐이다.** 「이번 스프린트」는 오른쪽 레일의 요약 카드라
+ * 위아래로 밀 대상이 아니다 — 목록에 넣어 두면 홈의 차례 바꾸기에 «눌러도 아무것도
+ * 안 움직이는 줄»이 하나 생긴다. 저장된 값에 남아 있더라도 아래 정규화가 떨군다.
  */
-const HOME_SECTIONS = ['waiting', 'myIssues', 'schedule', 'sprint'] as const
+const HOME_SECTIONS = ['waiting', 'myIssues', 'schedule'] as const
 const PINNED_SECTION = 'waiting'
 
 /**

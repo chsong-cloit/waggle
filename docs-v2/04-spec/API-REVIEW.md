@@ -39,7 +39,7 @@ created: 2026-08-19
 | 일정 → 이슈·에픽 만들기 | `POST /api/issues` · `/api/epics` (`source`) | ✅ |
 | AI 미연결 배너 | `GET /api/me`의 `aiConnected` + `ai.availability` 이벤트 | ✅ |
 | 오프라인 배지 · 보류함 · 지금 보내기 · 충돌 카드 | 클라이언트 보류 + 원래 변이 API 재호출 | 🔧 |
-| 위젯 구성 (12순위) | `GET/PUT /api/me/home-layout` | 🔧 |
+| 위젯 구성 (12순위) | `PUT /api/me/home-layout` · 읽기는 `GET /api/me` 의 `homeLayout` | ✅ 홈의 「차례 바꾸기」에 붙음 |
 
 ### `epics` 에픽 (6장)
 
