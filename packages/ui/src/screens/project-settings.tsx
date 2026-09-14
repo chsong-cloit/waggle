@@ -225,7 +225,78 @@ function GeneralTab({ projectId }: { projectId: string }) {
           </span>
         )}
       </div>
+
+      <NewProject />
     </form>
+  )
+}
+
+/**
+ * 프로젝트를 새로 만든다.
+ *
+ * 없었다. 지금 서 있는 프로젝트는 **시드가 만든 것**이고, 사람이 화면에서 판을 깔
+ * 길은 어디에도 없었다 — 두 번째 프로젝트를 시작하려면 DB 를 건드려야 했다.
+ * 흐름 F-01 의 마지막 단계가 「첫 프로젝트 생성」인데 그 단계가 통째로 비어 있었다.
+ *
+ * 만들면 **바로 쓸 수 있게** 선다 — 상태 셋, 그 사이 전이 여섯(완료로 가는 선에는
+ * 완료 조건 검증), 이슈 타입 넷, 보드 설정, 권한·알림 스킴까지. 상태만 만들어 두면
+ * 보드에서 카드를 한 칸도 못 옮긴다.
+ */
+function NewProject() {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [made, setMade] = useState<string | null>(null)
+
+  if (!open) {
+    return (
+      <div className="border-t border-line pt-4">
+        <button type="button" onClick={() => setOpen(true)} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">
+          새 프로젝트 만들기
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-4">
+      <p className="m-0 text-label text-ink-secondary">새 프로젝트</p>
+      {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
+      {made && <p className="m-0 text-body-sm text-success">«{made}» 를 만들었습니다. 상태·전이·이슈 타입이 함께 섰습니다.</p>}
+      <div className="flex gap-2">
+        <input
+          value={name} onChange={(e) => setName(e.target.value)} placeholder="프로젝트 이름"
+          className="min-w-0 flex-1 rounded-md border border-border bg-inset px-3 py-2 text-body text-foreground"
+        />
+        <input
+          value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} placeholder="WGL" maxLength={8}
+          aria-label="키 접두사"
+          className="w-28 rounded-md border border-border bg-inset px-3 py-2 font-mono text-body text-foreground"
+        />
+      </div>
+      <p className="m-0 text-caption text-ink-secondary">키는 나중에 바꿀 수 없습니다 — 이슈 이름에 그대로 붙습니다.</p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          disabled={busy || !name.trim() || !key.trim()}
+          onClick={async () => {
+            setBusy(true); setErr(null); setMade(null)
+            try {
+              const p = await api.post<{ name: string }>('/api/projects', { name: name.trim(), key: key.trim() })
+              setMade(p.name); setName(''); setKey('')
+            } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
+          }}
+          className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+        >
+          {busy ? '만드는 중' : '만들기'}
+        </button>
+        <button type="button" onClick={() => { setOpen(false); setErr(null); setMade(null) }} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">
+          닫기
+        </button>
+      </div>
+    </div>
   )
 }
 

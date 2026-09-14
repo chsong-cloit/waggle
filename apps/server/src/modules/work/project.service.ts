@@ -83,8 +83,72 @@ export class ProjectService {
       await this.prisma.status.create({ data: s })
     }
 
+    /**
+     * **전이를 같이 만든다.**
+     *
+     * 상태만 만들고 끝내면 보드에서 카드를 **한 칸도 못 옮긴다** — 전이 정의가 없는
+     * 이동은 「정의되지 않은 전이」로 걸려 매번 사유를 요구한다. 시드가 같은 실수를
+     * 한 적이 있고 그 주석이 아직 거기 남아 있다. 프로젝트를 화면에서 만들 수 있게
+     * 되는 순간 같은 함정이 다시 열리므로, 시드와 **같은 것**을 만든다.
+     *
+     * 완료로 가는 선에는 완료 조건 검증을 건다 — 그래야 보드가 약속한
+     * 「완료 이동 시 완료 조건 자동 대조」가 새 프로젝트에서도 지켜진다.
+     */
+    const doneId = states[2].id
+    await this.prisma.transition.createMany({
+      data: states.flatMap((from) =>
+        states
+          .filter((to) => to.id !== from.id)
+          .map((to) => ({
+            id: ulid(), projectId, fromStatusId: from.id, toStatusId: to.id, name: to.name,
+            validators: to.id === doneId
+              ? [{ type: 'dod_checked', message: '완료 조건을 다 채워야 완료로 옮길 수 있습니다.' }]
+              : [],
+          })),
+      ) as never,
+    })
+
+    // 타입이 없으면 이슈를 **한 건도 못 만든다.** 계층은 3단 그대로다.
+    await this.prisma.issueTypeDef.createMany({
+      data: [
+        { id: ulid(), projectId, key: 'story', name: '스토리', level: 'standard', builtin: true },
+        { id: ulid(), projectId, key: 'task', name: '태스크', level: 'standard', builtin: true },
+        { id: ulid(), projectId, key: 'bug', name: '버그', level: 'standard', builtin: true },
+        { id: ulid(), projectId, key: 'subtask', name: '하위 이슈', level: 'subtask', builtin: true },
+      ],
+    })
+
     // 키 카운터 초기화
     await this.prisma.issueCounter.create({ data: { projectId, next: 1 } })
+
+    await this.prisma.boardConfig.create({ data: { id: ulid(), projectId, swimlaneBy: 'epic' } })
+
+    // 스킴이 없으면 설정 화면이 빈 표를 그리고, 저장할 곳이 없어 켜고 끌 수도 없다.
+    await this.prisma.permissionScheme.create({
+      data: {
+        id: ulid(), projectId,
+        grants: {
+          issue_create: ['admin', 'lead', 'member'],
+          issue_edit: ['admin', 'lead', 'member'],
+          issue_delete: ['admin', 'lead', 'member'],
+          issue_transition: ['admin', 'lead', 'member'],
+          sprint_manage: ['admin', 'lead'],
+          workflow_edit: ['admin', 'lead'],
+          board_config: ['admin', 'lead'],
+        },
+      },
+    })
+    await this.prisma.notificationScheme.create({
+      data: {
+        id: ulid(), projectId,
+        routes: {
+          mentioned: ['assignee'],
+          assigned: ['assignee'],
+          transitioned: ['watchers'],
+          comment_added: ['watchers', 'assignee'],
+        },
+      },
+    })
 
     return { id: project.id, key: project.key, name: project.name }
   }
