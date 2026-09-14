@@ -26,6 +26,8 @@ export interface MeResponse {
   permissions: string[]
   projectId: string
   preferences: { theme: 'system' | 'light' | 'dark'; presenceOptOut: boolean }
+  /** 홈 주 열 절의 차례. 서버가 «나를 기다리는 것»을 맨 앞에 못 박아 준다. */
+  homeLayout: string[]
 }
 
 let state: AuthState = { user: null, token: null, loading: true, error: null }

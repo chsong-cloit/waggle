@@ -26,17 +26,16 @@ export class InsightController {
     return this.history.list({ actorId, kind, from, to })
   }
 
-  // ===== 리포트 (T-A1~T-A2) =====
-
-  @Get('projects/:id/reports/metrics')
-  async metrics(@Param('id') id: string) {
-    return this.reports.metrics(id)
-  }
-
-  @Get('projects/:id/reports/trend')
-  async trend(@Param('id') id: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.reports.trend(id, from, to)
-  }
+  /*
+   * ===== 리포트 =====
+   *
+   * 화면이 쓰는 입구는 `GET /api/reports/:kind` 하나다 — burndown · throughput ·
+   * cfd · sprint · epic 이 거기서 갈린다.
+   *
+   * `projects/:id/reports/metrics` 와 `/trend` 는 그 이전에 만든 것이고 아무도 안
+   * 불렀다. 지운다 — **같은 것을 묻는 길이 둘이면 두 답이 갈라진다.** 필요하면
+   * `getReport` 에 종류를 하나 더 다는 편이 맞다.
+   */
 
   // ===== 릴리스 (T-A4~T-A5) =====
 
@@ -92,10 +91,10 @@ export class InsightController {
     return this.reports.exportReport(body.projectId, kind, body.params ?? {})
   }
 
-  @Get('releases')
-  async listAllReleases(@Query('projectId') projectId?: string) {
-    return this.reports.listAllReleases(projectId)
-  }
+  /*
+   * 릴리스 목록은 `GET /api/projects/:id/releases` 하나다 — 릴리스는 프로젝트에
+   * 속하고, 프로젝트를 안 정하고 묻는 길은 아무도 안 썼다.
+   */
 
   @Patch('releases/:id')
   async updateRelease(@Param('id') id: string, @Body() body: any) {

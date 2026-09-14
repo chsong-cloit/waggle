@@ -686,7 +686,17 @@ function BoardCard({
   onAskOverride: () => void
 }) {
   const [menu, setMenu] = useState(false)
+  /** 상태 id → 막혔는가. 물어본 것만 들어 있다 — 열자마자 전부 묻지 않는다. */
+  const [blocked, setBlocked] = useState<Record<string, boolean>>({})
   const who = members.find((m) => m.id === card.assigneeId)?.name
+
+  const probe = async (to: string) => {
+    if (to in blocked) return
+    try {
+      const r = await api.post<{ ok: boolean }>(`/api/issues/${card.id}/transition/check`, { to })
+      setBlocked((b) => ({ ...b, [to]: !r.ok }))
+    } catch { /* 못 물었으면 표시하지 않는다 — 모르는 것을 «막힘» 으로 칠하지 않는다 */ }
+  }
 
   return (
     <div className="relative">
@@ -766,15 +776,24 @@ function BoardCard({
       </article>
 
       {menu && (
-        <div className="absolute right-0 z-20 mt-1 w-36 rounded-lg border border-line bg-panel p-1">
+        <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border border-line bg-panel p-1">
           <p className="m-0 px-2 py-1 text-body-sm text-ink-secondary">옮기기</p>
+          {/*
+            **막힌 곳은 누르기 전에 안다.** 판정은 실제 전이와 같은 함수를 쓰므로
+            (`runChecks`) 여기서 «막힘» 이라고 한 곳은 눌러도 막힌다 — 「된다고
+            했는데 안 된다」가 없다. 그래도 누를 수는 있다: 눌러야 사유와 «이동»,
+            예외 전이가 뜬다.
+          */}
           {columns.filter((c) => c.id !== card.statusId).map((c) => (
             <button
               key={c.id}
+              onMouseEnter={() => void probe(c.id)}
+              onFocus={() => void probe(c.id)}
               onClick={() => { setMenu(false); onMove(c.id) }}
-              className="flex w-full items-center rounded px-2 py-1 text-left text-body-sm text-foreground hover:bg-inset"
+              className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-body-sm text-foreground hover:bg-inset"
             >
-              {c.name}
+              <span className="min-w-0 flex-1 truncate">{c.name}</span>
+              {blocked[c.id] === true && <span className="flex-none text-label text-warning">막힘</span>}
             </button>
           ))}
         </div>

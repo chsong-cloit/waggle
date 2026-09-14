@@ -147,10 +147,25 @@ function collectCalls() {
  * 질의 문자열은 라우트를 가르지 않으므로 잘라 낸다.
  */
 function normalize(path) {
-  return path
-    .replace(/\$\{[^}]*\}/g, '*')
+  let p = path.replace(/\$\{[^}]*\}/g, '*')
+  /*
+   * **닫히지 않은 `${` 에서 자른다.**
+   *
+   * 중첩 템플릿(`` `/api/runs${q ? `?${q}` : ''}` ``)은 바깥 백틱을 찾기 전에 안쪽
+   * 백틱에서 끊긴다. 그러면 조각에 `${q ? ` 같은 반쪽이 남고, 위의 치환이 안 먹어
+   * 경로가 `/api/runs${q ? ` 가 된다 — 서버의 `/api/runs` 와 안 맞는다.
+   *
+   * 실제로 실행 이력이 그 모양이었고, 검사는 **화면이 부르는 라우트를 «안 부른다»고**
+   * 말했다. 검사가 거짓말을 하면 사람이 검사를 끈다.
+   */
+  const stray = p.indexOf('${')
+  if (stray >= 0) p = `${p.slice(0, stray)}*`
+  return p
     .split('?')[0]
     .replace(/:[A-Za-z0-9_]+/g, '*')
+    // 끝의 별은 **경로 조각이 아닐 때만** 턴다. `/api/runs*`(질의 문자열 자리)는 털고,
+    // `/api/skills/*/versions/*`(마지막 조각이 값)는 그대로 둔다 — 털면 조각 수가 달라진다.
+    .replace(/([^/])\*+$/, '$1')
     .replace(/\/+$/, '')
     .toLowerCase() || '/'
 }

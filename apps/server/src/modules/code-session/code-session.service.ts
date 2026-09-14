@@ -592,18 +592,6 @@ export class CodeSessionService {
     })
   }
 
-  /** `DELETE /api/sessions/:id/grants/:grantId` — 승인 철회 */
-  async revokeGrant(id: string, grantId: string, userId: string) {
-    const session = await this.prisma.workSession.findUnique({ where: { id } })
-    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
-    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 철회할 수 있습니다.' })
-
-    return this.prisma.localGrant.update({
-      where: { id: grantId },
-      data: { revokedAt: new Date() },
-      select: { id: true, revokedAt: true },
-    })
-  }
 
   /** `POST /api/sessions/:id/checkpoints` — 체크포인트 생성 (T-6E) */
   async checkpoint(id: string, turnId: string, userId: string) {
@@ -1440,14 +1428,6 @@ export class CodeSessionService {
     }
   }
 
-  /** `POST /api/checkpoints/:id/revert` — 체크포인트 되돌리기 (서비스에 revertCheckpoint 있음, 별도 라우트) */
-  async revertCheckpointById(cpId: string, userId: string) {
-    const cp = await this.prisma.checkpoint.findUnique({ where: { id: cpId }, include: { session: true } })
-    if (!cp) throw new NotFoundException({ code: 'target_gone', message: '체크포인트를 찾을 수 없습니다.' })
-    if (cp.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 되돌릴 수 있습니다.' })
-
-    return this.doRevert(cpId, userId)
-  }
 
   /** `GET /api/grants/exclusions` — 제외 경로 목록 */
   /**

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
@@ -33,6 +33,11 @@ interface SprintSummary {
   id: string; name: string; endsOn: string; daysLeft: number
   sizeCommitted: number; sizeDone: number
 }
+/** 절 이름 — 차례를 바꿀 때만 쓴다. 절 자체는 자기 제목을 들고 있다. */
+const SECTION_LABEL: Record<string, string> = {
+  waiting: '나를 기다리는 것', myIssues: '내 이슈', schedule: '오늘 일정',
+}
+
 interface HomeResponse {
   waiting: WaitingItem[] | null
   myIssues: MyIssueRow[] | null
@@ -57,6 +62,20 @@ export function Today() {
   const [settled, setSettled] = useState<Record<string, true>>({})
   /** 처리하지 못한 건과 이유. 「처리했습니다」와 같은 자리에 반대 사실을 적는다. */
   const [failed, setFailed] = useState<Record<string, string>>({})
+  /** 주 열 절의 차례. 서버가 «나를 기다리는 것»을 맨 앞에 못 박아 준다. */
+  const [layout, setLayout] = useState<string[]>(() => getMe()?.homeLayout ?? ['waiting', 'myIssues', 'schedule'])
+  const [editing, setEditing] = useState(false)
+
+  const move = async (at: number, dir: -1 | 1) => {
+    const to = at + dir
+    // 0번은 «나를 기다리는 것» — 서버가 어차피 맨 앞으로 되돌린다. 여기서도 못 민다.
+    if (at <= 0 || to <= 0 || to >= layout.length) return
+    const next = [...layout]
+    ;[next[at], next[to]] = [next[to]!, next[at]!]
+    setLayout(next)
+    try { await api.put('/api/me/home-layout', { widgets: next.map((id, i) => ({ id, order: i })) }) }
+    catch { setLayout(layout) }
+  }
   const [rejecting, setRejecting] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [reasonError, setReasonError] = useState(false)
@@ -119,35 +138,10 @@ export function Today() {
     (home.schedule?.length ?? 0) === 0 &&
     home.sprint === null
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      {/* AI 미연결 — 상시 고지. 재연결 컨트롤을 두지 않는다(서버 설정이다) */}
-      {me && !me.aiConnected && (
-        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={15} className="flex-none" />
-          AI가 연결되지 않았습니다. 관리자에게 문의하세요. 나머지 기능은 정상 동작합니다.
-        </div>
-      )}
-      {offline && (
-        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={15} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
-        </div>
-      )}
-
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-4">
-        <div className="flex items-baseline justify-between">
-          <h1 className="m-0 text-heading text-foreground">홈</h1>
-          <span className="font-mono text-mono-sm text-ink-secondary">{today}</span>
-        </div>
-
-        {allEmpty && (
-          <p className="m-0 rounded-lg border border-border bg-card px-4 py-6 text-center text-body-sm text-ink-secondary">
-            오늘 처리할 것이 없습니다.
-          </p>
-        )}
-
-        {/* 1. 나를 기다리는 것 — 처리 전까지 상단에 남는다 */}
+  /** 주 열의 절들. 차례는 서버가 준다(`homeLayout`). */
+  const BLOCKS: Record<string, React.ReactNode> = {
+    // 처리 전까지 상단에 남는다 — 서버가 맨 앞에 못 박는 이유다.
+    waiting: (
         <Section title="나를 기다리는 것" count={home?.waiting?.length} error={sectionError('waiting')} onRetry={load} loading={loading && !home}>
           {home?.waiting && home.waiting.length > 0 && (
             <div className="overflow-hidden rounded-lg border border-border bg-card" aria-live="polite">
@@ -229,8 +223,8 @@ export function Today() {
             </div>
           )}
         </Section>
-
-        {/* 2. 내 이슈 */}
+    ),
+    myIssues: (
         <Section
           title="내 이슈"
           count={home?.myIssues?.length}
@@ -277,10 +271,8 @@ export function Today() {
             </div>
           )}
         </Section>
-
-        {/* 3·4. 오늘 일정 · 이번 스프린트 */}
-        <div className="flex items-start gap-4">
-          <div className="min-w-0 flex-1">
+    ),
+    schedule: (
             <Section
               title="오늘 일정"
               error={sectionError('schedule')}
@@ -312,6 +304,28 @@ export function Today() {
                           <td className="px-3 py-2">
                             <span className="rounded-sm border border-border px-1.5 py-0.5 text-label text-ink-secondary">팀</span>
                           </td>
+                          {/*
+                            **일정에서 바로 이슈를 만든다.**
+
+                            회의에서 나온 할 일을 적으려면 이슈 화면으로 건너가 제목을
+                            다시 치고, 그 일이 어느 회의에서 나왔는지는 사라졌다.
+                            여기서 만들면 일정 제목이 그대로 따라간다.
+                          */}
+                          <td className="px-3 py-2 text-right">
+                            <button
+                              onClick={async () => {
+                                try {
+                                  const made = await api.post<{ key: string }>('/api/issues', {
+                                    type: 'task', title: s.title, description: `일정 «${s.title}» 에서 만들었습니다.`,
+                                  })
+                                  window.location.hash = `#/issue?key=${made.key}`
+                                } catch (e) { setFailed((f) => ({ ...f, [s.id]: (e as ApiError).message })) }
+                              }}
+                              className="rounded-md border border-border px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+                            >
+                              이슈로
+                            </button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -319,7 +333,75 @@ export function Today() {
                 </div>
               )}
             </Section>
-          </div>
+    ),
+  }
+
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      {/* AI 미연결 — 상시 고지. 재연결 컨트롤을 두지 않는다(서버 설정이다) */}
+      {me && !me.aiConnected && (
+        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={15} className="flex-none" />
+          AI가 연결되지 않았습니다. 관리자에게 문의하세요. 나머지 기능은 정상 동작합니다.
+        </div>
+      )}
+      {offline && (
+        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={15} className="flex-none" />
+          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
+        </div>
+      )}
+
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-4">
+        <div className="flex items-baseline justify-between">
+          <h1 className="m-0 text-heading text-foreground">홈</h1>
+          <span className="font-mono text-mono-sm text-ink-secondary">{today}</span>
+        </div>
+
+        {allEmpty && (
+          <p className="m-0 rounded-lg border border-border bg-card px-4 py-6 text-center text-body-sm text-ink-secondary">
+            오늘 처리할 것이 없습니다.
+          </p>
+        )}
+
+        {/*
+          **차례는 사람이 정한다.**
+
+          `PUT /api/me/home-layout` 은 있었는데 부팅 응답이 그 값을 안 줘서, 저장해도
+          새로 고치면 원래대로 돌아갔다 — 저장되는 것처럼 보이는데 안 남는 것이 제일
+          나쁘다. 이제 서버가 차례를 주고 여기서 그대로 그린다.
+
+          «나를 기다리는 것»은 서버가 맨 앞에 못 박는다 — 처리 안 한 것이 화면에서
+          밀려 내려가면 안 본다.
+        */}
+        <div className="flex items-center gap-2">
+          <div className="flex-1" />
+          <button
+            onClick={() => setEditing((v) => !v)}
+            aria-pressed={editing}
+            className="rounded-md border border-border px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+          >
+            {editing ? '차례 다 바꿨습니다' : '차례 바꾸기'}
+          </button>
+        </div>
+
+        {layout.map((id, at) => (
+          <Fragment key={id}>
+            {editing && at > 0 && (
+              <div className="flex items-center gap-1">
+                <span className="text-label text-ink-secondary">{SECTION_LABEL[id] ?? id}</span>
+                <button onClick={() => void move(at, -1)} disabled={at <= 1} className="rounded-md border border-border px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40">위로</button>
+                <button onClick={() => void move(at, 1)} disabled={at >= layout.length - 1} className="rounded-md border border-border px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40">아래로</button>
+              </div>
+            )}
+            {BLOCKS[id]}
+          </Fragment>
+        ))}
+
+        {/* 이번 스프린트 — 요약 카드라 레일에 둔다. 차례를 바꾸는 대상이 아니다. */}
+        <div className="flex items-start gap-4">
+          <div className="min-w-0 flex-1" />
 
           <div className="w-80 flex-none">
             {/*

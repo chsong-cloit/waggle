@@ -75,10 +75,11 @@ export class IssueController {
   }
 
   @HttpCode(200)
-  @Post('issues/query/parse')
-  async parseQuery(@Body() body: { text?: string }) {
-    return this.queries.parse(body.text ?? '')
-  }
+  /*
+   * 텍스트 조건을 푸는 것은 **화면이 한다**(`parseQuery`). 한 글자 칠 때마다 서버에
+   * 물으면 느리고, 무엇보다 **파서가 둘이면 두 답이 갈라진다** — 화면은 통과라는데
+   * 서버는 거절하는 조건이 생긴다. 서버 쪽 짝은 아무도 안 불렀다. 지운다.
+   */
 
   @HttpCode(200)
   @Post('issues/bulk-update')
@@ -134,6 +135,10 @@ export class IssueController {
   }
 
   @HttpCode(200)
+  /**
+   * 옮기기 전에 물어본다 — **판정은 실제 전이와 같은 함수를 쓴다**(`runChecks`).
+   * 그래서 「된다고 했는데 안 된다」가 생기지 않는다.
+   */
   @Post('issues/:id/transition/check')
   async checkTransition(@Param('id') id: string, @Body() body: { to: string }) {
     return this.transitions.checkTransition(id, body.to)

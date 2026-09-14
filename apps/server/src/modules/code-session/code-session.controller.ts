@@ -71,10 +71,11 @@ export class CodeSessionController {
     return this.sessions.listGrants(id, (req as any).userId as string)
   }
 
-  @Delete('sessions/:id/grants/:grantId')
-  async revokeGrant(@Req() req: FastifyRequest, @Param('id') id: string, @Param('grantId') grantId: string) {
-    return this.sessions.revokeGrant(id, grantId, (req as any).userId as string)
-  }
+  /*
+   * 승인 철회는 `DELETE /api/grants/:id` 하나다.
+   * 세션 경로를 낀 짝(`sessions/:id/grants/:grantId`)은 아무도 안 불렀다 —
+   * **같은 일을 하는 길이 둘이면 언젠가 한쪽만 고쳐진다.**
+   */
 
   // ===== 체크포인트 =====
 
@@ -272,10 +273,11 @@ export class CodeSessionController {
     return this.index.rebuild(id)
   }
 
-  @Post('checkpoints/:id/revert')
-  async revertCheckpointById(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.sessions.revertCheckpointById(id, (req as any).userId as string)
-  }
+  /*
+   * 되돌리기는 `POST /api/sessions/:id/checkpoints/:cpId/revert` 하나다.
+   * 세션 없이 체크포인트 id 만 받는 짝은 아무도 안 불렀고, 그 길로는 «누구의
+   * 세션인가» 를 한 번 더 조회해야 한다 — 세션을 아는 길이 더 곧다.
+   */
 
   // ===== 로컬 승인 — 제외 경로·승인 CRUD =====
 

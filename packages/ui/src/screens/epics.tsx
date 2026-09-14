@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, useRef } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -508,6 +508,22 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [undoToken, setUndoToken] = useState<string | null>(null)
   const [depErr, setDepErr] = useState<string | null>(null)
+  const redupeAt = useRef(0)
+
+  /** 제목이 바뀔 때마다 부르되 **마지막 것만 반영한다** — 타이핑 한 글자마다 답이 엇갈리지 않게. */
+  const redupe = async (cands: SplitCandidate[]) => {
+    const mine = ++redupeAt.current
+    try {
+      const r = await api.post<{ candidates: Array<{ title: string; duplicateOf?: string }> }>(
+        `/api/epics/${epic.id}/split/dedupe`, { candidates: cands.map((c) => ({ title: c.title })) },
+      )
+      if (mine !== redupeAt.current) return
+      setSplit((prev) => prev && ({
+        ...prev,
+        candidates: prev.candidates.map((c, i) => ({ ...c, duplicateOf: r.candidates[i]?.duplicateOf })),
+      }))
+    } catch { /* 못 물었으면 표식을 그대로 둔다 — 지어내지 않는다 */ }
+  }
 
   /** 선후를 걸거나 끊는다. 순환은 서버가 거절하고, 그 말을 그대로 보여 준다. */
   const changeDep = async (method: 'POST' | 'DELETE', dependsOn: string) => {
@@ -1099,6 +1115,14 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
                 onPatch={(patch) => {
                   const next = [...split.candidates]; next[i] = { ...c, ...patch }
                   setSplit({ ...split, candidates: next })
+                  /*
+                    **제목을 고치면 중복 판정을 다시 받는다.**
+
+                    판정은 처음 만들 때 한 번만 했다. 그래서 「이미 있음」이 붙은 후보의
+                    제목을 바꿔도 표식이 그대로 남고, 반대로 이미 있는 것과 같게 고쳐도
+                    아무 말이 없었다 — 사람은 그 표식을 믿고 누른다.
+                  */
+                  if (patch.title !== undefined) void redupe(next)
                 }}
               />
             ))}

@@ -282,6 +282,53 @@ function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: ()
 
 type View = 'edit' | 'diff' | 'history'
 
+/**
+ * 승인본의 절 목차 — 누르면 그 스냅샷의 원문을 편다.
+ *
+ * 「승인 당시 원문」의 문서 쪽 짝이다. 실행 이력은 근거를 통해 같은 것을 열고,
+ * 여기서는 문서를 통해 연다 — 둘 다 **승인 시점의 글**을 본다.
+ */
+function SnapshotSections({ snapshotId, sections, onError }: {
+  snapshotId: string
+  sections: Array<{ anchor: string; heading: string; order: number }>
+  onError: (m: string) => void
+}) {
+  const [open, setOpen] = useState<{ anchor: string; heading: string; body: string } | null>(null)
+
+  return (
+    <div className="mb-2 rounded-md border border-line bg-inset p-2">
+      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인본 목차</p>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {[...sections].sort((a, b) => a.order - b.order).map((sec) => (
+          <button
+            key={sec.anchor}
+            onClick={async () => {
+              if (open?.anchor === sec.anchor) { setOpen(null); return }
+              try {
+                const r = await api.get<{ anchor: string; heading: string; body: string }>(
+                  `/api/docs/snapshot/${snapshotId}/section/${encodeURIComponent(sec.anchor)}`,
+                )
+                setOpen(r)
+              } catch (e) { onError((e as ApiError).message) }
+            }}
+            aria-pressed={open?.anchor === sec.anchor}
+            className={cn('rounded-md border px-2 py-0.5 text-label',
+              open?.anchor === sec.anchor ? 'border-accent bg-accent-surface text-foreground' : 'border-line text-ink-secondary hover:bg-panel')}
+          >
+            {sec.heading}
+          </button>
+        ))}
+      </div>
+      {open && (
+        <div className="mt-2 rounded-md border border-line bg-canvas p-2">
+          <p className="m-0 text-body-sm font-semibold text-foreground">{open.heading}</p>
+          <pre className="m-0 mt-1 whitespace-pre-wrap font-mono text-mono-sm text-ink-secondary">{open.body}</pre>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function DocDetail({
   docId, canApprove, members, epics, offline, onBack,
 }: {
@@ -475,6 +522,21 @@ function DocDetail({
                     {side === 'approved' ? 'AI 가 지금 읽고 있는 것입니다.' : 'AI 는 아직 이걸 읽지 않습니다.'}
                   </span>
                 </div>
+              )}
+              {/*
+                **승인본의 목차.**
+
+                `approvedSections` 는 타입에만 있고 화면이 안 그렸다. 긴 문서에서
+                AI 가 근거로 삼은 절이 어디인지 보려면 본문을 눈으로 훑어야 했다.
+                절을 누르면 **그 스냅샷의 원문 그대로** 편다 — 지금 고치는 중인
+                본문이 아니라.
+              */}
+              {side === 'approved' && doc.approvedSections.length > 0 && (
+                <SnapshotSections
+                  snapshotId={doc.currentSnapshotId!}
+                  sections={doc.approvedSections}
+                  onError={(m) => setNote({ tone: 'bad', text: m })}
+                />
               )}
               {side === 'approved'
                 ? (

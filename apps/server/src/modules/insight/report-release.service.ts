@@ -11,58 +11,7 @@ import { josa } from '@waggle/contracts'
 export class ReportReleaseService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /api/projects/:id/reports/metrics` — 지표 7종 */
-  async metrics(projectId: string) {
-    // 상태별 category로 그룹화하기 위해 먼저 상태 ID들을 조회
-    const statuses = await this.prisma.status.findMany({ where: { projectId }, select: { id: true, category: true } })
-    const doneIds = statuses.filter((s) => s.category === 'done').map((s) => s.id)
-    const inProgressIds = statuses.filter((s) => s.category === 'doing').map((s) => s.id)
-    const todoIds = statuses.filter((s) => s.category === 'todo').map((s) => s.id)
-    const notDoneIds = statuses.filter((s) => s.category !== 'done').map((s) => s.id)
 
-    const [total, done, inProgress, todo, overdue, noSize, noAssignee] = await Promise.all([
-      this.prisma.issue.count({ where: { projectId, archived: false } }),
-      this.prisma.issue.count({ where: { projectId, archived: false, statusId: { in: doneIds } } }),
-      this.prisma.issue.count({ where: { projectId, archived: false, statusId: { in: inProgressIds } } }),
-      this.prisma.issue.count({ where: { projectId, archived: false, statusId: { in: todoIds } } }),
-      this.prisma.issue.count({ where: { projectId, archived: false, dueOn: { lt: new Date() }, statusId: { in: notDoneIds } } }),
-      this.prisma.issue.count({ where: { projectId, archived: false, size: null, level: 'standard' } }),
-      this.prisma.issue.count({ where: { projectId, archived: false, assigneeId: null, level: 'standard' } }),
-    ])
-
-    // 완료율
-    const completionRate = total > 0 ? Math.round((done / total) * 100) : 0
-
-    return {
-      total, done, inProgress, todo, overdue, noSize, noAssignee,
-      completionRate,
-    }
-  }
-
-  /** `GET /api/projects/:id/reports/trend?from=&to=` — 꺾임 사건 (상태 변화 시계열) */
-  async trend(projectId: string, from?: string, to?: string) {
-    const where: any = { projectId }
-    if (from || to) {
-      where.createdAt = {}
-      if (from) where.createdAt.gte = new Date(from)
-      if (to) where.createdAt.lte = new Date(to)
-    }
-
-    const activities = await this.prisma.activity.findMany({
-      where: { ...where, field: 'statusId' },
-      orderBy: { createdAt: 'asc' },
-      take: 500,
-    })
-
-    // 일자별 상태 변화 집계
-    const daily: Record<string, number> = {}
-    for (const a of activities) {
-      const day = new Date(a.createdAt).toISOString().split('T')[0]!
-      daily[day] = (daily[day] ?? 0) + 1
-    }
-
-    return Object.entries(daily).map(([date, count]) => ({ date, count }))
-  }
 
   /** `GET /api/projects/:id/releases` — 릴리스 목록 */
   async listReleases(projectId: string) {
@@ -286,16 +235,6 @@ export class ReportReleaseService {
     return { kind, csv }
   }
 
-  /** `GET /api/releases` — 릴리스 목록 (전역) */
-  async listAllReleases(projectId?: string) {
-    const where: any = {}
-    if (projectId) where.projectId = projectId
-    return this.prisma.releaseVersion.findMany({
-      where,
-      orderBy: { releasedAt: 'desc' },
-      include: { _count: { select: { issues: true } } },
-    })
-  }
 
   /** `PATCH /api/releases/:id` — 릴리스 편집 */
   async updateReleaseById(id: string, body: { name?: string; dueOn?: string; notes?: string; version?: number }) {

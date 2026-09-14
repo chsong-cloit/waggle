@@ -183,7 +183,7 @@ export function CodeSession() {
   const [openId, setOpenId] = useState<string | null>(
     () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('session'),
   )
-  const [pane, setPane] = useState<'chat' | 'access'>('chat')
+  const [pane, setPane] = useState<'chat' | 'files' | 'access'>('chat')
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -426,8 +426,8 @@ function SessionView({
   sessionId, pane, onPane, offline, onChanged,
 }: {
   sessionId: string
-  pane: 'chat' | 'access'
-  onPane: (p: 'chat' | 'access') => void
+  pane: 'chat' | 'files' | 'access'
+  onPane: (p: 'chat' | 'files' | 'access') => void
   offline: boolean
   onChanged: () => void
 }) {
@@ -579,7 +579,7 @@ function SessionView({
           )}
           <div className="flex-1" />
           <div className="flex gap-1" role="group" aria-label="보기">
-            {([['chat', '대화'], ['access', '로컬 접근']] as const).map(([id, label]) => (
+            {([['chat', '대화'], ['files', '파일'], ['access', '로컬 접근']] as const).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => onPane(id)}
@@ -615,6 +615,8 @@ function SessionView({
 
         {pane === 'access'
           ? <AccessPane sessionId={sessionId} grants={grants} offline={offline} onChanged={() => void load()} />
+          : pane === 'files'
+          ? <FilesPane sessionId={sessionId} />
           : (
             <>
               {/* 이어가기 — 지난 세션이 스스로 남긴 것이 있을 때만.
@@ -1690,6 +1692,16 @@ function RightRail({
             심볼·참조 질의와 저장소 뼈대는 색인 후 열립니다.
           </p>
         )}
+
+        {/*
+          **색인을 사람도 쓴다.**
+
+          지금까지 색인은 AI 만 썼다 — 「심볼·참조 질의가 열립니다」라고 적어 두고
+          사람이 물어볼 자리를 안 뒀다. 「이걸 고치면 어디가 흔들리나」는 AI 에게
+          물어보기 전에 사람이 먼저 보고 싶은 것이다.
+        */}
+        {index?.state === 'ready' && <SymbolLookup sessionId={session.id} />}
+        {index?.state === 'ready' && <RepoMap sessionId={session.id} />}
         <button
           onClick={async () => {
             setIndexing(true)
@@ -2213,6 +2225,205 @@ function GitPane({ sessionId }: { sessionId: string }) {
  * 기본은 접힌 상태다. 에픽에 이슈가 서른 개면 레일이 그걸로 가득 차고, 이 레일에서
  * 제일 자주 보는 것은 「지금 이 이슈」다 — 그걸 밀어내면 안 된다.
  */
+/**
+ * 심볼 찾기 · 영향 분석 — 색인이 선 뒤에만 뜬다.
+ *
+ * 두 물음을 한 자리에서 답한다: 「이 이름이 어디 있나」와 「고치면 어디가 흔들리나」.
+ * 라우트는 둘 다 이미 있었고 부르는 화면만 없었다.
+ */
+function SymbolLookup({ sessionId }: { sessionId: string }) {
+  const [q, setQ] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [hits, setHits] = useState<Array<{ name: string; path?: string; line?: number; kind?: string }> | null>(null)
+  const [impact, setImpact] = useState<{ symbol: string; definitions: unknown[]; usedBy: unknown[]; tests: unknown[] } | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  const find = async () => {
+    if (!q.trim()) return
+    setBusy(true); setErr(null); setImpact(null)
+    try {
+      const r = await api.get<{ symbols: Array<{ name: string; path?: string; line?: number; kind?: string }> }>(
+        `/api/sessions/${sessionId}/index/symbols?name=${encodeURIComponent(q.trim())}`,
+      )
+      setHits(r.symbols ?? [])
+    } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
+  }
+
+  const askImpact = async (name: string) => {
+    setBusy(true); setErr(null)
+    try {
+      setImpact(await api.get(`/api/sessions/${sessionId}/index/impact?symbolName=${encodeURIComponent(name)}`))
+    } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="mt-2">
+      <div className="flex gap-1">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void find() }}
+          placeholder="심볼 이름"
+          aria-label="심볼 찾기"
+          className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground"
+        />
+        <button onClick={() => void find()} disabled={busy || !q.trim()} className="flex-none rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
+          찾기
+        </button>
+      </div>
+      {err && <p className="m-0 mt-1 text-label text-danger">{err}</p>}
+
+      {hits && hits.length === 0 && <p className="m-0 mt-1 text-label text-ink-secondary">그런 이름이 없습니다.</p>}
+      {hits && hits.length > 0 && (
+        <ul className="m-0 mt-1 max-h-40 list-none overflow-auto">
+          {hits.slice(0, 20).map((h, i) => (
+            <li key={`${h.path}-${h.line}-${i}`} className="flex items-center gap-1.5 py-0.5 text-label">
+              <span className="truncate text-foreground">{h.name}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-mono-sm text-ink-secondary">{h.path}{h.line ? `:${h.line}` : ''}</span>
+              <button onClick={() => void askImpact(h.name)} className="flex-none rounded text-ink-secondary hover:text-foreground hover:underline">영향</button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {impact && (
+        <p className="m-0 mt-1 text-label text-ink-secondary">
+          <b className="text-foreground">{impact.symbol}</b> — 정의 {impact.definitions.length} · 쓰는 곳 {impact.usedBy.length} · 테스트 {impact.tests.length}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 저장소를 열어 보는 자리 (F-07 ②).
+ *
+ * 흐름은 「열어본 파일이 가운데에 탭으로 뜸 — **무엇을 보고 판단했는지가 보임**」을
+ * 요구했다. 라우트(`tree`·`file`)는 있었고 여는 자리가 없어서, 사람은 AI 가 무엇을
+ * 읽었는지 확인하려면 편집기를 따로 켜야 했다. 그러면 「붙여넣지 않는다」가
+ * 반쯤 무너진다.
+ *
+ * 목록은 접어 두고 누른 것만 편다 — 저장소가 수천 개 파일이면 왼쪽이 그걸로 찬다.
+ */
+function FilesPane({ sessionId }: { sessionId: string }) {
+  const [tree, setTree] = useState<string[] | null>(null)
+  const [open, setOpen] = useState<{ path: string; text: string } | null>(null)
+  const [q, setQ] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    void api.get<{ tree?: Array<{ path: string }> | string[] }>(`/api/sessions/${sessionId}/tree`)
+      .then((r) => {
+        const list = Array.isArray(r) ? r : r.tree ?? []
+        setTree(list.map((x) => (typeof x === 'string' ? x : x.path)))
+      })
+      .catch((e) => setErr((e as ApiError).message))
+  }, [sessionId])
+
+  const shown = (tree ?? []).filter((p) => !q.trim() || p.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 400)
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div className="flex w-72 flex-none flex-col border-r border-line">
+        <div className="flex-none border-b border-line p-2">
+          <input
+            value={q} onChange={(e) => setQ(e.target.value)} placeholder="경로로 좁히기"
+            aria-label="파일 좁히기"
+            className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground"
+          />
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-1">
+          {err && <p className="m-0 p-2 text-body-sm text-danger">{err}</p>}
+          {!tree && !err && <p className="m-0 p-2 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
+          {tree?.length === 0 && <p className="m-0 p-2 text-body-sm text-ink-secondary">앱이 붙어 있지 않거나 승인된 폴더가 없습니다.</p>}
+          <ul className="m-0 list-none">
+            {shown.map((path) => (
+              <li key={path}>
+                <button
+                  onClick={async () => {
+                    setErr(null)
+                    try {
+                      const r = await api.get<{ text?: string; content?: string }>(`/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`)
+                      setOpen({ path, text: r.text ?? r.content ?? '' })
+                    } catch (e) { setErr((e as ApiError).message) }
+                  }}
+                  className={cn(
+                    'block w-full truncate rounded px-2 py-0.5 text-left font-mono text-mono-sm hover:bg-inset',
+                    open?.path === path ? 'bg-inset text-foreground' : 'text-ink-secondary',
+                  )}
+                >
+                  {path}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {(tree?.length ?? 0) > shown.length && (
+            <p className="m-0 p-2 text-label text-ink-secondary">{(tree?.length ?? 0) - shown.length}개 더 있습니다 — 경로로 좁히세요.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+        {open
+          ? (
+            <>
+              <p className="sticky top-0 m-0 border-b border-line bg-panel px-3 py-1.5 font-mono text-mono-sm text-ink-secondary">{open.path}</p>
+              <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-mono-sm text-foreground">{open.text}</pre>
+            </>
+          )
+          : <p className="m-0 p-4 text-body-sm text-ink-secondary">왼쪽에서 파일을 고르면 여기 펼쳐집니다. 읽기만 합니다 — 고치는 것은 대화에서 제안으로 옵니다.</p>}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 저장소 뼈대 — 「어디부터 볼까」 (§4.1).
+ *
+ * 색인 패널이 「저장소 뼈대는 색인 후 열립니다」라고 적어 두고 **여는 자리를 안
+ * 뒀다.** 라우트는 있었고 AI 만 `repo_map` 도구로 썼다 — 사람은 같은 질문을 할
+ * 자리가 없었다.
+ */
+function RepoMap({ sessionId }: { sessionId: string }) {
+  const [open, setOpen] = useState(false)
+  const [rows, setRows] = useState<Array<{ path: string; symbols?: string[] }> | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  const load = async () => {
+    setErr(null)
+    try {
+      const r = await api.get<{ files?: Array<{ path: string; symbols?: string[] }> }>(`/api/sessions/${sessionId}/repo-map`)
+      setRows(r.files ?? [])
+    } catch (e) { setErr((e as ApiError).message) }
+  }
+
+  return (
+    <div className="mt-2">
+      <button
+        onClick={() => { setOpen((v) => !v); if (!rows) void load() }}
+        aria-expanded={open}
+        className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+      >
+        저장소 뼈대 {open ? '접기' : '보기'}
+      </button>
+      {err && <p className="m-0 mt-1 text-label text-danger">{err}</p>}
+      {open && rows && rows.length === 0 && <p className="m-0 mt-1 text-label text-ink-secondary">뼈대를 뽑지 못했습니다.</p>}
+      {open && rows && rows.length > 0 && (
+        <ul className="m-0 mt-1 max-h-48 list-none overflow-auto">
+          {rows.slice(0, 30).map((f) => (
+            <li key={f.path} className="py-0.5">
+              <p className="m-0 truncate font-mono text-mono-sm text-foreground">{f.path}</p>
+              {f.symbols && f.symbols.length > 0 && (
+                <p className="m-0 truncate text-label text-ink-secondary">{f.symbols.slice(0, 6).join(' · ')}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function ContextGroup({ label, items }: { label: string; items: ContextRef[] }) {
   const [open, setOpen] = useState(false)
   const openable = items.some((i) => i.link)

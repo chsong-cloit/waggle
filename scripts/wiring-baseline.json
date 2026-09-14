@@ -1,25 +1,4 @@
 {
   "_": "지금 화면이 안 부르는 라우트. **줄이기만 한다.** 붙이면 여기서 지운다 — 검사가 지우라고 말해 준다. 새로 늘어나면 검사가 실패한다.",
-  "routes": [
-    "DELETE /api/sessions/:id/grants/:grantId",
-    "GET /api/docs/snapshot/:snapshotId/section/:anchor",
-    "GET /api/issues/:id/calendar-links",
-    "GET /api/projects/:id/reports/metrics",
-    "GET /api/projects/:id/reports/trend",
-    "GET /api/releases",
-    "GET /api/runs",
-    "GET /api/sessions/:id/file",
-    "GET /api/sessions/:id/index/impact",
-    "GET /api/sessions/:id/index/symbols",
-    "GET /api/sessions/:id/repo-map",
-    "GET /api/sessions/:id/tree",
-    "GET /api/skills/:id/versions/:v",
-    "POST /api/checkpoints/:id/revert",
-    "POST /api/epics/:id/split/dedupe",
-    "POST /api/issues/:id/reorder-children",
-    "POST /api/issues/:id/transition/check",
-    "POST /api/issues/query/parse",
-    "POST /api/skills/:id/run",
-    "PUT /api/me/home-layout"
-  ]
+  "routes": []
 }

@@ -393,6 +393,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
 
             <Section id="links" title="링크" count={links.length > 0 ? String(links.length) : undefined}>
               <LinksSection issue={issue} links={links} onChanged={() => void load()} />
+              <CalendarLinks issueId={issue.id} />
             </Section>
 
             <Section id="attachments" title="첨부" count={attachments.length > 0 ? String(attachments.length) : undefined}>
@@ -782,6 +783,52 @@ interface SplitResult { runId: string; candidates: SplitCandidate[] }
  * 손으로 적는 길 옆에 **AI로 쪼개는 길**을 둔다. 에픽의 «이슈로 쪼개기»와 같은 절차다 —
  * 요청을 자연어로 적고, 후보를 받고, 고른 것만 만들어지고, 10초 안에 되돌린다.
  */
+/**
+ * 이 이슈에 걸린 일정 (R-101 · 캘린더 상호 표시).
+ *
+ * 캘린더는 일정을 만들 때 「건 이슈의 상세에 «관련 일정»으로 상호 표시됩니다」라고
+ * 약속한다. 그런데 거는 쪽만 있고 **보이는 쪽이 없었다** — 서버가 빈 배열을
+ * 돌려주는 껍데기였고 화면은 부르지도 않았다.
+ *
+ * 하나도 없으면 아무것도 그리지 않는다. 「없습니다」 줄이 이슈마다 붙으면
+ * 이 화면은 빈 절로만 길어진다.
+ */
+function CalendarLinks({ issueId }: { issueId: string }) {
+  const [rows, setRows] = useState<Array<{ id: string; title: string; startsAt: string; allDay: boolean }>>([])
+
+  useEffect(() => {
+    void api.get<Array<{ id: string; title: string; startsAt: string; allDay: boolean }>>(`/api/issues/${issueId}/calendar-links`)
+      .then(setRows).catch(() => setRows([]))
+  }, [issueId])
+
+  if (rows.length === 0) return null
+
+  return (
+    <div className="rounded-lg border border-line">
+      {/* 이정표(`SECTIONS`)에는 넣지 않는다 — 걸린 일정이 없는 이슈가 대부분이라
+          안 보이는 절로 데려가는 탭이 생긴다. 있을 때만 이 자리에 뜬다. */}
+      <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2">
+        <h2 className="m-0 text-body-sm font-semibold text-foreground">관련 일정</h2>
+        <span className="font-mono text-mono-sm text-ink-secondary">{rows.length}</span>
+      </div>
+      <div className="p-3">
+      <ul className="m-0 list-none">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center gap-2 border-b border-line py-1.5 text-body-sm last:border-b-0">
+            <span className="flex-none font-mono text-mono-sm text-ink-secondary">
+              {new Date(r.startsAt).toLocaleString('ko-KR', r.allDay
+                ? { month: 'numeric', day: 'numeric' }
+                : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            </span>
+            <a href="#/calendar" className="min-w-0 flex-1 truncate text-foreground no-underline hover:underline">{r.title}</a>
+          </li>
+        ))}
+      </ul>
+      </div>
+    </div>
+  )
+}
+
 function ChildrenSection({
   issue, statuses, members, onAdded,
 }: {
@@ -884,7 +931,7 @@ function ChildrenSection({
           <table className="w-full border-collapse text-body-sm">
             <thead>
               <tr className="border-b border-line text-left">
-                {['키', '제목', '담당', '우선순위', '크기', '종료 예정', '상태'].map((h) => (
+                {['키', '제목', '담당', '우선순위', '크기', '종료 예정', '상태', '차례'].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                 ))}
               </tr>
@@ -907,6 +954,35 @@ function ChildrenSection({
                     <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.size ?? '—'}</td>
                     <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.dueOn ?? '—'}</td>
                     <td className="whitespace-nowrap px-2 py-1.5">{st && <StatusDot name={st.name} category={st.category} />}</td>
+                    {/*
+                      **차례를 정할 수 있어야 한다.** 하위 이슈는 쪼갠 순서가 곧 할 순서인데,
+                      키 순으로 고정되어 있어서 나중에 끼워 넣은 것이 늘 맨 뒤로 갔다.
+                      라우트는 있었고 누를 자리가 없었다.
+                    */}
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      <span className="inline-flex gap-1">
+                        {([['위로', -1], ['아래로', 1]] as const).map(([label, dir]) => {
+                          const at = issue.children.findIndex((x) => x.id === c.id)
+                          const to = at + dir
+                          return (
+                            <button
+                              key={label}
+                              disabled={to < 0 || to >= issue.children.length}
+                              aria-label={`${c.key} ${label}`}
+                              onClick={async () => {
+                                const next = issue.children.map((x) => x.id)
+                                ;[next[at], next[to]] = [next[to]!, next[at]!]
+                                try { await api.post(`/api/issues/${issue.id}/reorder-children`, { order: next }); onAdded() }
+                                catch { /* 실패하면 순서는 그대로다 — 화면이 거짓말하지 않는다 */ }
+                              }}
+                              className="rounded-md border border-line px-1.5 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-40"
+                            >
+                              {label}
+                            </button>
+                          )
+                        })}
+                      </span>
+                    </td>
                   </tr>
                 )
               })}

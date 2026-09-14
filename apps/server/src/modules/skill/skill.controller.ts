@@ -57,10 +57,13 @@ export class SkillController {
 
   // ===== P6: 스킬 추가 =====
 
-  @Post(':id/run')
-  async runSkill(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { sessionId: string; inputs: Record<string, unknown> }) {
-    return this.skills.run(id, (req as any).userId as string, body.sessionId, body.inputs)
-  }
+  /*
+   * 스킬을 «실행» 하는 길은 **세션에서 `/이름` 을 치는 것** 하나다
+   * (`expandSkillCommand`). 세션 밖에서 스킬만 따로 돌리는 이 짝은 아무도 안 불렀고,
+   * 돌려도 갈 곳이 없다 — 산출물은 세션의 턴에 붙어야 사람이 본다.
+   *
+   * 시험 삼아 한 번 돌리는 것은 `POST :id/test` 다. 그건 결과를 **버린다**(초안 오염 금지).
+   */
 
   @Post(':id/validate')
   async validateSkill(@Param('id') id: string) {

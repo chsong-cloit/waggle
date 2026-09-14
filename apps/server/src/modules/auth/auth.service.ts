@@ -156,6 +156,7 @@ export class AuthService {
     projectId: string
     /** 내 설정 화면이 «지금 값»을 그릴 수 있게. 없으면 화면이 기본값을 지어내야 한다. */
     preferences: { theme: string; presenceOptOut: boolean }
+    homeLayout: string[]
   }> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } })
     if (!user || !user.active) return null as never
@@ -187,6 +188,14 @@ export class AuthService {
         theme: (THEMES.includes(pref?.theme ?? '') ? pref!.theme : 'system') as 'system' | 'light' | 'dark',
         presenceOptOut: (pref?.notifications as any)?.presenceOptOut ?? false,
       },
+      /**
+       * 홈 섹션 차례 — **읽는 길이 없었다.**
+       *
+       * `PUT /api/me/home-layout` 은 있었는데 부팅 응답이 이걸 안 줬다. 저장해도
+       * 화면이 못 읽으니 새로 고치면 원래대로 돌아갔다 — 저장되는 것처럼 보이는데
+       * 안 남는 것이 제일 나쁘다. 저장할 때와 **같은 함수**로 세워서 돌려준다.
+       */
+      homeLayout: normalizeHomeLayout(pref?.homeLayout),
     }
   }
 

@@ -184,6 +184,63 @@ function NewSkill({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
 
 // ────────────────────────── 스킬 한 장 ──────────────────────────
 
+/**
+ * 지난 버전 — 눌러서 그때의 단계를 본다.
+ *
+ * 지금 버전과 비교할 수 있어야 「무엇이 바뀌었나」에 답한다. 한 판씩 펴 보는
+ * 것만으로도 충분하다 — 나란히 대조까지 가면 이 화면이 문서 화면이 된다.
+ */
+function VersionHistory({ skillId, versions }: { skillId: string; versions: Array<{ id: string; seq: number }> }) {
+  const [openSeq, setOpenSeq] = useState<number | null>(null)
+  const [steps, setSteps] = useState<Step[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  const show = async (seq: number) => {
+    if (openSeq === seq) { setOpenSeq(null); return }
+    setOpenSeq(seq); setSteps(null); setErr(null)
+    try {
+      const r = await api.get<{ steps?: Step[] }>(`/api/skills/${skillId}/versions/${seq}`)
+      setSteps(r.steps ?? [])
+    } catch (e) { setErr((e as ApiError).message) }
+  }
+
+  return (
+    <section className="mt-4 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">지난 버전</h2>
+        {[...versions].sort((a, b) => b.seq - a.seq).map((v) => (
+          <button
+            key={v.id}
+            onClick={() => void show(v.seq)}
+            aria-pressed={openSeq === v.seq}
+            className={cn('rounded-md border px-2 py-0.5 text-label',
+              openSeq === v.seq ? 'border-accent bg-accent-surface text-foreground' : 'border-line text-ink-secondary hover:bg-inset')}
+          >
+            v{v.seq}
+          </button>
+        ))}
+      </div>
+      {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+      {openSeq !== null && !steps && !err && <p className="m-0 mt-2 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
+      {openSeq !== null && steps && (
+        steps.length === 0
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">그 버전에는 단계가 없습니다.</p>
+          : (
+            <ol className="m-0 mt-2 list-none">
+              {steps.map((st, i) => (
+                <li key={i} className="border-b border-line py-1 text-body-sm last:border-b-0">
+                  <span className="mr-2 font-mono text-mono-sm text-ink-secondary">{i + 1}</span>
+                  <span className="text-foreground">{st.title}</span>
+                  {st.check && <span className="ml-2 text-label text-ink-secondary">검사 — {st.check}</span>}
+                </li>
+              ))}
+            </ol>
+          )
+      )}
+    </section>
+  )
+}
+
 function SkillDetail({
   skillId, isAdmin, meId, offline, onChanged,
 }: { skillId: string; isAdmin: boolean; meId: string | null; offline: boolean; onChanged: () => void }) {
@@ -424,6 +481,15 @@ function SkillDetail({
             {skill.name}{josa(skill.name, '을/를')} 저장하면 새 버전이 됩니다 — 이전 버전은 남아 있고, 그때 돌린 실행은 그때의 버전을 가리킵니다.
           </p>
         )}
+
+        {/*
+          **남아 있다고 말했으면 보여 줘야 한다.**
+
+          위 문장은 「이전 버전은 남아 있다」고 약속하는데, 그걸 열어 볼 자리가
+          없었다 — 라우트는 있었고 부르는 화면만 없었다. 되짚기가 안 되는 약속은
+          약속이 아니다.
+        */}
+        {(skill.versions?.length ?? 0) > 1 && <VersionHistory skillId={skill.id} versions={skill.versions ?? []} />}
       </div>
     </div>
   )

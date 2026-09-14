@@ -148,32 +148,6 @@ export class SkillService {
 
   // ===== P6: 스킬 추가 라우트 =====
 
-  /** `POST /api/skills/:id/run` — 스킬 실행 (세션 내) */
-  async run(id: string, userId: string, sessionId: string, inputs: Record<string, unknown>) {
-    const skill = await this.prisma.skill.findUnique({ where: { id }, include: { versions: { orderBy: { seq: 'desc' }, take: 1 } } })
-    if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
-    if (!skill.versions || skill.versions.length === 0) throw new UnprocessableEntityException({ code: 'no_version', message: '배포된 버전이 없습니다.' })
-
-    const version = skill.versions[0]
-    const runs = new RunService(this.prisma)
-    const runId = await runs.createRun({
-      kind: 'skill_run',
-      originKind: 'skill',
-      originId: id,
-      actorId: userId,
-      input: { skillId: id, sessionId, versionSeq: version.seq, inputs, steps: version.steps } as any,
-    })
-
-    // 스킬 스텝 실행 — 각 단계를 RunStep으로 기록
-    const steps = version.steps as any[]
-    for (let i = 0; i < steps.length; i++) {
-      await this.prisma.runStep.create({
-        data: { id: ulid(), runId, seq: i, kind: steps[i].ask ? 'ask' : 'step', label: steps[i].title ?? `단계 ${i+1}`, state: 'queued' },
-      })
-    }
-
-    return { skillId: id, sessionId, version: version.seq, runId, status: 'started' }
-  }
 
   /** `POST /api/skills/:id/validate` — 검사 (줄 지목) */
   async validate(id: string) {

@@ -113,8 +113,29 @@ export class IssueExtensionService {
   // ===== 관련 일정 =====
 
   /** `GET /api/issues/:id/calendar-links` */
-  async calendarLinks(_issueId: string) {
-    // 캘린더 연결의 역방향 — 추후 캘린더 모듈에서 확장
-    return []
+  /**
+   * 이 이슈에 걸린 일정 — **캘린더 연결의 역방향**.
+   *
+   * 빈 배열을 돌려주는 껍데기였다. 그런데 캘린더는 일정을 만들 때
+   * 「건 이슈의 상세에 «관련 일정»으로 상호 표시됩니다」라고 **약속하고 있었다** —
+   * 거는 쪽만 있고 보이는 쪽이 없었으니 그 약속은 지켜진 적이 없다.
+   *
+   * 지난 일정도 보여 준다. 「이 이슈가 어느 회의에서 나왔나」는 지난 것을 물을 때가
+   * 더 많다 — 앞으로 올 것만 보여 주면 그 물음에 답하지 못한다.
+   */
+  async calendarLinks(issueId: string) {
+    const links = await this.prisma.calendarLink.findMany({
+      where: { refKind: 'issue', refId: issueId },
+      include: { event: { select: { id: true, title: true, startsAt: true, endsAt: true, allDay: true } } },
+    })
+    return links
+      .map((l) => l.event)
+      .sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime())
+      .map((e) => ({
+        id: e.id, title: e.title,
+        startsAt: e.startsAt.toISOString(),
+        endsAt: e.endsAt?.toISOString() ?? null,
+        allDay: e.allDay,
+      }))
   }
 }
