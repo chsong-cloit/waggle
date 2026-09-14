@@ -74,6 +74,8 @@ interface Context {
   notes: ContextRef[]
   conventions: Array<{ id: string }>
   codeIndex: { state: string; symbolCount: number; fileCount: number } | null
+  /** 서버가 아는 «이 사람의 앱이 붙어 있는가». 창과 무관하다. */
+  broker?: { attached: boolean }
   /** 맥락이 창의 얼마를 먹는가. 서버가 어림해 판정까지 내려 준다. */
   budget?: { used: number; limit: number; level: 'ok' | 'near' | 'full'; docs: number; issues: number }
 }
@@ -101,13 +103,23 @@ interface RunDetail {
  * 세션이 «도는 중»에서 멈추던 이유의 절반이다.
  * 웹으로 열었으면 데스크탑 브리지가 없으므로 **그 사실을 그대로 알린다.**
  */
-function useBroker(workPath: string | undefined): { on: boolean; reason: string | null } {
+function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): { on: boolean; reason: string | null } {
   const [state, setState] = useState<{ on: boolean; reason: string | null }>({ on: false, reason: null })
 
   useEffect(() => {
     const bridge = desktop()
     if (!bridge) {
-      setState({ on: false, reason: '브라우저에서는 로컬 폴더를 읽을 수 없습니다. 데스크탑 앱으로 여세요.' })
+      /**
+       * **이 창에 브리지가 없다고 로컬에 못 닿는 것은 아니다.**
+       *
+       * 붙어 있음의 주인은 창이 아니라 사람이다(A-14) — 앱을 켜 둔 채 웹으로 같은
+       * 세션을 열면 파일 도구는 멀쩡히 돈다. 그런데 화면은 「브라우저에서는 읽을 수
+       * 없습니다」라고 말해 왔고, 사람은 되는 일을 안 된다고 믿었다.
+       * 서버가 아는 사실을 그대로 전한다.
+       */
+      setState(serverSaysAttached
+        ? { on: true, reason: null }
+        : { on: false, reason: '이 컴퓨터의 앱이 붙어 있지 않습니다. 데스크탑 앱을 켜면 이 창에서도 파일 도구가 돕니다.' })
       return
     }
     if (!workPath) {
@@ -151,7 +163,7 @@ function useBroker(workPath: string | undefined): { on: boolean; reason: string 
     }, 5_000)
 
     return () => { alive = false; clearInterval(tick) }
-  }, [workPath])
+  }, [workPath, serverSaysAttached])
 
   return state
 }
@@ -497,7 +509,7 @@ function SessionView({
   }, [running, load])
 
   const workPath = grants.find((g) => g.tier === 'work')?.path
-  const broker = useBroker(workPath)
+  const broker = useBroker(workPath, context?.broker?.attached)
 
   if (!session) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
 

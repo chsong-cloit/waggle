@@ -538,8 +538,43 @@ export class ReportReleaseService {
     return { kind: 'version', releases }
   }
 
+  /**
+   * 스프린트 간 비교.
+   *
+   * 이름만 돌려주고 있었다 — «비교»라고 불렀지만 비교할 숫자가 하나도 없었다.
+   * 스프린트를 다섯 개 나열해 봐야 「지난번보다 나아졌나」에 답하지 못한다.
+   *
+   * 세 가지를 나란히 둔다: **담은 것 · 끝낸 것 · 끝낸 비율.** 크기를 안 적은 이슈는
+   * 1로 센다(번다운과 같은 규칙) — 규칙이 화면마다 다르면 두 숫자가 어긋난다.
+   */
   private async sprintComparison(projectId: string) {
-    const sprints = await this.prisma.sprint.findMany({ where: { projectId }, orderBy: { startsOn: 'desc' }, take: 5, select: { id: true, name: true, startsOn: true, endsOn: true } })
+    const [rows, doneStatuses] = await Promise.all([
+      this.prisma.sprint.findMany({
+        where: { projectId }, orderBy: { startsOn: 'desc' }, take: 5,
+        select: { id: true, name: true, startsOn: true, endsOn: true, state: true },
+      }),
+      this.prisma.status.findMany({ where: { projectId, category: 'done' }, select: { id: true } }),
+    ])
+    const doneIds = new Set(doneStatuses.map((d) => d.id))
+
+    const sprints = await Promise.all(rows.map(async (sp) => {
+      const issues = await this.prisma.issue.findMany({
+        where: { projectId, sprintId: sp.id, archived: false },
+        select: { statusId: true, size: true },
+      })
+      const weight = (i: { size: number | null }) => i.size ?? 1
+      const committed = issues.reduce((n, i) => n + weight(i), 0)
+      const done = issues.filter((i) => i.statusId && doneIds.has(i.statusId)).reduce((n, i) => n + weight(i), 0)
+      return {
+        ...sp,
+        issueCount: issues.length,
+        doneCount: issues.filter((i) => i.statusId && doneIds.has(i.statusId)).length,
+        committed,
+        done,
+        // 담은 것이 0이면 «0%» 가 아니라 «—» 다. 안 담은 것과 못 끝낸 것은 다르다.
+        rate: committed > 0 ? Math.round((done / committed) * 100) : null,
+      }
+    }))
     return { kind: 'sprint', sprints }
   }
 

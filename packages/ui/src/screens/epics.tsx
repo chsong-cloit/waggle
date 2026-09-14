@@ -279,6 +279,7 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
         <DetailPanel
           key={selected.id}
           epic={selected}
+          epics={epics ?? []}
           aiConnected={me?.aiConnected ?? false}
           offline={offline}
           onChanged={load}
@@ -491,8 +492,8 @@ function CreateDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =
   )
 }
 
-function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
-  epic: EpicBar; aiConnected: boolean; offline: boolean; onChanged: () => void; onClose: () => void
+function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: {
+  epic: EpicBar; epics: EpicBar[]; aiConnected: boolean; offline: boolean; onChanged: () => void; onClose: () => void
 }) {
   const [goal, setGoal] = useState(epic.goal ?? '')
   const [scope, setScope] = useState(epic.scope ?? '')
@@ -506,6 +507,17 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
   const [split, setSplit] = useState<SplitResult | null>(null)
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [undoToken, setUndoToken] = useState<string | null>(null)
+  const [depErr, setDepErr] = useState<string | null>(null)
+
+  /** 선후를 걸거나 끊는다. 순환은 서버가 거절하고, 그 말을 그대로 보여 준다. */
+  const changeDep = async (method: 'POST' | 'DELETE', dependsOn: string) => {
+    setDepErr(null)
+    try {
+      if (method === 'POST') await api.post(`/api/epics/${epic.id}/deps`, { dependsOn })
+      else await api.delete(`/api/epics/${epic.id}/deps`, { dependsOn })
+      onChanged()
+    } catch (e) { setDepErr((e as ApiError).message) }
+  }
   const [busy, setBusy] = useState(false)
   /** 어떤 AI 작업이 도는 중인지 — 30초쯤 걸리므로 버튼 라벨로 말한다 */
   const [running, setRunning] = useState<'draft' | 'split' | null>(null)
@@ -867,6 +879,57 @@ function DetailPanel({ epic, aiConnected, offline, onChanged, onClose }: {
                   ))}
                 </ul>
               )}
+          </div>
+
+          {/*
+            **선행 에픽.**
+
+            R-33 의 접점표는 「의존 화살표 추가·제거」를 이 화면의 컨트롤로 적어 두었고,
+            수용 기준은 「선행 에픽이 밀리면 후행에 경고가 붙는다」였다. 서버에는 라우트도
+            순환 거부도 있었는데 **화면에 거는 자리가 없었다** — 그래서 아무 에픽도
+            선후를 갖지 못했고, 경고가 붙을 일도 없었다.
+
+            화살표를 그리지는 않는다. 선후는 「무엇보다 먼저」라는 **한 줄의 사실**이고,
+            목록이 그걸 더 정확히 말한다 — 에픽이 열 개를 넘으면 선이 겹쳐 읽히지 않는다.
+          */}
+          <div className="flex flex-col gap-1.5">
+            <p className="m-0 text-label text-ink-secondary">선행 에픽</p>
+            {depErr && <p className="m-0 text-body-sm text-danger">{depErr}</p>}
+            {epic.deps.length === 0
+              ? <p className="m-0 text-body-sm text-ink-secondary">없습니다 — 이 에픽은 다른 것을 기다리지 않습니다.</p>
+              : (
+                <ul className="m-0 list-none">
+                  {epic.deps.map((id) => {
+                    const dep = epics.find((e) => e.id === id)
+                    return (
+                      <li key={id} className="flex items-center gap-2 border-b border-line py-1 text-body-sm last:border-b-0">
+                        <span className="min-w-0 flex-1 truncate text-foreground">{dep?.title ?? id}</span>
+                        <button
+                          onClick={() => void changeDep('DELETE', id)}
+                          disabled={offline}
+                          aria-label={`«${dep?.title ?? id}» 선후 관계 끊기`}
+                          className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-50"
+                        >
+                          끊기
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            {/* 자기 자신과 이미 건 것은 고를 수 없다. 순환은 서버가 거절한다. */}
+            <select
+              value=""
+              disabled={offline}
+              onChange={(e) => { if (e.target.value) void changeDep('POST', e.target.value) }}
+              aria-label="선행 에픽 추가"
+              className={field}
+            >
+              <option value="">선행 에픽 추가…</option>
+              {epics
+                .filter((e) => e.id !== epic.id && !epic.deps.includes(e.id))
+                .map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+            </select>
           </div>
 
           {/*

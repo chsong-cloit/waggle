@@ -1275,7 +1275,8 @@ export class CodeSessionService {
       : []
 
     // 지도는 앱이 들고 있다. 앱이 꺼져 있으면 «없음» 으로 보인다 — 사실이 그렇다.
-    const codeIndex = broker.available() ? await broker.indexStatus().catch(() => null) : null
+    const attached = broker.available()
+    const codeIndex = attached ? await broker.indexStatus().catch(() => null) : null
 
     /**
      * **제목을 같이 준다.**
@@ -1326,6 +1327,15 @@ export class CodeSessionService {
         ? { state: codeIndex.state, symbolCount: codeIndex.symbolCount ?? 0, fileCount: codeIndex.fileCount ?? 0 }
         : null,
       conventions: conventions.map((c) => ({ id: c.refId })),
+      /**
+       * 로컬에 닿을 수 있는가 — **서버가 아는 사실.**
+       *
+       * 화면은 이걸 «데스크탑 브리지가 있는가» 로 판정하고 있었다. 그래서 앱을 켜 둔
+       * 채 웹으로 같은 세션을 열면, 파일 도구가 멀쩡히 도는데도 화면은 「브라우저에서는
+       * 로컬 폴더를 읽을 수 없습니다」라고 말했다. 붙어 있음의 주인은 이 창이 아니라
+       * **이 사람**이다(A-14) — 그러니 서버가 답한다.
+       */
+      broker: { attached },
       budget: await this.contextBudget(id, items),
     }
   }

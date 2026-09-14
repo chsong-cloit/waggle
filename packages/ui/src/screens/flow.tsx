@@ -38,9 +38,21 @@ interface RetroDraft {
 }
 interface DayEvent { id: string; action: string; targetId: string; detail: unknown; createdAt: string }
 
+/** 누적 흐름 — 각 날에 어느 상태에 몇 건이 쌓여 있었나. 층이 두꺼워지면 거기서 막힌 것이다. */
+interface Cfd { kind: 'cfd'; points: Array<{ date: string; counts: Record<string, number> }> }
+interface SprintCompare {
+  kind: 'sprint'
+  sprints: Array<{
+    id: string; name: string; state: string; startsOn: string | null; endsOn: string | null
+    issueCount: number; doneCount: number; committed: number; done: number; rate: number | null
+  }>
+}
+
 const TABS = [
   { id: 'burndown', label: '남은 양' },
   { id: 'throughput', label: '처리량' },
+  { id: 'cfd', label: '상태별 정체' },
+  { id: 'sprint', label: '스프린트 비교' },
   { id: 'epic', label: '에픽' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
@@ -55,6 +67,10 @@ export function Flow() {
   const [sprints, setSprints] = useState<Sprint[]>([])
   const [sprintId, setSprintId] = useState('')
   const [tab, setTab] = useState<TabId>('burndown')
+  const [cfd, setCfd] = useState<Cfd | null>(null)
+  const [compare, setCompare] = useState<SprintCompare | null>(null)
+  /** 상태 id → 이름. 없으면 누적 흐름표가 ULID 를 보여 준다. */
+  const [statuses, setStatuses] = useState<Array<{ id: string; name: string }>>([])
   const [burndown, setBurndown] = useState<Burndown | null>(null)
   const [throughput, setThroughput] = useState<Throughput | null>(null)
   const [epicReport, setEpicReport] = useState<EpicReport | null>(null)
@@ -77,14 +93,20 @@ export function Flow() {
   const load = useCallback(async () => {
     if (!projectId) return
     const q = sprintId ? `?sprintId=${sprintId}` : ''
-    const [b, t, e] = await Promise.allSettled([
+    const [b, t, e, c, sp] = await Promise.allSettled([
       api.get<Burndown>(`/api/reports/burndown${q}`),
       api.get<Throughput>(`/api/reports/throughput${q}`),
       api.get<EpicReport>('/api/reports/epic'),
+      api.get<Cfd>(`/api/reports/cfd${q}`),
+      api.get<SprintCompare>('/api/reports/sprint'),
     ])
+    void api.get<Array<{ id: string; name: string }>>(`/api/projects/${projectId}/statuses`)
+      .then(setStatuses).catch(() => undefined)
     if (b.status === 'fulfilled') setBurndown(b.value)
     if (t.status === 'fulfilled') setThroughput(t.value)
     if (e.status === 'fulfilled') setEpicReport(e.value)
+    if (c.status === 'fulfilled') setCfd(c.value)
+    if (sp.status === 'fulfilled') setCompare(sp.value)
   }, [projectId, sprintId])
 
   useEffect(() => { void load() }, [load])
@@ -216,6 +238,10 @@ export function Flow() {
         )}
 
         {hasHistory && tab === 'throughput' && throughput && <ThroughputChart data={throughput} />}
+
+        {tab === 'cfd' && cfd && <CfdTable data={cfd} statuses={statuses} />}
+
+        {tab === 'sprint' && compare && <SprintCompareTable data={compare} />}
 
         {tab === 'epic' && epicReport && <EpicTable data={epicReport} />}
 
@@ -363,6 +389,97 @@ function ThroughputChart({ data }: { data: Throughput }) {
           </table>
         )}
     </>
+  )
+}
+
+/**
+ * 누적 흐름 — **어디서 막혔나.**
+ *
+ * 층이 날마다 두꺼워지는 상태가 병목이다. 「느리다」가 아니라 「검토 중이 4일째
+ * 안 줄었다」까지 말해야 다음 회고에서 할 말이 생긴다.
+ *
+ * 그림 대신 표로 둔다. 상태가 셋이면 그림이 읽히지만 여덟이면 색을 못 가린다 —
+ * 그리고 이 표는 그대로 CSV 로 나간다.
+ */
+function CfdTable({ data, statuses }: { data: Cfd; statuses: Array<{ id: string; name: string }> }) {
+  const nameOf = (id: string) => statuses.find((s) => s.id === id)?.name ?? (id === 'none' ? '상태 없음' : id)
+  const cols = [...new Set(data.points.flatMap((p) => Object.keys(p.counts)))]
+
+  if (data.points.length === 0 || cols.length === 0) {
+    return <p className="m-0 mt-3 text-body-sm text-ink-secondary">아직 쌓인 것이 없습니다 — 이슈가 상태를 오간 기록이 있어야 그립니다.</p>
+  }
+
+  return (
+    <section className="mt-3">
+      <p className="m-0 mb-2 text-body-sm text-ink-secondary">
+        날마다 각 상태에 <b>몇 건이 앉아 있었나.</b> 한 열의 숫자가 며칠째 안 줄면 거기가 막힌 자리입니다.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-body-sm">
+          <thead>
+            <tr className="border-b border-line text-left">
+              <th className="px-2 py-1.5 text-label uppercase tracking-[0.06em] text-ink-secondary">날짜</th>
+              {cols.map((c) => (
+                <th key={c} className="px-2 py-1.5 text-right text-label uppercase tracking-[0.06em] text-ink-secondary">{nameOf(c)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.points.map((p) => (
+              <tr key={p.date} className="border-b border-line last:border-b-0">
+                <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{p.date}</td>
+                {cols.map((c) => (
+                  <td key={c} className="px-2 py-1.5 text-right font-mono text-mono-sm text-foreground">{p.counts[c] ?? 0}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * 스프린트 간 비교 — 「지난번보다 나아졌나」에 답한다.
+ *
+ * 예전에는 서버가 이름만 돌려줬다. 다섯 개를 나열해 봐야 비교가 아니다.
+ * 담은 것·끝낸 것·비율을 나란히 둔다. 담은 것이 0이면 «—» 다 — 안 담은 것과
+ * 못 끝낸 것은 다르다.
+ */
+function SprintCompareTable({ data }: { data: SprintCompare }) {
+  if (data.sprints.length === 0) {
+    return <p className="m-0 mt-3 text-body-sm text-ink-secondary">비교할 스프린트가 없습니다.</p>
+  }
+  return (
+    <section className="mt-3">
+      <table className="w-full border-collapse text-body-sm">
+        <thead>
+          <tr className="border-b border-line text-left">
+            {['스프린트', '기간', '담긴 크기', '끝낸 크기', '끝낸 비율', '이슈'].map((h) => (
+              <th key={h} className="px-2 py-1.5 text-label uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.sprints.map((s) => (
+            <tr key={s.id} className="border-b border-line last:border-b-0">
+              <td className="px-2 py-1.5 text-foreground">
+                {s.name}
+                {s.state === 'active' && <span className="ml-1.5 text-label text-ink-secondary">진행 중</span>}
+              </td>
+              <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                {s.startsOn?.slice(0, 10) ?? '—'} ~ {s.endsOn?.slice(0, 10) ?? '—'}
+              </td>
+              <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.committed}</td>
+              <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.done}</td>
+              <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.rate === null ? '—' : `${s.rate}%`}</td>
+              <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{s.doneCount} / {s.issueCount}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   )
 }
 
