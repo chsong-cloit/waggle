@@ -19,7 +19,6 @@
     "POST /api/issues/:id/reorder-children",
     "POST /api/issues/:id/transition/check",
     "POST /api/issues/query/parse",
-    "POST /api/runs/:id/sandbox",
     "POST /api/skills/:id/run",
     "PUT /api/me/home-layout"
   ]

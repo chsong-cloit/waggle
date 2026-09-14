@@ -319,9 +319,39 @@ export class RunService {
    * `sandbox` 는 `internal: true` 망에만 붙어 나갈 경로가 구조적으로 없고,
    * 읽기 전용 루트·CPU·메모리·벽시계 상한·실행별 임시 디렉터리를 강제한다(A-15).
    */
+  /**
+   * 격리 실행에 실어 보낼 파일.
+   *
+   * 실행은 턴에 매달려 있고 턴은 세션에 매달려 있다 — 두 단계를 거슬러 올라가
+   * 그 세션에 올라온 데이터를 찾는다. 세션이 아닌 실행(에픽 채우기 등)에는 없다.
+   */
+  private async sandboxFiles(originKind: string, originId: string): Promise<Array<{ name: string; contentBase64: string }>> {
+    if (originKind !== 'session_turn') return []
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: originId }, select: { sessionId: true } })
+    if (!turn) return []
+    const rows = await this.prisma.attachment.findMany({
+      where: { sessionId: turn.sessionId },
+      select: { filename: true, data: true },
+      orderBy: { createdAt: 'asc' },
+      take: 10,
+    })
+    return rows
+      .filter((r) => r.data)
+      .map((r) => ({ name: r.filename, contentBase64: Buffer.from(r.data as Uint8Array).toString('base64') }))
+  }
+
   async sandbox(id: string, code: string) {
     const run = await this.prisma.run.findUnique({ where: { id } })
     if (!run) throw new NotFoundException({ code: 'target_gone', message: '실행을 찾을 수 없습니다.' })
+
+    /**
+     * **이 실행이 속한 세션에 올라온 데이터 파일을 같이 보낸다.**
+     *
+     * 없었다. 모델에게는 「올린 파일은 현재 폴더에 같은 이름으로 있습니다」라고 말해
+     * 놓고 실제로는 넣어 주지 않아서, 나온 코드가 `read_csv` 첫 줄에서 죽었다.
+     * 사람 눈에는 «AI 가 코드를 잘못 썼다» 로 보인다 — 틀린 것은 우리 쪽이었다.
+     */
+    const files = await this.sandboxFiles(run.originKind, run.originId)
 
     const config = loadConfig()
     let result: { stdout: string; stderr: string; exitCode: number; artifacts?: unknown[] }
@@ -329,7 +359,7 @@ export class RunService {
       const res = await fetch(`${config.SANDBOX_URL}/execute`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code }),
+        body: JSON.stringify({ code, files }),
         signal: AbortSignal.timeout((config.SANDBOX_WALL_SECONDS + 10) * 1_000),
       })
       if (!res.ok) {

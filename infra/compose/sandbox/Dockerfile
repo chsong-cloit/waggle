@@ -5,8 +5,14 @@
 # 샌드박스 이미지에 컴파일러를 두지 않는 편이 낫다.
 FROM python:3.13-slim
 
+# 한글 폰트를 같이 넣는다.
+#
+# 없으면 matplotlib 이 «Glyph 48317 missing from font(s) DejaVu Sans» 를 뱉고,
+# 축 라벨과 제목이 전부 **네모 상자**로 나온다. 한국어로 쓰는 팀이 만든 그래프가
+# 읽히지 않으면 그 그래프는 없는 것과 같다 — 그리고 그 사실을 만든 사람은
+# 결과 그림을 보고서야 안다.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends nodejs && \
+    apt-get install -y --no-install-recommends nodejs fonts-nanum && \
     rm -rf /var/lib/apt/lists/* && \
     pip install --no-cache-dir --only-binary :all: pandas matplotlib && \
     useradd -m -u 10001 sandbox

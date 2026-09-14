@@ -104,6 +104,81 @@ export class DocSessionService {
     })
   }
 
+  /** 한 파일의 상한 — 맥락에 싣는 것은 앞부분뿐이지만, 격리 실행은 전문을 읽는다. */
+  private static readonly DATA_MAX_BYTES = 5 * 1024 * 1024
+  /** 프롬프트에 실을 앞부분. 전문을 실으면 맥락이 터지고, 모델이 볼 것은 «모양» 이다. */
+  private static readonly DATA_HEAD_CHARS = 2_000
+
+  /**
+   * `POST /api/doc-sessions/:id/data` — **데이터 파일을 올린다** (F-08 ⑤).
+   *
+   * 격리 실행기도 실행 라우트도 이미 있었는데 **파일을 올릴 자리가 없어서** 「데이터
+   * 올리고 정리해 줘」가 통째로 안 됐다. 비개발 직군이 이 제품을 쓰는 이유가 그건데.
+   */
+  async addData(id: string, userId: string, file: { filename: string; mimeType?: string; contentBase64: string }) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 올릴 수 있습니다.' })
+
+    const data = Buffer.from(file.contentBase64 ?? '', 'base64')
+    if (data.length === 0) throw new UnprocessableEntityException({ code: 'validation_failed', message: '빈 파일입니다.' })
+    if (data.length > DocSessionService.DATA_MAX_BYTES) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '5MB 를 넘는 파일은 올릴 수 없습니다.' })
+    }
+
+    const row = await this.prisma.attachment.create({
+      data: {
+        id: ulid(), sessionId: id, uploaderId: userId,
+        filename: file.filename, mimeType: file.mimeType ?? 'text/plain',
+        bytes: data.length, data,
+      },
+      select: { id: true, filename: true, bytes: true, createdAt: true },
+    })
+    return row
+  }
+
+  /** `GET /api/doc-sessions/:id/data` — 올린 데이터 파일 목록 */
+  async listData(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '소유자만 볼 수 있습니다.' })
+    }
+    return this.prisma.attachment.findMany({
+      where: { sessionId: id },
+      select: { id: true, filename: true, bytes: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    })
+  }
+
+  /** `DELETE /api/doc-sessions/:id/data/:fileId` — 올린 것을 뺀다 */
+  async removeData(id: string, userId: string, fileId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '소유자만 지울 수 있습니다.' })
+    }
+    await this.prisma.attachment.deleteMany({ where: { id: fileId, sessionId: id } })
+    return { id: fileId }
+  }
+
+  /**
+   * 올린 파일을 **모델이 읽을 수 있는 모양**으로 편다.
+   *
+   * 전문을 싣지 않는다 — CSV 한 장이 맥락을 통째로 먹는다. 모델이 코드를 쓰는 데
+   * 필요한 것은 «어떤 칸이 있고 값이 어떻게 생겼나» 이고, 그건 앞부분이면 충분하다.
+   * 전문은 격리 실행기가 읽는다.
+   */
+  private async dataSections(sessionId: string): Promise<string> {
+    const files = await this.prisma.attachment.findMany({
+      where: { sessionId }, select: { filename: true, bytes: true, data: true },
+      orderBy: { createdAt: 'asc' }, take: 5,
+    })
+    if (files.length === 0) return ''
+    return files.map((f) => {
+      const text = Buffer.from(f.data ?? Buffer.alloc(0)).toString('utf8').slice(0, DocSessionService.DATA_HEAD_CHARS)
+      return `### ${f.filename} (${f.bytes} bytes · 앞부분만)\n\`\`\`\n${text}\n\`\`\``
+    }).join('\n\n')
+  }
+
   async createTurn(id: string, userId: string, input: string) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
@@ -165,6 +240,15 @@ export class DocSessionService {
        */
       const images = await this.previousImages(sessionId, turnId)
 
+      /**
+       * 올린 데이터 파일 — 있으면 «모양» 을 보여 주고 코드를 쓰게 한다(F-08 ⑤).
+       *
+       * 전문을 싣지 않는다. 모델이 필요한 것은 어떤 칸이 있고 값이 어떻게 생겼나이고,
+       * 전문은 격리 실행기가 읽는다. 실행은 **사람이 누른다** — 코드가 나왔다고
+       * 저절로 돌면 그건 격리의 뜻이 아니다.
+       */
+      const dataFiles = await this.dataSections(sessionId)
+
       const answer = await this.runs.callLlm(
         userId,
         [
@@ -172,8 +256,17 @@ export class DocSessionService {
           `${CITE_RULE}\n`,
           `요청:\n"""${prompt}"""\n`,
           `근거 목록:\n${renderSections(sections)}`,
+          dataFiles ? `\n올라온 데이터 파일 (앞부분):\n${dataFiles}` : '',
           '',
           '요청에 답하는 글을 마크다운으로 쓰세요. 근거에 없는 사실은 지어내지 마세요.',
+          dataFiles
+            ? [
+                '데이터를 다뤄야 하면 **파이썬 코드 블록**(```python)을 하나 쓰세요.',
+                '사람이 «격리 실행»을 누르면 바깥과 끊긴 곳에서 그 코드가 돕니다 — 여기서 직접 돌지 않습니다.',
+                '올라온 파일은 현재 폴더에 같은 이름으로 있습니다. 그림은 `plt.savefig` 로 저장하세요.',
+                '**숫자를 지어내지 마세요** — 앞부분만 보고 결론을 내리지 말고, 계산은 코드가 하게 하세요.',
+              ].join(' ')
+            : '',
           images.length > 0
             ? '함께 실린 그림이 있으면 **그림에서 실제로 보이는 것만** 말하고, 고칠 곳이 있으면 짚어 주세요.'
             : '',

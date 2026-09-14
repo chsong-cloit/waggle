@@ -319,6 +319,8 @@ model Attachment {
   id         String   @id
   issueId    String?  @map("issue_id")
   docId      String?  @map("doc_id")
+  /// 문서 세션에 올린 **데이터 파일**. 격리 실행이 이걸 읽는다(F-08 ⑤).
+  sessionId  String?  @map("session_id")
   commentId  String?  @map("comment_id")
   filename   String
   mimeType   String   @map("mime_type")
@@ -335,9 +337,11 @@ model Attachment {
   createdAt  DateTime @default(now()) @map("created_at")
 
   issue Issue? @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  session WorkSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([issueId])
   @@index([docId])
+  @@index([sessionId])
   /// 같은 내용을 참조하는 행을 세기 위해 — 마지막 참조가 사라져야 파일을 지운다.
   @@index([sha256])
   @@map("attachment")
@@ -670,6 +674,7 @@ model WorkSession {
 
   turns       SessionTurn[]
   contextItems ContextItem[]
+  dataFiles   Attachment[]
   grants      LocalGrant[]
   checkpoints Checkpoint[]
   processes   LongProcess[]

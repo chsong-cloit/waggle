@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Req, Query } from '@nestjs/common'
+import { Controller, Get, Post, Delete, Body, Param, Req, Query } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { DocSessionService } from './doc-session.service.js'
 
@@ -31,6 +31,22 @@ export class DocSessionController {
   @Post(':id/turns/:turnId/cancel')
   async cancelTurn(@Req() req: FastifyRequest, @Param('id') id: string, @Param('turnId') turnId: string) {
     return this.sessions.cancelTurn(id, turnId, (req as any).userId as string)
+  }
+
+  /** 데이터 파일 — 올리기·목록·빼기 (F-08 ⑤) */
+  @Post(':id/data')
+  async addData(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { filename: string; mimeType?: string; contentBase64: string }) {
+    return this.sessions.addData(id, (req as any).userId as string, body)
+  }
+
+  @Get(':id/data')
+  async listData(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.listData(id, (req as any).userId as string)
+  }
+
+  @Delete(':id/data/:fileId')
+  async removeData(@Req() req: FastifyRequest, @Param('id') id: string, @Param('fileId') fileId: string) {
+    return this.sessions.removeData(id, (req as any).userId as string, fileId)
   }
 
   @Post(':id/close')

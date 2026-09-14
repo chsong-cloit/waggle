@@ -25,7 +25,7 @@ import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, relative, dirname } from 'node:path'
+import { join, resolve, relative, dirname, basename } from 'node:path'
 
 const PORT = Number(process.env.PORT ?? 8100)
 const CPU_SECONDS = Number(process.env.SANDBOX_CPU_SECONDS ?? 10)
@@ -49,6 +49,15 @@ resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
 
 def _blocked(*a, **k):
     raise PermissionError('샌드박스에서 네트워크·프로세스 실행은 차단되어 있습니다')
+
+# 한글이 네모로 나오지 않게 — 폰트가 있어도 matplotlib 은 **고르지 않으면 안 쓴다.**
+# 코드마다 폰트를 지정하게 두면 어떤 그래프는 읽히고 어떤 것은 안 읽힌다.
+try:
+    import matplotlib
+    matplotlib.rcParams['font.family'] = ['NanumGothic', 'NanumBarunGothic', 'DejaVu Sans']
+    matplotlib.rcParams['axes.unicode_minus'] = False
+except Exception:
+    pass
 
 socket.socket = _blocked
 socket.create_connection = _blocked
@@ -207,13 +216,26 @@ const server = createServer(async (req, res) => {
 
   /* ── ① 1회용 코드 실행 (FR-19) ───────────────────────── */
   if (req.method === 'POST' && path === '/execute') {
-    const { code } = await readBody(req)
+    const { code, files } = await readBody(req)
     if (typeof code !== 'string' || !code.trim()) {
       return json(res, 400, { error: '실행할 코드가 없습니다' })
     }
     const dir = await mkdtemp(join(tmpdir(), 'waggle-exec-'))
     const started = Date.now()
     try {
+      /*
+       * 데이터 파일을 **같은 폴더에** 둔다.
+       *
+       * 없었다. 그래서 「올린 파일을 정리해 줘」로 나온 코드가 `pd.read_csv("walls.csv")`
+       * 에서 곧장 죽었다 — 모델에게는 파일이 거기 있다고 말해 놓고 넣어 주지 않았다.
+       *
+       * 이름은 **바닥 이름만** 쓴다. `../` 가 섞여 들어오면 작업 폴더 밖에 쓰게 된다.
+       */
+      for (const f of Array.isArray(files) ? files : []) {
+        const name = basename(String(f?.name ?? ''))
+        if (!name || name === '.' || name === '..') continue
+        await writeFile(join(dir, name), Buffer.from(String(f?.contentBase64 ?? ''), 'base64'))
+      }
       await writeFile(join(dir, 'main.py'), `${BOOTSTRAP}\n${code}\n`, 'utf8')
       const r = await execCommand(dir, 'python3', ['-I', 'main.py'], WALL_SECONDS)
       const artifacts = await collectArtifacts(dir)

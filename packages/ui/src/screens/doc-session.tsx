@@ -296,6 +296,8 @@ function SessionView({
         )}
       </header>
 
+      <DataFiles sessionId={sessionId} onError={setNote} />
+
       {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{note}</p>}
 
       {/* 위가 옛날, 아래가 방금 — 서버는 `seq: 'desc'` 로 주므로 화면이 정렬한다 */}
@@ -450,7 +452,9 @@ function TurnBlock({ sessionId, turn, onChanged }: { sessionId: string; turn: Tu
                 </ol>
               )}
 
-              {run.artifacts.map((a) => <ArtifactBlock key={a.id} artifact={a} onError={setErr} />)}
+              {run.artifacts.map((a) => (
+                <ArtifactBlock key={a.id} artifact={a} runId={run.id} onChanged={onChanged} onError={setErr} />
+              ))}
             </>
           )}
         </div>
@@ -504,12 +508,89 @@ function AskStep({
 }
 
 /**
+ * 올린 데이터 파일 (F-08 ⑤).
+ *
+ * 격리 실행기도 실행 라우트도 있었는데 **올릴 자리가 없어서** 「데이터 올리고
+ * 정리해 줘」가 통째로 안 됐다. 비개발 직군이 이 제품을 쓰는 이유가 그것인데.
+ *
+ * 앞부분만 모델에게 간다 — CSV 한 장이 맥락을 통째로 먹지 않게. 전문은 격리
+ * 실행기가 읽는다.
+ */
+function DataFiles({ sessionId, onError }: { sessionId: string; onError: (m: string) => void }) {
+  const [files, setFiles] = useState<Array<{ id: string; filename: string; bytes: number }>>([])
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    try { setFiles(await api.get(`/api/doc-sessions/${sessionId}/data`)) } catch { /* 없으면 없는 대로 */ }
+  }, [sessionId])
+  useEffect(() => { void load() }, [load])
+
+  const upload = async (file: File) => {
+    setBusy(true)
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer())
+      let bin = ''
+      for (const b of buf) bin += String.fromCharCode(b)
+      await api.post(`/api/doc-sessions/${sessionId}/data`, {
+        filename: file.name, mimeType: file.type || 'text/plain', contentBase64: btoa(bin),
+      })
+      await load()
+    } catch (e) { onError((e as ApiError).message) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+      <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">데이터</span>
+      {files.map((f) => (
+        <span key={f.id} className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-label text-foreground">
+          {f.filename}
+          <span className="text-ink-secondary">{Math.max(1, Math.round(f.bytes / 1024))}KB</span>
+          <button
+            onClick={async () => {
+              try { await api.delete(`/api/doc-sessions/${sessionId}/data/${f.id}`); await load() }
+              catch (e) { onError((e as ApiError).message) }
+            }}
+            aria-label={`${f.filename} 빼기`}
+            className="rounded text-ink-secondary hover:text-foreground"
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      <label className="cursor-pointer rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+        {busy ? '올리는 중' : '파일 올리기'}
+        <input
+          type="file" className="hidden" disabled={busy}
+          onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = '' }}
+        />
+      </label>
+      {files.length === 0 && (
+        <span className="text-label text-ink-secondary">
+          올리면 «정리해 줘» 로 격리된 곳에서 돌릴 수 있습니다 — 앞부분만 AI 가 봅니다.
+        </span>
+      )}
+    </div>
+  )
+}
+
+/**
  * 산출물. **블랙박스 금지** — 표·그래프를 줬으면 그것을 만든 코드도 함께 준다(시안 Gen3).
  * 코드 실행은 격리된 곳에서 하고 바깥과 통신하지 않는다.
  */
-function ArtifactBlock({ artifact, onError }: { artifact: RunArtifact; onError: (m: string) => void }) {
+function ArtifactBlock({ artifact, runId, onChanged, onError }: {
+  artifact: RunArtifact; runId: string; onChanged: () => void; onError: (m: string) => void
+}) {
   const [showCode, setShowCode] = useState(false)
+  const [running, setRunning] = useState(false)
   const p = artifact.payload
+
+  /**
+   * 답에 파이썬 블록이 있으면 **사람이 눌러서** 격리된 곳에서 돌린다(F-08 ⑤).
+   *
+   * 코드가 나왔다고 저절로 돌면 그건 격리의 뜻이 아니다 — 「바깥과 끊긴 곳에서만
+   * 돈다」는 약속은 «언제 도는지도 사람이 정한다» 를 포함한다.
+   */
+  const code = typeof p.text === 'string' ? /```python\n([\s\S]*?)```/.exec(p.text)?.[1]?.trim() : undefined
 
   return (
     <section className="mt-2 rounded-lg border border-line bg-panel p-3">
@@ -519,6 +600,19 @@ function ArtifactBlock({ artifact, onError }: { artifact: RunArtifact; onError: 
         {p.code && (
           <button onClick={() => setShowCode((v) => !v)} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">
             {showCode ? '코드 닫기' : '쓴 코드 보기'}
+          </button>
+        )}
+        {code && (
+          <button
+            disabled={running}
+            onClick={async () => {
+              setRunning(true)
+              try { await api.post(`/api/runs/${runId}/sandbox`, { code }); onChanged() }
+              catch (e) { onError((e as ApiError).message) } finally { setRunning(false) }
+            }}
+            className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            {running ? '격리 실행 중' : '격리 실행'}
           </button>
         )}
       </div>
