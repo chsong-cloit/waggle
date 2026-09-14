@@ -7,7 +7,6 @@
     "GET /api/projects/:id/reports/metrics",
     "GET /api/projects/:id/reports/trend",
     "GET /api/releases",
-    "GET /api/rules/:id/executions",
     "GET /api/runs",
     "GET /api/sessions/:id/file",
     "GET /api/sessions/:id/index/impact",

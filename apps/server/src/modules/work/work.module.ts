@@ -24,6 +24,8 @@ import { IssueAiController } from './issue-ai.controller.js'
 import { BoardAdvancedController } from './board-advanced.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
 import { InboxModule } from '../inbox/inbox.module.js'
+// 이슈가 생기거나 상태가 바뀔 때 자동화 규칙을 물린다(R-24).
+import { AutomationModule } from '../automation/automation.module.js'
 import { StorageModule } from '../storage/storage.module.js'
 
 /**
@@ -35,7 +37,7 @@ import { StorageModule } from '../storage/storage.module.js'
  * 3순위: 이슈 CRUD·전이·코멘트·첨부·링크·질의·저장조건·스프린트.
  */
 @Module({
-  imports: [LlmModule, InboxModule, StorageModule],
+  imports: [LlmModule, InboxModule, StorageModule, AutomationModule],
   controllers: [
     ProjectController, EpicController, EpicAiController,
     SprintAiController, IssueController, IssueAiController, BoardAdvancedController,

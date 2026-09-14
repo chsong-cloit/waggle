@@ -755,11 +755,141 @@ interface Rule {
   _count?: { executions: number }
 }
 interface DryRun { affectedCount: number; sample: Array<{ id: string; key: string; title: string }> }
+interface RuleRun { id: string; result: string; durationMs: number; detail: unknown; createdAt: string }
+
+/** 지금 **실제로 도는** 트리거. 목록에 없는 것은 고를 수 없다 — 안 도는 선택지를 주지 않는다. */
+const TRIGGERS = [
+  { id: 'issue.created', label: '이슈가 생겼을 때' },
+  { id: 'issue.transitioned', label: '상태가 바뀌었을 때' },
+] as const
+
+/** 지금 실제로 하는 액션. */
+const ACTION_KINDS = [
+  { id: 'set_field', label: '칸 바꾸기' },
+  { id: 'comment', label: '코멘트 남기기' },
+] as const
+
+/** 규칙이 바꿔도 되는 칸 — 서버의 허용 목록과 같아야 한다. */
+const RULE_FIELDS = [
+  { id: 'priority', label: '우선순위' },
+  { id: 'size', label: '크기' },
+  { id: 'assigneeId', label: '담당' },
+  { id: 'epicId', label: '에픽' },
+  { id: 'sprintId', label: '스프린트' },
+  { id: 'dueOn', label: '마감' },
+] as const
+
+const RESULT_LABEL: Record<string, string> = {
+  ok: '정상', failed: '실패', loop_blocked: '루프 차단', dry_run: '시험',
+}
+
+/** 실행 한 줄이 무엇을 했는지 한 문장으로. 원본 JSON 을 그대로 뱉지 않는다. */
+function summarize(detail: unknown): string {
+  const d = (detail ?? {}) as Record<string, unknown>
+  if (typeof d.error === 'string') return d.error
+  if (typeof d.note === 'string') return d.note
+  if (typeof d.skipped === 'string') return `건너뜀 — ${d.skipped}`
+  if (Array.isArray(d.applied)) return d.applied.length > 0 ? d.applied.join(' · ') : '바꾼 것 없음'
+  return '—'
+}
+
+/**
+ * 규칙 하나를 만든다.
+ *
+ * **고를 수 있는 것은 실제로 도는 것뿐이다.** 트리거·액션을 넓게 열어 두고 반만
+ * 돌면, 사람은 안 도는 규칙을 만들어 놓고 며칠 뒤에 발견한다. 목록을 좁게 두는 편이
+ * 「왜 안 돌지」를 겪게 하는 것보다 낫다.
+ *
+ * 처음에는 **꺼진 채로** 만든다(R-24) — 켜는 것은 시험 실행으로 영향을 본 다음이다.
+ */
+function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel: () => void; onDone: () => void }) {
+  const [name, setName] = useState('')
+  const [trigger, setTrigger] = useState<string>(TRIGGERS[0].id)
+  const [kind, setKind] = useState<string>(ACTION_KINDS[0].id)
+  const [field, setField] = useState<string>(RULE_FIELDS[0].id)
+  const [value, setValue] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const save = async () => {
+    if (!name.trim()) { setErr('규칙 이름을 적으세요.'); return }
+    const action = kind === 'comment'
+      ? { kind: 'comment', body: body.trim() }
+      : { kind: 'set_field', field, value: value.trim() === '' ? null : /^\d+$/.test(value.trim()) ? Number(value.trim()) : value.trim() }
+    if (kind === 'comment' && !body.trim()) { setErr('남길 코멘트를 적으세요.'); return }
+    setBusy(true); setErr(null)
+    try {
+      await api.post(`/api/projects/${projectId}/rules`, {
+        name: name.trim(), trigger: { kind: trigger }, condition: [], actions: [action], enabled: false,
+      })
+      onDone()
+    } catch (e) { setErr((e as ApiError).message); setBusy(false) }
+  }
+
+  return (
+    <div className="rounded-md border border-line bg-panel p-2.5">
+      <div className="flex items-center gap-2">
+        <span className="text-body-sm font-semibold text-foreground">규칙 추가</span>
+        <div className="flex-1" />
+        <button onClick={onCancel} disabled={busy} className={btnCls}>취소</button>
+        <button onClick={() => void save()} disabled={busy} className="rounded-md bg-accent px-2.5 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60">
+          만들기
+        </button>
+      </div>
+      {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+
+      <div className="mt-2 grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
+        <label htmlFor="rule-name" className="text-label text-ink-secondary">이름</label>
+        <input id="rule-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="버그는 최고 우선순위로"
+          className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
+
+        <label htmlFor="rule-trigger" className="text-label text-ink-secondary">언제</label>
+        <select id="rule-trigger" value={trigger} onChange={(e) => setTrigger(e.target.value)}
+          className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground">
+          {TRIGGERS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+        </select>
+
+        <label htmlFor="rule-action" className="text-label text-ink-secondary">무엇을</label>
+        <select id="rule-action" value={kind} onChange={(e) => setKind(e.target.value)}
+          className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground">
+          {ACTION_KINDS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+        </select>
+
+        {kind === 'set_field' ? (
+          <>
+            <label htmlFor="rule-field" className="text-label text-ink-secondary">어느 칸</label>
+            <select id="rule-field" value={field} onChange={(e) => setField(e.target.value)}
+              className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground">
+              {RULE_FIELDS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+            <label htmlFor="rule-value" className="text-label text-ink-secondary">어떤 값</label>
+            <input id="rule-value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="비우면 «없음» 으로 둡니다"
+              className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
+          </>
+        ) : (
+          <>
+            <label htmlFor="rule-body" className="text-label text-ink-secondary">코멘트</label>
+            <textarea id="rule-body" rows={2} value={body} onChange={(e) => setBody(e.target.value)}
+              placeholder="담당자를 정해 주세요."
+              className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
+          </>
+        )}
+      </div>
+
+      <p className="m-0 mt-2 text-label text-ink-secondary">
+        <b>꺼진 채로</b> 만들어집니다 — «시험 실행»으로 영향을 본 뒤 켜세요.
+      </p>
+    </div>
+  )
+}
 
 export function AutomationTab({ projectId, locked }: { projectId: string; locked: boolean }) {
   const [rules, setRules] = useState<Rule[]>([])
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [dry, setDry] = useState<{ rule: Rule; result: DryRun } | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [history, setHistory] = useState<{ rule: Rule; rows: RuleRun[] } | null>(null)
 
   const load = useCallback(async () => {
     setRules(await api.get<Rule[]>(`/api/projects/${projectId}/rules`))
@@ -773,17 +903,19 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
     <div className="flex flex-col gap-3">
       <Note note={note} />
       {/*
-        **아직 도는 물건이 아니라고 말한다.**
-
-        규칙을 저장하고 시험 실행까지는 되는데, **이벤트가 났을 때 규칙을 돌리는 곳이
-        서버에 없다.** 켜도 아무 일이 안 일어난다. 이 사실을 안 적으면 사람은 규칙을
-        만들어 켜 놓고 「왜 안 돌지」를 며칠 뒤에 발견한다 — 그때는 규칙을 의심하지
-        제품을 의심하지 않는다. 만드는 버튼을 달지 않는 것도 같은 이유다.
+        **할 수 있는 것만 적는다.** 트리거와 액션을 넓게 열어 두고 반만 돌면,
+        사람은 안 도는 규칙을 만들어 놓고 며칠 뒤에 발견한다 — 그때 제품이 아니라
+        자기 규칙을 의심한다. 지금 실제로 도는 것만 고를 수 있게 한다.
       */}
-      <p className="m-0 rounded-md border border-line bg-warning-surface px-2.5 py-1.5 text-body-sm text-foreground">
-        자동화는 <b>아직 돌지 않습니다.</b> 규칙을 저장하고 «시험 실행»으로 영향을 미리 볼 수는
-        있지만, 이벤트가 났을 때 규칙을 실행하는 부분이 아직 없습니다 — 켜 두어도 동작하지 않습니다.
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="m-0 flex-1 text-body-sm text-ink-secondary">
+          지금은 <b>이슈 생성·상태 전이</b>에 반응하고, <b>칸 바꾸기·코멘트 남기기</b>를 합니다.
+          규칙이 일으킨 변경은 활동 이력에 «자동화 규칙»으로 남습니다.
+        </p>
+        <button onClick={() => setAdding(true)} disabled={locked} className={btnCls}>규칙 추가</button>
+      </div>
+
+      {adding && <NewRule projectId={projectId} onCancel={() => setAdding(false)} onDone={() => { setAdding(false); void load() }} />}
       {rules.length === 0
         ? <p className="m-0 text-body-sm text-ink-secondary">아직 규칙이 없습니다.</p>
         : (
@@ -804,7 +936,22 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                         {r.enabled ? '활성' : '초안 · 비활성'}
                       </span>
                     </td>
-                    <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{r._count?.executions ?? 0}</td>
+                    <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                      {/* 횟수만 보이면 「7번 돌았다」가 무엇을 했는지 알 수 없다(R-25). 눌러서 연다. */}
+                      {(r._count?.executions ?? 0) > 0
+                        ? (
+                          <button
+                            onClick={async () => {
+                              try { setHistory({ rule: r, rows: await api.get<RuleRun[]>(`/api/rules/${r.id}/executions`) }) }
+                              catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                            }}
+                            className="text-ink-secondary underline-offset-2 hover:text-foreground hover:underline"
+                          >
+                            {r._count?.executions ?? 0}
+                          </button>
+                        )
+                        : 0}
+                    </td>
                     <td className="flex flex-wrap gap-1 px-2 py-1.5">
                       <button
                         onClick={async () => {
@@ -842,6 +989,50 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
             </table>
           </>
         )}
+
+      {/*
+        실행 이력 — 「언제 몇 번 돌았고 무엇을 바꿨는지」(R-25).
+        **실패도 원인과 함께** 남는다. 성공만 보이면 안 돈 규칙과 실패한 규칙이 같아 보인다.
+      */}
+      {history && (
+        <div className="rounded-md border border-line bg-panel p-2.5">
+          <div className="flex items-center gap-2">
+            <span className="text-body-sm font-semibold text-foreground">규칙 «{history.rule.name}» — 실행 이력</span>
+            <div className="flex-1" />
+            <button onClick={() => setHistory(null)} className={btnCls}>닫기</button>
+          </div>
+          {history.rows.length === 0
+            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 돈 적이 없습니다.</p>
+            : (
+              <table className="mt-2 w-full border-collapse text-body-sm">
+                <thead>
+                  <tr className="border-b border-line">
+                    {['시각', '결과', '걸린 시간', '무엇을'].map((h) => <th key={h} className={thCls}>{h}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.rows.map((x) => (
+                    <tr key={x.id} className="border-b border-line last:border-b-0 align-top">
+                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                        {new Date(x.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <span className={cn('rounded-sm px-1.5 py-0.5 text-label',
+                          x.result === 'failed' ? 'bg-danger-surface text-danger'
+                          : x.result === 'loop_blocked' ? 'bg-warning-surface text-warning'
+                          : 'bg-inset text-ink-secondary')}>
+                          {RESULT_LABEL[x.result] ?? x.result}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{x.durationMs}ms</td>
+                      <td className="px-2 py-1.5 text-ink-secondary">{summarize(x.detail)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+        </div>
+      )}
 
       {/* 시험 실행 — **실제로 바꾸지 않는다.** 몇 건인지가 아니라 «어느 것»인지를 보여 준다 */}
       {dry && (

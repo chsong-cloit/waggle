@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma.service.js'
 import { canBeChildOf, Priority, TYPE_LEVEL, type IssueType } from '@waggle/contracts'
 import { RunService } from '../llm/run.service.js'
 import { TransitionService } from './transition.service.js'
+import { RuleRunnerService } from '../automation/rule-runner.service.js'
 
 /**
  * 이슈 서비스 — `issues` · `issue` · `board` 화면(R-22~R-28).
@@ -19,6 +20,7 @@ export class IssueService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly transitions: TransitionService,
+    private readonly rules: RuleRunnerService,
   ) {}
 
   /** `POST /api/issues` — 이슈 생성 */
@@ -97,6 +99,10 @@ export class IssueService {
         after: { key: issue.key, title: issue.title },
       },
     })
+
+    // 규칙이 이 순간을 기다린다(R-24). 기다리지 않는다 — 규칙 셋이 도는 동안
+    // 생성 응답이 멈춰 있으면 사람은 제품이 느려진 줄 안다.
+    this.rules.fire({ kind: 'issue.created', issueId: id, projectId })
 
     return this.toDto(issue)
   }

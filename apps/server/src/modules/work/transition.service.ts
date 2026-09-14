@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { RuleRunnerService } from '../automation/rule-runner.service.js'
 import { josa } from '@waggle/contracts'
 import { SseService } from '../inbox/sse.service.js'
 
@@ -45,6 +46,7 @@ export class TransitionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sse: SseService,
+    private readonly rules: RuleRunnerService,
   ) {}
 
   /** `POST /api/issues/:id/transition` — 상태 전이 */
@@ -194,6 +196,13 @@ export class TransitionService {
         }
 
         return issueUpdated
+      })
+
+      // 규칙이 이 순간을 기다린다(R-24). 트랜잭션 밖에서 — 규칙이 실패해도
+      // 이동은 이미 일어난 일이고, 되돌리면 사람은 카드가 왜 안 옮겨졌는지 모른다.
+      this.rules.fire({
+        kind: 'issue.transitioned', issueId: id, projectId: issue.projectId,
+        from: issue.statusId, to: body.to,
       })
 
       /**
