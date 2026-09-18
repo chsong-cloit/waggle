@@ -1,4 +1,5 @@
 import type { PrismaService } from '../../prisma.service.js'
+import { fileIndex } from './skill-package.js'
 
 /**
  * `/스킬이름 뒤에 하고 싶은 말` — **사람이 치는 것과 모델이 받는 것을 가른다.**
@@ -21,6 +22,22 @@ export interface Expanded {
   skillName: string | null
 }
 
+/**
+ * 딸린 파일을 모델에게 어떻게 건네나.
+ *
+ * - `tool` — 목록만 싣고 `read_skill_file` 로 **필요할 때 읽게** 한다(코딩 세션).
+ *   BMAD 스킬은 단계 파일을 한 장씩 읽어 가며 진행하도록 쓰여 있다 — 한꺼번에 실으면
+ *   그 설계를 깨고 맥락만 채운다.
+ * - `inline` — 도구가 없는 세션(문서 세션)은 읽으러 갈 수 없으므로 **분량 안에서 싣는다.**
+ */
+export type SkillFileMode = 'tool' | 'inline'
+
+/** 싣는 분량 상한(글자). 넘는 파일은 이름만 밝힌다. */
+const INLINE_BUDGET = 40_000
+
+/** 도구 한 번에 돌려주는 분량 상한(글자). */
+const READ_CAP = 60_000
+
 /** `inputs`·`grounds` 는 배열로도 객체로도 저장돼 있다(스킬 편집기가 둘 다 낳는다). */
 function asList(v: unknown): string[] {
   if (Array.isArray(v)) return v.map(String).filter(Boolean)
@@ -28,40 +45,55 @@ function asList(v: unknown): string[] {
   return []
 }
 
+/** 이 사람이 부를 수 있는 스킬 — 내 것과 공통. */
+const visible = (userId: string) => ({ OR: [{ ownerId: userId }, { published: true }] })
+
 export async function expandSkillCommand(
   prisma: PrismaService,
   userId: string,
   input: string,
+  mode: SkillFileMode = 'inline',
 ): Promise<Expanded> {
   const plain: Expanded = { prompt: input, skillId: null, skillName: null }
   if (!input.startsWith('/')) return plain
 
   const head = input.slice(1)
+  // **이름만 먼저 본다.** 판에는 딸린 파일이 통째로 들어 있다 — BMAD 한 벌이면 수 MB 다.
+  // 명령 한 줄을 풀자고 전부 끌어오면 `/` 를 칠 때마다 DB 가 그만큼 일한다.
   const skills = await prisma.skill.findMany({
-    where: { OR: [{ ownerId: userId }, { published: true }] },
-    select: {
-      id: true, name: true, descript: true,
-      versions: { orderBy: { seq: 'desc' }, take: 1, select: { steps: true, seq: true } },
-    },
+    where: visible(userId),
+    select: { id: true, name: true, descript: true, ownerId: true },
   })
 
   /**
    * 이름에 공백이 있다(«주간 보고»). 그래서 첫 토큰만 잘라 맞추면 틀린다.
    * **가장 긴 이름부터** 견준다 — 「주간」과 「주간 보고」가 둘 다 있을 때
-   * 짧은 쪽이 긴 쪽을 가로채지 않게.
+   * 짧은 쪽이 긴 쪽을 가로채지 않게. 길이가 같으면 **내 것이 먼저다** — 공통 스킬을
+   * 가져와 고쳐 쓴 사람은 고친 쪽이 불리기를 기대한다.
    */
   const hit = skills
     .filter((s) => head === s.name || head.startsWith(`${s.name} `) || head.startsWith(`${s.name}\n`))
-    .sort((a, b) => b.name.length - a.name.length)[0]
+    .sort((a, b) => b.name.length - a.name.length || Number(b.ownerId === userId) - Number(a.ownerId === userId))[0]
 
   // 스킬이 아니면 건드리지 않는다 — `/usr/local` 로 시작하는 말도 그냥 말이다
   if (!hit) return plain
 
+  const version = await prisma.skillVersion.findFirst({
+    where: { skillId: hit.id },
+    orderBy: { seq: 'desc' },
+    select: { steps: true, body: true, files: true },
+  })
+
   const rest = head.slice(hit.name.length).trim()
-  const steps = (hit.versions[0]?.steps ?? []) as Array<Record<string, unknown>>
+  const steps = (version?.steps ?? []) as Array<Record<string, unknown>>
+  const body = version?.body?.trim() ?? ''
+  const files = (version?.files ?? {}) as Record<string, string>
 
   const lines: string[] = [`# 스킬 — ${hit.name}`]
   if (hit.descript) lines.push('', hit.descript)
+
+  // 본문이 곧 절차다 — 밖에서 온 스킬은 단계 칸 없이 여기에 전부 적혀 있다.
+  if (body) lines.push('', body)
 
   if (steps.length > 0) {
     lines.push('', '## 이 순서로 한다')
@@ -92,7 +124,104 @@ export async function expandSkillCommand(
     )
   }
 
+  const listed = fileIndex(files)
+  if (listed.length > 0) {
+    lines.push('', ...(mode === 'tool' ? fileList(hit.name, listed) : fileInline(body, files, listed)))
+  }
+
   lines.push('', '## 요청', rest || '(덧붙인 말 없음 — 스킬을 그대로 수행한다)')
 
   return { prompt: lines.join('\n'), skillId: hit.id, skillName: hit.name }
+}
+
+function fileList(name: string, listed: Array<{ path: string; bytes: number }>): string[] {
+  return [
+    '## 이 스킬에 딸린 파일',
+    '본문이 가리키는 파일(`steps/step-01.md` 같은 상대 경로, `{skill-root}/…`)은 **작업 폴더에 없다.** ' +
+      `\`read_skill_file\` 도구로 읽는다 — \`skill: "${name}"\`, \`path\` 는 아래 경로. 본문이 시키는 때에 필요한 것만 읽는다.`,
+    ...listed.map((f) => `- ${f.path} (${kb(f.bytes)})`),
+  ]
+}
+
+/**
+ * 도구가 없는 세션 — 분량 안에서 싣는다.
+ *
+ * **본문이 이름을 부르는 파일부터** 싣는다. 체크리스트·템플릿처럼 본문이 직접 가리키는
+ * 것이 실제로 쓰이고, 목록 끝의 참고 자료는 빠져도 절차가 돈다.
+ */
+function fileInline(body: string, files: Record<string, string>, listed: Array<{ path: string; bytes: number }>): string[] {
+  const mentioned = (p: string) => body.includes(p) || body.includes(p.slice(p.lastIndexOf('/') + 1))
+  const order = [...listed].sort((a, b) => Number(mentioned(b.path)) - Number(mentioned(a.path)) || a.bytes - b.bytes)
+
+  const out = ['## 이 스킬에 딸린 파일', '이 세션은 파일을 읽을 수 없어 내용을 여기 싣는다. 본문이 가리키는 파일은 아래에서 찾는다.']
+  const left: string[] = []
+  let used = 0
+  for (const f of order) {
+    const text = files[f.path]
+    if (used + text.length > INLINE_BUDGET) {
+      left.push(f.path)
+      continue
+    }
+    used += text.length
+    out.push('', `### ${f.path}`, '~~~~', text.trimEnd(), '~~~~')
+  }
+  if (left.length > 0) {
+    out.push(
+      '',
+      `싣지 못한 파일(분량 초과): ${left.join(', ')}. 이 파일이 꼭 필요한 대목에 이르면 **내용을 지어내지 말고** 그 사실을 말한다.`,
+    )
+  }
+  return out
+}
+
+const kb = (bytes: number) => (bytes < 1024 ? `${bytes}B` : `${Math.round(bytes / 1024)}KB`)
+
+/**
+ * `read_skill_file` — 스킬에 딸린 파일 한 장.
+ *
+ * 모델은 본문에 적힌 모양 그대로 경로를 준다 — `{skill-root}/steps/x.md`, `./x.md`,
+ * `bmad-prd/assets/x.md`. 전부 같은 파일이다. 여기서 눕혀 맞추지 않으면 「없는 파일」이
+ * 되고, 모델은 그 단계를 지어낸다.
+ */
+export async function readSkillFile(
+  prisma: PrismaService,
+  userId: string,
+  name: string,
+  path: string,
+): Promise<{ skill: string; path: string; content: string; truncated?: boolean } | { error: string; available?: string[] }> {
+  // 같은 이름이면 **내 것이 먼저다** — `/이름` 이 푸는 규칙과 같아야 본문과 파일이 어긋나지 않는다.
+  const matches = await prisma.skill.findMany({
+    where: { name: name.replace(/^\//, '').trim(), ...visible(userId) },
+    select: { id: true, name: true, ownerId: true },
+  })
+  const skill = matches.find((s) => s.ownerId === userId) ?? matches[0]
+  if (!skill) return { error: `스킬 「${name}」을 찾을 수 없습니다.` }
+
+  const version = await prisma.skillVersion.findFirst({
+    where: { skillId: skill.id },
+    orderBy: { seq: 'desc' },
+    select: { files: true, body: true },
+  })
+  const files = (version?.files ?? {}) as Record<string, string>
+
+  const want = path
+    .trim()
+    .replace(/^\{skill-root\}\/?/, '')
+    .replace(/^\.\//, '')
+    .replace(new RegExp(`^${skill.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`), '')
+
+  if (want === 'SKILL.md' || want === '') {
+    return { skill: skill.name, path: 'SKILL.md', content: version?.body ?? '' }
+  }
+
+  const content = files[want]
+  if (typeof content !== 'string') {
+    return {
+      error: `「${skill.name}」에 ${want} 가 없습니다. 아래 경로 중에서 고르세요.`,
+      available: Object.keys(files).sort().slice(0, 80),
+    }
+  }
+  return content.length > READ_CAP
+    ? { skill: skill.name, path: want, content: content.slice(0, READ_CAP), truncated: true }
+    : { skill: skill.name, path: want, content }
 }

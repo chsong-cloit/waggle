@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { DesktopBridge, NotifyInput, UpdateStatus } from '@waggle/contracts/desktop'
+import type { BrowserPaneActivity, BrowserPaneState, DesktopBridge, NotifyInput, UpdateStatus } from '@waggle/contracts/desktop'
 
 /**
  * 타입드 IPC 브리지 — renderer 에 노출되는 유일한 표면.
@@ -44,8 +44,26 @@ const bridge = {
   startBroker: (baseUrl: string, token: string, workdir: string): Promise<{ workdir: string }> =>
     ipcRenderer.invoke('waggle:start-broker', baseUrl, token, workdir),
   stopBroker: (): Promise<boolean> => ipcRenderer.invoke('waggle:stop-broker'),
-  brokerStatus: (): Promise<{ running: boolean; workdir: string | null; error: string | null }> =>
+  brokerStatus: (): Promise<{ running: boolean; workdir: string | null; workdirs: string[]; error: string | null }> =>
     ipcRenderer.invoke('waggle:broker-status'),
+
+  /* ── 공유 브라우저 ─────────────────────────────────────
+   *
+   * **사람이 하는 일만** 여기 있다. AI 의 읽기·조작은 브로커 op 로 서버에서 내려온다 —
+   * 화면 코드가 그걸 대신 부를 수 있으면, 세션에 남지 않는 조작 경로가 하나 생긴다.
+   */
+  browserOpen: (url: string): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-open', url),
+  browserClose: (): Promise<void> => ipcRenderer.invoke('waggle:browser-close'),
+  browserSetBounds: (rect: { x: number; y: number; width: number; height: number } | null): Promise<void> =>
+    ipcRenderer.invoke('waggle:browser-bounds', rect),
+  browserGrant: (on: boolean): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-grant', on),
+  browserAllowEval: (on: boolean): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-allow-eval', on),
+  browserGo: (where: 'back' | 'forward' | 'reload'): Promise<void> => ipcRenderer.invoke('waggle:browser-go', where),
+  browserState: (): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-state'),
+  onBrowserState: (handler: (state: BrowserPaneState) => void): (() => void) =>
+    subscribe<BrowserPaneState>('waggle:browser-state', handler),
+  onBrowserActivity: (handler: (activity: BrowserPaneActivity) => void): (() => void) =>
+    subscribe<BrowserPaneActivity>('waggle:browser-activity', handler),
 } satisfies DesktopBridge
 
 contextBridge.exposeInMainWorld('waggle', bridge)

@@ -109,3 +109,38 @@ test('모델에게 «도구가 아니라 경로가 막혔다»고 말한다', ()
 test('막은 경로가 없으면 아무 말도 안 한다', () => {
   assert.equal(deniedPathsNote(EMPTY_RULES), '')
 })
+
+/* ── 공유 브라우저 ────────────────────────────────────────
+ *
+ * 팀이 적고 싶은 것은 대개 도구가 아니라 **사이트**다 — 「관리 콘솔은 늘 사람이
+ * 본다」. 그래서 주어가 «행위 + 대상»이고, 주소가 들어오므로 `/` 가 경계가 아니다.
+ * 경로 무늬로 해석하면 `Browser(navigate https://admin.내부/*)` 가 한 칸도 못 넘는다.
+ */
+
+test('브라우저 주어는 행위와 대상을 함께 말한다', () => {
+  assert.equal(subjectOf('browser_act', { action: 'navigate', url: 'https://admin.내부/users' }), 'navigate https://admin.내부/users')
+  assert.equal(subjectOf('browser_act', { action: 'click', ref: 'ref_3' }), 'click ref_3')
+  assert.equal(subjectOf('browser_inspect', { what: 'storage', kind: 'cookie' }), 'storage')
+  assert.equal(subjectOf('browser_inspect', { what: 'storage', reveal: true }), 'storage reveal')
+  assert.match(subjectOf('browser_eval', { script: 'location.reload()' }), /^eval location/)
+})
+
+test('주소는 «명령»처럼 재어 본다 — 슬래시가 경계가 아니다', () => {
+  const rules = R({ ask: ['Browser(navigate *admin*)'] })
+  assert.equal(decide('browser_act', { action: 'navigate', url: 'https://admin.내부/users/3' }, rules).decision, 'ask')
+  assert.equal(decide('browser_act', { action: 'navigate', url: 'https://wiki.내부/문서' }, rules).decision, 'default')
+})
+
+test('팀은 브라우저 행위를 통째로 막을 수 있다', () => {
+  const v = decide('browser_eval', { script: 'fetch("/x")' }, R({ deny: ['Browser(eval *)'] }))
+  assert.equal(v.decision, 'deny')
+  assert.equal(v.rule, 'Browser(eval *)')
+  // 읽기는 같은 규칙에 걸리지 않는다 — 막은 것은 스크립트지 브라우저가 아니다.
+  assert.equal(decide('browser_snapshot', {}, R({ deny: ['Browser(eval *)'] })).decision, 'default')
+})
+
+test('쿠키 «값»만 골라 막을 수 있다', () => {
+  const rules = R({ deny: ['Browser(* reveal)'] })
+  assert.equal(decide('browser_inspect', { what: 'storage', kind: 'cookie', reveal: true }, rules).decision, 'deny')
+  assert.equal(decide('browser_inspect', { what: 'storage', kind: 'cookie' }, rules).decision, 'default')
+})

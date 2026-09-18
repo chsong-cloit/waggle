@@ -215,6 +215,12 @@ export class CodeSessionController {
     return this.sessions.applyEdit(turnId, editId, (req as any).userId as string, body.excludeLines ?? [])
   }
 
+  /** 승인 대기 중인 바깥 도구 호출을 실제로 보낸다 — 명령 승인과 같은 모양이다. */
+  @Post('turns/:turnId/mcp/:artifactId/approve')
+  async approveMcpCall(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('artifactId') artifactId: string) {
+    return this.sessions.approveMcpCall(turnId, artifactId, (req as any).userId as string)
+  }
+
   @Post('turns/:turnId/commands/:cmdId/approve')
   async approveCommand(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('cmdId') cmdId: string) {
     return this.sessions.approveCommand(turnId, cmdId, (req as any).userId as string)

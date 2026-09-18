@@ -1,5 +1,7 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Req } from '@nestjs/common'
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
+import { SkillImportRequest } from '@waggle/contracts'
+import { ZodPipe } from '../../zod.pipe.js'
 import { SkillService } from './skill.service.js'
 
 /** 스킬 컨트롤러 — T-73~T-74 */
@@ -17,9 +19,29 @@ export class SkillController {
     return this.skills.create((req as any).userId as string, body)
   }
 
+  /**
+   * 폴더째 가져오기. `:id` 라우트보다 **먼저** 선언한다 — 뒤에 두면 `import` 가 id 로 읽힌다.
+   */
+  @Post('import')
+  async importSkills(@Req() req: FastifyRequest, @Body(new ZodPipe(SkillImportRequest)) body: any) {
+    const userId = (req as any).userId as string
+    const user = await this.skills.getUserRole(userId)
+    return this.skills.import(userId, user?.role ?? 'member', body)
+  }
+
   @Get(':id')
-  async get(@Param('id') id: string) {
-    return this.skills.get(id)
+  async get(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.skills.get(id, (req as any).userId as string)
+  }
+
+  @Get(':id/file')
+  async file(@Req() req: FastifyRequest, @Param('id') id: string, @Query('path') path: string) {
+    return this.skills.file(id, (req as any).userId as string, String(path ?? ''))
+  }
+
+  @Post(':id/clone')
+  async clone(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.skills.clone(id, (req as any).userId as string)
   }
 
   @Patch(':id')
@@ -29,7 +51,7 @@ export class SkillController {
 
   @Post(':id/versions')
   async addVersion(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
-    return this.skills.addVersion(id, (req as any).userId as string, body.steps ?? [])
+    return this.skills.addVersion(id, (req as any).userId as string, body.steps ?? [], typeof body.body === 'string' ? body.body : undefined)
   }
 
   @Post(':id/test')
@@ -66,13 +88,13 @@ export class SkillController {
    */
 
   @Post(':id/validate')
-  async validateSkill(@Param('id') id: string) {
-    return this.skills.validate(id)
+  async validateSkill(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.skills.validate(id, (req as any).userId as string)
   }
 
   @Get(':id/versions/:v')
-  async getVersion(@Param('id') id: string, @Param('v') v: string) {
-    return this.skills.getVersion(id, parseInt(v, 10))
+  async getVersion(@Req() req: FastifyRequest, @Param('id') id: string, @Param('v') v: string) {
+    return this.skills.getVersion(id, (req as any).userId as string, parseInt(v, 10))
   }
 
   @Post('draft-from-artifacts')

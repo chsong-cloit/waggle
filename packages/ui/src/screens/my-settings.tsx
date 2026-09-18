@@ -3,6 +3,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe, refreshMe } from '@/lib/auth'
 import { SectionHeading } from '@/components/primitives'
+import { McpServers } from '@/screens/mcp-servers'
 import { useTheme } from '@/lib/theme'
 import { desktop } from '@waggle/contracts/desktop'
 import { API_BASE } from '@/lib/api'
@@ -229,6 +230,18 @@ export function MySettings() {
                 {pwBusy ? '바꾸는 중' : '비밀번호 바꾸기'}
               </button>
             </div>
+          </div>
+        </section>
+
+        {/*
+          **내 도구.** 팀 공용 도구는 프로젝트 설정에 있고, 여기 있는 것은 내 세션에서만
+          열린다. 내 컴퓨터에서 도는 명령(stdio)을 둘 수 있는 자리도 여기뿐이다 —
+          남이 적은 명령이 내 컴퓨터에서 도는 일은 만들지 않는다.
+        */}
+        <section className="rounded-xl border border-border bg-panel p-4">
+          <SectionHeading>내 바깥 도구 (MCP)</SectionHeading>
+          <div className="mt-3">
+            <McpServers scope="user" />
           </div>
         </section>
 

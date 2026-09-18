@@ -250,7 +250,23 @@ export function skipPath(path: string): boolean {
   // `.claude/worktrees` 도 같은 이유다: 도구가 만든 저장소 사본이라, 넣으면 같은 함수의
   // 정의가 워크트리 수만큼 나오고 「어디에 정의됐나」가 무의미해진다. 실제로 3개로 나왔다.
   if (/(^|\/)\.claude\/worktrees(\/|$)/.test(path)) return true
-  return /(^|\/)(node_modules|\.git|\.waggle|dist|build|out|target|vendor|\.next|coverage|__pycache__|\.venv)(\/|$)/.test(path)
+  if (/\.min\.(js|css|mjs)$/.test(path) || /\.(map|lock)$/.test(path)) return true
+  // git 이 없을 때 쓰는 대비책이다 — 저장소가 있으면 `.gitignore` 가 먼저 거른다.
+  return /(^|\/)(node_modules|\.git|\.waggle|dist|build|out|target|vendor|\.next|\.nuxt|\.svelte-kit|\.output|\.turbo|\.cache|\.parcel-cache|storybook-static|coverage|__pycache__|\.venv)(\/|$)/.test(path)
+}
+
+/**
+ * 사람이 쓴 코드가 아닌 것 — 번들러가 한 줄로 밀어 낸 파일.
+ *
+ * 이름으로는 못 거른다(`react-18-8G51j9pP.js`). 대신 모양이 다르다 — 줄이 비정상적으로
+ * 길다. 이런 파일은 짧은 이름을 수천 번 부르므로 그래프에 넣으면 중심을 차지한다.
+ * 평균 줄 길이로 본다: 아이콘 path 같은 긴 줄 몇 개는 평균을 넘기지 못한다.
+ */
+export function looksGenerated(path: string, content: string): boolean {
+  if (familyOf(path) === null || content.length < 4_000) return false
+  let lines = 1
+  for (let i = 0; i < content.length; i++) if (content.charCodeAt(i) === 10) lines++
+  return content.length / lines > 300
 }
 
 /**

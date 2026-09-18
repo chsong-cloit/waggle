@@ -15,6 +15,7 @@ pnpm test:unit                # 스택 없이 도는 단위 시험 12개
 pnpm check                    # 타입 + 배선 + 화면 도달성 + 용어 (스택 불필요)
 pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
+pnpm --filter @waggle/desktop test:browser   # 공유 브라우저 연기 시험 (진짜 Electron·창이 잠깐 뜬다)
 ```
 
 **Prisma client 생성** (clone 후 1회):
@@ -55,7 +56,8 @@ apps/
 | `work` | 에픽·이슈·스프린트·상태·전이·워크플로·보드 | 구현 (14 service, 5 controller) |
 | `knowledge` | 문서·불변 승인 스냅샷·첨부 | 구현 |
 | `code-session` | 코딩 세션·에이전트·코드 인덱스·브로커 클라이언트 | 구현 |
-| `skill` | 스킬 파싱·검사·배포·실행 계획 전개 | 구현 |
+| `skill` | 스킬 파싱·검사·배포·**묶음 가져오기**·실행 계획 전개 | 구현 |
+| `mcp` | 바깥 도구 등록(프로젝트·개인)·MCP 클라이언트(http · stdio) | 구현 |
 | `session` | 일반 세션·맥락 적재·개인 소유 강제 | 구현 |
 | `llm` | vLLM 단일 포트·용도별 모델 라우팅·동시성 예산 | 구현 |
 | `inbox` | 홈·대기 항목·SSE 단일 스트림 | 구현 |
@@ -93,6 +95,7 @@ apps/
 - contextIsolation, sandbox, CSP 하드닝.
 - 비즈니스 로직 없음 — 서버에 위임.
 - 로컬 브로커: `src/main/broker-agent.ts` — 파일 읽기·쓰기 / 명령 실행 (코딩 세션 전용)
+- 공유 브라우저: `src/main/browser-view.ts` + `src/preload/browser-probe.ts` (브로커 op `browser`)
 
 ## 아키텍처 불변식 (A-1~A-18)
 
@@ -119,6 +122,11 @@ apps/
 | A-16 | 단일 이벤트 스트림 — 사용자당 SSE 1개, additive-only | `inbox/sse.service.ts` |
 | A-17 | 외부 연동은 읽기 전용 어댑터 — M365 읽기 전용 | `calendar/` |
 | A-18 | 배포 봉투 — 단일 호스트, 서버 구축 시점 고정, 앱에 설정 UI 없음 | `infra/compose/` |
+
+> **A-17·A-18 과 바깥 도구(MCP).** 배포가 정하는 것(AI 엔드포인트·인증)은 그대로 서버 설정이다.
+> 팀이 **자기 도구를 붙이는 것**은 운영 중에 바뀌는 일이라 화면에서 등록한다 — 프로젝트 설정
+> 「바깥 도구」(팀장·관리자)와 내 설정 「내 바깥 도구」(본인). `MCP_SERVERS` 로 들어온 것은 목록에
+> «서버 설정» 으로 **보이되 고쳐지지 않는다.** 결정 기록: `docs-v3/TERMS.md` §4.1 (T-3).
 
 ## 워크 그래프
 
@@ -202,9 +210,46 @@ docs-v2/
 - **상태·전이 리터럴 하드코딩 금지** (A-13) — 프로젝트 설정에서 소유하는 집합에서 읽는다.
 - **모델명 하드코딩 금지** (A-3) — 용도별 모델 매핑은 관리자 설정값이다.
 
+## 바깥 도구 (MCP)
+
+- 등록은 두 자리다 — **프로젝트**(팀장·관리자, `http` 만)와 **개인**(본인, `http`·`stdio`).
+  `stdio` 를 팀 공용에 두지 않는 이유: 남이 적은 명령이 팀원 컴퓨터에서 도는 일이 된다.
+- `http` 는 서버가 부르고, `stdio` 는 **데스크탑 브로커**가 그 사람 컴퓨터에서 띄운다
+  (`apps/desktop/src/main/mcp-stdio.ts`, 브로커 op `mcp`). 등록 하나에 프로세스 하나, 놀면 정리한다.
+- **읽기 전용이라고 밝히지 않은 도구는 사람이 누른다.** 세션에 `mcp_call` 산출물이 서고
+  `POST /api/turns/:turnId/mcp/:artifactId/approve` 로 나간다(A-6·A-11). 조회만 하는 서버는
+  등록할 때 `autoApprove` 를 켠다.
+- 헤더·환경값은 `src/secret-box.ts` 로 봉투에 넣는다. **화면에는 이름만 내려간다.**
+
+## 공유 브라우저
+
+- **사람과 AI 가 같은 창을 본다.** 앱 안의 `WebContentsView` 하나를 코딩 세션의
+  「브라우저」 탭에 얹고, 브로커 op `browser` 로 서버에 내준다. 규약은
+  `packages/contracts/src/browser.ts` (행위 15종, 판별자 하나로 묶음).
+- 모델이 보는 도구는 **넷**이다 — `browser_snapshot` · `browser_act` · `browser_inspect` ·
+  `browser_eval` (`code-session/browser-tools.ts` 가 규약 모양으로 옮긴다).
+  도구 설명은 매 왕복마다 실려 나가므로 행위마다 도구를 세우지 않는다.
+- **경계는 앱이 쥔다.** 사람이 「AI에 넘기기」를 누른 오리진 밖으로는 읽기도 조작도
+  못 한다 — 서버가 검사하는 경계는 서버 결함 하나로 없어진다(브로커 `safePath` 와 같은 자리).
+  넘기지 않은 곳·스크립트(`eval`)·쿠키 값·파일 고르기는 **«사람이 눌러야 합니다»(needs)** 로
+  돌아온다. 그건 실패가 아니라 **대기**다.
+- 승인 파이프라인이 「제안→클릭」이 아닌 이유: 사람이 **그 창을 보고 있다.** 클릭마다
+  카드를 세우면 열 번 누를 일에 열 번 묻게 되고, 그건 읽지 않고 누르는 승인이 된다.
+  대신 모든 행위가 세션 스텝으로 남고, 패널 하단에 실시간으로 뜬다.
+- 권한 규칙 별칭은 `Browser` — `deny: ["Browser(eval *)"]` · `ask: ["Browser(navigate *admin*)"]`.
+  주소가 주어라서 `/` 를 경계로 보지 않는다(명령과 같은 무늬 해석).
+- **CDP(`webContents.debugger`)를 쓰지 않는다.** 붙이면 사람이 개발자 도구를 못 연다.
+  콘솔·네트워크·쿠키는 Electron 제 API 로 잡는다. 대신 **응답 본문은 못 본다** —
+  필요해지면 그때만 붙이는 스위치를 따로 만든다(`browser-view.ts` 머리말).
+- ⚠ **런타임에서만 드러나는 결함이 있는 자리다.** 입력 사건과 IPC 가 다른 길로 가서
+  「AI 가 눌렀다」 표시가 클릭보다 늦게·이르게 도착하면, 타임라인이 조용히 거짓말을 한다.
+  `apps/desktop/test/browser-smoke.cjs` 가 그걸 지킨다 — 고칠 때 같이 돌릴 것.
+
 ## 데이터베이스
 
 - PostgreSQL + Prisma 7
+- ⚠ **새 테이블을 만드는 마이그레이션은 `GRANT` 를 같이 적는다** — `init_v2` 의 `ON ALL TABLES` 는
+  그 시점의 테이블에만 걸린다. 빠뜨리면 증상은 「그 화면만 500」이다(`20260831000000_search_history_grant`).
 - 마이그레이션은 **스키마 소유자 롤**로 실행 (`DATABASE_URL_OWNER`), 런타임은 권한이 좁은 앱 롤 (`DATABASE_URL`) — 감사 로그 UPDATE/DELETE 불가 (A-7)
 - 마이그레이션: `cd apps/server && npx prisma migrate deploy` (api·worker 기동 전 1회, forward-only)
 - `prisma.config.ts`에서 연결 문자열 소유
@@ -213,7 +258,11 @@ docs-v2/
 
 1. **contracts 수정 시** `pnpm build:contracts` 먼저 실행 — 다른 패키지가 dist를 import
 2. **typecheck 실패 시** Prisma client 재생성 (`npx prisma generate`) 후 재시도
-3. **스킬 추가 시** `src/seed-skills/*.md` 형식 준수 — frontmatter는 `SkillManifest` 스키마 (`packages/contracts/src/skill.ts`) 검증
+3. **스킬 추가 시** `src/seed-skills/` 형식 준수 — 한 장짜리는 `*.md`, 묶음은 `<팩>/<스킬>/SKILL.md` + 딸린 파일.
+   해석기는 `modules/skill/skill-package.ts` 하나이고 **가져오기와 같은 것을 쓴다**. 팩 폴더의 `PACK.yaml` 이
+   출처·판·서문(`preamble`)을 정한다. 부팅 때 내용이 바뀐 것만 새 판으로 올라간다(`seed-skill.service.ts`).
+   BMAD 는 `scripts/vendor-bmad.mjs` 로 옮겨 오고 **원문을 고치지 않는다** — Waggle 용 번역은
+   `seed-skills/bmad/WAGGLE.md` 한 장뿐이다.
 4. **새 도구 등록** — 부팅 시 각 모듈이 레지스트리에 핸들러 등록 (A-1 핸들러 역전)
 5. **런 시작** — `RunService.start()`만이 유일한 AI 실행 경로. 기능 모듈이 자체 다단계 조정 구현 금지 (A-4)
 6. **승인 게이트** — 면역 목록(계획 승인·비가역 명령·팀 지식 승격·공유 상태 변경)은 폐쇄 enum, 자동 승인 불가 (A-6)

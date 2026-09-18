@@ -9,6 +9,7 @@ import { Icon, icons } from '@/components/icon'
 import { ThemeSwitch } from '@/components/theme-switch'
 import { SearchBox } from '@/components/search-box'
 import { NotificationBell } from '@/components/notification-bell'
+import { ScreenBoundary } from '@/components/screen-boundary'
 import { useAuth, bootstrap, logout, getMe } from '@/lib/auth'
 
 import { Entry } from '@/screens/entry'
@@ -319,7 +320,13 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
 
         {/* min-w-0 이 없으면 본문의 긴 줄이 셸 전체를 밀어내 폭이 끝없이 늘어난다 */}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Active key={hash} />
+          {/*
+            표면 하나가 터져도 **창은 남는다.** 경계가 없으면 React 가 뿌리째 내려서
+            빈 창이 되고, 그 증상은 「그 화면 들어가면 멈춘다」로만 보인다.
+          */}
+          <ScreenBoundary label={SCREENS.find((s) => s.id === screen)?.label ?? screen}>
+            <Active key={hash} />
+          </ScreenBoundary>
         </main>
       </div>
     </div>

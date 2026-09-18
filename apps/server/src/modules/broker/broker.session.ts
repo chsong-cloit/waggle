@@ -1,3 +1,4 @@
+import type { BrokerOp } from '@waggle/contracts'
 import type { BrokerHub } from './broker.hub.js'
 import { chunkReads, collectReads } from './read-batch.js'
 
@@ -8,6 +9,11 @@ import { chunkReads, collectReads } from './read-batch.js'
  * 부르는 쪽의 문장은 그대로다. 다만 이제 손잡이는 **사용자마다 하나**이고,
  * 싱글턴 서비스가 들고 있을 수 없다. 그래서 `hub.for(userId)` 로 그때그때 얻는다 —
  * 두 사람의 턴이 동시에 돌아도 서로의 파일을 만질 길이 없다.
+ *
+ * 손잡이는 **폴더에도 묶인다**(`hub.for(userId, 승인폴더)`). 한 사람이 에픽마다
+ * 세션을 열면 승인 폴더도 그만큼이다 — 묶지 않으면 모든 호출이 «앱이 가장 최근에
+ * 연 폴더» 로 가고, 사람이 옆 세션을 열어 본 것만으로 이 세션이 남의 저장소를
+ * 읽기 시작한다. 실제로 그렇게 「승인 폴더가 바뀌었습니다」만 반복됐다.
  */
 
 export interface BrokerFile { path: string; content: string; bytes: number }
@@ -35,9 +41,15 @@ export interface BrokerExec {
 
 
 export class BrokerSession {
+  /**
+   * @param root 이 손잡이가 **묶인 폴더.** 세션에서 얻은 손잡이는 그 세션이 승인한
+   *   폴더로 묶인다 — 그래야 에픽이 다른 세션 두 개가 같은 시간에, 각자의 저장소에서
+   *   돈다. `null` 이면 앱이 가장 최근에 연 폴더로 간다(폴더를 모르는 호출부).
+   */
   constructor(
     private readonly hub: BrokerHub,
     private readonly userId: string,
+    private readonly root: string | null = null,
   ) {}
 
   /** 왕복이 아니다 — 연결이 붙어 있는지만 본다. */
@@ -46,23 +58,44 @@ export class BrokerSession {
   }
 
   /**
-   * 앱이 **실제로 열어 둔 폴더.**
+   * 앱이 **이 손잡이의 폴더**를 열고 있는가.
    *
-   * 승인 화면이 보여 주는 경로와 이게 다를 수 있다 — 앱은 연결할 때 폴더 하나를
-   * 알리고 그것만 내준다. 확인하지 않으면 사람은 자기 저장소를 승인해 두고
-   * 엉뚱한 폴더의 내용을 설명받는다.
+   * `available()` 과 다른 질문이다. 앱은 켜져 있는데 이 세션의 폴더만 안 열려 있을
+   * 수 있고(다른 에픽의 세션만 열어 둔 경우), 그때 「앱을 켜세요」라고 말하면
+   * 사람은 켜져 있는 앱을 껐다 켜게 된다.
+   */
+  serving(): boolean {
+    return this.root ? this.hub.serves(this.userId, this.root) : this.available()
+  }
+
+  /**
+   * 이 손잡이가 쓰는 폴더.
+   *
+   * 묶인 폴더가 있으면 그것이고, 없으면 앱이 가장 최근에 연 폴더다.
+   * 승인 화면이 보여 주는 경로와 이게 다를 수 있다 — 확인하지 않으면 사람은
+   * 자기 저장소를 승인해 두고 엉뚱한 폴더의 내용을 설명받는다.
    */
   workdir(): string | null {
-    return this.hub.workdirOf(this.userId)
+    return this.root ?? this.hub.workdirOf(this.userId)
+  }
+
+  /** 앱이 지금 열어 둔 폴더 전부 — 「왜 이 폴더가 아닌가」를 말할 때 쓴다. */
+  openWorkdirs(): string[] {
+    return this.hub.workdirsOf(this.userId)
+  }
+
+  /** 모든 명령은 **이 손잡이의 폴더로** 나간다. 여기 한 곳만 지나면 된다. */
+  private send<T>(op: BrokerOp, args: unknown): Promise<T> {
+    return this.hub.call<T>(this.userId, op, args, this.root ?? undefined)
   }
 
   /** `bytes` 는 파일에만 있다 — 읽기 전에 큰 것을 걸러 낼 수 있게 딸려 온다. */
   tree(): Promise<{ tree: Array<{ path: string; kind: string; bytes?: number }> }> {
-    return this.hub.call(this.userId, 'tree', {})
+    return this.send('tree', {})
   }
 
   read(path: string): Promise<BrokerFile> {
-    return this.hub.call(this.userId, 'read', { path })
+    return this.send('read', { path })
   }
 
   /**
@@ -72,12 +105,12 @@ export class BrokerSession {
    * 승인 경계 검사는 앱 쪽 `safePath` 가 `read` 와 똑같이 한다.
    */
   readImage(path: string): Promise<{ path: string; mimeType: string; base64: string; bytes: number }> {
-    return this.hub.call(this.userId, 'readImage', { path })
+    return this.send('readImage', { path })
   }
 
   /** 여러 파일을 한 왕복에. 개수 상한은 `readAll` 이 지킨다 — 직접 부르지 말 것. */
   private readMany(paths: string[]): Promise<{ files: BrokerFileMaybe[] }> {
-    return this.hub.call(this.userId, 'readMany', { paths })
+    return this.send('readMany', { paths })
   }
 
   /**
@@ -102,26 +135,26 @@ export class BrokerSession {
   }
 
   write(path: string, content: string): Promise<{ path: string; created: boolean; before: string | null }> {
-    return this.hub.call(this.userId, 'write', { path, content })
+    return this.send('write', { path, content })
   }
 
   /** @param cwd 작업 폴더 기준 상대 경로. 워크트리 안에서 돌릴 때 쓴다. */
   exec(command: string, args: string[], cwd?: string): Promise<BrokerExec> {
-    return this.hub.call(this.userId, 'exec', { command, args, ...(cwd ? { cwd } : {}) })
+    return this.send('exec', { command, args, ...(cwd ? { cwd } : {}) })
   }
 
   /** 끝나지 않는 것을 띄운다 — 개발 서버·감시 모드. 기다리지 않는다. */
   spawn(command: string, args: string[], cwd?: string): Promise<{ pid: number }> {
-    return this.hub.call(this.userId, 'spawn', { command, args, ...(cwd ? { cwd } : {}) })
+    return this.send('spawn', { command, args, ...(cwd ? { cwd } : {}) })
   }
 
   /** 띄워 둔 것의 지금 상태 · 출력 꼬리. */
   procStatus(pid: number): Promise<{ pid: number; running: boolean; exitCode: number | null; uptimeMs: number; output: string }> {
-    return this.hub.call(this.userId, 'proc', { pid })
+    return this.send('proc', { pid })
   }
 
   procStop(pid: number): Promise<{ pid: number; stopping: boolean }> {
-    return this.hub.call(this.userId, 'proc', { pid, action: 'stop' })
+    return this.send('proc', { pid, action: 'stop' })
   }
 
   /* ── 코드 색인 ────────────────────────────────────────
@@ -133,11 +166,11 @@ export class BrokerSession {
 
   /** 지도를 새로 만든다. 큰 저장소는 시간이 걸리므로 부르는 쪽이 기다릴 각오를 해야 한다. */
   indexBuild(): Promise<IndexSummary> {
-    return this.hub.call(this.userId, 'indexBuild', {})
+    return this.send('indexBuild', {})
   }
 
   indexStatus(): Promise<IndexSummary | { workdir: string; state: 'none' }> {
-    return this.hub.call(this.userId, 'indexStatus', {})
+    return this.send('indexStatus', {})
   }
 
   /** 저장소의 뼈대 — 중심부터 몇 개. `mentioned` 쪽으로 순위가 기운다. */
@@ -145,11 +178,11 @@ export class BrokerSession {
     state: string
     files: Array<{ path: string; score: number; symbols: Array<{ name: string; kind: string; line: number }> }>
   }> {
-    return this.hub.call(this.userId, 'repoMap', { mentioned, limit })
+    return this.send('repoMap', { mentioned, limit })
   }
 
   symbols(name?: string): Promise<{ symbols: Array<{ name: string; kind: string; path: string; line: number }> }> {
-    return this.hub.call(this.userId, 'symbols', { ...(name ? { name } : {}) })
+    return this.send('symbols', { ...(name ? { name } : {}) })
   }
 
   /** 「이걸 고치면 어디가 흔들리나」 — 참조와 테스트를 함께. */
@@ -159,10 +192,42 @@ export class BrokerSession {
     usedBy: string[]
     tests: string[]
   }> {
-    return this.hub.call(this.userId, 'impact', { name })
+    return this.send('impact', { name })
+  }
+
+  /**
+   * 바깥 도구(MCP) 한 번 부르기 — `stdio` 서버는 **그 사람 컴퓨터에서** 돈다.
+   *
+   * 프로세스를 들고 있는 것도, 핸드셰이크도 앱이 한다. 여기서는 물어보기만 한다.
+   */
+  mcp(args: {
+    key: string
+    command: string
+    args: string[]
+    env: Record<string, string>
+    method: string
+    params?: unknown
+  }): Promise<unknown> {
+    return this.send('mcp', args)
   }
 
   search(query: string): Promise<{ matches: string[] }> {
-    return this.hub.call(this.userId, 'search', { query })
+    return this.send('search', { query })
+  }
+
+  /**
+   * 공유 브라우저 한 번 만지기.
+   *
+   * **폴더로 묶지 않는다** — 화면은 앱에 하나고 그 앞에 앉은 사람도 하나다.
+   * 세션마다 브라우저를 따로 두면 「내가 보고 있는 그 창」이 아니게 되고,
+   * 그러면 사람이 같이 본다는 전제가 사라진다.
+   *
+   * 승인 경계(어느 오리진까지 넘겼는가)는 **앱이 들고 강제한다.** 여기서 인자를
+   * 검사해도 소용없다 — 서버가 검사하는 경계는 서버 결함 하나로 없어진다.
+   * 그래서 넘기지 않은 곳에 대고 시키면 실패가 아니라 «사람이 눌러야 합니다» 가
+   * 돌아온다(`ok: false, needs: …`).
+   */
+  browser(args: unknown): Promise<unknown> {
+    return this.send('browser', args)
   }
 }

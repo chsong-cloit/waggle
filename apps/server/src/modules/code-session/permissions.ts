@@ -75,6 +75,17 @@ const TOOL_ALIAS: Record<string, string> = {
   read_file: 'Read',
   search_code: 'Read',
   list_files: 'Read',
+  /**
+   * 공유 브라우저는 **한 덩어리로** 규칙을 받는다.
+   *
+   * 읽기와 조작을 `Browser` 하나로 묶은 이유: 팀이 적고 싶은 것은 대개 도구가
+   * 아니라 **사이트**다(「관리 콘솔은 늘 사람이 본다」). 무늬가 행위까지 포함하므로
+   * 갈라야 할 때는 `Browser(navigate *)` 처럼 행위로 좁히면 된다.
+   */
+  browser_snapshot: 'Browser',
+  browser_inspect: 'Browser',
+  browser_act: 'Browser',
+  browser_eval: 'Browser',
 }
 
 /**
@@ -112,13 +123,32 @@ function hits(rule: string, alias: string, subject: string): boolean {
   if (!parsed) return false // 깨진 규칙은 조용히 무시한다 — 하나 때문에 전부 멎으면 안 된다
   if (parsed.tool !== alias) return false
   if (parsed.pattern === '' || parsed.pattern === '*') return true
-  const kind = alias === 'Bash' ? 'command' : 'path'
+  // 주소에는 `/` 가 경계가 아니다 — `Browser(navigate https://admin.내부/*)` 가
+  // 경로 규칙으로 해석되면 한 칸도 못 넘어간다.
+  const kind = alias === 'Bash' || alias === 'Browser' ? 'command' : 'path'
   const norm = kind === 'path' ? subject.replace(/^\.\//, '') : subject
   return toRegExp(parsed.pattern, kind).test(norm)
 }
 
 /** 이 도구 호출에서 «무엇에 대한» 판단인지 — 경로 또는 명령 한 줄. */
 export function subjectOf(tool: string, args: Record<string, unknown>): string {
+  /**
+   * 브라우저는 **행위 + 대상**이 주어다 — `navigate https://admin.내부/x` 처럼.
+   *
+   * 여기 적혀 있는 이유: 이 파일은 **잎 모듈이어야 한다.** 단위 시험은 노드의 타입
+   * 스트리핑으로 도는데, 그 러너는 `./x.js` 를 실제 `.ts` 로 풀어 주지 않는다.
+   * 한 줄 import 를 들여놓는 순간 `permissions.unit.ts` 가 통째로 죽고, 증상은
+   * 「권한 시험이 안 돈다」로만 보인다.
+   */
+  if (tool === 'browser_eval') return `eval ${String(args.script ?? '')}`.slice(0, 200)
+  if (tool === 'browser_snapshot') return 'snapshot'
+  if (tool === 'browser_inspect') {
+    const what = String(args.what ?? '')
+    return args.reveal === true ? `${what} reveal` : what
+  }
+  if (tool === 'browser_act') {
+    return `${String(args.action ?? '')} ${String(args.url ?? args.ref ?? args.key ?? '')}`.trim()
+  }
   if (tool === 'propose_command' || tool === 'run_verify') {
     return [String(args.command ?? ''), ...(Array.isArray(args.args) ? args.args.map(String) : [])].join(' ').trim()
   }

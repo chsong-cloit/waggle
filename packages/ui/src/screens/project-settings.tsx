@@ -9,6 +9,7 @@ import {
   TypesTab, FieldsTab, ScreensTab, BoardTab,
   PermissionsTab, NotificationsTab, AutomationTab, ComponentsTab,
 } from '@/screens/settings-tabs'
+import { McpServers } from '@/screens/mcp-servers'
 
 /**
  * `project-settings` — 프로젝트 설정 (T-1A · R-7 · R-83). 시안 Set1~Set12.
@@ -26,7 +27,7 @@ import {
 
 type Tab =
   | 'general' | 'statuses' | 'workflow' | 'types' | 'fields'
-  | 'screens' | 'board' | 'permissions' | 'notifications' | 'automation' | 'components'
+  | 'screens' | 'board' | 'permissions' | 'notifications' | 'automation' | 'components' | 'mcp'
 
 const TAB: Array<{ id: Tab; label: string; desc: string }> = [
   { id: 'general', label: '일반', desc: '프로젝트의 이름과 이슈 키 형식을 정합니다.' },
@@ -40,6 +41,7 @@ const TAB: Array<{ id: Tab; label: string; desc: string }> = [
   { id: 'notifications', label: '알림', desc: '어떤 이벤트가 누구에게 가는지 정합니다. 별도 발송 채널을 만들지 않습니다.' },
   { id: 'automation', label: '자동화', desc: '규칙이 일으키는 행위도 승인 파이프라인을 그대로 지납니다.' },
   { id: 'components', label: '컴포넌트', desc: '프로젝트 내부 구획입니다. 질의·자동화 조건으로 쓸 수 있습니다.' },
+  { id: 'mcp', label: '바깥 도구', desc: '팀의 코딩 세션이 함께 쓰는 MCP 서버입니다. 부작용을 밝힌 도구는 사람이 승인해야 나갑니다.' },
 ]
 
 const CATEGORY: Array<{ id: StatusCategory; label: string }> = [
@@ -124,6 +126,7 @@ function TabBody({ tab, projectId }: { tab: Tab; projectId: string }) {
     case 'notifications': return <NotificationsTab projectId={projectId} locked={locked} />
     case 'automation': return <AutomationTab projectId={projectId} locked={locked} />
     case 'components': return <ComponentsTab projectId={projectId} locked={locked} />
+    case 'mcp': return <McpServers scope="project" projectId={projectId} locked={locked} />
   }
 }
 

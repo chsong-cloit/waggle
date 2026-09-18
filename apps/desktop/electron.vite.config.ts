@@ -61,7 +61,21 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
-    build: { rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') } },
+    build: {
+      rollupOptions: {
+        /**
+         * preload 가 둘이다.
+         *
+         * `index` 는 **우리 화면**에 붙는 다리(OS 통합·브로커)이고, `browser-probe` 는
+         * **열어 본 웹페이지**에 붙는 탐침이다. 둘을 한 파일로 합치면 남의 사이트에
+         * 우리 IPC 다리가 실려 나간다 — 그 순간 아무 웹사이트나 Waggle 앱에 말을 걸 수 있다.
+         */
+        input: {
+          index: resolve(__dirname, 'src/preload/index.ts'),
+          'browser-probe': resolve(__dirname, 'src/preload/browser-probe.ts'),
+        },
+      },
+    },
   },
   renderer: {
     root: uiRoot,

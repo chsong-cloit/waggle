@@ -199,4 +199,102 @@ console.log('\n⑥ 기록')
   check(del.status === 404 || del.status === 405, '감사 기록을 지우는 길이 없다', `받은 것: ${del.status}`)
 }
 
+/* ── ⑦ 스킬 묶음과 바깥 도구 ────────────────────────────────────────── */
+
+console.log('\n⑦ 스킬·바깥 도구')
+
+{
+  // 함께 실려 오는 스킬은 **본문과 딸린 파일까지** 있어야 한다. 단계 칸만 옮기면
+  // 밖에서 온 스킬은 이름만 남는다(실제로 그랬다).
+  const skills = (await call(tokens.member, 'GET', '/api/skills')).body
+  const bmad = Array.isArray(skills) ? skills.filter((s) => String(s.origin ?? '').startsWith('bmad/')) : []
+  check(bmad.length > 0, '함께 실려 오는 BMAD 스킬이 있다', `받은 것: ${bmad.length}`)
+
+  if (bmad.length > 0) {
+    const full = (await call(tokens.member, 'GET', `/api/skills/${bmad[0].id}`)).body
+    check(String(full.currentBody ?? '').length > 200, '스킬 본문이 실려 있다', `받은 것: ${String(full.currentBody ?? '').length}자`)
+    check(Array.isArray(full.files), '딸린 파일 목록이 온다')
+    if (full.files?.length > 0) {
+      const one = await call(tokens.member, 'GET', `/api/skills/${full.id}/file?path=${encodeURIComponent(full.files[0].path)}`)
+      check(one.status === 200 && typeof one.body.content === 'string', '딸린 파일 한 장을 읽는다', `받은 것: ${one.status}`)
+    }
+  }
+
+  // 가져오기 — 미리 보기는 **아무것도 쓰지 않는다.**
+  //
+  // 이름에 난수를 단다. 스킬 이름은 자리마다 하나뿐이라, 고정 이름으로 두면 **두 번째
+  // 실행부터 «이미 있습니다»** 가 되어 시험이 스스로를 막는다(프로젝트 키와 같은 이유).
+  const tag = Math.random().toString(36).slice(2, 8)
+  const files = [
+    { path: `pack/${tag}/SKILL.md`, content: `---\nname: e2e 스킬 ${tag}\ndescription: e2e 가 만든 것\n---\n본문` },
+    { path: `pack/${tag}/steps/one.md`, content: '한 걸음' },
+  ]
+  const dry = await call(tokens.member, 'POST', '/api/skills/import', { files, source: 'e2e', dryRun: true })
+  check(dry.status === 201 && dry.body.skills?.[0]?.action === 'create', '미리 보기가 무엇이 생길지 말한다', JSON.stringify(dry.body))
+  const before = (await call(tokens.member, 'GET', '/api/skills')).body.length
+  const real = await call(tokens.member, 'POST', '/api/skills/import', { files, source: 'e2e' })
+  const after = (await call(tokens.member, 'GET', '/api/skills')).body.length
+  check(real.status === 201 && after === before + 1, '가져오면 한 장이 는다', `${before} → ${after}`)
+  const again = await call(tokens.member, 'POST', '/api/skills/import', { files, source: 'e2e' })
+  check(again.body.skills?.[0]?.action === 'skip', '같은 것을 다시 가져오면 건너뛴다', JSON.stringify(again.body.skills))
+  const escape = await call(tokens.member, 'POST', '/api/skills/import', { files: [{ path: '../밖.md', content: 'x' }] })
+  check(escape.status === 400, '묶음 밖을 가리키는 경로는 거절한다', `받은 것: ${escape.status}`)
+  // 시험이 만든 것은 시험이 치운다 — 다음 실행의 목록을 더럽히지 않는다.
+  if (real.body.skills?.[0]?.id) await call(tokens.member, 'DELETE', `/api/skills/${real.body.skills[0].id}`)
+
+  /*
+   * 접근 통제 — **남의 개인 스킬은 없는 것이다.**
+   *
+   * 목록과 상세는 이 규칙을 지켰는데, 나중에 붙은 «검사»·«시험»·«지난 판» 세 길은
+   * 사용자를 아예 받지 않아서 id 만 알면 열렸다. 지난 판은 판 행을 통째로 내줘서
+   * 단계·프롬프트·본문·딸린 파일까지 새어 나갔다. 스킬 여는 길이 늘면 여기에 적는다.
+   */
+  const secret = await call(tokens.member, 'POST', '/api/skills', { name: `비밀 스킬 ${tag}`, descript: '남이 보면 안 된다' })
+  if (secret.body?.id) {
+    const sid = secret.body.id
+    await call(tokens.member, 'POST', `/api/skills/${sid}/versions`, {
+      steps: [{ title: '비밀 단계', inputs: {}, grounds: [{ kind: 'doc', refId: 'x' }], ask: '비밀 프롬프트', check: '비밀 검사' }],
+      body: '남이 보면 안 되는 본문',
+    })
+    for (const [door, method, path] of [
+      ['상세', 'GET', `/api/skills/${sid}`],
+      ['딸린 파일', 'GET', `/api/skills/${sid}/file?path=SKILL.md`],
+      ['검사', 'POST', `/api/skills/${sid}/validate`],
+      ['시험', 'POST', `/api/skills/${sid}/test`],
+      ['지난 판', 'GET', `/api/skills/${sid}/versions/1`],
+    ]) {
+      const r = await call(tokens.lead, method, path, method === 'POST' ? {} : undefined)
+      check(r.status === 404, `남의 개인 스킬 «${door}» 은 없는 것이다 (404)`, `받은 것: ${r.status} ${r.status === 200 ? JSON.stringify(r.body).slice(0, 200) : ''}`)
+    }
+    // 주인은 제 스킬의 모든 길을 지난다 — 막는 것이 과해지지 않았는지 본다.
+    const ownerDoors = await Promise.all([
+      call(tokens.member, 'GET', `/api/skills/${sid}`),
+      call(tokens.member, 'POST', `/api/skills/${sid}/validate`, {}),
+      call(tokens.member, 'POST', `/api/skills/${sid}/test`, {}),
+      call(tokens.member, 'GET', `/api/skills/${sid}/versions/1`),
+    ])
+    check(ownerDoors.every((r) => r.status < 300), '주인은 제 스킬을 전부 연다', ownerDoors.map((r) => r.status).join(' '))
+    await call(tokens.member, 'DELETE', `/api/skills/${sid}`)
+  }
+
+  // 바깥 도구 — 자리마다 등록 권한이 다르다.
+  const projectId = (await call(tokens.lead, 'GET', '/api/me')).body.projectId
+  const mine = await call(tokens.member, 'POST', '/api/me/mcp-servers', {
+    name: `e2e-${Math.random().toString(36).slice(2, 8)}`, transport: 'stdio', command: 'npx', args: ['-y', 'x'], env: { TOKEN: 'secret' },
+  })
+  check(mine.status === 201, '개인은 내 도구를 등록한다', `받은 것: ${mine.status}`)
+  check(!JSON.stringify(mine.body).includes('secret'), '비밀 값은 돌려주지 않는다', JSON.stringify(mine.body))
+  check(mine.body.envKeys?.includes('TOKEN'), '무엇이 설정됐는지는 이름으로 말한다', JSON.stringify(mine.body.envKeys))
+
+  const byMember = await call(tokens.member, 'POST', `/api/projects/${projectId}/mcp-servers`, { name: 'x', transport: 'http', url: 'http://mcp.내부/x' })
+  check(byMember.status === 403, '팀 공용 도구는 팀원이 등록하지 못한다', `받은 것: ${byMember.status}`)
+
+  const stdioTeam = await call(tokens.lead, 'POST', `/api/projects/${projectId}/mcp-servers`, { name: 'local', transport: 'stdio', command: 'npx' })
+  check(stdioTeam.status === 422, '팀 공용에 stdio 는 둘 수 없다', `받은 것: ${stdioTeam.status}`)
+
+  const stolen = await call(tokens.lead, 'DELETE', `/api/mcp-servers/${mine.body.id}`)
+  check(stolen.status === 404, '남의 개인 등록은 보이지도 않는다', `받은 것: ${stolen.status}`)
+  await call(tokens.member, 'DELETE', `/api/mcp-servers/${mine.body.id}`)
+}
+
 done('v2-core')

@@ -28,10 +28,14 @@ export class CodeIndexService {
   ) {}
 
   /**
-   * 세션 주인의 컴퓨터로 향하는 손잡이.
+   * 세션 주인의 컴퓨터로 향하는 손잡이 — **그 세션이 승인한 폴더로 묶어서.**
    *
-   * 색인도 **주인 기준**이다. 예전에는 서버 설정의 주소 하나로 갔고, 그건 팀원이
+   * 색인은 **주인 기준**이다. 예전에는 서버 설정의 주소 하나로 갔고, 그건 팀원이
    * 여럿이면 남의 저장소를 색인한다는 뜻이었다.
+   *
+   * 폴더까지 묶는 이유는 지도가 **폴더 단위**이기 때문이다. 사람 기준으로만 가면
+   * 「앱이 가장 최근에 연 폴더」의 지도가 돌아온다 — 에픽이 다른 세션을 번갈아 열면
+   * 세션 A 의 화면에 저장소 B 의 심볼이 뜬다.
    */
   private async brokerFor(sessionId: string): Promise<BrokerSession> {
     const session = await this.prisma.workSession.findUnique({
@@ -39,7 +43,11 @@ export class CodeIndexService {
       select: { ownerId: true },
     })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
-    return this.hub.for(session.ownerId)
+    const work = await this.prisma.localGrant.findFirst({
+      where: { sessionId, tier: 'work', revokedAt: null },
+      select: { path: true },
+    })
+    return this.hub.for(session.ownerId, work?.path ?? null)
   }
 
   /** 앱이 꺼져 있으면 지도를 물어볼 곳이 없다 — 그 사실을 그대로 말한다. */

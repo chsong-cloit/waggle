@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { desktop } from '@waggle/contracts/desktop'
+import { desktop, type BrowserPaneActivity, type BrowserPaneState } from '@waggle/contracts/desktop'
 import { api, ApiError, getAccessToken } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStickToBottom } from '@/lib/stick-to-bottom'
@@ -150,15 +150,26 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
      * 연결은 나중에 끊긴다 — 세션이 만료되거나, 노트북이 자거나, 서버가 내려간다.
      * 켤 때 한 번만 확인하면 화면은 영영 「연결됨」이라고 말하고, 사람은 도구가
      * 왜 안 도는지 알 방법이 없다. 끊긴 이유는 앱이 들고 있으므로 그대로 보여 준다.
+     *
+     * 재는 것은 「앱이 켜져 있는가」가 아니라 **「이 세션의 폴더를 열고 있는가」** 다.
+     * 앱은 폴더를 여럿 연다(에픽마다 저장소가 다르다). 그러다 상한을 넘으면 가장
+     * 오래 안 쓴 폴더가 닫히는데, 그게 이 세션의 것이면 다시 열어 달라고만 하면 된다 —
+     * 사람에게 「앱을 껐다 켜세요」라고 말할 일이 아니다.
      */
     const tick = setInterval(() => {
       void bridge.brokerStatus().then((s) => {
         if (!alive) return
-        setState((prev) => (
-          s.running
-            ? (prev.on ? prev : { on: true, reason: null })
-            : { on: false, reason: s.error ?? '로컬 브로커 연결이 끊겼습니다.' }
-        ))
+        if (!s.running) {
+          setState({ on: false, reason: s.error ?? '로컬 브로커 연결이 끊겼습니다.' })
+          return
+        }
+        const open = s.workdirs ?? (s.workdir ? [s.workdir] : [])
+        // 목록을 아예 안 주는 예전 앱이면 「돌고 있음」을 그대로 믿는다.
+        if (open.length > 0 && !open.some((w) => sameFolder(w, workPath))) {
+          void bridge.startBroker(base, token, workPath).catch(() => undefined)
+          return
+        }
+        setState((prev) => (prev.on ? prev : { on: true, reason: null }))
       })
     }, 5_000)
 
@@ -166,6 +177,12 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
   }, [workPath, serverSaysAttached])
 
   return state
+}
+
+/** 끝 빗금만 털고 견준다 — 경로를 제대로 견주는 일은 서버와 앱이 한다. */
+function sameFolder(a: string, b: string): boolean {
+  const norm = (p: string) => p.trim().replace(/\/+$/, '')
+  return norm(a) === norm(b)
 }
 
 const INDEX_STATE_LABEL: Record<string, string> = {
@@ -183,7 +200,7 @@ export function CodeSession() {
   const [openId, setOpenId] = useState<string | null>(
     () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('session'),
   )
-  const [pane, setPane] = useState<'chat' | 'files' | 'access'>('chat')
+  const [pane, setPane] = useState<'chat' | 'files' | 'browser' | 'access'>('chat')
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -426,8 +443,8 @@ function SessionView({
   sessionId, pane, onPane, offline, onChanged,
 }: {
   sessionId: string
-  pane: 'chat' | 'files' | 'access'
-  onPane: (p: 'chat' | 'files' | 'access') => void
+  pane: 'chat' | 'files' | 'browser' | 'access'
+  onPane: (p: 'chat' | 'files' | 'browser' | 'access') => void
   offline: boolean
   onChanged: () => void
 }) {
@@ -579,7 +596,7 @@ function SessionView({
           )}
           <div className="flex-1" />
           <div className="flex gap-1" role="group" aria-label="보기">
-            {([['chat', '대화'], ['files', '파일'], ['access', '로컬 접근']] as const).map(([id, label]) => (
+            {([['chat', '대화'], ['files', '파일'], ['browser', '브라우저'], ['access', '로컬 접근']] as const).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => onPane(id)}
@@ -617,6 +634,8 @@ function SessionView({
           ? <AccessPane sessionId={sessionId} grants={grants} offline={offline} onChanged={() => void load()} />
           : pane === 'files'
           ? <FilesPane sessionId={sessionId} />
+          : pane === 'browser'
+          ? <BrowserPane />
           : (
             <>
               {/* 이어가기 — 지난 세션이 스스로 남긴 것이 있을 때만.
@@ -774,6 +793,18 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
    * 위에서 세션 전체를 새로 받아도 소용없었다. `turn.runId` 는 그대로라
    * 이 효과가 다시 돌 이유가 없었기 때문이다. 실행을 좇는 일은 이 블록의 몫이다.
    */
+  /**
+   * 이 턴의 실행을 **다시 읽는다.**
+   *
+   * 승인 버튼(명령 실행·편집 반영·바깥 도구 호출)을 누르면 서버는 산출물을 고치는데,
+   * 위의 폴링은 실행이 끝난 뒤(`done`) 멈춰 있다 — 그래서 눌러도 카드가 그대로였다.
+   * **누르고 아무 일도 안 일어나는 것처럼 보이는 것**이 여기서 제일 나쁜 결과다.
+   */
+  const reload = useCallback(async () => {
+    if (!turn.runId) return
+    try { setRun(await api.get<RunDetail>(`/api/runs/${turn.runId}`)) } catch { /* 다음 폴링이 다시 본다 */ }
+  }, [turn.runId])
+
   useEffect(() => {
     if (!turn.runId) return
     let alive = true
@@ -871,7 +902,10 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
             {run.steps.length > 0 && <Steps steps={run.steps} defaultOpen={!done} />}
 
             {run.artifacts.map((a) => (
-              <ArtifactBlock key={a.id} turnId={turn.id} sessionId={sessionId} artifact={a} onChanged={onChanged} onError={setErr} />
+              <ArtifactBlock
+                key={a.id} turnId={turn.id} sessionId={sessionId} artifact={a}
+                onChanged={() => { void reload(); onChanged() }} onError={setErr}
+              />
             ))}
           </>
         )}
@@ -1247,6 +1281,47 @@ function ArtifactBlock({
               건너뛰기
             </button>
           </div>
+        )}
+      </section>
+    )
+  }
+
+  /**
+   * 바깥 도구 호출 제안 — **읽기 전용이라고 밝히지 않은 도구는 사람이 누른다.**
+   *
+   * 등록이 화면으로 나오면서 누구나 MCP 서버를 붙일 수 있게 됐다. 그 서버의 쓰기 도구가
+   * 조용히 도는 일이 없어야 한다(A-6·A-11) — 명령 승인과 같은 모양으로 태운다.
+   */
+  if (artifact.kind === 'mcp_call') {
+    const result = p.result !== undefined ? JSON.stringify(p.result, null, 2) : null
+    return (
+      <section className="mt-2 rounded-lg border border-line bg-panel p-3">
+        <div className="flex items-center gap-2">
+          <span className="text-body-sm font-semibold text-foreground">바깥 도구 호출 요청</span>
+          <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{String(p.server ?? '')}</span>
+          {artifact.accepted && <span className="text-label text-ink-secondary">호출됨</span>}
+        </div>
+        <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface px-2 py-1.5 font-mono text-mono-sm text-foreground">
+          {String(p.tool ?? '')}({JSON.stringify(p.args ?? {})})
+        </pre>
+        {p.error && <p className="m-0 mt-1 text-body-sm text-danger">{String(p.error)}</p>}
+        {!artifact.accepted && (
+          <>
+            <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+              이 도구는 읽기 전용이라고 밝히지 않았습니다. 사람이 눌러야 나갑니다.
+            </p>
+            <div className="mt-2">
+              <button
+                onClick={() => void call(`/api/turns/${turnId}/mcp/${artifact.id}/approve`)}
+                className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+              >
+                실행
+              </button>
+            </div>
+          </>
+        )}
+        {result && (
+          <pre className="m-0 mt-2 max-h-60 overflow-auto rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{result}</pre>
         )}
       </section>
     )
@@ -2384,15 +2459,22 @@ function FilesPane({ sessionId }: { sessionId: string }) {
  * 뒀다.** 라우트는 있었고 AI 만 `repo_map` 도구로 썼다 — 사람은 같은 질문을 할
  * 자리가 없었다.
  */
+/** 심볼은 **객체로 온다** — 문자열로 알고 `join` 해서 `[object Object]` 가 줄줄이 찍혔다. */
+interface RepoMapFile {
+  path: string
+  score?: number
+  symbols?: Array<{ name: string; kind: string; line: number }>
+}
+
 function RepoMap({ sessionId }: { sessionId: string }) {
   const [open, setOpen] = useState(false)
-  const [rows, setRows] = useState<Array<{ path: string; symbols?: string[] }> | null>(null)
+  const [rows, setRows] = useState<RepoMapFile[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const load = async () => {
     setErr(null)
     try {
-      const r = await api.get<{ files?: Array<{ path: string; symbols?: string[] }> }>(`/api/sessions/${sessionId}/repo-map`)
+      const r = await api.get<{ files?: RepoMapFile[] }>(`/api/sessions/${sessionId}/repo-map`)
       setRows(r.files ?? [])
     } catch (e) { setErr((e as ApiError).message) }
   }
@@ -2414,7 +2496,7 @@ function RepoMap({ sessionId }: { sessionId: string }) {
             <li key={f.path} className="py-0.5">
               <p className="m-0 truncate font-mono text-mono-sm text-foreground">{f.path}</p>
               {f.symbols && f.symbols.length > 0 && (
-                <p className="m-0 truncate text-label text-ink-secondary">{f.symbols.slice(0, 6).join(' · ')}</p>
+                <p className="m-0 truncate text-label text-ink-secondary">{f.symbols.slice(0, 6).map((sym) => sym.name).join(' · ')}</p>
               )}
             </li>
           ))}
@@ -2489,6 +2571,224 @@ function ContextBudget({ budget }: { budget: NonNullable<Context['budget']> }) {
             ? '거의 찼습니다. 이대로 커지면 세션이 열리지 않습니다 — 에픽에서 끝난 이슈를 정리하거나, 이 에픽을 쪼개세요.'
             : `문서 ${budget.docs}건 · 이슈 ${budget.issues}건이 실려 있습니다. 에픽이 더 자라면 상한에 닿습니다.`}
         </p>
+      )}
+    </div>
+  )
+}
+
+/* ═══ 공유 브라우저 ═════════════════════════════════════════
+ *
+ * 크로미움 화면은 **renderer 위에 얹히는 네이티브 면**이다. 그래서 여기서 그리는
+ * 것은 «브라우저» 가 아니라 **브라우저가 앉을 자리**와 그 둘레의 손잡이뿐이다.
+ * 자리는 아래 `slot` 의 실제 좌표를 재서 main 에 알려 주고, 탭을 떠나면 감춘다 —
+ * 안 감추면 다른 화면 위에 웹페이지가 계속 떠 있다.
+ *
+ * 승인은 여기에 있다. **넘기기 버튼이 이 기능의 승인 파이프라인이다**(A-6) —
+ * 사람이 누르기 전까지 AI 는 주소조차 읽지 못한다.
+ */
+
+function BrowserPane() {
+  /**
+   * 다리가 **있는 것과 이 기능을 아는 것은 다른 이야기다.**
+   *
+   * 화면(SPA)과 데스크탑 껍데기는 따로 갱신된다 — 개발 중에는 Vite 가 화면만 갈아
+   * 끼우고 main·preload 는 앱을 다시 띄워야 바뀌며, 배포판에서는 사람이 앱을
+   * 업데이트하기 전까지 옛 껍데기에 새 화면이 붙는다. 그 상태에서 `browserState()`
+   * 를 그냥 부르면 **TypeError 가 effect 안에서 터져 화면 전체가 내려간다** —
+   * 증상은 「코딩 세션에 못 들어간다」로 보이고, 원인은 어디에도 안 적힌다.
+   */
+  const bridge = desktop()
+  const pane = bridge && typeof bridge.browserOpen === 'function' ? bridge : null
+  const slot = useRef<HTMLDivElement>(null)
+  const [state, setState] = useState<BrowserPaneState | null>(null)
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [activity, setActivity] = useState<BrowserPaneActivity[]>([])
+  const [note, setNote] = useState<string | null>(null)
+
+  /** 자리를 재서 알린다. 창 크기·레일 접기·탭 이동 — 무엇이든 바뀌면 다시 잰다. */
+  const report = useCallback(() => {
+    const el = slot.current
+    if (!pane || !el) return
+    const r = el.getBoundingClientRect()
+    if (r.width < 2 || r.height < 2) return
+    void pane.browserSetBounds({ x: r.left, y: r.top, width: r.width, height: r.height })
+  }, [pane])
+
+  useEffect(() => {
+    if (!pane) return
+    const el = slot.current
+    if (!el) return
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(el)
+    window.addEventListener('resize', report)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', report)
+      // 이 탭을 떠난다 — 네이티브 면을 내려야 대화가 다시 보인다.
+      void pane.browserSetBounds(null)
+    }
+  }, [pane, report])
+
+  useEffect(() => {
+    if (!pane) return
+    void pane.browserState().then(setState)
+    const offState = pane.onBrowserState((s) => {
+      setState(s)
+      // 열린 직후에는 자리를 아직 모른다 — 상태가 올 때마다 한 번 더 알린다.
+      report()
+    })
+    const offActivity = pane.onBrowserActivity((a) => setActivity((prev) => [...prev, a].slice(-40)))
+    return () => { offState(); offActivity() }
+  }, [pane, report])
+
+  // 주소창은 사람이 고치는 동안에는 건드리지 않는다 — 치는 중에 값이 되돌아가면 못 친다.
+  useEffect(() => {
+    if (!editing) setDraft(state?.url ?? '')
+  }, [state?.url, editing])
+
+  /**
+   * 웹으로 열었으면 **없는 기능이다.** 비활성 버튼을 보여 주지 않는다 —
+   * 연동이 없으면 컨트롤을 렌더하지 않는 것이 이 제품의 규칙이다(A-17).
+   */
+  if (!pane) {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+        <div className="mx-auto mt-16 max-w-md rounded-xl border border-line bg-panel p-5 text-center">
+          <p className="m-0 text-body-sm text-foreground">
+            {bridge ? '이 앱은 공유 브라우저를 모릅니다.' : '공유 브라우저는 데스크탑 앱에서만 열립니다.'}
+          </p>
+          <p className="m-0 mt-1.5 text-label text-ink-secondary">
+            {bridge
+              ? '화면은 새로 갈렸는데 앱 껍데기가 예전 것입니다. 앱을 다시 띄우면 이 자리에 브라우저가 뜹니다.'
+              : '브라우저 화면은 이 컴퓨터에서 뜨고, AI 는 그 화면을 봅니다 — 서버가 대신 열 수 있는 것이 아닙니다.'}
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  const open = async (raw: string) => {
+    const url = raw.trim()
+    if (!url) return
+    setNote(null)
+    try {
+      setState(await pane.browserOpen(url))
+      setEditing(false)
+      report()
+    } catch (e) { setNote(e instanceof Error ? e.message : String(e)) }
+  }
+
+  const granted = state?.granted === true
+  const blockedRecently = activity.filter((a) => a.blocked).slice(-1)[0]
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* 주소줄 — 사람의 손. AI 는 이 줄을 못 만진다. */}
+      <div className="flex flex-none items-center gap-1.5 border-b border-line bg-panel px-3 py-2">
+        {(['back', 'forward', 'reload'] as const).map((where) => (
+          <button
+            key={where}
+            onClick={() => void pane.browserGo(where)}
+            disabled={where === 'back' ? !state?.canGoBack : where === 'forward' ? !state?.canGoForward : !state?.open}
+            className="rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset disabled:opacity-40"
+          >
+            {where === 'back' ? '뒤로' : where === 'forward' ? '앞으로' : '새로고침'}
+          </button>
+        ))}
+        <input
+          value={draft}
+          onChange={(e) => { setDraft(e.target.value); setEditing(true) }}
+          onBlur={() => setEditing(false)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void open(draft) }}
+          placeholder="주소를 입력하고 Enter — 예: localhost:5173"
+          aria-label="주소"
+          className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
+        />
+        {state?.open && (
+          <button
+            onClick={() => { void pane.browserClose(); setActivity([]) }}
+            className="rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset"
+          >
+            닫기
+          </button>
+        )}
+      </div>
+
+      {/* 넘기기 — **이 줄이 승인이다.** 무엇을 넘기는지 오리진을 그대로 보여 준다. */}
+      <div className={cn(
+        'flex flex-none items-center gap-2 border-b px-3 py-2',
+        granted ? 'border-ai-line bg-ai-surface' : 'border-line bg-panel',
+      )}>
+        <Icon paths={granted ? icons.check : icons.info} size={13} className={cn('flex-none', granted ? 'text-accent' : 'text-ink-secondary')} />
+        <p className="m-0 min-w-0 flex-1 text-label text-foreground">
+          {!state?.open
+            ? '주소를 열면 이 세션에 넘길 수 있습니다.'
+            : granted
+            ? <>이 세션이 <span className="font-mono text-mono-sm font-semibold">{state.origin}</span> 를 읽고 조작할 수 있습니다.</>
+            : <>AI 는 아직 이 페이지를 보지 못합니다 — <span className="font-mono text-mono-sm">{state.origin}</span> 를 넘겨야 주소부터 보입니다.</>}
+        </p>
+        {state?.open && (
+          <button
+            onClick={async () => setState(await pane.browserGrant(!granted))}
+            className={cn(
+              'flex-none rounded-md px-2.5 py-1 text-label font-semibold',
+              granted ? 'border border-line text-foreground hover:bg-inset' : 'bg-accent text-on-accent hover:opacity-90',
+            )}
+          >
+            {granted ? '넘기기 거두기' : 'AI에 넘기기'}
+          </button>
+        )}
+        {granted && (
+          <label className="flex flex-none items-center gap-1.5 text-label text-ink-secondary">
+            <input
+              type="checkbox"
+              checked={state?.evalAllowed === true}
+              onChange={async (e) => setState(await pane.browserAllowEval(e.target.checked))}
+            />
+            값·스크립트 허용
+          </label>
+        )}
+      </div>
+
+      {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-3 py-2 text-body-sm text-danger">{note}</p>}
+      {blockedRecently && (
+        <p className="m-0 flex-none border-b border-line bg-warning-surface px-3 py-2 text-label text-warning">
+          AI 가 «{blockedRecently.blocked}» 에서 멈췄습니다 — 위 스위치를 켜 주면 이어서 합니다.
+          {blockedRecently.detail ? ` (${blockedRecently.detail})` : ''}
+        </p>
+      )}
+
+      {/*
+        브라우저가 앉을 자리. **비어 있는 것이 정상이다** — 네이티브 면이 이 위를 덮는다.
+        안 열렸을 때만 안내가 보인다.
+      */}
+      <div ref={slot} className="relative min-h-0 min-w-0 flex-1 bg-canvas">
+        {!state?.open && (
+          <div className="absolute inset-0 grid place-items-center px-6 text-center">
+            <div className="max-w-md">
+              <p className="m-0 text-body-sm text-foreground">브라우저가 열려 있지 않습니다.</p>
+              <p className="m-0 mt-1.5 text-label text-ink-secondary">
+                주소를 열면 이 자리에 뜹니다. 사람과 AI 가 <strong className="font-semibold text-foreground">같은 화면</strong>을 봅니다 —
+                AI 는 넘겨받은 뒤에야 읽고 조작할 수 있고, 무엇을 했는지는 아래에 남습니다.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* AI 가 방금 한 일. 대화 쪽 타임라인과 별개로, **창 옆에** 있어야 하는 줄이다. */}
+      {activity.length > 0 && (
+        <div className="max-h-28 flex-none overflow-y-auto border-t border-line bg-panel px-3 py-2">
+          {activity.slice().reverse().map((a, i) => (
+            <p key={`${a.at}-${i}`} className="m-0 flex gap-2 text-label text-ink-secondary">
+              <span className="flex-none font-mono text-mono-sm">{new Date(a.at).toLocaleTimeString()}</span>
+              <span className={cn('flex-none font-semibold', a.blocked ? 'text-warning' : 'text-foreground')}>{a.action}</span>
+              <span className="min-w-0 truncate">{a.detail ?? ''}</span>
+            </p>
+          ))}
+        </div>
       )}
     </div>
   )

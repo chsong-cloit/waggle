@@ -55,6 +55,7 @@ export const ErrorCode = z.enum([
   'deferred',             // 보내지 못했습니다 — 연결되면 다시 보냅니다. (클라이언트 전용)
   'target_gone',          // 대상이 사라졌습니다.
   'validation_failed',    // 입력을 확인해 주세요.
+  'tool_failed',          // 바깥 도구(MCP)가 실패했습니다 — 사유는 detail 로.
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>
 
@@ -75,6 +76,7 @@ export const ERROR_MESSAGE: Readonly<Record<ErrorCode, string>> = Object.freeze(
   deferred: '보내지 못했습니다 — 연결되면 다시 보냅니다.',
   target_gone: '대상이 사라졌습니다.',
   validation_failed: '입력을 확인해 주세요.',
+  tool_failed: '바깥 도구가 답하지 못했습니다.',
 })
 
 export const ApiError = z

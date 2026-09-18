@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { Markdown } from '@/components/markdown'
+import { groupByOrigin, originGroup } from '@/lib/skill-origin'
+import { SkillImport } from '@/screens/skill-import'
 
 /**
  * `skills` — 스킬(R-70~R-76). 시안 Skill1~4.
@@ -24,6 +27,8 @@ interface Skill {
   published: boolean
   ownerId: string
   currentVersionId: string | null
+  /** 어디서 왔나 — `waggle` · `bmad/bmm@6.11.0` · `가져오기: …`. 없으면 화면에서 만든 것. */
+  origin?: string | null
 }
 
 interface Step {
@@ -36,6 +41,16 @@ interface Step {
 
 interface SkillFull extends Skill {
   currentSteps: Step[]
+  /** `SKILL.md` 의 본문 — 단계 칸에 안 들어가는 절차. 밖에서 온 스킬은 여기에 전부 있다. */
+  currentBody: string
+  /**
+   * 딸린 파일 — 목록만. 내용은 눌렀을 때 한 장씩 가져온다.
+   *
+   * **없을 수 있다.** 화면과 서버는 따로 올라간다 — 이 칸을 아직 안 주는 서버를 보는
+   * 화면이 실제로 있었고, 그때 `skill.files.length` 가 렌더 도중 터져서 창이 통째로
+   * 비었다(React 19 는 경계가 없으면 뿌리째 내린다). 아래 `versions?` 와 같은 이유다.
+   */
+  files?: Array<{ path: string; bytes: number }>
   versions?: Array<{ id: string; seq: number }>
 }
 
@@ -58,6 +73,8 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [q, setQ] = useState('')
 
   const me = getMe()
   const isAdmin = me?.user.role === 'admin'
@@ -76,8 +93,17 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
 
   useEffect(() => { void load() }, [load])
 
-  const common = skills.filter((s) => s.published)
-  const mine = skills.filter((s) => !s.published && s.ownerId === me?.user.id)
+  /**
+   * **찾을 수 있어야 고를 수 있다.** 함께 실려 오는 스킬이 예순 장을 넘으면서 목록이
+   * 한 화면을 넘겼다 — 이름으로 거르고, 출처로 묶어 접어 둔다.
+   */
+  const hit = (s: Skill) => {
+    const t = q.trim().toLowerCase()
+    return t === '' || s.name.toLowerCase().includes(t) || s.descript.toLowerCase().includes(t)
+  }
+  const common = useMemo(() => groupByOrigin(skills.filter((s) => s.published && hit(s))), [skills, q])
+  const mine = useMemo(() => groupByOrigin(skills.filter((s) => !s.published && s.ownerId === me?.user.id && hit(s))), [skills, q, me?.user.id])
+  const found = common.reduce((n, g) => n + g.items.length, 0) + mine.reduce((n, g) => n + g.items.length, 0)
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
@@ -86,6 +112,13 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
           <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">스킬</span>
           <div className="flex-1" />
           <button
+            onClick={() => setImporting(true)}
+            disabled={offline}
+            className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+          >
+            가져오기
+          </button>
+          <button
             onClick={() => setCreating(true)}
             disabled={offline}
             className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -93,22 +126,44 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
             새 스킬
           </button>
         </div>
+        <div className="flex-none border-b border-line px-2 py-1.5">
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label="스킬 찾기"
+            placeholder="이름·설명으로 찾기"
+            className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
+          />
+        </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {skills.length === 0 && (
             <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">
               아직 스킬이 없습니다. 같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정하세요.
             </p>
           )}
+          {skills.length > 0 && found === 0 && (
+            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">«{q}» 에 맞는 스킬이 없습니다.</p>
+          )}
           {common.length > 0 && (
             <>
               <p className="m-0 px-1 pb-1 pt-2 text-label tracking-[0.06em] text-ink-secondary">공통 (관리자 배포)</p>
-              {common.map((s) => <SkillLink key={s.id} s={s} on={openId === s.id} onClick={() => setOpenId(s.id)} />)}
+              {common.map((g) => (
+                <OriginSection
+                  key={g.group.key} group={g.group} items={g.items} openId={openId}
+                  onPick={setOpenId} searching={q.trim() !== ''}
+                />
+              ))}
             </>
           )}
           {mine.length > 0 && (
             <>
               <p className="m-0 px-1 pb-1 pt-3 text-label tracking-[0.06em] text-ink-secondary">내 것</p>
-              {mine.map((s) => <SkillLink key={s.id} s={s} on={openId === s.id} onClick={() => setOpenId(s.id)} />)}
+              {mine.map((g) => (
+                <OriginSection
+                  key={g.group.key} group={g.group} items={g.items} openId={openId}
+                  onPick={setOpenId} searching={q.trim() !== ''}
+                />
+              ))}
             </>
           )}
         </div>
@@ -129,6 +184,49 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
           onCreated={(id) => { setCreating(false); setOpenId(id); void load() }}
         />
       )}
+
+      {importing && (
+        <SkillImport
+          isAdmin={isAdmin}
+          onClose={() => setImporting(false)}
+          onImported={(id) => { if (id) setOpenId(id); void load() }}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
+ * 출처 한 묶음 — 접어 둔다.
+ *
+ * 함께 실려 오는 BMAD 만 예순 장이 넘는다. 전부 펴 두면 자기가 만든 스킬이 스크롤
+ * 저 아래로 밀린다. **찾는 중에는 접지 않는다** — 걸러 놓고 또 펴게 하면 두 번 일이다.
+ */
+function OriginSection({
+  group, items, openId, onPick, searching,
+}: {
+  group: { key: string; label: string; version: string | null }
+  items: Skill[]
+  openId: string | null
+  onPick: (id: string) => void
+  searching: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const shown = open || searching || items.some((s) => s.id === openId)
+  return (
+    <div className="mt-1">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={shown}
+        className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+      >
+        <span aria-hidden="true">{shown ? '▾' : '▸'}</span>
+        <span className="truncate">{group.label}</span>
+        {group.version && <span className="font-mono text-mono-sm">{group.version}</span>}
+        <span className="flex-1" />
+        <span className="font-mono text-mono-sm">{items.length}</span>
+      </button>
+      {shown && items.map((s) => <SkillLink key={s.id} s={s} on={openId === s.id} onClick={() => onPick(s.id)} />)}
     </div>
   )
 }
@@ -241,11 +339,74 @@ function VersionHistory({ skillId, versions }: { skillId: string; versions: Arra
   )
 }
 
+/**
+ * 딸린 파일 — **눌러야 가져온다.**
+ *
+ * BMAD 스킬 한 장에 파일이 스무 장까지 딸린다(단계·템플릿·체크리스트). 상세를 열 때
+ * 전부 받으면 목록을 훑는 것만으로 수 MB 가 오간다. 목록은 크기까지만, 내용은 고른 한 장만.
+ */
+function SkillFiles({ skillId, files }: { skillId: string; files: Array<{ path: string; bytes: number }> }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const [text, setText] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  const show = async (path: string) => {
+    if (open === path) { setOpen(null); return }
+    setOpen(path); setText(null); setErr(null)
+    try {
+      const r = await api.get<{ content: string }>(`/api/skills/${skillId}/file?path=${encodeURIComponent(path)}`)
+      setText(r.content)
+    } catch (e) { setErr((e as ApiError).message) }
+  }
+
+  return (
+    <section className="mb-4">
+      <div className="flex items-center gap-2">
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">딸린 파일</h2>
+        <span className="font-mono text-mono-sm text-ink-secondary">{files.length}</span>
+        <span className="h-px flex-1 bg-line" />
+      </div>
+      <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+        본문이 가리키는 자료입니다. 스킬을 돌릴 때 필요한 것만 읽습니다 — 한꺼번에 싣지 않습니다.
+      </p>
+      <ul className="m-0 mt-2 list-none">
+        {files.map((f) => (
+          <li key={f.path} className="border-b border-line last:border-b-0">
+            <button
+              onClick={() => void show(f.path)}
+              aria-expanded={open === f.path}
+              className="flex w-full items-center gap-2 px-0 py-1 text-left"
+            >
+              <span className="min-w-0 flex-1 truncate font-mono text-mono-sm text-foreground">{f.path}</span>
+              <span className="flex-none font-mono text-mono-sm text-ink-secondary">
+                {f.bytes < 1024 ? `${f.bytes}B` : `${Math.round(f.bytes / 1024)}KB`}
+              </span>
+            </button>
+            {open === f.path && (
+              <div className="pb-2">
+                {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
+                {!err && text === null && <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
+                {text !== null && (
+                  <pre className="m-0 max-h-96 overflow-auto rounded-md border border-line bg-code-surface px-2 py-1.5 font-mono text-mono-sm text-foreground">
+                    {text}
+                  </pre>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function SkillDetail({
   skillId, isAdmin, meId, offline, onChanged,
 }: { skillId: string; isAdmin: boolean; meId: string | null; offline: boolean; onChanged: () => void }) {
   const [skill, setSkill] = useState<SkillFull | null>(null)
   const [steps, setSteps] = useState<Step[]>([])
+  const [body, setBody] = useState('')
+  const [editingBody, setEditingBody] = useState(false)
   const [validation, setValidation] = useState<ValidateResult | null>(null)
   const [test, setTest] = useState<TestResult | null>(null)
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
@@ -255,6 +416,8 @@ function SkillDetail({
       const s = await api.get<SkillFull>(`/api/skills/${skillId}`)
       setSkill(s)
       setSteps(s.currentSteps ?? [])
+      setBody(s.currentBody ?? '')
+      setEditingBody(false)
     } catch (e) {
       setNote({ tone: 'bad', text: (e as ApiError).message })
     }
@@ -264,8 +427,15 @@ function SkillDetail({
 
   if (!skill) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
 
-  // 팀원은 실행만 한다 — 편집 컨트롤을 회색으로 남기지 않고 그리지 않는다
-  const canEdit = !skill.published ? skill.ownerId === meId : isAdmin
+  /**
+   * 팀원은 실행만 한다 — 편집 컨트롤을 회색으로 남기지 않고 그리지 않는다.
+   *
+   * **주인만이다.** 전에는 배포된 스킬을 관리자면 고칠 수 있는 것처럼 그렸는데, 서버는
+   * 소유자에게만 판을 열어 준다 — 함께 실려 오는 스킬(주인 없음)에서 「저장」을 누르면
+   * 403 이 났다. 고치는 길은 복제다.
+   */
+  const canEdit = skill.ownerId === meId
+  const origin = originGroup(skill.origin)
 
   const move = (i: number, d: -1 | 1) => {
     setSteps((p) => {
@@ -279,7 +449,7 @@ function SkillDetail({
 
   const saveVersion = async () => {
     try {
-      await api.post(`/api/skills/${skillId}/versions`, { steps })
+      await api.post(`/api/skills/${skillId}/versions`, { steps, body })
       setNote({ tone: 'ok', text: '새 버전으로 저장했습니다.' })
       await load(); onChanged()
     } catch (e) {
@@ -292,6 +462,11 @@ function SkillDetail({
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">{skill.name}</h1>
         {skill.published && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">공통</span>}
+        {skill.origin && (
+          <span className="rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">
+            {origin.label}{origin.version ? ` ${origin.version}` : ''}
+          </span>
+        )}
         <div className="flex-1" />
 
         {canEdit && (
@@ -328,11 +503,12 @@ function SkillDetail({
         {!canEdit && (
           <button
             onClick={async () => {
+              // **서버가 통째로 복제한다.** 화면에서 「만들기 + 단계 저장」으로 하면
+              // 본문과 딸린 파일이 빠진 껍데기가 생긴다 — BMAD 스킬이 그랬다.
               try {
-                const c = await api.post<{ id: string }>('/api/skills', { name: `${skill.name} (내 것)`, descript: skill.descript })
-                await api.post(`/api/skills/${c.id}/versions`, { steps })
+                await api.post<{ id: string }>(`/api/skills/${skillId}/clone`, {})
                 onChanged()
-                setNote({ tone: 'ok', text: '내 것으로 복제했습니다.' })
+                setNote({ tone: 'ok', text: '내 것으로 복제했습니다. 왼쪽 «내 것»에서 고치세요.' })
               } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
             }}
             disabled={offline}
@@ -421,6 +597,43 @@ function SkillDetail({
           </div>
         )}
 
+        {/*
+          **본문이 절차인 스킬이 있다.** 밖에서 온 스킬(Claude 스킬·BMAD)은 단계 칸을 안 쓰고
+          본문에 전부 적는다. 본문을 안 그리면 그 스킬들은 화면에서 «빈 스킬» 로 보인다.
+        */}
+        {(body || canEdit) && (
+          <section className="mb-4">
+            <div className="flex items-center gap-2">
+              <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">본문</h2>
+              <span className="font-mono text-mono-sm text-ink-secondary">{body.length.toLocaleString('ko-KR')}자</span>
+              <span className="h-px flex-1 bg-line" />
+              {canEdit && (
+                <button
+                  onClick={() => setEditingBody((v) => !v)}
+                  className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                >
+                  {editingBody ? '그려 보기' : '고치기'}
+                </button>
+              )}
+            </div>
+            {editingBody
+              ? (
+                <textarea
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                  rows={16}
+                  aria-label="스킬 본문"
+                  className="mt-2 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
+                />
+              )
+              : body
+                ? <div className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2"><Markdown text={body} /></div>
+                : <p className="m-0 mt-2 text-body-sm text-ink-secondary">본문이 없습니다. 절차를 글로 적으면 그대로 모델에게 갑니다.</p>}
+          </section>
+        )}
+
+        {(skill.files?.length ?? 0) > 0 && <SkillFiles skillId={skill.id} files={skill.files ?? []} />}
+
         <div className="flex items-center gap-2">
           <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">단계</h2>
           <span className="font-mono text-mono-sm text-ink-secondary">{steps.length}</span>
@@ -428,7 +641,11 @@ function SkillDetail({
         </div>
 
         {steps.length === 0
-          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 단계가 없습니다.</p>
+          ? (
+            <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+              {body ? '단계 선언 없이 본문이 절차입니다. 나눠 두고 싶으면 단계를 더하세요.' : '아직 단계가 없습니다.'}
+            </p>
+          )
           : (
             <ol className="m-0 mt-2 list-none">
               {steps.map((s, i) => (

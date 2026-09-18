@@ -5,6 +5,7 @@ import {
 } from '@waggle/contracts'
 import { loadConfig } from '../../config.js'
 import { ulid } from 'ulid'
+import { closedSince, isOpen, openSet } from '../code-session/paths.js'
 import { BrokerSession } from './broker.session.js'
 
 /**
@@ -30,10 +31,19 @@ interface Pending {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: NodeJS.Timeout
+  /** 어느 폴더에서 도는 일인가. 그 폴더가 닫히면 **이것만** 끊는다. */
+  workdir: string | null
 }
 
 interface Connection {
-  workdir: string
+  /**
+   * 앱이 지금 열어 둔 폴더들 — **맨 앞이 가장 최근에 연 것.**
+   *
+   * 예전에는 `workdir` 하나였다. 그래서 에픽이 다른 세션을 번갈아 열면 그때마다
+   * 폴더가 갈아 끼워졌고, 앞 세션에서 돌던 명령이 전부 버려졌다. 폴더는 사람의
+   * 성질이 아니라 **세션의 성질**이라 목록이어야 한다.
+   */
+  workdirs: string[]
   lastSeen: number
   /** 아직 앱이 가져가지 않은 명령. */
   queue: BrokerCommand[]
@@ -72,27 +82,35 @@ export class BrokerHub {
 
   /* ── 앱 쪽 ─────────────────────────────────────────── */
 
-  /** 앱이 붙었다. 이미 있으면 폴더만 갱신한다(앱이 다른 폴더를 승인했을 수 있다). */
-  hello(userId: string, workdir: string): void {
+  /**
+   * 앱이 붙었다 — **열어 둔 폴더 전부**를 알린다.
+   *
+   * 목록이 통째로 온다. 그래서 «더해진 폴더» 는 그냥 더해지고, **빠진 폴더만**
+   * 닫힌 것으로 본다. 예전에는 폴더 하나만 오고 그것이 달라지면 진행 중이던
+   * 명령을 **전부** 버렸다 — 세션 A 가 테스트를 돌리는 중에 사람이 세션 B 를
+   * 열기만 해도 A 가 죽었고, 화면에는 「승인 폴더가 바뀌었습니다」만 남았다.
+   */
+  hello(userId: string, workdirs: string[]): void {
+    const next = openSet(workdirs)
+    if (next.length === 0) return
+
     const existing = this.connections.get(userId)
     if (existing) {
-      if (existing.workdir !== workdir) {
-        // 폴더가 바뀌면 진행 중이던 것은 **버린다.** 다른 폴더에서 이어 실행하면
-        // 그건 사람이 승인한 일이 아니다.
-        this.dropPending(existing, `승인 폴더가 ${workdir} 로 바뀌었습니다`)
-        existing.workdir = workdir
-      }
+      // 닫힌 폴더에서 돌던 것만 끊는다. 다른 폴더의 일은 아무 일 없이 계속 간다.
+      const closed = closedSince(existing.workdirs, next)
+      existing.workdirs = next
       existing.lastSeen = Date.now()
+      if (closed.length > 0) this.dropIn(existing, closed)
       return
     }
     this.connections.set(userId, {
-      workdir,
+      workdirs: next,
       lastSeen: Date.now(),
       queue: [],
       waiters: [],
       pending: new Map(),
     })
-    this.log.log({ userId, workdir }, '브로커 연결')
+    this.log.log({ userId, workdirs: next }, '브로커 연결')
   }
 
   /** 앱이 떠났다. 기다리던 것을 **즉시** 끊는다 — 타임아웃까지 붙잡고 있지 않는다. */
@@ -159,9 +177,15 @@ export class BrokerHub {
 
   /* ── 서버 쪽 ───────────────────────────────────────── */
 
-  /** 그 사람의 컴퓨터로 향하는 손잡이. 연결이 없어도 준다 — `available()` 로 묻는다. */
-  for(userId: string): BrokerSession {
-    return new BrokerSession(this, userId)
+  /**
+   * 그 사람의 컴퓨터로 향하는 손잡이. 연결이 없어도 준다 — `available()` 로 묻는다.
+   *
+   * @param workdir 이 손잡이를 **한 폴더에 묶는다.** 세션이 있는 자리에서는 반드시
+   *   그 세션이 승인한 폴더를 준다 — 안 주면 앱이 가장 최근에 연 폴더로 가고,
+   *   그 폴더는 **사람이 방금 연 다른 세션의 것**일 수 있다.
+   */
+  for(userId: string, workdir?: string | null): BrokerSession {
+    return new BrokerSession(this, userId, workdir ?? null)
   }
 
   online(userId: string): boolean {
@@ -174,16 +198,50 @@ export class BrokerHub {
     return true
   }
 
+  /** 가장 최근에 연 폴더 — 화면이 「지금 이 폴더를 보고 있습니다」로 쓴다. */
   workdirOf(userId: string): string | null {
-    return this.online(userId) ? (this.connections.get(userId)?.workdir ?? null) : null
+    return this.workdirsOf(userId)[0] ?? null
   }
 
-  /** 명령 하나를 그 사람의 컴퓨터에서 실행하고 결과를 기다린다. */
-  call<T>(userId: string, op: BrokerOp, args: unknown): Promise<T> {
+  /** 앱이 지금 열어 둔 폴더 전부. 연결이 없으면 빈 목록이다. */
+  workdirsOf(userId: string): string[] {
+    return this.online(userId) ? [...(this.connections.get(userId)?.workdirs ?? [])] : []
+  }
+
+  /**
+   * 앱이 **이 폴더**를 열고 있는가.
+   *
+   * 「붙어 있는가」와 다른 질문이다. 앱은 켜져 있는데 이 세션의 폴더만 안 열려
+   * 있을 수 있고, 그때 사람에게 할 말은 「앱을 켜세요」가 아니다.
+   */
+  serves(userId: string, workdir: string): boolean {
+    return isOpen(this.workdirsOf(userId), workdir)
+  }
+
+  /**
+   * 명령 하나를 그 사람의 컴퓨터에서 실행하고 결과를 기다린다.
+   *
+   * @param workdir 어느 폴더에서 돌 것인가. 세션에 묶인 호출은 그 세션이 승인한
+   *   폴더를 준다 — 주지 않으면 **가장 최근에 연 폴더**로 간다. 폴더가 뜻 없는
+   *   일(`mcp`)은 아예 붙이지 않는다.
+   */
+  call<T>(userId: string, op: BrokerOp, args: unknown, workdir?: string): Promise<T> {
     if (!this.online(userId)) throw new BrokerUnavailable('연결 없음')
     const conn = this.connections.get(userId)!
+
+    // `mcp` 는 작업 폴더 밖의 명령이다(`npx …`) — 붙일 폴더가 없다.
+    const root = op === 'mcp' ? null : (workdir ?? conn.workdirs[0] ?? null)
+    if (root && !isOpen(conn.workdirs, root)) {
+      // **여기서 말해 준다.** 안 그러면 앱이 엉뚱한 폴더에서 실행하거나,
+      // 「응답이 없습니다」로 150초 뒤에 죽는다 — 둘 다 이유가 안 남는다.
+      throw new BrokerUnavailable(
+        `데스크탑 앱이 «${root}» 를 열고 있지 않습니다` +
+        (conn.workdirs.length > 0 ? ` (지금 열린 폴더: ${conn.workdirs.join(' · ')})` : ''),
+      )
+    }
+
     const callId = ulid()
-    const command: BrokerCommand = { callId, op, args }
+    const command: BrokerCommand = { callId, op, args, ...(root ? { workdir: root } : {}) }
 
     if (conn.queue.length >= QUEUE_CAP) {
       throw new BrokerUnavailable(`가져가지 않은 명령이 ${QUEUE_CAP}개를 넘었습니다 — 앱이 따라오지 못하고 있습니다`)
@@ -196,6 +254,7 @@ export class BrokerHub {
         reject(new BrokerUnavailable(`${op} 응답이 없습니다`))
       }, loadConfig().BROKER_TIMEOUT_MS)
       conn.pending.set(callId, {
+        workdir: root,
         resolve: ((v: unknown) => {
           // **한 왕복이 얼마였는지 남긴다.** 모델은 1.5초인데 턴은 몇 분이었다 —
           // 그 사이가 어디로 갔는지 볼 수단이 없었다.
@@ -224,4 +283,18 @@ export class BrokerHub {
     conn.pending.clear()
     conn.queue.length = 0
   }
+
+  /** 닫힌 폴더에서 돌던 것만 끊는다 — 옆 폴더의 세션은 건드리지 않는다. */
+  private dropIn(conn: Connection, closed: string[]): void {
+    const inClosed = (w: string | null | undefined): boolean => !!w && isOpen(closed, w)
+
+    for (const [callId, pending] of conn.pending) {
+      if (!inClosed(pending.workdir)) continue
+      conn.pending.delete(callId)
+      clearTimeout(pending.timer)
+      pending.reject(new BrokerUnavailable(`승인 폴더 ${pending.workdir} 가 닫혔습니다`))
+    }
+    conn.queue = conn.queue.filter((c) => !inClosed(c.workdir))
+  }
 }
+

@@ -119,14 +119,52 @@ export const BrokerOp = z.enum([
   'repoMap',
   'symbols',
   'impact',
+
+  /**
+   * 바깥 도구(MCP) 한 번 부르기 — **`stdio` 서버는 그 사람 컴퓨터에서 돈다.**
+   *
+   * 개인이 등록한 MCP 서버는 대개 `npx …` 같은 로컬 명령이다. 서버가 그걸 띄우면
+   * ① 서버 컨테이너에 그 도구가 있어야 하고 ② 그 사람의 로컬 자원(브라우저·파일·사내
+   * VPN)에 서버가 닿아야 한다 — 둘 다 우리가 하지 않기로 한 것이다(A-14·A-18).
+   *
+   * 앱은 `key` 마다 프로세스를 **하나만** 띄워 들고 있다가, 놀면 스스로 정리한다.
+   */
+  'mcp',
+
+  /**
+   * 공유 브라우저 한 번 만지기 — **그 사람 화면에 떠 있는 창이다.**
+   *
+   * 머리 없는 브라우저를 서버에서 돌리지 않는 이유는 `browser.ts` 에 적혀 있다.
+   * 요약하면 셋이다: 로그인이 그 사람 것이고, 사람이 봐야 하고, 사람이 거들어야 한다.
+   *
+   * 인자는 `BrowserArgs` — 행위가 열다섯이라 op 를 열다섯 개 늘리는 대신 판별자
+   * 하나로 묶었다(`mcp` 가 `method` 로 묶은 것과 같다).
+   */
+  'browser',
 ])
 export type BrokerOp = z.infer<typeof BrokerOp>
 
-/** 서버 → 앱. `callId` 는 결과를 짝지을 때 쓴다. */
+/**
+ * 서버 → 앱. `callId` 는 결과를 짝지을 때 쓴다.
+ *
+ * ## `workdir` 가 명령에 붙어 있는 이유
+ *
+ * 연결은 **사람 한 명**이고, 그 사람은 세션을 여럿 연다 — 에픽마다 저장소가
+ * 다르면 승인한 폴더도 다르다. 예전에는 폴더가 «연결의 성질» 이라 세션을 하나
+ * 열 때마다 앱이 폴더를 갈아 끼웠고, 그 순간 **다른 세션의 진행 중인 명령이
+ * 통째로 버려졌다** — 「승인 폴더가 … 로 바뀌었습니다」.
+ *
+ * 폴더는 연결이 아니라 **명령의 성질**이다. 여기 붙어 오면 앱은 세션 A 의 읽기와
+ * 세션 B 의 테스트를 같은 시간에, 각자의 폴더에서 돌릴 수 있다.
+ *
+ * 없으면 앱이 **가장 최근에 연 폴더**에서 돈다 — 폴더가 뜻 없는 작업(`mcp`)과
+ * 폴더를 모르는 예전 호출부를 위해서다.
+ */
 export const BrokerCommand = z.object({
   callId: z.string().min(1),
   op: BrokerOp,
   args: z.unknown(),
+  workdir: z.string().min(1).optional(),
 })
 export type BrokerCommand = z.infer<typeof BrokerCommand>
 
@@ -142,11 +180,33 @@ export type BrokerResult = z.infer<typeof BrokerResult>
 export const BrokerResults = z.object({ results: z.array(BrokerResult).max(50) }).strict()
 
 /**
- * 앱 → 서버, 연결 시작. **승인한 폴더를 함께 알린다** —
- * 서버는 그 경로를 화면에 그대로 보여 준다(승인한 폴더와 실제 열린 폴더가
- * 다르면 사람은 엉뚱한 폴더의 설명을 자기 저장소 설명으로 읽는다).
+ * 한 사람의 앱이 **동시에 열어 둘 수 있는 폴더 수.**
+ *
+ * 세션을 열 때마다 그 세션의 승인 폴더가 목록에 더해진다. 상한이 없으면 앱을
+ * 켜 둔 채 세션을 백 개 열었을 때 그 목록이 그대로 자란다 — 승인 경계는 좁을수록
+ * 좋다. 넘치면 **가장 오래 안 쓴 것**부터 닫히고, 그 폴더를 쓰던 세션은 다음
+ * 호출에서 「앱이 이 폴더를 열고 있지 않습니다」를 듣는다(화면에서 그 세션을
+ * 다시 열면 그 자리에서 복구된다).
  */
-export const BrokerHello = z.object({ workdir: z.string().min(1) }).strict()
+export const MAX_OPEN_WORKDIRS = 16
+
+/**
+ * 앱 → 서버, 연결 시작. **열어 둔 폴더를 함께 알린다** —
+ * 서버는 그 경로를 화면에 그대로 보여 주고, 명령을 그중 한 폴더로 보낸다
+ * (승인한 폴더와 실제 열린 폴더가 다르면 사람은 엉뚱한 폴더의 설명을
+ * 자기 저장소 설명으로 읽는다).
+ */
+export const BrokerHello = z.object({
+  /** 가장 최근에 연 폴더. 폴더를 지정하지 않은 명령이 여기서 돈다. */
+  workdir: z.string().min(1),
+  /**
+   * 앱이 **지금 열어 둔 폴더 전부.** 매번 전체 목록을 보낸다 — 서버는 이걸
+   * 그대로 «이 사람이 여는 폴더» 로 삼으므로, 빠진 것은 닫힌 것으로 본다.
+   *
+   * 없으면 `workdir` 하나만 열려 있는 것으로 친다(예전 앱).
+   */
+  workdirs: z.array(z.string().min(1)).max(MAX_OPEN_WORKDIRS).optional(),
+}).strict()
 export type BrokerHello = z.infer<typeof BrokerHello>
 
 /**
@@ -158,3 +218,19 @@ export const BrokerCommands = z.object({
   reconnect: z.boolean().optional(),
 })
 export type BrokerCommands = z.infer<typeof BrokerCommands>
+
+/**
+ * `mcp` 작업의 인자 — JSON-RPC 한 번.
+ *
+ * 핸드셰이크(`initialize`)는 **앱이 알아서** 한다. 서버는 「이 도구 불러 줘」만 말한다.
+ */
+export const BrokerMcpArgs = z.object({
+  /** 등록 id — 이 열쇠로 프로세스를 하나만 띄운다. */
+  key: z.string().min(1).max(64),
+  command: z.string().min(1).max(200),
+  args: z.array(z.string().max(500)).max(32).default([]),
+  env: z.record(z.string().min(1).max(64), z.string().max(4_000)).default({}),
+  method: z.string().min(1).max(64),
+  params: z.unknown().optional(),
+}).strict()
+export type BrokerMcpArgs = z.infer<typeof BrokerMcpArgs>

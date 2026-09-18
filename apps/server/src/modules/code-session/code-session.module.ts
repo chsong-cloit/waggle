@@ -5,7 +5,7 @@ import { CodeSessionController } from './code-session.controller.js'
 import { LlmModule } from '../llm/llm.module.js'
 import { WorkModule } from '../work/work.module.js'
 import { AgentService } from './agent.service.js'
-import { McpClient } from './mcp.client.js'
+import { McpModule } from '../mcp/mcp.module.js'
 
 /**
  * 코딩 세션 모듈 — `code-session` 화면(R-43~R-58).
@@ -16,9 +16,11 @@ import { McpClient } from './mcp.client.js'
 @Module({
   // WorkModule — 이슈 상태·코멘트의 **쓰기 경로는 거기 하나뿐이다.** 세션이 따로
   // 만들면 전이 검증과 활동 기록을 두 번 짜게 되고, 언젠가 한쪽만 고쳐진다.
-  imports: [LlmModule, WorkModule],
+  // McpModule — 바깥 도구는 이제 **화면에서 등록**한다. 클라이언트를 여기서 들고 있지
+  // 않고 그 모듈에서 받아 쓴다(A-1: 남의 모듈 속살을 직접 주입하지 않는다).
+  imports: [LlmModule, WorkModule, McpModule],
   controllers: [CodeSessionController],
-  providers: [CodeSessionService, CodeIndexService, AgentService, McpClient],
+  providers: [CodeSessionService, CodeIndexService, AgentService],
   exports: [CodeSessionService, CodeIndexService],
 })
 export class CodeSessionModule {}

@@ -1,30 +1,29 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common'
+import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 import { ulid } from 'ulid'
+import { SKILL_FILE_BYTES, type SkillImportFile } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
-
-/** 화면이 그리는 단계의 모양 — `SkillVersion.steps` 의 원소. */
-interface SkillStep {
-  title: string
-  /** «필요한 값» — `expandSkillCommand` 가 목록으로 읽는다. **문자열 배열이어야 한다.** */
-  inputs?: string[]
-  grounds?: string[]
-  ask?: string
-  check?: string
-  /** 이 단계의 지시문. 화면은 안 그리고 프롬프트가 읽는다. */
-  note?: string
-}
+import { contentDigest, readSkillPackages, seedCandidates, type ParsedSkill } from './skill-package.js'
 
 /**
  * 함께 실려 오는 스킬을 DB 에 올린다 (AD-17).
  *
- * Dockerfile 은 `seed-skills/*.md` 를 이미지에 동봉한다 — 「`.md` 선언이라 tsc 산출물에
+ * Dockerfile 은 `seed-skills/` 를 이미지에 동봉한다 — 「`.md` 선언이라 tsc 산출물에
  * 포함되지 않는다」는 이유로 일부러 복사한다. 그런데 **그걸 읽는 코드가 없었다.**
  * 파일 두 장이 이미지 안에서 아무 일도 안 한 채 실려 다녔고, 새로 설치한 사람의
  * 스킬 화면은 언제나 비어 있었다.
+ *
+ * ## 모양
+ *
+ * - `seed-skills/*.md` — 한 장짜리 스킬 (머리말 + 지시문).
+ * - `seed-skills/<팩>/…/<스킬>/SKILL.md` + 딸린 파일 — 묶음 스킬 (BMAD 같은 것).
+ * - `PACK.yaml` — 그 폴더 아래 스킬 전부의 출처·판·라이선스. `preamble` 을 주면
+ *   그 파일을 **각 스킬 본문 앞에** 붙인다. 밖에서 온 스킬을 원문 그대로 두고,
+ *   Waggle 에서 돌리기 위한 번역은 한 장에 모아 두기 위해서다.
  *
  * ## 왜 부팅 때인가
  *
@@ -57,149 +56,157 @@ export class SeedSkillService implements OnModuleInit {
     }
   }
 
-  private async load(): Promise<void> {
-    const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'seed-skills')
-    let files: string[]
-    try {
-      files = (await readdir(dir)).filter((f) => f.endsWith('.md'))
-    } catch {
-      // 개발 중 `tsc` 산출물에는 없을 수 있다 — 이미지에서만 복사된다.
-      return
+  /**
+   * 시드 폴더. 이미지에서는 `dist/seed-skills`, 개발 중에는 `src/seed-skills` 다.
+   *
+   * **개발 중에는 한 장도 안 실렸다.** `pnpm dev` 는 `tsc` 산출물을 돌리는데, 복사는
+   * 이미지를 만들 때만 한다. 그래서 로컬에서 스킬 화면을 열면 언제나 비어 있었고,
+   * 「시드가 안 실린다」는 결함이 배포 뒤에야 보였다.
+   */
+  private dir(): string | null {
+    const here = dirname(fileURLToPath(import.meta.url))
+    for (const candidate of [
+      join(here, '..', '..', 'seed-skills'),
+      join(here, '..', '..', '..', 'src', 'seed-skills'),
+    ]) {
+      if (existsSync(candidate)) return candidate
     }
-    if (files.length === 0) return
+    return null
+  }
+
+  private async load(): Promise<void> {
+    const dir = this.dir()
+    if (!dir) return
+
+    const files = await walk(dir)
+    const packs = await this.packs(dir, files)
+    const { skills, problems } = readSkillPackages(seedCandidates(files))
+    for (const p of problems) this.logger.warn(`${p.path} — ${p.message}`)
+    if (skills.length === 0) return
 
     let added = 0
-    for (const file of files) {
-      const parsed = this.parse(await readFile(join(dir, file), 'utf8'))
-      if (!parsed) {
-        this.logger.warn(`${file} — 머리말을 읽지 못해 건너뜁니다.`)
+    let updated = 0
+    for (const s of skills) {
+      const pack = packOf(packs, s.root)
+      const seeded = pack
+        ? { ...s, origin: s.origin ?? pack.origin, body: pack.preamble ? `${pack.preamble}\n\n${s.body}`.trim() : s.body }
+        : { ...s, origin: s.origin ?? 'waggle' }
+      const r = await this.put(seeded)
+      if (r === 'created') added += 1
+      if (r === 'updated') updated += 1
+    }
+    this.logger.log(`시드 스킬 ${skills.length}장 — 새로 ${added}장 · 갱신 ${updated}장`)
+  }
+
+  /** 폴더마다의 `PACK.yaml`. 서문 파일은 여기서 읽어 둔다. */
+  private async packs(root: string, files: SkillImportFile[]): Promise<Map<string, Pack>> {
+    const out = new Map<string, Pack>()
+    for (const f of files) {
+      if (!/(^|\/)PACK\.yaml$/.test(f.path)) continue
+      const at = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : ''
+      let meta: Record<string, unknown>
+      try {
+        meta = (parseYaml(f.content) ?? {}) as Record<string, unknown>
+      } catch (e) {
+        this.logger.warn(`${f.path} — 읽지 못했습니다: ${String(e)}`)
         continue
       }
-      if (await this.put(parsed)) added += 1
-    }
-    this.logger.log(`시드 스킬 ${files.length}장 중 ${added}장을 새로 실었습니다.`)
-  }
-
-  /**
-   * `---` 로 감싼 머리말과 본문을 가른다.
-   *
-   * 본문(지시문)은 버리지 않는다 — 「무엇을 하는 절차인가」가 거기 적혀 있고,
-   * 실행할 때 모델이 읽는 것도 그것이다.
-   */
-  private parse(raw: string): { name: string; descript: string; steps: SkillStep[] } | null {
-    const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw)
-    if (!m) return null
-    const head = parseYaml(m[1]) as Record<string, unknown> | null
-    const name = typeof head?.name === 'string' ? head.name.trim() : ''
-    if (!name) return null
-    return {
-      name,
-      descript: typeof head?.description === 'string' ? head.description.trim() : '',
-      steps: this.steps(head?.steps, m[2], head?.params),
-    }
-  }
-
-  /**
-   * 선언을 **화면이 아는 모양**으로 옮긴다.
-   *
-   * `SkillVersion.steps` 는 `[{ title, inputs, grounds, ask, check }]` 배열이다.
-   * 처음에는 `.md` 의 선언을 그대로 넣었는데, 그건 객체라서 스킬 상세 화면이
-   * `steps.map is not a function` 으로 **통째로 하얗게** 죽었다. 저장은 되는데
-   * 화면이 안 열리는 것은 안 실은 것보다 나쁘다.
-   *
-   * 원문을 버리지는 않는다 — 선언과 그 단계의 지시문을 `inputs` 에 담아 둔다.
-   * 화면은 이 칸을 그리지 않고, 실행하는 쪽은 여기서 원래 뜻을 되찾는다.
-   */
-  private steps(raw: unknown, body: string, params: unknown): SkillStep[] {
-    if (!Array.isArray(raw)) return []
-    /**
-     * **`inputs` 는 문자열 배열이어야 한다.**
-     *
-     * 처음에는 여기에 `{ declaration, instructions }` 객체를 넣었다. 그런데 프롬프트를
-     * 만드는 쪽(`expandSkillCommand`)은 객체를 받으면 **키를 «필요한 값» 으로 읽는다** —
-     * 그래서 모델에게 「필요한 값: declaration, instructions」가 갔다. 있지도 않은 값을
-     * 되묻게 만든 셈이다.
-     *
-     * 머리말의 `params` 가 이미 라벨과 도움말을 들고 있다. 그걸 그대로 흘린다.
-     */
-    const needs = this.params(params)
-    return raw.map((r, i) => {
-      const d = (r ?? {}) as Record<string, unknown>
-      const id = typeof d.id === 'string' ? d.id : `${i + 1}단계`
-      const rules = Array.isArray(d.rules) ? d.rules.map(String) : []
-      const tools = Array.isArray(d.allowed_tools) ? d.allowed_tools.map(String) : []
-      const note = this.section(body, id)
-      return {
-        title: typeof d.kind === 'string' && d.kind !== 'step' ? `${id} (${d.kind})` : id,
-        // 이 단계가 손댈 수 있는 도구 = 근거로 삼을 수 있는 것. 없으면 화면이 «선언 없음»으로 경고한다.
-        ...(tools.length > 0 ? { grounds: tools } : {}),
-        ...(rules.length > 0 ? { check: rules.join(' · ') } : {}),
-        // 필요한 값은 스킬 전체의 것이라 **첫 단계에만** 단다. 단계마다 달면 같은 말이 넷이 된다.
-        ...(i === 0 && needs.length > 0 ? { inputs: needs } : {}),
-        ...(note ? { note } : {}),
+      const origin = typeof meta.origin === 'string' ? meta.origin : at
+      const version = typeof meta.version === 'string' ? meta.version : ''
+      let preamble = ''
+      if (typeof meta.preamble === 'string') {
+        try {
+          preamble = (await readFile(join(root, meta.preamble), 'utf8')).trim()
+        } catch {
+          this.logger.warn(`${f.path} — 서문 ${meta.preamble} 을 찾지 못했습니다.`)
+        }
       }
-    })
-  }
-
-  /** 머리말의 `params` 를 「이름 — 라벨: 도움말」 한 줄씩으로. 없으면 빈 목록. */
-  private params(raw: unknown): string[] {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
-    return Object.entries(raw as Record<string, unknown>).map(([key, v]) => {
-      const d = (v ?? {}) as Record<string, unknown>
-      const label = typeof d.label === 'string' ? d.label : key
-      const help = typeof d.help === 'string' ? ` — ${d.help}` : ''
-      const need = d.required === true ? ' (필수)' : ''
-      return `${key}: ${label}${need}${help}`
-    })
-  }
-
-  /**
-   * 본문에서 `## step:<id>` 절만 떼어 온다. 없으면 빈 문자열.
-   *
-   * 정규식으로 «다음 제목까지»를 잡지 않는다 — JS 에는 `\\Z` 가 없어서 끝을 표현하려면
-   * 눈에 안 띄는 수를 써야 하고, id 에 정규식 문자가 섞이면 조용히 어긋난다.
-   * 제목 줄로 잘라 놓고 고르는 편이 읽기 쉽고 틀릴 자리가 없다.
-   */
-  private section(body: string, id: string): string {
-    const parts = body.split(/^##[ \t]+/m)
-    for (const part of parts) {
-      const nl = part.indexOf('\n')
-      const head = (nl === -1 ? part : part.slice(0, nl)).trim()
-      if (head === `step:${id}`) return (nl === -1 ? '' : part.slice(nl + 1)).trim()
+      out.set(at, { origin: version ? `${origin}@${version}` : origin, preamble })
     }
-    return ''
+    return out
   }
 
   /**
-   * 한 장을 올린다. **이미 있으면 그냥 둔다.**
+   * 한 장을 올린다.
    *
-   * 팀이 고쳐 쓴 것을 배포할 때마다 되돌리면, 고칠 이유가 없어진다.
-   * 새 것만 들어온다.
+   * - 없으면 만든다. 제품과 함께 오는 것이라 **처음부터 전원이 쓴다.**
+   * - 있고 **내용이 같으면 그냥 둔다** — 부팅마다 판을 쌓지 않는다.
+   * - 있고 내용이 다르면 **새 판을 얹는다.** 지난 판은 남는다.
+   *
+   * 예전에는 「이미 있으면 그냥 둔다 — 팀이 고쳐 쓴 것을 되돌리지 않게」였다. 그런데
+   * 공통 스킬(`ownerId: null`)은 누구도 판을 올릴 수 없다(소유자만 올린다). 고쳐 쓰는
+   * 길은 복제뿐이고, 복제본은 여기서 건드리지 않는다. 막고 있던 것은 **고친 시드가
+   * 반영되는 것** 하나였다 — 본문을 버리던 해석기를 고쳐도 기존 DB 에는 안 들어갔다.
    */
-  private async put(s: { name: string; descript: string; steps: SkillStep[] }): Promise<boolean> {
+  private async put(s: ParsedSkill): Promise<'created' | 'updated' | 'same'> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${SeedSkillService.LOCK})`
 
       // `ownerId: null` = 공통. 사람이 만든 같은 이름의 개인 스킬과 섞이지 않는다.
-      const there = await tx.skill.findFirst({ where: { name: s.name, ownerId: null } })
-      if (there) return false
+      const there = await tx.skill.findFirst({
+        where: { name: s.name, ownerId: null },
+        include: { versions: { orderBy: { seq: 'desc' }, take: 1 } },
+      })
 
-      const skill = await tx.skill.create({
-        data: {
-          id: ulid(),
-          ownerId: null,
-          name: s.name,
-          descript: s.descript,
-          // 제품과 함께 오는 것이라 **처음부터 전원이 쓴다.** 관리자가 배포를 눌러야
-          // 열리는 것은 팀이 «만든» 스킬이다.
-          published: true,
-        },
-      })
+      if (!there) {
+        const skill = await tx.skill.create({
+          data: { id: ulid(), ownerId: null, name: s.name, descript: s.descript, origin: s.origin ?? null, published: true },
+        })
+        const version = await tx.skillVersion.create({
+          data: { id: ulid(), skillId: skill.id, seq: 1, steps: s.steps as never, body: s.body, files: s.files },
+        })
+        await tx.skill.update({ where: { id: skill.id }, data: { currentVersionId: version.id } })
+        return 'created'
+      }
+
+      const cur = there.versions[0]
+      const same = cur
+        && there.descript === s.descript
+        && there.origin === (s.origin ?? null)
+        && contentDigest({ descript: s.descript, body: cur.body, steps: cur.steps, files: (cur.files ?? {}) as Record<string, string> })
+          === contentDigest({ descript: s.descript, body: s.body, steps: s.steps, files: s.files })
+      if (same) return 'same'
+
       const version = await tx.skillVersion.create({
-        data: { id: ulid(), skillId: skill.id, seq: 1, steps: s.steps as never },
+        data: { id: ulid(), skillId: there.id, seq: (cur?.seq ?? 0) + 1, steps: s.steps as never, body: s.body, files: s.files },
       })
-      await tx.skill.update({ where: { id: skill.id }, data: { currentVersionId: version.id } })
-      return true
+      // 배포 여부는 건드리지 않는다 — 관리자가 내린 시드를 부팅이 되살리면 안 된다.
+      await tx.skill.update({
+        where: { id: there.id },
+        data: { descript: s.descript, origin: s.origin ?? null, currentVersionId: version.id },
+      })
+      return 'updated'
     })
   }
+}
+
+interface Pack {
+  origin: string
+  preamble: string
+}
+
+/** 가장 가까운 팩. 스킬 폴더의 조상을 거슬러 올라간다. */
+function packOf(packs: Map<string, Pack>, root: string): Pack | null {
+  let dir = root
+  for (;;) {
+    const hit = packs.get(dir)
+    if (hit) return hit
+    if (dir === '') return null
+    dir = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : ''
+  }
+}
+
+async function walk(root: string, dir = root, acc: SkillImportFile[] = []): Promise<SkillImportFile[]> {
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    if (e.name.startsWith('.')) continue
+    const abs = join(dir, e.name)
+    if (e.isDirectory()) {
+      await walk(root, abs, acc)
+      continue
+    }
+    const content = await readFile(abs, 'utf8')
+    if (content.length > SKILL_FILE_BYTES) continue
+    acc.push({ path: relative(root, abs).split(sep).join('/'), content })
+  }
+  return acc
 }

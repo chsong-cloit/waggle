@@ -4,8 +4,26 @@
     {
       "name": "waggle-ui",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@waggle/ui", "dev"],
+      "runtimeArgs": [
+        "--filter",
+        "@waggle/ui",
+        "dev"
+      ],
       "port": 5273
+    },
+    {
+      "name": "waggle-ui-e2e",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "@waggle/ui",
+        "dev"
+      ],
+      "port": 5275,
+      "env": {
+        "API_PORT": "53000",
+        "UI_PORT": "5275"
+      }
     }
   ]
 }

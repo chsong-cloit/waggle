@@ -4,6 +4,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { originGroup } from '@/lib/skill-origin'
 
 /**
  * `admin` — 조직 설정(R-117 · R-118). 시안 Org1.
@@ -16,6 +17,8 @@ import { Icon, icons } from '@/components/icon'
  */
 
 interface Skill {
+  /** 어디서 왔나 — 함께 실려 오는 것과 팀이 만든 것을 표에서 가른다. */
+  origin?: string | null
   id: string
   name: string
   descript: string
@@ -171,7 +174,7 @@ export function Admin() {
               <table className="mt-2 w-full border-collapse text-body-sm">
                 <thead>
                   <tr className="border-b border-line text-left">
-                    {['이름', '만든 사람', '작업'].map((h) => (
+                    {['이름', '출처', '만든 사람', '작업'].map((h) => (
                       <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                     ))}
                   </tr>
@@ -180,6 +183,8 @@ export function Admin() {
                   {published.map((s) => (
                     <tr key={s.id} className="border-b border-line">
                       <td className="px-2 py-1.5 text-foreground">{s.name}</td>
+                      {/* 함께 실려 오는 것은 내려도 부팅 때 되살아나지 않는다 — 어느 쪽인지 보여야 누를지 정한다 */}
+                      <td className="px-2 py-1.5 text-ink-secondary">{originGroup(s.origin).label}</td>
                       <td className="px-2 py-1.5 text-ink-secondary">{nameOf(s.ownerId)}</td>
                       <td className="px-2 py-1.5">
                         <button onClick={() => void act(s, false)} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">

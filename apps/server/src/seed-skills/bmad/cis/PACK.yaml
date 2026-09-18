@@ -1,0 +1,6 @@
+# Creative Intelligence Suite — scripts/vendor-bmad.mjs 가 만든다. 손으로 고치지 않는다.
+origin: bmad/cis
+version: "0.2.1"
+license: MIT
+source: https://github.com/bmad-code-org/bmad-module-creative-intelligence-suite
+preamble: bmad/WAGGLE.md

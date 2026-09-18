@@ -4,6 +4,10 @@ import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron'
 import { connectBroker, disconnectBroker, getBrokerStatus } from './broker-agent.js'
+import {
+  allowBrowserEval, browserState, closeBrowser, goBrowser, grantBrowser, openBrowser,
+  registerBrowserIpc, setBrowserBounds, setBrowserHost,
+} from './browser-view.js'
 import { setIndexDir } from './code-index/index.js'
 
 /**
@@ -203,6 +207,9 @@ function createWindow(): BrowserWindow {
       win.webContents.once('did-finish-load', () => paint(win, misconfiguredPage()))
     }
   }
+
+  // 공유 브라우저가 얹힐 창. 창이 닫히면 브라우저도 같이 내려간다.
+  setBrowserHost(win)
 
   return win
 }
@@ -474,6 +481,45 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('waggle:broker-status', () => getBrokerStatus())
+
+  /* ── 공유 브라우저 (사람의 손) ─────────────────────────
+   *
+   * AI 쪽 입구는 여기가 아니다 — 브로커 op `browser` 다. 여기 있는 것은 사람이
+   * 화면에서 누르는 것뿐이고, 그래서 **넘기기(`grant`)도 여기에 있다.**
+   * 서버가 넘기기를 할 수 있으면 그건 승인이 아니라 통보다.
+   */
+
+  ipcMain.handle('waggle:browser-open', (_event, url: unknown) => {
+    if (typeof url !== 'string' || !url.trim()) throw new Error('주소가 필요합니다')
+    return openBrowser(url.trim())
+  })
+
+  ipcMain.handle('waggle:browser-close', () => {
+    closeBrowser()
+  })
+
+  ipcMain.handle('waggle:browser-bounds', (_event, rect: unknown) => {
+    if (rect === null || rect === undefined) {
+      setBrowserBounds(null)
+      return
+    }
+    const r = rect as Record<string, unknown>
+    const nums = ['x', 'y', 'width', 'height'].map((k) => r[k])
+    if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      throw new Error('자리 값이 올바르지 않습니다')
+    }
+    setBrowserBounds({ x: r.x as number, y: r.y as number, width: r.width as number, height: r.height as number })
+  })
+
+  ipcMain.handle('waggle:browser-grant', (_event, on: unknown) => grantBrowser(on === true))
+  ipcMain.handle('waggle:browser-allow-eval', (_event, on: unknown) => allowBrowserEval(on === true))
+
+  ipcMain.handle('waggle:browser-go', (_event, where: unknown) => {
+    if (where !== 'back' && where !== 'forward' && where !== 'reload') throw new Error('알 수 없는 이동입니다')
+    goBrowser(where)
+  })
+
+  ipcMain.handle('waggle:browser-state', () => browserState())
 }
 
 /* ── 수명주기 ──────────────────────────────────────────── */
@@ -515,6 +561,8 @@ if (!app.requestSingleInstanceLock()) {
     registerAppProtocol()
     registerProtocol()
     registerIpc()
+    // 탐침이 보내오는 것을 받는 자리 — 창보다 먼저 열어 둔다.
+    registerBrowserIpc()
     mainWindow = createWindow()
 
     mainWindow.webContents.on('did-finish-load', () => {

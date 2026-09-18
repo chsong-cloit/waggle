@@ -14,10 +14,11 @@
  * 매번 처음부터 훑으면 첫 질문이 몇 분씩 걸린다.
  */
 import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { extractSymbols, extractUsages, isTestPath, rankFiles, skipPath } from './symbols.js'
+import { extractSymbols, extractUsages, isTestPath, looksGenerated, rankFiles, skipPath } from './symbols.js'
 
 /** 한 번에 색인할 파일 수 상한 — 넘으면 잘렸다고 밝힌다. */
 const FILE_CAP = 4_000
@@ -30,10 +31,36 @@ const YIELD_EVERY = 200
 
 const breathe = () => new Promise<void>((r) => setImmediate(r))
 
+/** 같은 이름이 이보다 많은 파일에 정의돼 있으면 «누구를 부르는지» 알 수 없다. */
+const AMBIGUOUS = 3
+
+/**
+ * 이 참조를 **중심을 재는 선**으로 쓸 것인가.
+ *
+ * 참조 자체(「어디서 쓰나」)는 전부 남긴다 — 여기서 거르는 것은 순위에 넣을 선뿐이다.
+ *
+ *  - **테스트 파일로 가는 선은 없다.** 테스트 안의 `map`·`state` 는 그 파일의 지역
+ *    도우미인데, 이름만 같으면 저장소 전체가 거기로 이어져 `homography.spec.js` 가
+ *    뼈대 1위가 됐다.
+ *  - **흔한 이름은 선이 아니다.** 스토리 파일마다 `meta` 가 있다 — 여러 곳에 정의된
+ *    이름으로는 누가 누구를 부르는지 말할 수 없다.
+ */
+const linkable = (definedIn: number, defPath: string) => definedIn <= AMBIGUOUS && !isTestPath(defPath)
+
+/**
+ * 디스크에 적힌 지도의 형식 번호. 거르는 규칙이 바뀌면 올린다 —
+ * 안 올리면 앱을 껐다 켜도 **예전 규칙으로 만든 지도**가 그대로 살아남는다.
+ *
+ * 2: `.gitignore` 를 따르고 번들 파일을 거른다. 테스트·흔한 이름으로 가는 선을 뺀다.
+ *    1 로 만든 지도에는 `storybook-static/assets/*.js` 가 뼈대 맨 위에 올라와 있었다.
+ */
+const FORMAT = 2
+
 export interface IndexSymbol { name: string; kind: string; path: string; line: number }
 export interface IndexRef { name: string; defPath: string; path: string; line: number; isTest: boolean }
 
 interface CodeIndex {
+  format?: number
   workdir: string
   state: 'ready' | 'degraded'
   builtAt: string
@@ -60,6 +87,44 @@ const slot = (workdir: string) =>
   diskDir ? join(diskDir, `${createHash('sha256').update(workdir).digest('hex').slice(0, 16)}.json`) : null
 
 /* ── 파일 훑기 ─────────────────────────────────────────── */
+
+/**
+ * 저장소가 **무엇을 제 코드로 치는지는 저장소가 말한다** — `.gitignore` 다.
+ *
+ * 이름 목록으로만 거르면 빌드 폴더 이름이 하나 늘 때마다 뚫린다. 실제로
+ * `storybook-static/` 이 목록에 없어서, 미니파이된 번들 수십 개가 서로를 불러
+ * PageRank 맨 위를 차지했다 — 「어디부터 볼까」에 번들이 나왔다.
+ *
+ * git 저장소가 아니거나 git 이 없으면 `null` — 부르는 쪽이 폴더를 직접 훑는다.
+ */
+function gitFiles(root: string): Promise<string[] | null> {
+  return new Promise((done) => {
+    execFile(
+      'git',
+      ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+      { cwd: root, maxBuffer: 64 * 1024 * 1024, timeout: 30_000 },
+      (err, stdout) => done(err ? null : stdout.split('\0').filter(Boolean)),
+    )
+  })
+}
+
+async function listTracked(root: string): Promise<Array<{ path: string; bytes: number }> | null> {
+  const paths = await gitFiles(root)
+  if (!paths) return null
+  const acc: Array<{ path: string; bytes: number }> = []
+  let seen = 0
+  for (const rel of paths) {
+    // git 이 들고 있어도 거를 것은 거른다 — 커밋된 `dist/` 나 vendored 코드도 우리 그래프가 아니다.
+    if (skipPath(rel)) continue
+    try {
+      const info = await stat(join(root, rel))
+      if (info.isFile()) acc.push({ path: rel, bytes: info.size })
+    } catch { /* 지워졌거나 서브모듈 — 지도에 없다 */ }
+    if (acc.length > FILE_CAP * 2) break
+    if (++seen % YIELD_EVERY === 0) await breathe()
+  }
+  return acc
+}
 
 async function listFiles(root: string, dir = root, depth = 0, acc: Array<{ path: string; bytes: number }> = []) {
   if (depth > 8 || acc.length > FILE_CAP * 2) return acc
@@ -89,7 +154,7 @@ async function listFiles(root: string, dir = root, depth = 0, acc: Array<{ path:
 export async function buildIndex(workdir: string): Promise<Omit<CodeIndex, 'symbols' | 'refs' | 'ranked'>> {
   const root = resolve(workdir)
   try {
-    const all = await listFiles(root)
+    const all = (await listTracked(root)) ?? (await listFiles(root))
     const eligible = all.filter((f) => f.bytes <= BYTE_CAP)
     const files = eligible.slice(0, FILE_CAP)
 
@@ -104,7 +169,7 @@ export async function buildIndex(workdir: string): Promise<Omit<CodeIndex, 'symb
       } catch {
         continue // 바이너리거나 권한 밖 — 지도에 없다
       }
-      if (content.length > BYTE_CAP) continue
+      if (content.length > BYTE_CAP || looksGenerated(f.path, content)) continue
       contents.set(f.path, content)
       for (const sym of extractSymbols(f.path, content)) {
         const list = defs.get(sym.name) ?? []
@@ -125,6 +190,7 @@ export async function buildIndex(workdir: string): Promise<Omit<CodeIndex, 'symb
         for (const t of targets) {
           if (t.path === path) continue // 자기 파일 안은 참조가 아니다
           refs.push({ name, defPath: t.path, path, line, isTest: isTestPath(path) })
+          if (!linkable(targets.length, t.path)) continue
           const to = edges.get(path) ?? new Set<string>()
           to.add(t.path)
           edges.set(path, to)
@@ -140,7 +206,7 @@ export async function buildIndex(workdir: string): Promise<Omit<CodeIndex, 'symb
     // 무언가 잘못된 것이고, 그걸 ready 라고 부르면 사람이 빈 지도를 믿게 된다.
     if (contents.size === 0 && files.length > 0) {
       const bad: CodeIndex = {
-        workdir: root, state: 'degraded', builtAt: new Date().toISOString(),
+        format: FORMAT, workdir: root, state: 'degraded', builtAt: new Date().toISOString(),
         fileCount: 0, symbolCount: 0, refCount: 0, truncated: false,
         error: `${files.length}개 후보 파일을 한 개도 읽지 못했습니다.`,
         symbols: [], refs: [], ranked: [],
@@ -150,6 +216,7 @@ export async function buildIndex(workdir: string): Promise<Omit<CodeIndex, 'symb
     }
 
     const built: CodeIndex = {
+      format: FORMAT,
       workdir: root,
       state: 'ready',
       builtAt: new Date().toISOString(),
@@ -165,7 +232,7 @@ export async function buildIndex(workdir: string): Promise<Omit<CodeIndex, 'symb
     return summary(built)
   } catch (e) {
     const bad: CodeIndex = {
-      workdir: root, state: 'degraded', builtAt: new Date().toISOString(),
+      format: FORMAT, workdir: root, state: 'degraded', builtAt: new Date().toISOString(),
       fileCount: 0, symbolCount: 0, refCount: 0, truncated: false,
       error: e instanceof Error ? e.message : String(e),
       symbols: [], refs: [], ranked: [],
@@ -199,6 +266,8 @@ async function recall(workdir: string): Promise<CodeIndex | null> {
   if (!file || !existsSync(file)) return null
   try {
     const saved = JSON.parse(await readFile(file, 'utf8')) as CodeIndex
+    // 예전 규칙으로 만든 지도는 없는 것으로 친다 — 「색인 안 됨」이 틀린 뼈대보다 낫다.
+    if (saved.format !== FORMAT) return null
     memory.set(root, saved)
     return saved
   } catch {
@@ -246,8 +315,11 @@ export async function repoMap(workdir: string, mentioned: string[] = [], limit =
 }
 
 function edgesOf(i: CodeIndex): Map<string, Set<string>> {
+  const definedIn = new Map<string, number>()
+  for (const s of i.symbols) definedIn.set(s.name, (definedIn.get(s.name) ?? 0) + 1)
   const edges = new Map<string, Set<string>>()
   for (const r of i.refs) {
+    if (!linkable(definedIn.get(r.name) ?? 0, r.defPath)) continue
     const to = edges.get(r.path) ?? new Set<string>()
     to.add(r.defPath)
     edges.set(r.path, to)

@@ -1,7 +1,12 @@
 import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
+import type { SkillImportOutcome, SkillImportRequest, SkillImportResult } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { canSee } from './skill-access.js'
+import { contentDigest, fileIndex, readSkillPackages } from './skill-package.js'
+
+type ImportRequest = Required<Pick<SkillImportRequest, 'files' | 'scope' | 'onConflict' | 'dryRun'>> & { source?: string }
 
 /**
  * 스킬 서비스 — T-73~T-74(R-59~R-62).
@@ -19,8 +24,9 @@ export class SkillService {
       where: { OR: [{ ownerId: userId }, { published: true }] },
       select: {
         id: true, name: true, descript: true, published: true,
-        ownerId: true, currentVersionId: true, createdAt: true,
+        ownerId: true, currentVersionId: true, origin: true, createdAt: true,
       },
+      orderBy: { name: 'asc' },
     })
     return skills
   }
@@ -38,20 +44,69 @@ export class SkillService {
     return { id: skill.id, name: skill.name, descript: skill.descript }
   }
 
-  /** `GET /api/skills/:id` — 상세 (현재 버전 포함) */
-  async get(id: string) {
+  /**
+   * `GET /api/skills/:id` — 상세 (현재 버전 포함)
+   *
+   * - **남의 개인 스킬은 없는 것이다.** 목록은 거르는데 상세는 id 만 알면 열렸다.
+   * - 판 목록은 **전부** 준다. 전에는 `take: 1` 이라 화면의 「지난 버전」이 판이 둘 이상일
+   *   때만 그리는데 늘 하나만 받아서, 그 자리가 한 번도 열리지 않았다.
+   * - 딸린 파일은 **목록만** 준다 — 내용은 `GET :id/file` 로 한 장씩.
+   */
+  async get(id: string, userId: string) {
     const skill = await this.prisma.skill.findUnique({
       where: { id },
-      include: {
-        versions: { orderBy: { seq: 'desc' }, take: 1 },
+      select: {
+        id: true, name: true, descript: true, published: true, publishedBy: true,
+        ownerId: true, origin: true, createdAt: true,
       },
     })
-    if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
+    if (!canSee(skill, userId)) {
+      throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
+    }
+    const versions = await this.prisma.skillVersion.findMany({
+      where: { skillId: id },
+      orderBy: { seq: 'desc' },
+      select: { id: true, seq: true, createdAt: true },
+    })
+    const latest = versions[0]
+      ? await this.prisma.skillVersion.findUnique({ where: { id: versions[0].id }, select: { steps: true, body: true, files: true } })
+      : null
     return {
       ...skill,
-      currentSteps: skill.versions[0]?.steps ?? [],
-      currentVersionId: skill.versions[0]?.id ?? null,
+      versions,
+      currentSteps: latest?.steps ?? [],
+      currentBody: latest?.body ?? '',
+      files: fileIndex(latest?.files),
+      currentVersionId: versions[0]?.id ?? null,
     }
+  }
+
+  /**
+   * «볼 수 있는가»의 단일 판정 — `get` 과 같은 규칙.
+   *
+   * **남의 개인 스킬은 없는 것이다.** 목록·상세는 이 규칙을 지켰는데 검사·시험·지난
+   * 판은 id 만 알면 열렸다 — 지난 판은 본문과 딸린 파일까지 통째로 내줬다.
+   */
+  private async assertVisible(id: string, userId: string) {
+    const skill = await this.prisma.skill.findUnique({
+      where: { id },
+      select: { id: true, ownerId: true, published: true },
+    })
+    if (!canSee(skill, userId)) {
+      throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
+    }
+    return skill
+  }
+
+  /** `GET /api/skills/:id/file?path=` — 딸린 파일 한 장. */
+  async file(id: string, userId: string, path: string) {
+    await this.assertVisible(id, userId) // 볼 수 없는 스킬이면 여기서 404
+    const latest = await this.prisma.skillVersion.findFirst({
+      where: { skillId: id }, orderBy: { seq: 'desc' }, select: { files: true },
+    })
+    const content = ((latest?.files ?? {}) as Record<string, unknown>)[path]
+    if (typeof content !== 'string') throw new NotFoundException({ code: 'target_gone', message: `${path} 파일이 없습니다.` })
+    return { path, content }
   }
 
   /** `PATCH /api/skills/:id` — 수정 */
@@ -66,15 +121,32 @@ export class SkillService {
     return this.prisma.skill.update({ where: { id }, data, select: { id: true, name: true, descript: true } })
   }
 
-  /** `POST /api/skills/:id/versions` — 새 버전 등록 */
-  async addVersion(id: string, userId: string, steps: Array<{ title: string; inputs: unknown; grounds: unknown; ask: string; check: string }>) {
+  /**
+   * `POST /api/skills/:id/versions` — 새 버전 등록
+   *
+   * **본문과 딸린 파일은 이어받는다.** 화면의 단계 편집기는 단계만 보낸다 — 그대로
+   * 새 판을 만들면, 가져온 스킬의 단계 제목 하나만 고쳐도 본문과 파일이 통째로 사라진다.
+   */
+  async addVersion(
+    id: string,
+    userId: string,
+    steps: Array<{ title: string; inputs: unknown; grounds: unknown; ask: string; check: string }>,
+    body?: string,
+  ) {
     const skill = await this.prisma.skill.findUnique({ where: { id } })
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
     if (skill.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 버전을 등록할 수 있습니다.' })
 
-    const seq = (await this.prisma.skillVersion.count({ where: { skillId: id } })) + 1
+    const prev = await this.prisma.skillVersion.findFirst({
+      where: { skillId: id }, orderBy: { seq: 'desc' }, select: { seq: true, body: true, files: true },
+    })
+    const seq = (prev?.seq ?? 0) + 1
     const version = await this.prisma.skillVersion.create({
-      data: { id: ulid(), skillId: id, seq, steps: steps as any },
+      data: {
+        id: ulid(), skillId: id, seq, steps: steps as any,
+        body: typeof body === 'string' ? body : (prev?.body ?? ''),
+        files: (prev?.files ?? {}) as any,
+      },
     })
 
     await this.prisma.skill.update({ where: { id }, data: { currentVersionId: version.id } })
@@ -82,7 +154,8 @@ export class SkillService {
   }
 
   /** `POST /api/skills/:id/test` — 시험 (저장 안 함, dry-run) */
-  async test(id: string, _userId: string, _inputs: Record<string, unknown>) {
+  async test(id: string, userId: string, _inputs: Record<string, unknown>) {
+    await this.assertVisible(id, userId)
     const skill = await this.prisma.skill.findUnique({
       where: { id },
       include: { versions: { orderBy: { seq: 'desc' }, take: 1 } },
@@ -146,11 +219,133 @@ export class SkillService {
     return { id }
   }
 
+  /**
+   * `POST /api/skills/:id/clone` — 복제해서 내 것으로.
+   *
+   * 화면이 「만들기 + 단계 저장」 두 번으로 복제하고 있었다. 단계만 옮겨서 **본문과
+   * 딸린 파일이 빠진 복제본**이 생겼다 — BMAD 스킬을 복제하면 이름과 빈 단계만 남았다.
+   */
+  async clone(id: string, userId: string) {
+    const src = await this.get(id, userId)
+    const latest = await this.prisma.skillVersion.findFirst({
+      where: { skillId: id }, orderBy: { seq: 'desc' }, select: { steps: true, body: true, files: true },
+    })
+    return this.prisma.$transaction(async (tx) => {
+      const skill = await tx.skill.create({
+        data: { id: ulid(), ownerId: userId, name: `${src.name} (내 것)`, descript: src.descript, origin: src.origin },
+      })
+      const version = await tx.skillVersion.create({
+        data: {
+          id: ulid(), skillId: skill.id, seq: 1,
+          steps: (latest?.steps ?? []) as any, body: latest?.body ?? '', files: (latest?.files ?? {}) as any,
+        },
+      })
+      await tx.skill.update({ where: { id: skill.id }, data: { currentVersionId: version.id } })
+      return { id: skill.id, name: skill.name }
+    })
+  }
+
+  /**
+   * `POST /api/skills/import` — 스킬 묶음 가져오기.
+   *
+   * **폴더를 그대로 받는다.** `SKILL.md` 가 있는 폴더 하나가 스킬 하나이고, 그 옆의
+   * 파일은 본문이 필요할 때 읽는 자료로 함께 들어온다(`skill-package.ts`).
+   *
+   * - `mine` — 내 것으로. 누구나.
+   * - `common` — 곧바로 공통으로. **관리자만** — 배포 버튼을 누른 것과 같은 일이다.
+   * - 같은 이름이 있으면 `skip` 이 기본이다. `replace` 는 새 판으로 얹고 지난 판은 남긴다.
+   * - **함께 실려 온 공통 스킬은 덮지 않는다** — 부팅 때 다시 맞춰지므로 덮어도 사라진다.
+   *
+   * `dryRun` 이면 아무것도 쓰지 않고 무엇이 일어날지만 돌려준다 — 화면은 이걸로
+   * 「가져오기」 전에 목록을 보여 준다.
+   */
+  async import(userId: string, role: string, req: ImportRequest): Promise<SkillImportResult> {
+    if (req.scope === 'common' && role !== 'admin') {
+      throw new ForbiddenException({ code: 'forbidden', message: '공통 스킬로 바로 가져오는 것은 관리자만 할 수 있습니다.' })
+    }
+
+    const { skills, problems } = readSkillPackages(req.files)
+    const origin = req.source ? `가져오기: ${req.source}` : '가져오기'
+    const out: SkillImportOutcome[] = []
+    const seen = new Set<string>()
+
+    for (const s of skills) {
+      const base = { name: s.name, root: s.root, fileCount: Object.keys(s.files).length + 1 }
+      if (seen.has(s.name)) {
+        out.push({ ...base, action: 'skip', note: '같은 이름이 이 묶음에 한 번 더 있습니다.' })
+        continue
+      }
+      seen.add(s.name)
+
+      const there = await this.prisma.skill.findFirst({
+        where: req.scope === 'common' ? { name: s.name, published: true } : { name: s.name, ownerId: userId },
+        include: { versions: { orderBy: { seq: 'desc' }, take: 1 } },
+      })
+
+      let action: SkillImportOutcome['action'] = 'create'
+      let note: string | undefined
+      if (there) {
+        const cur = there.versions[0]
+        if (there.ownerId === null) {
+          action = 'skip'; note = '함께 실려 온 공통 스킬과 이름이 같습니다 — 덮을 수 없습니다.'
+        } else if (there.ownerId !== userId) {
+          action = 'skip'; note = '다른 사람이 배포한 공통 스킬과 이름이 같습니다.'
+        } else if (req.onConflict === 'skip') {
+          action = 'skip'; note = '이미 있습니다.'
+        } else if (
+          cur
+          && there.descript === s.descript
+          && contentDigest({ descript: s.descript, body: cur.body, steps: cur.steps, files: (cur.files ?? {}) as Record<string, string> })
+            === contentDigest({ descript: s.descript, body: s.body, steps: s.steps, files: s.files })
+        ) {
+          action = 'skip'; note = '내용이 같습니다.'
+        } else {
+          action = 'update'; note = `v${(cur?.seq ?? 0) + 1} 로 얹습니다 — 지난 판은 남습니다.`
+        }
+      } else if (req.scope === 'mine') {
+        const common = await this.prisma.skill.count({ where: { name: s.name, published: true } })
+        if (common > 0) note = `공통 스킬에 같은 이름이 있습니다 — /${s.name} 으로 부르면 내 것이 불립니다.`
+      }
+
+      if (req.dryRun || action === 'skip') {
+        out.push({ ...base, action, ...(note ? { note } : {}), ...(there ? { id: there.id } : {}) })
+        continue
+      }
+
+      const id = await this.prisma.$transaction(async (tx) => {
+        const skillId = there?.id ?? ulid()
+        if (!there) {
+          await tx.skill.create({
+            data: {
+              id: skillId, ownerId: userId, name: s.name, descript: s.descript, origin: s.origin ?? origin,
+              ...(req.scope === 'common' ? { published: true, publishedBy: userId } : {}),
+            },
+          })
+        }
+        const version = await tx.skillVersion.create({
+          data: {
+            id: ulid(), skillId, seq: (there?.versions[0]?.seq ?? 0) + 1,
+            steps: s.steps as any, body: s.body, files: s.files,
+          },
+        })
+        await tx.skill.update({
+          where: { id: skillId },
+          data: { currentVersionId: version.id, descript: s.descript },
+        })
+        return skillId
+      })
+      out.push({ ...base, action, id, ...(note ? { note } : {}) })
+    }
+
+    return { dryRun: req.dryRun, skills: out, problems }
+  }
+
   // ===== P6: 스킬 추가 라우트 =====
 
 
   /** `POST /api/skills/:id/validate` — 검사 (줄 지목) */
-  async validate(id: string) {
+  async validate(id: string, userId: string) {
+    await this.assertVisible(id, userId)
     const skill = await this.prisma.skill.findUnique({ where: { id }, include: { versions: { orderBy: { seq: 'desc' }, take: 1 } } })
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
     if (!skill.versions || skill.versions.length === 0) throw new UnprocessableEntityException({ code: 'no_version', message: '배포된 버전이 없습니다.' })
@@ -189,7 +384,8 @@ export class SkillService {
   }
 
   /** `GET /api/skills/:id/versions/:v` — 그때의 스킬 버전 */
-  async getVersion(id: string, v: number) {
+  async getVersion(id: string, userId: string, v: number) {
+    await this.assertVisible(id, userId)
     const version = await this.prisma.skillVersion.findFirst({
       where: { skillId: id, seq: v },
     })

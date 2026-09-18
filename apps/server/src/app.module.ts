@@ -23,6 +23,7 @@ import { ConventionModule } from './modules/convention/convention.module.js'
 import { AutomationModule } from './modules/automation/automation.module.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { BrokerModule } from './modules/broker/broker.module.js'
+import { McpModule } from './modules/mcp/mcp.module.js'
 
 /**
  * v2 모듈러 모놀리스 루트.
@@ -46,6 +47,8 @@ import { BrokerModule } from './modules/broker/broker.module.js'
     KnowledgeModule,
     CodeSessionModule,
     SkillModule,
+    // 바깥 도구 — 프로젝트·개인이 등록한 MCP 서버
+    McpModule,
     SessionModule,
     // 실행 커널
     RunModule,

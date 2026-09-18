@@ -17,11 +17,16 @@ import { BrokerHub, POLL_CAP_MS } from './broker.hub.js'
 export class BrokerController {
   constructor(private readonly hub: BrokerHub) {}
 
-  /** 붙었다 — 승인한 폴더를 알린다. 폴더가 바뀌면 진행 중이던 명령은 버려진다. */
+  /**
+   * 붙었다 — **지금 열어 둔 폴더 전부**를 알린다.
+   *
+   * 목록이 통째로 온다. 빠진 폴더에서 돌던 명령만 끊긴다 — 예전에는 폴더 하나만
+   * 왔고, 그게 달라지면 진행 중이던 것을 **전부** 버렸다.
+   */
   @Post('hello')
   @HttpCode(200)
-  hello(@Req() req: FastifyRequest, @Body(new ZodPipe(BrokerHello)) body: { workdir: string }) {
-    this.hub.hello(userId(req), body.workdir)
+  hello(@Req() req: FastifyRequest, @Body(new ZodPipe(BrokerHello)) body: { workdir: string; workdirs?: string[] }) {
+    this.hub.hello(userId(req), body.workdirs?.length ? body.workdirs : [body.workdir])
     return { ok: true }
   }
 

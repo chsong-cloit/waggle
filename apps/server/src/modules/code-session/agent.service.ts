@@ -4,8 +4,10 @@ import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { visionAvailable } from '../llm/vision.js'
 import { BrokerHub, BrokerUnavailable } from '../broker/broker.hub.js'
+import { browserCall } from './browser-tools.js'
 import type { BrokerSession } from '../broker/broker.session.js'
-import { McpClient, type McpServer, type McpTool } from './mcp.client.js'
+import { McpClient, type McpServer, type McpTool } from '../mcp/mcp.client.js'
+import { McpServerService } from '../mcp/mcp-server.service.js'
 import { CodeIndexService } from './code-index.service.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
 import { TransitionService } from '../work/transition.service.js'
@@ -25,8 +27,8 @@ import {
   decide, deniedPathPatterns, deniedPathsNote, isDeniedPath, parseRules,
 } from './permissions.js'
 import { normalizeCommand } from './command.js'
-import { samePath } from './paths.js'
 import { REVERSIBLE } from './verify.js'
+import { readSkillFile } from '../skill/skill-command.js'
 import { isEmpty, merge, observe, render } from './observations.js'
 import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
 
@@ -121,6 +123,23 @@ const TOOLS = [
         type: 'object',
         properties: { key: { type: 'string', description: '이슈 키 (예: WGL-142)' } },
         required: ['key'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'read_skill_file',
+      description:
+        '스킬에 딸린 파일을 읽는다. `/스킬` 로 불린 스킬의 본문이 `steps/…`·`template.md`·`{skill-root}/…` 같은 ' +
+        '파일을 가리키면, 그 파일은 작업 폴더가 아니라 여기 있다. 본문이 시키는 때에 한 장씩 읽는다. 승인이 필요 없다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          skill: { type: 'string', description: '스킬 이름 (예: bmad-create-prd)' },
+          path: { type: 'string', description: '스킬 폴더 기준 경로 (예: steps/step-01-init.md). SKILL.md 는 본문이다.' },
+        },
+        required: ['skill', 'path'],
       },
     },
   },
@@ -246,6 +265,109 @@ const TOOLS = [
         '띄워 둔 프로세스의 지금 상태와 최근 출력을 본다. 개발 서버가 떴는지, ' +
         '컴파일 오류가 났는지 확인할 때. 읽기만 하므로 승인이 필요 없다.',
       parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  /* ── 공유 브라우저 ──────────────────────────────────────
+   *
+   * 도구를 열다섯 개로 펼치지 않고 **넷으로 묶었다.** 도구 설명은 매 왕복마다
+   * 통째로 실려 나가므로, 행위마다 도구를 하나씩 세우면 브라우저를 쓰지 않는
+   * 세션까지 그 값을 낸다. 묶음의 경계는 «무엇을 하는가» 다 —
+   * 구조 보기 · 만지기 · 뒤에서 무슨 일이 있었나 보기 · 스크립트.
+   */
+  {
+    type: 'function' as const,
+    function: {
+      name: 'browser_snapshot',
+      description:
+        '사람이 «브라우저» 탭에 열어 둔 페이지의 **구조를 본다** — 누를 수 있는 것과 글이 ' +
+        '`ref_N` 참조와 함께 온다. 브라우저에서 무엇을 하려면 **언제나 여기서 시작한다**: ' +
+        '`ref` 는 이 스냅샷이 발급하고, 페이지가 바뀌면 무효가 된다(그때는 다시 뜬다). ' +
+        '그림이 필요한 게 아니라면 screenshot 보다 이쪽이 싸고 정확하다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ref: { type: 'string', description: '이 요소 아래만 본다. 긴 페이지에서 한 구역만 볼 때.' },
+          maxNodes: { type: 'number', description: '요소 수 상한 (기본 400)' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'browser_act',
+      description:
+        '열려 있는 페이지를 **만진다** — 이동·클릭·입력·키·스크롤·선택. ' +
+        '좌표가 아니라 `browser_snapshot` 이 준 `ref` 로 가리킨다. ' +
+        '**사람이 같은 창을 보고 있다** — 넘겨받은 오리진 안에서는 승인 없이 하되, ' +
+        '넘기지 않은 곳으로 가려 하면 «사람이 눌러야 합니다» 가 돌아온다(실패가 아니다). ' +
+        '조작 뒤 `navigated: true` 면 페이지가 옮겨 간 것이니 스냅샷을 다시 뜬다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['navigate', 'click', 'type', 'press', 'scroll', 'select'],
+            description: 'navigate=주소로 이동(back·forward·reload 도 됨) · click=누르기 · type=칸 채우기 · press=키 하나 · scroll=굴리기 · select=드롭다운 고르기',
+          },
+          url: { type: 'string', description: 'navigate — 주소, 또는 back · forward · reload' },
+          ref: { type: 'string', description: 'click · type · select — 스냅샷이 준 ref_N' },
+          text: { type: 'string', description: 'type — 채울 글. 칸을 비우고 새로 친다.' },
+          submit: { type: 'boolean', description: 'type — 다 치고 Enter 까지 (검색창)' },
+          key: { type: 'string', description: 'press — Enter · Escape · Tab · ArrowDown 같은 키 이름' },
+          value: { type: 'string', description: 'select — 고를 값' },
+          direction: { type: 'string', enum: ['up', 'down', 'top', 'bottom'], description: 'scroll — 방향' },
+        },
+        required: ['action'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'browser_inspect',
+      description:
+        '페이지 **뒤에서 무슨 일이 있었나**를 본다 — 콘솔 오류·오간 요청·쿠키와 스토리지·' +
+        '사람이 한 조작·본문 글·화면 그림. ' +
+        '결함을 쫓을 때 여기가 근거다: 재현 절차를 사람에게 다시 묻지 말고 `events` 를 읽고, ' +
+        '「안 됩니다」의 이유는 `console` 과 `network` 에 있다. ' +
+        '쿠키·스토리지의 **값**은 기본적으로 오지 않는다(자격증명이다) — 이름·플래그·길이만 온다.',
+      parameters: {
+        type: 'object',
+        properties: {
+          what: {
+            type: 'string',
+            enum: ['state', 'text', 'screenshot', 'console', 'network', 'storage', 'events'],
+            description: 'state=무엇이 열려 있고 어디까지 넘겨받았나 · text=본문 글 · screenshot=보이는 화면 그림 · console=콘솔 · network=오간 요청 · storage=쿠키·로컬·세션 · events=사람이 한 조작',
+          },
+          kind: { type: 'string', enum: ['cookie', 'local', 'session'], description: 'storage — 어느 저장소' },
+          reveal: { type: 'boolean', description: 'storage — 값까지. 사람이 «값·스크립트 허용» 을 켜 두어야 한다.' },
+          level: { type: 'string', enum: ['all', 'error'], description: 'console — 오류만 볼 것인가' },
+          urlLike: { type: 'string', description: 'network — 주소에 이 글자가 든 것만' },
+          requestId: { type: 'string', description: 'network — 한 요청만 자세히' },
+          since: { type: 'number', description: 'events — 이 시각(ms) 이후 것만. 지난 턴에 읽은 것을 또 읽지 않게.' },
+          limit: { type: 'number', description: '줄 수 상한 (기본 50)' },
+        },
+        required: ['what'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'browser_eval',
+      description:
+        '페이지 안에서 **자바스크립트를 돌린다.** 계산된 스타일·앱 내부 상태처럼 ' +
+        '스냅샷으로는 안 보이는 것을 볼 때만. ' +
+        '**다른 모든 경계를 넘을 수 있어** 사람이 «값·스크립트 허용» 을 따로 켜야 하고, ' +
+        '켜지 않았으면 «사람이 눌러야 합니다» 가 돌아온다. ' +
+        '클릭·입력을 이걸로 대신하지 말 것 — 그건 browser_act 이고, 그래야 타임라인에 남는다.',
+      parameters: {
+        type: 'object',
+        properties: { script: { type: 'string', description: '마지막 식의 값이 결과가 된다.' } },
+        required: ['script'],
+      },
     },
   },
   {
@@ -434,7 +556,7 @@ const TOOLS = [
  */
 /** 계획 모드에서 부를 수 있는 것 — 읽는 도구와 «계획 끝» 신호뿐. */
 const PLAN_ALLOWED = new Set([
-  'list_files', 'read_file', 'read_image', 'read_issue', 'search_code', 'repo_map',
+  'list_files', 'read_file', 'read_image', 'read_issue', 'read_skill_file', 'search_code', 'repo_map',
   'git_status', 'git_diff', 'git_log',
   // 조사와 할 일 정리는 계획을 세우는 일 자체다 — 막으면 계획을 세울 수 없다
   'probe', 'write_todos',
@@ -464,21 +586,14 @@ export class AgentService {
     private readonly prisma: PrismaService,
     private readonly hub: BrokerHub,
     private readonly mcp: McpClient,
+    /** 어떤 바깥 도구가 이 세션에 붙는지 아는 쪽 — 배포 설정 + 프로젝트 + 개인. */
+    private readonly mcpServers: McpServerService,
     private readonly index: CodeIndexService,
     private readonly keys: LlmKeyService,
     /** 어디로 옮길 수 있는지를 아는 쪽. **판정은 여기 하나뿐이다** — 세션이 따로 세지 않는다. */
     private readonly transitions: TransitionService,
   ) {}
 
-  /** 설정에 적힌 MCP 서버 — 깨진 JSON 때문에 세션이 안 열리지는 않게. */
-  private mcpServers(): McpServer[] {
-    try {
-      const raw = JSON.parse(loadConfig().MCP_SERVERS) as unknown
-      return Array.isArray(raw) ? (raw as McpServer[]).filter((s) => s?.name && s?.url) : []
-    } catch {
-      return []
-    }
-  }
 
   /**
    * 턴 하나를 끝까지 굴린다. 실패해도 **왜 멈췄는지 남기고** 끝낸다 —
@@ -511,15 +626,6 @@ export class AgentService {
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId } })
       if (!session) return await fail('세션이 사라졌습니다.')
 
-      /**
-       * **이 사람의 컴퓨터로 향하는 손잡이.**
-       *
-       * 서비스는 싱글턴이라 `this` 에 들고 있을 수 없다 — 두 사람의 턴이 동시에
-       * 돌면 뒤에 온 쪽이 앞의 것을 덮어쓰고, 남의 파일을 만지게 된다.
-       * 턴마다 세션 주인으로 새로 얻어 아래로 넘긴다.
-       */
-      const broker = this.hub.for(session.ownerId)
-
       const grants = await this.prisma.localGrant.findMany({ where: { sessionId, revokedAt: null } })
       const work = grants.find((g) => g.tier === 'work')
       if (!work) {
@@ -533,22 +639,39 @@ export class AgentService {
             : '승인된 폴더가 없습니다. «로컬 접근» 탭에서 폴더를 승인하세요.',
         )
       }
+      /**
+       * **이 사람의 컴퓨터로 향하는 손잡이 — 이 세션의 폴더로 묶는다.**
+       *
+       * 서비스는 싱글턴이라 `this` 에 들고 있을 수 없다 — 두 사람의 턴이 동시에
+       * 돌면 뒤에 온 쪽이 앞의 것을 덮어쓰고, 남의 파일을 만지게 된다.
+       * 턴마다 세션 주인으로 새로 얻어 아래로 넘긴다.
+       *
+       * 폴더까지 묶는 이유는 **한 사람이 에픽마다 세션을 열기 때문**이다. 묶지
+       * 않으면 모든 명령이 «앱이 가장 최근에 연 폴더» 로 가고, 사람이 옆 세션을
+       * 열어 본 것만으로 이 턴이 남의 저장소에서 돈다.
+       */
+      const broker = this.hub.for(session.ownerId, work.path)
+
       if (!broker.available()) {
         return await fail('로컬 브로커에 연결할 수 없습니다. 데스크탑 앱이 켜져 있고 폴더가 승인되어 있어야 합니다.')
       }
 
-      // **승인한 폴더와 실제로 여는 폴더가 같은지 확인한다.**
-      //
-      // 브로커는 시작할 때 폴더 하나를 잡고 그것만 내준다. 승인 기록과 대조하지
-      // 않으면, 사람은 자기 저장소를 승인해 두고 **엉뚱한 폴더의 내용을 설명받는다.**
-      // 실제로 그런 일이 있었다 — 승인 화면이 장식이 된다.
-      const served = broker.workdir()
-      if (served && !samePath(served, work.path)) {
+      /**
+       * **앱이 이 폴더를 열고 있는가.**
+       *
+       * 예전에는 「승인한 폴더 ≠ 앱이 연 폴더」면 턴을 실패시켰다. 폴더가 연결의
+       * 성질이라 앱이 한 번에 하나만 열 수 있었기 때문인데, 그 탓에 에픽이 다른
+       * 세션을 번갈아 열면 **양쪽 다 「폴더가 바뀌었습니다」로 막혔다.**
+       * 이제 앱은 여러 폴더를 함께 연다 — 그래서 질문이 「같은가」가 아니라
+       * 「열려 있는가」로 바뀐다. 안 열려 있으면 그 세션을 화면에서 한 번 열면 된다.
+       */
+      if (!broker.serving()) {
+        const open = broker.openWorkdirs()
         return await fail(
-          `승인된 폴더와 실제로 열린 폴더가 다릅니다.\n` +
+          `데스크탑 앱이 이 세션의 승인 폴더를 열고 있지 않습니다.\n` +
           `  승인: ${work.path}\n` +
-          `  열림: ${served}\n` +
-          '데스크탑 앱에서 승인한 폴더를 다시 여세요.',
+          `  앱이 연 폴더: ${open.length > 0 ? open.join(' · ') : '없음'}\n` +
+          '화면에서 이 세션을 한 번 열면 앱이 그 폴더를 함께 엽니다.',
         )
       }
 
@@ -589,10 +712,14 @@ export class AgentService {
       let toolSteps = 0
       let lastSignature = ''
       let repeats = 0
-      // 워크트리가 켜져 있으면 파일 도구가 그 안에서만 움직인다
-      const wt = { branch: session.worktreeBranch, path: session.worktreePath }
-      // 바깥 도구 — 붙지 않으면 빈 목록이고, 세션은 그대로 돈다
-      const servers = this.mcpServers()
+      // 워크트리가 켜져 있으면 파일 도구가 그 안에서만 움직인다.
+      // `root` 는 이 세션이 승인한 폴더 — 도구 하나하나가 **그 폴더로** 나가야 한다.
+      const wt = { branch: session.worktreeBranch, path: session.worktreePath, root: work.path }
+      // 바깥 도구 — 붙지 않으면 빈 목록이고, 세션은 그대로 돈다.
+      // **등록은 세 자리에서 온다**: 배포 설정 · 이 프로젝트 · 세션 주인 개인.
+      const servers = await this.mcpServers
+        .forSession(session.ownerId, await this.sessionProjectId(sessionId))
+        .catch(() => [] as McpServer[])
       const mcpTools = servers.length ? await this.mcp.load(sessionId, servers) : []
 
       // **원본과 보내는 것을 가른다.** `messages` 는 이 턴의 기록이라 그대로 저장되고,
@@ -684,7 +811,7 @@ export class AgentService {
           }
 
           const result = name.startsWith('mcp_')
-            ? await this.runMcpTool(servers, mcpTools, name, args, step, finish)
+            ? await this.runMcpTool(runId, servers, mcpTools, name, args, step, finish)
             : await this.runTool(runId, sessionId, session.ownerId, wt, name, args, step, finish, rules, {
                 turnId, autoApprove: session.autoApprove, hooks,
               })
@@ -765,7 +892,7 @@ export class AgentService {
     sessionId: string,
     /** 세션 주인 — `probe` 가 여는 갈래도 이 사람 키로 나간다. */
     userId: string,
-    wt: { branch: string | null; path: string | null },
+    wt: { branch: string | null; path: string | null; root: string },
     name: string,
     args: Record<string, unknown>,
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
@@ -774,7 +901,8 @@ export class AgentService {
     gate: { turnId: string; autoApprove: boolean; hooks: HookSpec[] } = { turnId: '', autoApprove: false, hooks: [] },
   ): Promise<unknown> {
     // 세션 주인의 컴퓨터 — 인자로 더 받지 않는다. `userId` 가 이미 그 사람이다.
-    const broker = this.hub.for(userId)
+    // 폴더는 `wt.root`(이 세션이 승인한 것)로 묶는다 — 옆 세션이 연 폴더로 새지 않게.
+    const broker = this.hub.for(userId, wt.root)
     // **훅이 먼저다.** 권한 규칙은 무늬로 적는 것이고, 훅은 팀이 짠 판단이다.
     // 「스테이징에 배포할 때만 막아라」 같은 건 무늬로 적을 수 없다.
     const pre = await this.runHooks(broker, gate.hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
@@ -822,6 +950,16 @@ export class AgentService {
      * 범위는 **이 세션의 프로젝트 안**으로 묶는다. 키만 주면 아무거나 읽히게 두면,
      * 세션이 닿을 이유가 없는 다른 프로젝트의 이슈까지 열린다.
      */
+    if (name === 'read_skill_file') {
+      const skill = String(args.skill ?? '').trim()
+      const path = String(args.path ?? '').trim()
+      if (!skill || !path) return { error: 'skill 과 path 가 둘 다 있어야 합니다.' }
+      const id = await step('step', `스킬 파일 읽기 — ${skill} · ${path}`)
+      const out = await readSkillFile(this.prisma, userId, skill, path)
+      await finish(id, 'error' in out ? 'failed' : 'done', 'error' in out ? { error: out.error } : undefined)
+      return out
+    }
+
     if (name === 'read_issue') {
       const key = String(args.key ?? '').trim().toUpperCase()
       if (!key) return { error: '이슈 키가 없습니다.' }
@@ -1171,6 +1309,36 @@ export class AgentService {
       return out.length > 0 ? { processes: out } : { processes: [], note: '띄워 둔 프로세스가 없습니다.' }
     }
 
+    /* ── 공유 브라우저 ────────────────────────────────────
+     *
+     * **승인 자리가 여기가 아니다.** 파일 쓰기·명령은 제안을 세우고 사람이 누르지만,
+     * 브라우저는 사람이 **그 창을 넘기는 순간** 승인이 끝나 있다. 클릭 하나마다
+     * 카드를 세우면, 열 번 누를 일에 열 번 묻는 승인이 되고 — 그건 사람이 읽지 않고
+     * 누르는 승인이다.
+     *
+     * 대신 두 가지가 그 자리를 대신한다:
+     *   ① 사람이 **같은 화면을 보고 있다.** 이 기능의 전제이자 감시 수단이다.
+     *   ② 모든 행위가 **스텝으로 남는다** — 아래 `step()` 이 그 줄이다.
+     *
+     * 넘기지 않은 곳·스크립트·쿠키 값·파일 고르기는 앱이 막고 «사람이 눌러야 합니다»
+     * 를 돌려준다. 그건 실패가 아니라 **대기**라서, 실패로 접어 두면 모델이 포기한다.
+     */
+    if (name.startsWith('browser_')) {
+      const call = browserCall(name, args)
+      if ('error' in call) return call
+      const id = await step('step', call.label, { action: call.args.action })
+      try {
+        const out = (await broker.browser(call.args)) as Record<string, unknown> | null
+        const waiting = !!out && out.ok === false && typeof out.needs === 'string'
+        await finish(id, waiting ? 'failed' : 'done', waiting ? { needs: out.needs } : undefined)
+        return out ?? { error: '브라우저가 빈 결과를 돌려주었습니다.' }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        await finish(id, 'failed', { error: msg })
+        return { error: msg }
+      }
+    }
+
     if (name === 'start_process') {
       const norm = normalizeCommand(String(args.command ?? ''), [])
       const why = String(args.why ?? '')
@@ -1399,6 +1567,10 @@ ${index?.state === 'ready' && index.symbolCount > 0
   파일 전체를 다시 쓰는 propose_edit 은 새 파일을 만들거나 거의 전부를 바꿀 때만 쓰세요 —
   긴 파일을 통째로 옮겨 적으면 도중에 빠뜨리기 쉽고, 그렇게 빠뜨린 줄은 삭제로 반영됩니다.
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
+- **브라우저는 사람의 창입니다.** 화면을 봐야 하는 일(방금 만든 화면 확인·재현·콘솔 오류 추적)은
+  browser_* 로 합니다. 다만 **여는 것도 넘기는 것도 사람**입니다 — «사람이 눌러야 합니다»(needs)가
+  돌아오면 그건 실패가 아니라 **대기**입니다. 무엇을 눌러야 하는지 한 줄로 말하고 다음 할 일로 넘어가세요.
+  만지기 전에 browser_snapshot 을 먼저 뜹니다(ref 는 거기서 나옵니다). 클릭을 browser_eval 로 흉내내지 마세요.
 ${denied}
 - 일이 끝났다고 느끼면 **세션 안에서 끝내지 마세요.** 세션에서 한 말은 세션 밖에서 안 보입니다.
   다음 사람이 알아야 할 것은 propose_comment 로 이슈에 옮기고, 검증이 통과했고 완료 조건이
@@ -1419,8 +1591,16 @@ ${rules ? `프로젝트가 스스로 밝힌 규칙 — **이것이 내 취향보
 ${context || '(없음)'}`
   }
 
-  /** 바깥 도구 하나를 부른다. 어느 서버의 무엇을 불렀는지 단계로 남는다. */
+  /**
+   * 바깥 도구 하나를 부른다. 어느 서버의 무엇을 불렀는지 단계로 남는다.
+   *
+   * **부작용을 밝힌 도구는 사람이 누른다.** 전에는 `gated` 를 계산해 놓고 **아무 데서도
+   * 보지 않았다** — 주석은 「승인 경로를 태운다」고 적혀 있었고 코드는 그냥 불렀다.
+   * 등록이 화면으로 나온 지금은 더 중요하다: 누구나 서버를 붙일 수 있으니, 그 서버의
+   * 쓰기 도구가 조용히 도는 일이 없어야 한다(A-6·A-11).
+   */
   private async runMcpTool(
+    runId: string,
     servers: McpServer[],
     tools: McpTool[],
     name: string,
@@ -1430,6 +1610,23 @@ ${context || '(없음)'}`
   ): Promise<unknown> {
     const tool = tools.find((t) => t.name === name)
     if (!tool) return { error: `알 수 없는 바깥 도구: ${name}` }
+
+    if (tool.gated) {
+      const id = await step('check', `바깥 도구 승인 대기 — ${tool.server} · ${tool.originalName}`, { args })
+      await this.prisma.artifact.create({
+        data: {
+          id: ulid(), runId, kind: 'mcp_call', accepted: false,
+          payload: { server: tool.server, serverId: tool.serverId, tool: tool.originalName, toolName: tool.name, args } as any,
+        },
+      })
+      await finish(id, 'done', { proposed: true })
+      return {
+        proposed: true,
+        note: `«${tool.server} · ${tool.originalName}» 은 읽기 전용이라고 밝히지 않은 도구입니다. ` +
+          '사람이 «실행»을 눌러야 나갑니다. 결과를 기다리지 말고, 그 사실을 답에 적으세요.',
+      }
+    }
+
     const id = await step('step', `${tool.server} · ${tool.originalName}`, { args })
     try {
       const out = await this.mcp.call(servers, tool, args)
@@ -1449,8 +1646,8 @@ ${context || '(없음)'}`
    * 부모에게는 결론 한 문단만 돌아온다. 그래서 큰 조사를 감당할 수 있다.
    * 읽는 도구만 준다: 조사가 무언가를 바꾸면 그건 조사가 아니다.
    */
-  private async probeOne(sessionId: string, userId: string, question: string, wt: { path: string | null }): Promise<string> {
-    const broker = this.hub.for(userId)
+  private async probeOne(sessionId: string, userId: string, question: string, wt: { path: string | null; root: string }): Promise<string> {
+    const broker = this.hub.for(userId, wt.root)
     /**
      * **`repo_map` 이 여기 있어야 한다.**
      *

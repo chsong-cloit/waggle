@@ -1,0 +1,6 @@
+# BMad Builder — scripts/vendor-bmad.mjs 가 만든다. 손으로 고치지 않는다.
+origin: bmad/bmb
+version: "2.1.0"
+license: MIT
+source: https://github.com/bmad-code-org/bmad-builder
+preamble: bmad/WAGGLE.md

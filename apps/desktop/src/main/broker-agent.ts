@@ -35,10 +35,12 @@ import { join, resolve, relative, dirname } from 'node:path'
 import { spawn } from 'node:child_process'
 import {
   BROKER_CALL_TIMEOUT_MS, BROKER_EXEC_TIMEOUT_MS, BROKER_POLL_CAP_MS, BROKER_POLL_TIMEOUT_MS,
-  BROKER_READ_MANY_CAP,
+  BROKER_READ_MANY_CAP, MAX_OPEN_WORKDIRS,
   BrokerCommands, type BrokerCommand, type BrokerOp, type BrokerResult,
 } from '@waggle/contracts'
 import { buildIndex, findSymbols, impact, indexStatus, repoMap } from './code-index/index.js'
+import { mcpCall, mcpStopAll } from './mcp-stdio.js'
+import { browserOp } from './browser-view.js'
 
 /* ── 예산 사다리 ────────────────────────────────────────
  *
@@ -102,7 +104,15 @@ const READ_MANY_CAP = BROKER_READ_MANY_CAP
 interface AgentState {
   baseUrl: string
   token: string
-  workdir: string
+  /**
+   * 지금 열어 둔 승인 폴더들 — **맨 앞이 가장 최근에 연 것.**
+   *
+   * 예전에는 폴더 하나였다. 그래서 사람이 에픽이 다른 코딩 세션을 번갈아 열면
+   * 그때마다 연결을 끊고 새 폴더로 다시 붙었고, **앞 세션에서 돌던 명령이 통째로
+   * 버려졌다** — 화면에는 「승인 폴더가 바뀌었습니다」만 남았다. 붙어 있음은 사람의
+   * 성질이고 폴더는 **세션의 성질**이라, 한쪽이 다른 쪽을 끊으면 안 된다.
+   */
+  workdirs: string[]
 }
 
 let state: AgentState | null = null
@@ -112,6 +122,22 @@ let lastError: string | null = null
 let generation = 0
 
 /* ── 승인 폴더 경계 ────────────────────────────────────── */
+
+/**
+ * 두 경로가 같은 곳인가.
+ *
+ * 서버 쪽 짝은 `apps/server/src/modules/code-session/paths.ts` 의 `samePath` 다.
+ * 규칙이 어긋나면 증상은 「분명히 연 폴더인데 앱이 안 열고 있다고 한다」로 나온다.
+ * (규약에 두지 않는 이유는 이 함수가 `process.env.HOME` 을 보기 때문이다 —
+ *  규약은 브라우저 번들에도 들어간다.)
+ */
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string) =>
+    resolve(p.trim().replace(/^~(?=\/|$)/, process.env.HOME ?? '~'))
+      .replace(/^\/private\/(tmp|var)\b/, '/$1')
+      .replace(/\/+$/, '')
+  return norm(a) === norm(b)
+}
 
 function safePath(root: string, rel: string): string | null {
   if (typeof rel !== 'string' || rel.length === 0) return null
@@ -147,6 +173,8 @@ interface LiveProcess {
   lines: string[]
   exitCode: number | null
   startedAt: number
+  /** 어느 승인 폴더에서 띄웠나 — 그 폴더가 닫히면 **이것만** 내린다. */
+  root: string
 }
 const live = new Map<number, LiveProcess>()
 
@@ -288,7 +316,7 @@ async function execute(command: BrokerCommand, workdir: string): Promise<BrokerR
           cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], detached: false,
         })
         if (!child.pid) return bad(command, '프로세스를 띄우지 못했습니다')
-        const rec: LiveProcess = { child, lines: [], exitCode: null, startedAt: Date.now() }
+        const rec: LiveProcess = { child, lines: [], exitCode: null, startedAt: Date.now(), root: workdir }
         // **고리 버퍼다.** 며칠 도는 개발 서버의 출력을 다 들고 있으면 앱이 먼저 죽는다.
         const push = (chunk: unknown) => {
           for (const line of String(chunk).split('\n')) {
@@ -354,6 +382,47 @@ async function execute(command: BrokerCommand, workdir: string): Promise<BrokerR
         return ok(command, await impact(workdir, a.name))
       }
 
+      /**
+       * 바깥 도구(MCP) — 개인이 등록한 `stdio` 서버를 **여기서** 띄운다.
+       *
+       * 작업 폴더 밖의 명령이다(`npx …`). 경로 검사(`safePath`)를 지나지 않는 유일한
+       * 자리인데, 그 명령을 적은 사람이 **이 컴퓨터의 주인** 이기 때문이다 — 팀 공용
+       * 등록에는 `stdio` 를 두지 않는다(서버가 거절한다).
+       */
+      case 'mcp': {
+        if (typeof a.command !== 'string' || !a.command) return bad(command, 'MCP 명령이 없습니다')
+        if (typeof a.method !== 'string' || !a.method) return bad(command, '부를 것이 없습니다')
+        try {
+          return ok(command, await mcpCall({
+            key: String(a.key ?? a.command),
+            command: a.command,
+            args: Array.isArray(a.args) ? a.args.map(String) : [],
+            env: (a.env && typeof a.env === 'object' ? a.env : {}) as Record<string, string>,
+            method: a.method,
+            params: a.params,
+          }))
+        } catch (e) {
+          return bad(command, e instanceof Error ? e.message : String(e))
+        }
+      }
+
+      /**
+       * 공유 브라우저 — **작업 폴더와 상관없다.**
+       *
+       * 화면은 앱에 하나뿐이고 그 앞에 앉은 사람도 하나다. 폴더마다 브라우저를
+       * 따로 두면 「내가 보고 있는 그 창」이 아니게 되고, 그러면 이 기능의 전제
+       * (사람과 AI 가 같은 창을 본다)가 무너진다.
+       *
+       * 넘기기 경계 검사는 `browserOp` 안에서 한다 — 여기서 하면 검사가 두 곳이 된다.
+       */
+      case 'browser': {
+        try {
+          return ok(command, await browserOp(command.args))
+        } catch (e) {
+          return bad(command, e instanceof Error ? e.message : String(e))
+        }
+      }
+
       case 'search': {
         if (typeof a.query !== 'string' || !a.query) return bad(command, '검색어가 없습니다')
         const matches = await new Promise<string[]>((done) => {
@@ -391,9 +460,33 @@ function laneOf(op: BrokerOp): 'heavy' | 'light' {
   return op === 'exec' || op === 'search' ? 'heavy' : 'light'
 }
 
+/**
+ * 이 명령이 돌 폴더.
+ *
+ * **서버가 지목한 폴더라도 우리가 연 것이어야 한다.** 목록에 없는 경로를 그대로
+ * 받으면, 서버 쪽 결함 하나가 승인하지 않은 폴더를 여는 문이 된다. 지목이 없으면
+ * 가장 최근에 연 폴더 — 폴더가 뜻 없는 일(`mcp`)과 예전 서버를 위해서다.
+ */
+function rootFor(command: BrokerCommand): string | null {
+  const open = state?.workdirs ?? []
+  if (!command.workdir) return open[0] ?? null
+  return open.find((w) => samePath(w, command.workdir!)) ?? null
+}
+
 /** 받은 것을 줄에 세운다. **기다리지 않는다** — 폴 루프는 곧바로 다시 폰다. */
-function dispatch(commands: BrokerCommand[], workdir: string, gen: number): void {
-  for (const command of commands) lanes[laneOf(command.op)].queue.push({ command, workdir, gen })
+function dispatch(commands: BrokerCommand[], gen: number): void {
+  for (const command of commands) {
+    const root = rootFor(command)
+    if (!root) {
+      // **조용히 버리지 않는다.** 기다리는 쪽은 150초 뒤 「응답이 없습니다」로 죽고,
+      // 진짜 이유(그 폴더를 안 열고 있다)는 아무 데도 안 남는다.
+      enqueueResult(bad(command, command.workdir
+        ? `이 앱이 «${command.workdir}» 를 열고 있지 않습니다`
+        : '이 앱이 열어 둔 승인 폴더가 없습니다'), gen)
+      continue
+    }
+    lanes[laneOf(command.op)].queue.push({ command, workdir: root, gen })
+  }
   pump()
 }
 
@@ -543,7 +636,7 @@ async function post(path: string, body?: unknown, timeoutMs = 15_000): Promise<R
 }
 
 async function hello(): Promise<void> {
-  const res = await post('/api/broker/hello', { workdir: state!.workdir })
+  const res = await post('/api/broker/hello', { workdir: state!.workdirs[0], workdirs: state!.workdirs })
   if (!res.ok) throw new Error(res.status === 401 ? '세션이 만료되었습니다' : `서버가 연결을 거절했습니다 (${res.status})`)
 }
 
@@ -594,7 +687,7 @@ async function loop(mine: number): Promise<void> {
       const commands = parsed.data.commands
       if (commands.length === 0) continue
 
-      dispatch(commands, state.workdir, mine)
+      dispatch(commands, mine)
     } catch (e) {
       if (!running || generation !== mine) return
       lastError = e instanceof Error ? e.message : '연결 오류'
@@ -606,14 +699,47 @@ async function loop(mine: number): Promise<void> {
 }
 
 /**
- * 승인한 폴더로 서버에 붙는다.
+ * 승인한 폴더로 서버에 붙는다 — **이미 붙어 있으면 폴더를 «더한다».**
+ *
+ * 예전에는 무조건 끊고 다시 붙었다. 그래서 사람이 세션 B 를 열어 보기만 해도
+ * 세션 A 의 폴더가 닫히고, A 에서 돌던 명령·띄워 둔 개발 서버·MCP 프로세스가
+ * 전부 내려갔다. 화면이 말해 주는 것은 「승인 폴더가 바뀌었습니다」 한 줄이었다.
+ *
+ * 같은 서버·같은 사람이면 연결은 그대로 두고 목록에만 얹는다. 열려 있는 세션이
+ * 몇 개든 각자의 저장소에서 같은 시간에 돈다.
  *
  * 첫 인사는 **기다린다** — 실패하면 화면이 「켜졌다」고 말하면 안 된다.
  * 그 뒤의 폴 루프는 배경에서 돈다.
  */
 export async function connectBroker(baseUrl: string, token: string, workdir: string): Promise<{ workdir: string }> {
+  const base = baseUrl.replace(/\/+$/, '')
+
+  // ── 이미 붙어 있다: 폴더만 더한다 ──────────────────────
+  if (running && state && state.baseUrl === base && state.token === token) {
+    const before = state.workdirs
+    // 다시 연 폴더는 맨 앞으로 — 목록이 넘칠 때 **가장 오래 안 쓴 것**부터 닫히게.
+    const next = [workdir, ...before.filter((w) => !samePath(w, workdir))]
+    const closed = next.slice(MAX_OPEN_WORKDIRS)
+    state.workdirs = next.slice(0, MAX_OPEN_WORKDIRS)
+    try {
+      await hello()
+    } catch (e) {
+      // 알리지 못했으면 **되돌린다.** 서버가 모르는 폴더를 열어 두고 「켜졌다」고
+      // 말하면, 그 세션은 이유 없이 「폴더를 안 열고 있습니다」만 듣는다.
+      state.workdirs = before
+      lastError = e instanceof Error ? e.message : '연결 실패'
+      throw e
+    }
+    // 닫힌 폴더에서 띄워 둔 것은 **서버가 사실을 안 뒤에** 내린다 — 되돌릴 때
+    // 프로세스만 죽어 있으면 「열려 있는데 개발 서버가 사라졌다」가 된다.
+    for (const gone of closed) stopIn(gone)
+    lastError = null
+    return { workdir }
+  }
+
+  // ── 처음 붙는다(또는 다른 서버·다른 사람) ──────────────
   disconnectBroker()
-  state = { baseUrl: baseUrl.replace(/\/+$/, ''), token, workdir }
+  state = { baseUrl: base, token, workdirs: [workdir] }
   running = true
   lastError = null
   const mine = ++generation
@@ -629,6 +755,15 @@ export async function connectBroker(baseUrl: string, token: string, workdir: str
 
   void loop(mine)
   return { workdir }
+}
+
+/** 한 폴더에서 띄워 둔 것만 내린다 — 옆 폴더의 개발 서버는 그대로 돈다. */
+function stopIn(root: string): void {
+  for (const [pid, rec] of live) {
+    if (!samePath(rec.root, root)) continue
+    if (rec.exitCode === null) { try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ } }
+    live.delete(pid)
+  }
 }
 
 /** 연결을 끊는다. 서버가 기다리던 명령을 타임아웃까지 끌지 않도록 **작별을 알린다.** */
@@ -649,8 +784,10 @@ export function disconnectBroker(): void {
     if (rec.exitCode === null) { try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ } }
   }
   live.clear()
+  // 바깥 도구도 같은 이유로 내린다 — 연결이 끊겼는데 MCP 프로세스만 살아 있을 이유가 없다.
+  mcpStopAll()
 }
 
-export function getBrokerStatus(): { running: boolean; workdir: string | null; error: string | null } {
-  return { running, workdir: state?.workdir ?? null, error: lastError }
+export function getBrokerStatus(): { running: boolean; workdir: string | null; workdirs: string[]; error: string | null } {
+  return { running, workdir: state?.workdirs[0] ?? null, workdirs: state?.workdirs ?? [], error: lastError }
 }

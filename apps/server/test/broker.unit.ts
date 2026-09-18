@@ -25,6 +25,7 @@ import {
   BrokerResults,
 } from '@waggle/contracts'
 import { chunkReads, collectReads } from '../src/modules/broker/read-batch.ts'
+import { closedSince, isOpen, openSet } from '../src/modules/code-session/paths.ts'
 
 /* ── ② 예산 사다리 ─────────────────────────────────────── */
 
@@ -153,4 +154,48 @@ test('빈 파일은 빈 파일로 남는다 — 못 읽은 것과 다르다', ()
 
   assert.equal(got.get('empty.ts'), '')
   assert.equal(got.has('empty.ts'), true)
+})
+
+/* ── ④ 열어 둔 폴더 ─────────────────────────────────────
+ *
+ * 이것도 같은 사고의 다른 얼굴이다 — 「AI 하나가 물고 있으면 그다음 아무것도
+ * 안 돈다」. 다만 여기서 무는 것은 시간이 아니라 **폴더**였다.
+ *
+ * 연결이 폴더를 하나만 알았다. 그래서 에픽이 다른 세션을 번갈아 열면 그때마다
+ * 폴더가 갈아 끼워졌고, 앞 세션에서 돌던 명령이 전부 버려졌다. 사람에게 보이는
+ * 것은 「승인 폴더가 … 로 바뀌었습니다」 한 줄뿐이라, 자기가 방금 옆 세션을
+ * 열어 본 것이 원인이라는 사실을 알 길이 없었다.
+ */
+
+test('세션을 하나 더 열어도 먼저 열린 폴더는 닫히지 않는다 — 이게 원래 사고였다', () => {
+  const before = openSet(['/repo/a'])
+  const after = openSet(['/repo/b', '/repo/a'])
+
+  assert.deepEqual(closedSince(before, after), [], '더해진 것뿐인데 무언가 닫혔다면, 옆 세션의 일이 끊긴다')
+  assert.equal(isOpen(after, '/repo/a'), true)
+  assert.equal(isOpen(after, '/repo/b'), true)
+})
+
+test('목록에서 빠진 폴더만 닫힌 것으로 본다', () => {
+  assert.deepEqual(closedSince(openSet(['/repo/a', '/repo/b']), openSet(['/repo/b'])), ['/repo/a'])
+})
+
+test('가장 최근에 연 폴더가 맨 앞이다 — 폴더를 안 정한 명령이 거기서 돈다', () => {
+  assert.equal(openSet(['/repo/b', '/repo/a'])[0], '/repo/b')
+})
+
+test('같은 곳을 가리키는 두 이름은 한 폴더다', () => {
+  const open = openSet(['/repo/a/', '/repo/a', '/repo/a//'])
+
+  assert.deepEqual(open, ['/repo/a'], '두 벌로 들고 있으면 「열고 있는데 안 열고 있다」가 된다')
+  assert.equal(isOpen(open, '/repo/a/'), true)
+})
+
+test('열지 않은 폴더는 열려 있다고 하지 않는다', () => {
+  assert.equal(isOpen(openSet(['/repo/a']), '/repo/b'), false, '승인 경계가 여기서 무너지면 남의 폴더가 열린다')
+  assert.equal(isOpen(openSet(['/repo/a']), '/repo/ab'), false, '앞부분이 같다고 같은 폴더가 아니다')
+})
+
+test('빈 줄은 폴더가 아니다', () => {
+  assert.deepEqual(openSet(['', '   ', '/repo/a']), ['/repo/a'])
 })

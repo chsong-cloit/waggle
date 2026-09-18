@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "start": "electron-vite preview",
     "package": "electron-vite build && electron-builder --dir",
-    "dist": "electron-vite build && electron-builder"
+    "dist": "electron-vite build && electron-builder",
+    "test:browser": "node test/run-browser-smoke.mjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.0",
