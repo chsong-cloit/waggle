@@ -1,6 +1,8 @@
+import { stat } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join, normalize, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron'
 import { connectBroker, disconnectBroker, getBrokerStatus } from './broker-agent.js'
@@ -321,6 +323,17 @@ function isAllowedAppOrigin(url: string): boolean {
   }
 }
 
+/** 이 컴퓨터에 있는 폴더인가 — 절대 경로(`~` 는 홈으로 편다)이고 실제로 디렉터리여야 한다. */
+async function isLocalDirectory(path: string): Promise<boolean> {
+  const expanded = path.trim().replace(/^~(?=\/|$)/, homedir())
+  if (!isAbsolute(expanded)) return false
+  try {
+    return (await stat(expanded)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 function isSafeExternal(url: string): boolean {
   try {
     return ['https:', 'http:'].includes(new URL(url).protocol)
@@ -472,6 +485,12 @@ function registerIpc(): void {
     }
     const base = SERVER_URL || (typeof baseUrl === 'string' ? baseUrl : '')
     if (!isSafeExternal(base)) throw new Error('서버 주소가 올바르지 않습니다')
+    // **폴더도 여기서 본다.** 화면이 준 문자열을 그대로 승인 경계로 삼으면, 화면 쪽
+    // 결함 하나가 경계를 정한다 — 상대 경로면 앱이 뜬 자리를 기준으로 풀리고, 없는
+    // 경로면 폴더를 연 것처럼 붙은 뒤 모든 명령이 이유 없이 실패한다.
+    if (!(await isLocalDirectory(workdir))) {
+      throw new Error(`승인 폴더 «${workdir}» 가 이 컴퓨터에 없거나 폴더가 아닙니다 — 절대 경로의 폴더여야 합니다`)
+    }
     return connectBroker(base, token, workdir)
   })
 
@@ -511,8 +530,12 @@ function registerIpc(): void {
     setBrowserBounds({ x: r.x as number, y: r.y as number, width: r.width as number, height: r.height as number })
   })
 
-  ipcMain.handle('waggle:browser-grant', (_event, on: unknown) => grantBrowser(on === true))
-  ipcMain.handle('waggle:browser-allow-eval', (_event, on: unknown) => allowBrowserEval(on === true))
+  // 두 번째 인자는 **화면이 보여 주던 오리진**이다. 누르는 사이 페이지가 옮겨 갔으면
+  // 사람이 본 것과 넘어가는 것이 다르다 — 그때는 넘기지 않는다(`grantBrowser`).
+  ipcMain.handle('waggle:browser-grant', (_event, on: unknown, origin: unknown) =>
+    grantBrowser(on === true, typeof origin === 'string' ? origin : undefined))
+  ipcMain.handle('waggle:browser-allow-eval', (_event, on: unknown, origin: unknown) =>
+    allowBrowserEval(on === true, typeof origin === 'string' ? origin : undefined))
 
   ipcMain.handle('waggle:browser-go', (_event, where: unknown) => {
     if (where !== 'back' && where !== 'forward' && where !== 'reload') throw new Error('알 수 없는 이동입니다')

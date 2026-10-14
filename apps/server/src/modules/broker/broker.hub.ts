@@ -33,6 +33,8 @@ interface Pending {
   timer: NodeJS.Timeout
   /** 어느 폴더에서 도는 일인가. 그 폴더가 닫히면 **이것만** 끊는다. */
   workdir: string | null
+  /** 서버가 이 명령을 포기하는 시각. 내줄 때 남은 시간(`budgetMs`)을 여기서 잰다. */
+  deadline: number
 }
 
 interface Connection {
@@ -74,6 +76,16 @@ const STALE_MS = BROKER_STALE_MS
  * 기다렸다가 「응답이 없습니다」로 죽는 것보다 낫다.
  */
 export const QUEUE_CAP = 1_000
+
+/**
+ * **폴더에 묶지 않는** 일 — 붙일 폴더가 뜻이 없다.
+ *
+ * `mcp` 는 작업 폴더 밖의 명령이고(`npx …`), `browser` 는 앱에 하나뿐인 화면이다
+ * (`BrokerSession.browser` 주석). 예전에는 `browser` 에도 세션 폴더가 붙어서, 그 폴더가
+ * 닫히면 「폴더로 묶지 않는다」던 브라우저 호출이 「앱이 «…» 를 열고 있지 않습니다」로
+ * 거절당했다. 앱 쪽 짝은 `broker-agent.ts` 의 같은 이름이다.
+ */
+const FOLDERLESS: ReadonlySet<BrokerOp> = new Set<BrokerOp>(['mcp', 'browser'])
 
 @Injectable()
 export class BrokerHub {
@@ -137,7 +149,7 @@ export class BrokerHub {
     if (!conn) return Promise.resolve(null)
     conn.lastSeen = Date.now()
 
-    if (conn.queue.length > 0) return Promise.resolve(conn.queue.splice(0, POLL_BATCH))
+    if (conn.queue.length > 0) return Promise.resolve(this.handOut(conn))
 
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -223,38 +235,47 @@ export class BrokerHub {
    *
    * @param workdir 어느 폴더에서 돌 것인가. 세션에 묶인 호출은 그 세션이 승인한
    *   폴더를 준다 — 주지 않으면 **가장 최근에 연 폴더**로 간다. 폴더가 뜻 없는
-   *   일(`mcp`)은 아예 붙이지 않는다.
+   *   일(`mcp`·`browser`)은 줘도 붙이지 않는다(`FOLDERLESS`).
    */
   call<T>(userId: string, op: BrokerOp, args: unknown, workdir?: string): Promise<T> {
-    if (!this.online(userId)) throw new BrokerUnavailable('연결 없음')
+    // **거절도 Promise 로 돌려준다.** 예전에는 여기서 그냥 던졌고, 그러면
+    // `hub.call(…).catch(…)` 로 부른 자리의 `.catch` 는 아무것도 못 잡았다 —
+    // 「앱이 꺼져 있습니다」가 처리되지 않은 예외로 요청 하나를 통째로 죽였다.
+    if (!this.online(userId)) return Promise.reject(new BrokerUnavailable('연결 없음'))
     const conn = this.connections.get(userId)!
 
-    // `mcp` 는 작업 폴더 밖의 명령이다(`npx …`) — 붙일 폴더가 없다.
-    const root = op === 'mcp' ? null : (workdir ?? conn.workdirs[0] ?? null)
+    const root = FOLDERLESS.has(op) ? null : (workdir ?? conn.workdirs[0] ?? null)
     if (root && !isOpen(conn.workdirs, root)) {
       // **여기서 말해 준다.** 안 그러면 앱이 엉뚱한 폴더에서 실행하거나,
       // 「응답이 없습니다」로 150초 뒤에 죽는다 — 둘 다 이유가 안 남는다.
-      throw new BrokerUnavailable(
+      return Promise.reject(new BrokerUnavailable(
         `데스크탑 앱이 «${root}» 를 열고 있지 않습니다` +
         (conn.workdirs.length > 0 ? ` (지금 열린 폴더: ${conn.workdirs.join(' · ')})` : ''),
-      )
+      ))
     }
 
     const callId = ulid()
     const command: BrokerCommand = { callId, op, args, ...(root ? { workdir: root } : {}) }
 
     if (conn.queue.length >= QUEUE_CAP) {
-      throw new BrokerUnavailable(`가져가지 않은 명령이 ${QUEUE_CAP}개를 넘었습니다 — 앱이 따라오지 못하고 있습니다`)
+      return Promise.reject(new BrokerUnavailable(`가져가지 않은 명령이 ${QUEUE_CAP}개를 넘었습니다 — 앱이 따라오지 못하고 있습니다`))
     }
 
     const queuedAt = Date.now()
+    const budget = loadConfig().BROKER_TIMEOUT_MS
     const promise = new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         conn.pending.delete(callId)
+        // **줄에서도 뺀다.** 실패로 보고해 놓고 줄에 남겨 두면, 앱이 다음 폴에서 그걸
+        // 가져가 실행한다 — 「응답이 없습니다」를 들은 쓰기가 몇 분 뒤에 파일을 바꾼다.
+        // 이미 앱이 가져간 것은 앱이 `budgetMs` 를 보고 시작하지 않는다.
+        const i = conn.queue.findIndex((c) => c.callId === callId)
+        if (i >= 0) conn.queue.splice(i, 1)
         reject(new BrokerUnavailable(`${op} 응답이 없습니다`))
-      }, loadConfig().BROKER_TIMEOUT_MS)
+      }, budget)
       conn.pending.set(callId, {
         workdir: root,
+        deadline: queuedAt + budget,
         resolve: ((v: unknown) => {
           // **한 왕복이 얼마였는지 남긴다.** 모델은 1.5초인데 턴은 몇 분이었다 —
           // 그 사이가 어디로 갔는지 볼 수단이 없었다.
@@ -270,9 +291,23 @@ export class BrokerHub {
     // 넘겨받는 쪽이 방금 것만 가져가면, 먼저 와서 큐에 앉은 것이 뒤로 밀린다.
     conn.queue.push(command)
     const wake = conn.waiters.shift()
-    if (wake) wake(conn.queue.splice(0, POLL_BATCH))
+    if (wake) wake(this.handOut(conn))
 
     return promise
+  }
+
+  /**
+   * 줄 앞에서 한 묶음을 덜어 **남은 예산을 적어** 내준다.
+   *
+   * 예산은 내주는 순간에 잰다 — 줄에서 기다린 시간만큼 줄어 있어야, 앱이 「서버는 이미
+   * 포기했다」를 알 수 있다. 시각을 보내지 않는 이유는 `BrokerCommand.budgetMs` 에 있다.
+   */
+  private handOut(conn: Connection): BrokerCommand[] {
+    const now = Date.now()
+    return conn.queue.splice(0, POLL_BATCH).map((c) => {
+      const deadline = conn.pending.get(c.callId)?.deadline
+      return deadline === undefined ? c : { ...c, budgetMs: Math.max(0, deadline - now) }
+    })
   }
 
   private dropPending(conn: Connection, reason: string): void {

@@ -102,8 +102,14 @@ export interface DesktopBridge {
    * 이 한 번이 그 오리진에서의 읽기·조작 승인이다. 폴더 승인과 같은 모양이고,
    * 같은 이유로 **앱이 경계를 강제한다** — 서버가 보내는 오리진을 믿고 열면
    * 서버 쪽 결함 하나가 그 사람의 로그인된 세션 전체가 된다.
+   *
+   * `origin` 은 **화면이 보여 주고 있던 오리진**이다(`BrowserPaneState.origin`). 사람이
+   * 버튼을 읽는 사이 페이지가 다른 오리진으로 옮겨 갔으면, 앱은 그 순간의 주소를 넘기는
+   * 대신 **아무것도 넘기지 않고** 지금 상태를 돌려준다 — 화면은 새 오리진을 다시 그리고,
+   * 사람은 무엇을 넘기는지 보고 다시 누른다. 거둘 때는 화면이 보여 주던 오리진을 거둔다.
+   * 안 주면 예전처럼 누른 순간의 오리진이다.
    */
-  browserGrant(on: boolean): Promise<BrowserPaneState>
+  browserGrant(on: boolean, origin?: string | null): Promise<BrowserPaneState>
 
   /**
    * 페이지 안에서 **임의 스크립트를 돌리는 것**을 따로 켠다.
@@ -111,8 +117,10 @@ export interface DesktopBridge {
    * 넘기기와 나눠 둔 이유: `eval` 은 다른 모든 경계를 우회한다. 넘긴 오리진에서
    * 읽고 누르는 것과, 그 페이지 안에서 아무 코드나 도는 것은 같은 크기의 승인이
    * 아니다. 기본은 꺼짐이고, 넘기기를 거두면 같이 꺼진다.
+   *
+   * `origin` 은 `browserGrant` 와 같다 — 화면이 보여 주던 오리진과 다르면 켜지 않는다.
    */
-  browserAllowEval(on: boolean): Promise<BrowserPaneState>
+  browserAllowEval(on: boolean, origin?: string | null): Promise<BrowserPaneState>
 
   /** 뒤로 · 앞으로 · 새로고침 — 사람의 손. */
   browserGo(where: 'back' | 'forward' | 'reload'): Promise<void>

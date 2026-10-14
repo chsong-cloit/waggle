@@ -14,6 +14,7 @@
  * - 놀면 스스로 정리한다. 앱을 켜 두는 내내 붙잡고 있을 이유가 없다.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createHash } from 'node:crypto'
 
 /** 한 번 부르고 이만큼 기다린다. 서버 쪽 총 예산(150초)보다 **작아야** 한다. */
 const CALL_TIMEOUT_MS = 60_000
@@ -23,6 +24,8 @@ const IDLE_MS = 10 * 60_000
 const STDERR_KEEP = 20
 
 interface Live {
+  /** 등록 id — 인사가 실패해 이 프로세스를 내릴 때 표에서 찾는다. */
+  key: string
   child: ChildProcessWithoutNullStreams
   /** 보낸 요청 — 응답이 오면 짝지어 깨운다. */
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>
@@ -31,7 +34,7 @@ interface Live {
   ready: Promise<void> | null
   lastUsed: number
   idle: NodeJS.Timeout
-  /** 명령이 바뀌면 다시 띄운다 — 옛 프로세스에 새 설정으로 물어볼 수는 없다. */
+  /** 명령·환경값이 바뀌면 다시 띄운다 — 옛 프로세스에 새 설정으로 물어볼 수는 없다. */
   signature: string
 }
 
@@ -49,7 +52,7 @@ export interface McpStdioCall {
 
 /** 한 번 부른다. 프로세스가 없으면 띄우고, 처음이면 핸드셰이크까지 한다. */
 export async function mcpCall(a: McpStdioCall): Promise<unknown> {
-  const signature = JSON.stringify([a.command, a.args, Object.keys(a.env).sort()])
+  const signature = signatureOf(a)
   let slot = live.get(a.key)
   if (slot && slot.signature !== signature) {
     stop(a.key)
@@ -60,6 +63,19 @@ export async function mcpCall(a: McpStdioCall): Promise<unknown> {
   slot.lastUsed = Date.now()
   await handshake(slot, a)
   return send(slot, a.method, a.params)
+}
+
+/**
+ * 이 설정의 지문 — 명령·인자·**환경값의 값까지.**
+ *
+ * 예전에는 환경값의 이름만 봤다. 그래서 등록에서 토큰을 바꿔도(`GITHUB_TOKEN` 이름은
+ * 그대로) 옛 토큰으로 뜬 프로세스를 계속 썼고, 놀아서 정리될 때까지(최대 ~11분) 새 토큰이
+ * 안 먹었다. 값은 해시로만 들고 있는다 — 지문이 메모리에 토큰을 한 벌 더 남길 이유는 없다.
+ */
+function signatureOf(a: McpStdioCall): string {
+  const env = Object.entries(a.env).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
+  const envHash = createHash('sha256').update(JSON.stringify(env)).digest('hex')
+  return JSON.stringify([a.command, a.args, envHash])
 }
 
 /** 앱이 닫힐 때 — 띄운 것은 우리가 정리한다. */
@@ -76,6 +92,7 @@ function start(key: string, a: McpStdioCall, signature: string): Live {
   }) as ChildProcessWithoutNullStreams
 
   const slot: Live = {
+    key,
     child,
     pending: new Map(),
     buffer: '',
@@ -122,6 +139,15 @@ function start(key: string, a: McpStdioCall, signature: string): Live {
   }
   child.on('error', (e) => died(`도구를 띄우지 못했습니다 (${a.command}): ${e.message}`))
   child.on('exit', (code) => died(`도구가 끝났습니다 (${a.command}, 종료 코드 ${code ?? '?'})`))
+  /**
+   * **입력 쪽 오류도 받는다.** 도구가 먼저 죽었는데 우리가 한 줄 더 쓰면 `EPIPE` 가 난다.
+   * 받는 사람이 없는 스트림 오류는 처리되지 않은 예외가 되고, 그건 이 앱의 main 프로세스
+   * 전체를 내린다 — MCP 도구 하나 때문에 사람의 창이 닫힌다. 기다리던 쪽을 깨우고 내린다.
+   */
+  child.stdin.on('error', (e) => {
+    died(`도구에 보내지 못했습니다 (${a.command}): ${e.message}`)
+    try { child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ }
+  })
 
   return slot
 }
@@ -145,6 +171,10 @@ function deliver(slot: Live, line: string): void {
 }
 
 function send(slot: Live, method: string, params: unknown, notification = false): Promise<unknown> {
+  // 닫힌 입력에 쓰면 응답이 영영 안 온다 — 60초를 기다리지 않고 바로 말한다.
+  if (!slot.child.stdin.writable) {
+    return Promise.reject(new Error(`도구가 더 받지 않습니다 (${method}) — 프로세스가 끝났습니다`))
+  }
   if (notification) {
     slot.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)
     return Promise.resolve(null)
@@ -171,8 +201,11 @@ function handshake(slot: Live, a: McpStdioCall): Promise<void> {
       })
       await send(slot, 'notifications/initialized', {}, true)
     })().catch((e) => {
-      // 실패한 인사를 캐시하면 다시 띄울 때까지 영영 막힌다.
+      // 실패한 인사를 캐시하면 다시 띄울 때까지 영영 막힌다. 그리고 **프로세스도 내린다** —
+      // 인사에 답하지 않은 프로세스는 다음 호출에도 답하지 않는다. 남겨 두면 놀다 정리될
+      // 때까지(최대 ~11분) 매 호출이 60초씩 기다리고, 그동안 그 프로세스는 계속 돈다.
       slot.ready = null
+      if (live.get(slot.key) === slot) stop(slot.key)
       throw e
     })
   }

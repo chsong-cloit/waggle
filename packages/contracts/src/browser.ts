@@ -269,6 +269,13 @@ export interface BrowserConsoleLine {
   text: string
   /** 어디서 났나 — 파일:줄. 없을 수 있다. */
   source?: string
+  /**
+   * 어느 오리진의 페이지가 남긴 것인가.
+   *
+   * 기록은 앱 수명 내내 한 고리에 쌓인다 — 사람이 넘기지 않은 사이트에 들렀다 와도
+   * 그 줄이 같은 고리에 있다. 이 칸으로 **지금 넘겨받은 오리진의 것만** 내준다.
+   */
+  origin?: string
 }
 
 export interface BrowserNetworkLine {
@@ -282,6 +289,8 @@ export interface BrowserNetworkLine {
   durationMs?: number
   /** 실패한 것은 상태가 없다 — 이유가 대신 온다. */
   failed?: string
+  /** 이 요청을 보낸 페이지의 오리진(페이지 이동이면 가는 곳). 콘솔 줄의 `origin` 과 같은 쓰임이다. */
+  origin?: string
 }
 
 /** 쿠키·스토리지 한 줄. **값은 `reveal` 없이 오지 않는다.** */
@@ -324,6 +333,8 @@ export interface BrowserUserEvent {
    * 이야기다(`BROWSER_INPUT_MASK`).
    */
   value?: string
+  /** 그 조작이 일어난 페이지의 오리진 — 앱이 붙인다(탐침이 보낸 주소를 믿지 않는다). */
+  origin?: string
 }
 
 /** 입력값을 가릴 때 쓰는 글자. 「12자」 처럼 길이만 남긴다. */
@@ -333,7 +344,11 @@ export const BROWSER_INPUT_MASK = '•'
 export interface BrowserActed {
   ok: true
   action: BrowserAction
-  url: string
+  /**
+   * 조작 뒤의 주소. **넘겨받지 않은 오리진으로 옮겨 갔으면 `null`** 이고 `note` 가 그 사실만
+   * 말한다 — 넘기지 않은 페이지의 주소는 그 사람의 열람 기록이다.
+   */
+  url: string | null
   /** 조작 뒤 페이지가 옮겨 갔나. 모델이 다음에 스냅샷을 다시 뜰지 판단한다. */
   navigated?: boolean
   note?: string

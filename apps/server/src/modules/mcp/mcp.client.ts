@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { loadConfig } from '../../config.js'
 import { BrokerHub } from '../broker/broker.hub.js'
+import { egressProblem } from './egress.js'
 
 /**
  * 외부 MCP 서버 클라이언트.
@@ -42,6 +43,20 @@ export interface McpServer {
   autoApprove: boolean
   /** `stdio` 를 띄울 사람 — 그 사람 컴퓨터의 앱에 시킨다. */
   ownerId?: string
+  /**
+   * 등록의 판 — 고치면 바뀐다(`updatedAt`). 도구 목록 캐시가 이 값으로 갈린다:
+   * 주소나 토큰을 고쳤는데 옛 도구 목록이 그대로 남으면 「고쳤는데 그대로다」가 된다.
+   */
+  version?: string
+  /** 배포 설정(`MCP_SERVERS`)에서 온 것 — 나가는 길을 배포가 정했으므로 이그레스 검사를 하지 않는다(A-18). */
+  managed?: boolean
+  /**
+   * 부를 수 없는 이유 — 저장된 비밀을 열지 못한 경우.
+   *
+   * 예전에는 그때 빈 헤더로 **조용히 인증 없이** 불렀다. 증상은 「401」이고, 인증 없이도
+   * 답하는 서버라면 등록한 사람이 넣은 권한이 아닌 채로 결과가 돌아온다 — 둘 다 이유가 안 남는다.
+   */
+  unusable?: string
 }
 
 export interface McpTool {
@@ -63,12 +78,31 @@ let nextId = 1
 const CLIENT_INFO = { name: 'waggle', version: '2.0' }
 const PROTOCOL = '2025-06-18'
 
+/**
+ * 도구 목록을 들고 있는 시간. MCP 서버도 도구를 더하고 뺀다 — 영영 들고 있으면
+ * 서버를 새로 올려도 세션은 옛 목록으로 부른다.
+ */
+const CACHE_TTL_MS = 10 * 60_000
+/**
+ * 들고 있는 목록의 상한. 키에 세션이 들어가므로 상한이 없으면 서버가 사는 동안
+ * 연 세션 수만큼 자란다 — 세션을 닫을 때 지워 주는 자리가 따로 없다.
+ */
+const CACHE_CAP = 500
+
+interface CacheEntry { sessionId: string; serverId: string; version: string; at: number; tools: McpTool[] }
+
 @Injectable()
 export class McpClient {
   private readonly log = new Logger('mcp')
 
-  /** 세션마다 한 번만 붙고 도구 목록은 들고 있는다 — 매 턴 다시 물으면 느려진다. */
-  private readonly cache = new Map<string, McpTool[]>()
+  /**
+   * 세션마다 한 번만 붙고 도구 목록은 들고 있는다 — 매 턴 다시 물으면 느려진다.
+   *
+   * **서버 하나씩** 들고, **성공한 것만** 든다. 예전에는 세션의 목록을 통째로 들었고,
+   * 그 순간 실패한 서버(앱이 잠깐 꺼져 있었다)는 빠진 채로 고정됐다 — 다시 켜도 그
+   * 세션에서는 그 도구가 영영 안 보였다.
+   */
+  private readonly cache = new Map<string, CacheEntry>()
 
   /** http 서버가 준 세션 — 규약이 요구하면 이후 요청에 얹는다. */
   private readonly httpSession = new Map<string, string>()
@@ -78,6 +112,7 @@ export class McpClient {
   /* ── 한 번 부르기 ─────────────────────────────────── */
 
   private async rpc(server: McpServer, method: string, params: unknown): Promise<unknown> {
+    if (server.unusable) throw new Error(`MCP ${server.name} — ${server.unusable}`)
     return server.transport === 'stdio' ? this.viaBroker(server, method, params) : this.viaHttp(server, method, params)
   }
 
@@ -116,6 +151,12 @@ export class McpClient {
     notification = false,
   ): Promise<unknown> {
     const config = loadConfig()
+    // 화면에서 등록한 주소는 **부를 때마다** 어디로 풀리는지 본다 — 등록할 때 본 것은
+    // 이름의 그때 답이다. 배포가 적은 서버는 배포가 책임진다(A-18).
+    if (!server.managed) {
+      const problem = await egressProblem(server.url!)
+      if (problem) throw new Error(`MCP ${server.name} — ${problem}`)
+    }
     const session = this.httpSession.get(server.id)
     const res = await fetch(server.url!, {
       method: 'POST',
@@ -127,8 +168,14 @@ export class McpClient {
       },
       body: JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id: nextId++ }), method, params }),
       signal: AbortSignal.timeout(config.MCP_TIMEOUT_MS),
+      // **넘겨주는 주소를 따라가지 않는다**(화면 등록만). 따라가면 위의 검사는 첫 주소에만
+      // 걸리고, 그 서버가 「메타데이터로 가라」고 답하는 순간 헤더를 단 채 그리로 간다.
+      redirect: server.managed ? 'follow' : 'manual',
     })
     onHeaders?.(res.headers)
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error(`MCP ${server.name} — 주소가 다른 곳으로 넘깁니다(HTTP ${res.status}). 넘어간 최종 주소로 등록해 주세요.`)
+    }
     if (!res.ok) throw new Error(`MCP ${server.name} — HTTP ${res.status}`)
     if (notification || res.status === 202) return null
 
@@ -161,20 +208,40 @@ export class McpClient {
    * 기록에 남기고 넘어간다(조용히 사라지면 「도구가 왜 없지」로 끝난다).
    */
   async load(sessionId: string, servers: McpServer[]): Promise<McpTool[]> {
-    const key = `${sessionId}:${servers.map((s) => s.id).join(',')}`
-    const hit = this.cache.get(key)
-    if (hit) return hit
-
     const out: McpTool[] = []
     for (const server of servers) {
+      const key = `${sessionId}|${server.id}`
+      const version = server.version ?? ''
+      const hit = this.cache.get(key)
+      if (hit && hit.version === version && Date.now() - hit.at < CACHE_TTL_MS) {
+        // 쓴 것은 뒤로 — 넘칠 때 나가는 것은 **가장 오래 안 쓴 것**이어야 한다.
+        this.cache.delete(key)
+        this.cache.set(key, hit)
+        out.push(...hit.tools)
+        continue
+      }
       try {
-        out.push(...(await this.tools(server)))
+        const tools = await this.tools(server)
+        this.remember(key, { sessionId, serverId: server.id, version, at: Date.now(), tools })
+        out.push(...tools)
       } catch (e) {
+        // 실패는 **들고 있지 않는다** — 다음 턴에 다시 묻는다.
+        this.cache.delete(key)
         this.log.warn(`${server.name} 에 붙지 못했습니다: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
-    this.cache.set(key, out)
     return out
+  }
+
+  private remember(key: string, entry: CacheEntry): void {
+    // 맨 뒤에 둔다. `Map` 은 넣은 차례를 지키므로 맨 앞이 가장 오래 안 쓴 것이다.
+    this.cache.delete(key)
+    this.cache.set(key, entry)
+    while (this.cache.size > CACHE_CAP) {
+      const oldest = this.cache.keys().next().value
+      if (oldest === undefined) break
+      this.cache.delete(oldest)
+    }
   }
 
   /** 서버 하나의 도구 목록. 등록 화면의 «연결 확인» 도 이걸 쓴다. */
@@ -201,13 +268,43 @@ export class McpClient {
   async call(servers: McpServer[], tool: McpTool, args: Record<string, unknown>): Promise<unknown> {
     const server = servers.find((s) => s.id === tool.serverId)
     if (!server) throw new Error(`${tool.server} 서버가 이 세션에 없습니다.`)
-    return this.rpc(server, 'tools/call', { name: tool.originalName, arguments: args })
+    const out = await this.rpc(server, 'tools/call', { name: tool.originalName, arguments: args })
+    // **도구가 「실패했다」고 말한 것은 실패다.** MCP 는 도구 실행 오류를 JSON-RPC 오류가
+    // 아니라 결과 안의 `isError` 로 알린다. 그걸 성공으로 넘기면 단계는 «완료» 로 서고,
+    // 사람이 승인한 호출도 «실행됨» 으로 남는다 — 실제로는 아무 일도 안 일어났는데.
+    const result = out as { isError?: unknown; content?: unknown } | null
+    if (result?.isError === true) {
+      throw new Error(`MCP ${server.name} · ${tool.originalName} — ${toolErrorText(result.content)}`)
+    }
+    return out
   }
 
-  /** 세션이 닫히거나 등록이 바뀌면 다음 턴에 다시 묻는다. */
+  /** 세션이 닫히면 다음에 다시 묻는다. */
   forget(sessionId: string): void {
-    for (const key of this.cache.keys()) if (key.startsWith(`${sessionId}:`)) this.cache.delete(key)
+    for (const [key, entry] of this.cache) if (entry.sessionId === sessionId) this.cache.delete(key)
   }
+
+  /**
+   * 등록이 바뀌거나 지워졌다 — 그 서버에 대해 들고 있던 것을 **전부** 버린다.
+   *
+   * 도구 목록만이 아니다. http 서버가 준 세션 id(`mcp-session-id`)도 버린다 — 주소가
+   * 바뀌었는데 옛 서버가 준 세션 id 를 새 서버에 내밀 이유가 없다.
+   */
+  forgetServer(serverId: string): void {
+    for (const [key, entry] of this.cache) if (entry.serverId === serverId) this.cache.delete(key)
+    this.httpSession.delete(serverId)
+  }
+}
+
+/** `isError` 결과의 글 — 모델과 사람이 읽을 이유. 글이 없으면 없다고 말한다. */
+function toolErrorText(content: unknown): string {
+  const text = Array.isArray(content)
+    ? content
+      .map((c) => (c && typeof c === 'object' && (c as { type?: unknown }).type === 'text' ? String((c as { text?: unknown }).text ?? '') : ''))
+      .filter(Boolean)
+      .join('\n')
+    : ''
+  return text ? text.slice(0, 2_000) : '도구가 실패를 알렸지만 이유를 적지 않았습니다.'
 }
 
 /** Streamable HTTP 는 같은 자리에서 JSON 으로도, SSE 로도 답한다. */

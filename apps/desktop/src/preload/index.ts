@@ -56,8 +56,10 @@ const bridge = {
   browserClose: (): Promise<void> => ipcRenderer.invoke('waggle:browser-close'),
   browserSetBounds: (rect: { x: number; y: number; width: number; height: number } | null): Promise<void> =>
     ipcRenderer.invoke('waggle:browser-bounds', rect),
-  browserGrant: (on: boolean): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-grant', on),
-  browserAllowEval: (on: boolean): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-allow-eval', on),
+  browserGrant: (on: boolean, origin?: string | null): Promise<BrowserPaneState> =>
+    ipcRenderer.invoke('waggle:browser-grant', on, origin ?? undefined),
+  browserAllowEval: (on: boolean, origin?: string | null): Promise<BrowserPaneState> =>
+    ipcRenderer.invoke('waggle:browser-allow-eval', on, origin ?? undefined),
   browserGo: (where: 'back' | 'forward' | 'reload'): Promise<void> => ipcRenderer.invoke('waggle:browser-go', where),
   browserState: (): Promise<BrowserPaneState> => ipcRenderer.invoke('waggle:browser-state'),
   onBrowserState: (handler: (state: BrowserPaneState) => void): (() => void) =>

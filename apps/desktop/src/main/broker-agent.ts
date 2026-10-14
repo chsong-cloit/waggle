@@ -36,7 +36,7 @@ import { spawn } from 'node:child_process'
 import {
   BROKER_CALL_TIMEOUT_MS, BROKER_EXEC_TIMEOUT_MS, BROKER_POLL_CAP_MS, BROKER_POLL_TIMEOUT_MS,
   BROKER_READ_MANY_CAP, MAX_OPEN_WORKDIRS,
-  BrokerCommands, type BrokerCommand, type BrokerOp, type BrokerResult,
+  brokerDeadline, parseBrokerCommands, type BrokerCommand, type BrokerOp, type BrokerResult,
 } from '@waggle/contracts'
 import { buildIndex, findSymbols, impact, indexStatus, repoMap } from './code-index/index.js'
 import { mcpCall, mcpStopAll } from './mcp-stdio.js'
@@ -54,6 +54,14 @@ const POLL_TIMEOUT_MS = BROKER_POLL_TIMEOUT_MS
 const EXEC_TIMEOUT_MS = BROKER_EXEC_TIMEOUT_MS
 /** `search` 한 건의 상한. 이건 앱만의 사정이라 규약에 없다. */
 const SEARCH_TIMEOUT_MS = 30_000
+/**
+ * 남은 예산이 이보다 적으면 **시작하지 않는다.**
+ *
+ * 앱의 마감은 서버의 마감보다 왕복 한쪽만큼 늦게 잡힌다(서버가 잰 남은 시간을 앱이
+ * 받은 때부터 세므로). 그 차이를 덮는 여유다 — 서버가 포기하기 직전에 쓰기를 시작하면,
+ * 「응답이 없습니다」를 들은 쓰기가 그대로 파일을 바꾼다.
+ */
+const START_MARGIN_MS = 2_000
 
 /* ── 실행 레인 ──────────────────────────────────────────
  *
@@ -202,7 +210,7 @@ async function readOne(workdir: string, path: string): Promise<FileRead> {
  * 여기서 던지면 그 턴은 「응답 없음」으로 150초를 기다린 뒤 죽는데,
  * 실제 이유(「작업공간 밖의 경로입니다」)는 아무 데도 안 남는다.
  */
-async function execute(command: BrokerCommand, workdir: string): Promise<BrokerResult> {
+async function execute(command: BrokerCommand, workdir: string, deadline: number): Promise<BrokerResult> {
   const a = (command.args ?? {}) as Record<string, unknown>
   try {
     switch (command.op) {
@@ -276,9 +284,13 @@ async function execute(command: BrokerCommand, workdir: string): Promise<BrokerR
         if (!runDir) return bad(command, '작업공간 밖의 폴더입니다')
         if (typeof a.command !== 'string' || !a.command) return bad(command, '실행할 명령이 없습니다')
         const started = Date.now()
+        // 상한은 **서버가 기다리는 만큼까지만.** 서버가 포기한 뒤에도 돌게 두면, 실패로
+        // 보고된 명령이 사람 컴퓨터에서 계속 무언가를 바꾼다. 서버가 넉넉히 기다리면
+        // 예전처럼 `EXEC_TIMEOUT_MS` 다.
+        const limit = Math.max(1_000, Math.min(EXEC_TIMEOUT_MS, deadline - started))
         const result = await new Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number; timedOut: boolean }>((done) => {
           const child = spawn(a.command as string, Array.isArray(a.args) ? a.args.map(String) : [], {
-            cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], timeout: EXEC_TIMEOUT_MS,
+            cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], timeout: limit,
           })
           let stdout = ''
           let stderr = ''
@@ -288,8 +300,8 @@ async function execute(command: BrokerCommand, workdir: string): Promise<BrokerR
             // **끊긴 것과 실패한 것은 다른 이야기다.** 예전에는 상한에 걸려 죽은
             // 명령도 그냥 `exitCode: -1` 로 갔다 — 모델은 그걸 「테스트가 깨졌다」로
             // 읽고 멀쩡한 코드를 고치기 시작한다.
-            const timedOut = signal !== null && Date.now() - started >= EXEC_TIMEOUT_MS
-            const note = timedOut ? `\n[waggle] ${EXEC_TIMEOUT_MS / 1000}초를 넘겨 중단했습니다(${signal}). 끝난 것이 아닙니다.` : ''
+            const timedOut = signal !== null && Date.now() - started >= limit
+            const note = timedOut ? `\n[waggle] ${Math.round(limit / 1000)}초를 넘겨 중단했습니다(${signal}). 끝난 것이 아닙니다.` : ''
             done({
               exitCode: exitCode ?? -1,
               stdout: stdout.slice(0, 64 * 1024),
@@ -447,7 +459,8 @@ const bad = (c: BrokerCommand, error: string): BrokerResult => ({ callId: c.call
 
 /* ── 레인 — 실행은 여기서, 폴과 따로 돈다 ───────────────── */
 
-interface Job { command: BrokerCommand; workdir: string; gen: number }
+/** `deadline` 은 앱의 시계로 — 이 시각을 넘긴 명령은 시작하지 않는다(`brokerDeadline`). */
+interface Job { command: BrokerCommand; workdir: string; gen: number; deadline: number }
 interface Lane { readonly limit: number; running: number; queue: Job[] }
 
 const lanes: Record<'heavy' | 'light', Lane> = {
@@ -461,11 +474,21 @@ function laneOf(op: BrokerOp): 'heavy' | 'light' {
 }
 
 /**
+ * **폴더에 묶지 않는** 일 — 서버 쪽 짝은 `broker.hub.ts` 의 같은 이름이다.
+ *
+ * `mcp` 는 작업 폴더 밖의 명령이고, `browser` 는 앱에 하나뿐인 화면이다. 예전에는
+ * 이 둘도 폴더를 찾았고, 서버가 붙여 보낸 세션 폴더가 방금 닫혔으면 「이 앱이 «…» 를
+ * 열고 있지 않습니다」로 거절했다 — 폴더와 아무 상관 없는 브라우저 조작이.
+ */
+const FOLDERLESS: ReadonlySet<BrokerOp> = new Set<BrokerOp>(['mcp', 'browser'])
+
+/**
  * 이 명령이 돌 폴더.
  *
  * **서버가 지목한 폴더라도 우리가 연 것이어야 한다.** 목록에 없는 경로를 그대로
  * 받으면, 서버 쪽 결함 하나가 승인하지 않은 폴더를 여는 문이 된다. 지목이 없으면
- * 가장 최근에 연 폴더 — 폴더가 뜻 없는 일(`mcp`)과 예전 서버를 위해서다.
+ * 가장 최근에 연 폴더 — 폴더를 모르는 예전 서버를 위해서다. 폴더가 뜻 없는 일은
+ * 여기까지 오지 않는다(`FOLDERLESS`).
  */
 function rootFor(command: BrokerCommand): string | null {
   const open = state?.workdirs ?? []
@@ -474,8 +497,14 @@ function rootFor(command: BrokerCommand): string | null {
 }
 
 /** 받은 것을 줄에 세운다. **기다리지 않는다** — 폴 루프는 곧바로 다시 폰다. */
-function dispatch(commands: BrokerCommand[], gen: number): void {
+function dispatch(commands: BrokerCommand[], gen: number, receivedAt: number): void {
   for (const command of commands) {
+    const deadline = brokerDeadline(receivedAt, command.budgetMs)
+    if (FOLDERLESS.has(command.op)) {
+      // 경로를 만지는 자리에 닿지 않으므로 폴더를 넘기지 않는다 — 빈 문자열은 «없음» 이다.
+      lanes[laneOf(command.op)].queue.push({ command, workdir: '', gen, deadline })
+      continue
+    }
     const root = rootFor(command)
     if (!root) {
       // **조용히 버리지 않는다.** 기다리는 쪽은 150초 뒤 「응답이 없습니다」로 죽고,
@@ -485,7 +514,7 @@ function dispatch(commands: BrokerCommand[], gen: number): void {
         : '이 앱이 열어 둔 승인 폴더가 없습니다'), gen)
       continue
     }
-    lanes[laneOf(command.op)].queue.push({ command, workdir: root, gen })
+    lanes[laneOf(command.op)].queue.push({ command, workdir: root, gen, deadline })
   }
   pump()
 }
@@ -497,8 +526,16 @@ function pump(): void {
       // 세대가 바뀌었으면 기다리는 사람이 없다. 남의 폴더에 쓰기까지 할 수 있으므로
       // **실행하지 않고 버린다.**
       if (!running || job.gen !== generation) continue
+      // **서버가 이미 포기한 명령은 돌리지 않는다.** 줄에서 기다리는 사이 서버는 그
+      // 명령을 「응답이 없습니다」로 보고했다 — 그 뒤에 쓰기·명령이 돌면 사람이 실패로
+      // 들은 일이 실제로는 일어난다. 거절 결과는 보낸다: 여유(`START_MARGIN_MS`) 안이면
+      // 서버가 아직 기다리고 있어 이유를 받을 수 있다.
+      if (Date.now() > job.deadline - START_MARGIN_MS) {
+        enqueueResult(bad(job.command, '서버가 기다리는 시간을 넘겨 실행하지 않았습니다 — 앞선 명령이 오래 걸리고 있습니다'), job.gen)
+        continue
+      }
       lane.running += 1
-      void execute(job.command, job.workdir)
+      void execute(job.command, job.workdir, job.deadline)
         .then((result) => {
           if (running && job.gen === generation) enqueueResult(result, job.gen)
         })
@@ -664,16 +701,20 @@ async function loop(mine: number): Promise<void> {
         lastError = '세션이 만료되었습니다. 다시 로그인하세요.'
         running = false
         discardWork()
+        // 띄워 둔 것도 내린다 — 끊긴 연결 뒤에서 개발 서버·MCP 프로세스가 주인 없이
+        // 계속 돌면, 사람은 다시 로그인한 뒤 같은 포트가 «이미 쓰는 중» 인 것을 본다.
+        stopLocal()
         return
       }
       if (!res.ok) throw new Error(`폴 실패 (${res.status})`)
 
-      const parsed = BrokerCommands.safeParse(await res.json())
-      if (!parsed.success) throw new Error('서버 응답을 이해하지 못했습니다')
+      const receivedAt = Date.now()
+      const parsed = parseBrokerCommands(await res.json())
+      if (!parsed) throw new Error('서버 응답을 이해하지 못했습니다')
 
       // 서버가 재시작해 우리를 잊었다 — 다시 인사한다. 손에 든 일은 **버린다**:
       // 짝지을 pending 이 저쪽에 없으므로, 실행해 봐야 아무 데도 안 닿는다.
-      if (parsed.data.reconnect) {
+      if (parsed.reconnect) {
         discardWork()
         await hello()
         lastError = null
@@ -684,10 +725,14 @@ async function loop(mine: number): Promise<void> {
       lastError = null
       backoffMs = 1_000
 
-      const commands = parsed.data.commands
+      // 모르는 명령은 **그 명령만** 실패로 돌려준다 — 같이 온 명령은 그대로 돈다.
+      for (const r of parsed.rejected) enqueueResult(r, mine)
+      if (parsed.dropped > 0) lastError = `서버가 보낸 명령 ${parsed.dropped}개를 읽지 못했습니다 — 앱을 새로 받아야 할 수 있습니다`
+
+      const commands = parsed.commands
       if (commands.length === 0) continue
 
-      dispatch(commands, mine)
+      dispatch(commands, mine, receivedAt)
     } catch (e) {
       if (!running || generation !== mine) return
       lastError = e instanceof Error ? e.message : '연결 오류'
@@ -757,6 +802,16 @@ export async function connectBroker(baseUrl: string, token: string, workdir: str
   return { workdir }
 }
 
+/** 이 앱이 띄워 둔 것 전부를 내린다 — 개발 서버·감시 모드, 그리고 MCP 프로세스. */
+function stopLocal(): void {
+  for (const [, rec] of live) {
+    if (rec.exitCode === null) { try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ } }
+  }
+  live.clear()
+  // MCP 프로세스도 같은 이유로 내린다 — 연결이 끊겼는데 MCP 프로세스만 살아 있을 이유가 없다.
+  mcpStopAll()
+}
+
 /** 한 폴더에서 띄워 둔 것만 내린다 — 옆 폴더의 개발 서버는 그대로 돈다. */
 function stopIn(root: string): void {
   for (const [pid, rec] of live) {
@@ -780,12 +835,7 @@ export function disconnectBroker(): void {
   discardWork()
 
   // 띄워 둔 것은 같이 내린다 — 승인해 준 폴더가 닫혔는데 그 안에서 뭔가 계속 도는 건 곤란하다.
-  for (const [, rec] of live) {
-    if (rec.exitCode === null) { try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ } }
-  }
-  live.clear()
-  // MCP 프로세스도 같은 이유로 내린다 — 연결이 끊겼는데 MCP 프로세스만 살아 있을 이유가 없다.
-  mcpStopAll()
+  stopLocal()
 }
 
 export function getBrokerStatus(): { running: boolean; workdir: string | null; workdirs: string[]; error: string | null } {

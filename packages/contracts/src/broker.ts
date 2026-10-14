@@ -165,8 +165,32 @@ export const BrokerCommand = z.object({
   op: BrokerOp,
   args: z.unknown(),
   workdir: z.string().min(1).optional(),
+  /**
+   * 이 명령에 **남은 예산**(ms) — 서버가 명령을 내주는 순간에 잰다.
+   *
+   * 서버는 `BROKER_TIMEOUT_MS` 가 지나면 그 명령을 실패로 보고하고 잊는다. 그런데
+   * 명령은 그 뒤에도 앱의 레인에 앉아 있을 수 있고, 예전에는 그대로 돌았다 —
+   * 「실패했습니다」를 들은 쓰기·명령이 몇 분 뒤 사람 컴퓨터에서 실행됐다.
+   * 이 값이 있으면 앱이 예산을 넘긴 명령을 **돌리지 않는다**(`brokerDeadline`).
+   *
+   * 시각이 아니라 남은 시간인 이유: 서버와 노트북의 시계는 맞지 않는다.
+   * 옛 앱은 이 칸을 모르고 버린다(이 객체는 `.strict()` 가 아니다 — 서버가 칸을 더해도
+   * 옛 앱이 명령 전체를 거부하지 않게). 옛 서버는 이 칸을 안 보낸다 — 그때 앱은
+   * 받은 때부터 총 예산을 센다.
+   */
+  budgetMs: z.number().int().nonnegative().optional(),
 })
 export type BrokerCommand = z.infer<typeof BrokerCommand>
+
+/**
+ * 앱이 이 명령을 **시작해도 되는 마지막 시각**(앱의 시계).
+ *
+ * `budgetMs` 가 없으면(옛 서버) 받은 때부터 총 예산이다 — 그보다 오래 앉아 있던
+ * 명령은 서버가 확실히 포기했다.
+ */
+export function brokerDeadline(receivedAt: number, budgetMs: number | undefined): number {
+  return receivedAt + (budgetMs ?? BROKER_CALL_TIMEOUT_MS)
+}
 
 /** 앱 → 서버. 실패도 **결과다** — 응답이 아예 안 오는 것과 구분되어야 한다. */
 export const BrokerResult = z.object({
@@ -218,6 +242,61 @@ export const BrokerCommands = z.object({
   reconnect: z.boolean().optional(),
 })
 export type BrokerCommands = z.infer<typeof BrokerCommands>
+
+/**
+ * 롱폴 응답을 **명령 하나씩** 읽는다 — 앱은 `BrokerCommands` 로 통째로 파싱하지 않는다.
+ *
+ * 통째로 파싱하던 때는 서버가 새 op 하나(`browser` 처럼)를 보내는 순간 묶음 전체가
+ * 「서버 응답을 이해하지 못했습니다」로 떨어졌다. 앱은 물러섰다가 다시 폴했고, 그
+ * 명령들은 이미 서버 큐에서 빠져나간 뒤라 **같이 온 멀쩡한 명령까지** 150초 뒤
+ * 「응답이 없습니다」로 죽었다. 옛 앱 한 대가 새 서버에서 모든 일을 멈추는 구조였다.
+ *
+ * 이제 모르는 명령은 **그 명령만** 실패로 돌려준다(`rejected`). 짝지을 `callId` 조차
+ * 없는 것은 돌려줄 곳이 없으므로 센다(`dropped`). 봉투 자체가 깨졌으면 `null` —
+ * 그건 서버와 앱이 아예 다른 말을 하고 있다는 뜻이다.
+ */
+export function parseBrokerCommands(raw: unknown): {
+  commands: BrokerCommand[]
+  rejected: BrokerResult[]
+  dropped: number
+  reconnect: boolean
+} | null {
+  const envelope = BrokerEnvelope.safeParse(raw)
+  if (!envelope.success) return null
+
+  const commands: BrokerCommand[] = []
+  const rejected: BrokerResult[] = []
+  let dropped = 0
+  for (const item of envelope.data.commands) {
+    const parsed = BrokerCommand.safeParse(item)
+    if (parsed.success) {
+      commands.push(parsed.data)
+      continue
+    }
+    const r = (item ?? {}) as { callId?: unknown; op?: unknown }
+    if (typeof r.callId !== 'string' || r.callId.length === 0) {
+      dropped += 1
+      continue
+    }
+    rejected.push({
+      callId: r.callId,
+      ok: false,
+      error: BrokerOp.safeParse(r.op).success
+        ? '이 앱이 읽을 수 없는 모양의 명령입니다 — 데스크탑 앱을 새로 받아야 할 수 있습니다'
+        : `이 앱이 모르는 명령입니다 (${String(r.op).slice(0, 40)}) — 데스크탑 앱을 새로 받아야 합니다`,
+    })
+  }
+  return { commands, rejected, dropped, reconnect: envelope.data.reconnect === true }
+}
+
+/**
+ * 봉투만 — 안의 명령은 하나씩 따로 본다(`parseBrokerCommands`).
+ * `.strict()` 가 아니다: 서버가 봉투에 칸을 더해도 옛 앱이 읽어야 한다.
+ */
+const BrokerEnvelope = z.object({
+  commands: z.array(z.unknown()),
+  reconnect: z.boolean().optional(),
+})
 
 /**
  * `mcp` 작업의 인자 — JSON-RPC 한 번.

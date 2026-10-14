@@ -31,6 +31,8 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>시험 페이지</titl
   <p id="typed">비었다</p>
   <input id="pw" type="password" placeholder="비밀번호" />
   <input id="f" type="file" />
+  <a id="out-link" href="__OUT__">바깥 링크</a>
+  <a id="pop" href="__OUT__" target="_blank">바깥 새 창</a>
   <script>
     console.log('시험 로그 한 줄')
     console.error('시험 오류 한 줄')
@@ -85,14 +87,38 @@ async function outsideHost(port) {
   return null
 }
 
+/**
+ * 넘겨받은 **바깥** 페이지가 루프백으로 보내는 자리. 하나는 처음 보는 루프백 오리진
+ * (`localhost` — 시험은 `127.0.0.1` 로만 연다), 하나는 이미 띄운 루프백이다.
+ */
+const OUTSIDE = (port) => `<!doctype html><meta charset="utf-8"><title>바깥 페이지</title>
+<body>
+  <a href="http://localhost:${port}/">처음 보는 루프백</a>
+  <a href="http://127.0.0.1:${port}/">띄운 적 있는 루프백</a>
+</body>`
+
+/** 바깥 오리진 — LAN 주소를 찾은 뒤에 정해진다. 없으면 링크가 제자리를 가리킨다. */
+let outside = null
+
 const server = createServer((req, res) => {
+  const port = server.address().port
   if (req.url === '/ping') {
     res.writeHead(200, { 'content-type': 'text/plain' })
     res.end('pong')
     return
   }
+  if (req.url === '/bounce') {
+    res.writeHead(302, { location: outside ? `${outside}/?token=leak` : '/' })
+    res.end()
+    return
+  }
+  if (req.url === '/outside') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.end(OUTSIDE(port))
+    return
+  }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-  res.end(PAGE)
+  res.end(PAGE.replaceAll('__OUT__', outside ? `${outside}/` : '#'))
 })
 
 const results = []
@@ -105,6 +131,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function run(port, lan) {
   const base = `http://127.0.0.1:${port}/`
+  const loopOrigin = `http://127.0.0.1:${port}`
+  const lanOrigin = lan ? `http://${lan}:${port}` : null
+  outside = lanOrigin
   const win = new BrowserWindow({ width: 1200, height: 800, show: true })
   bv.setBrowserHost(win)
   bv.registerBrowserIpc()
@@ -120,7 +149,9 @@ async function run(port, lan) {
     check('넘기기 전 state 는 주소조차 숨긴다', before.open === true && before.url === null && before.granted === false)
     const blocked = await bv.browserOp({ action: 'snapshot' })
     check('넘기기 전 읽기는 «대기»로 돌아온다(실패가 아니다)', blocked.ok === false && blocked.needs === 'cross-origin')
-    bv.grantBrowser(true)
+    const mismatched = bv.grantBrowser(true, 'http://elsewhere.example')
+    check('화면이 보여 주던 오리진과 다르면 넘기지 않는다', mismatched.granted === false)
+    bv.grantBrowser(true, lanOrigin)
     const after = await bv.browserOp({ action: 'state' })
     check('사람이 넘기면 보인다', after.granted === true && typeof after.url === 'string', after.url)
     bv.grantBrowser(false)
@@ -185,6 +216,15 @@ async function run(port, lan) {
   const ping = net.requests.find((r) => r.url.endsWith('/ping'))
   check('오간 요청이 상태와 함께 잡힌다', !!ping && ping.status === 200, ping && `${ping.method} ${ping.status}`)
 
+  if (lan) {
+    // 바깥 페이지도 같은 글을 콘솔에 찍고 같은 /ping 을 불렀다 — 넘기기를 거둔 뒤에는 안 보여야 한다.
+    check(
+      '넘기기를 거둔 사이트의 콘솔·네트워크 기록은 AI 에 안 간다',
+      !con.lines.some((l) => l.origin === lanOrigin) && !net.requests.some((r) => r.url.startsWith(lanOrigin)),
+      `${con.lines.length}줄 · ${net.requests.length}건`,
+    )
+  }
+
   /* ── 자격증명은 따로 잠근다 ─────────────────────────── */
 
   const ck = await bv.browserOp({ action: 'storage', kind: 'cookie' })
@@ -203,11 +243,75 @@ async function run(port, lan) {
   const localOk = await bv.browserOp({ action: 'storage', kind: 'local', reveal: true })
   check('켠 뒤에는 스토리지 값도 온다', localOk.entries.some((e) => e.name === 'token' && e.value === 'local-secret'))
 
+  /* ── 넘겨받은 곳 밖으로는 AI 가 나가지 않는다 ─────────────
+   *
+   * 링크는 `eval` 안에서 누른다(위에서 이 오리진에 값·스크립트를 켜 두었다). 클릭과 같은
+   * «AI 가 손대는 중» 구간을 지나므로 지키는 자리가 같고, 합성 입력이 창에 닿는지와
+   * 상관없이 경계만 잴 수 있다 — 입력이 안 닿는 환경에서는 위의 클릭 항목만 깨진다.
+   */
+
+  if (lan) {
+    const viaOut = await bv.browserOp({ action: 'eval', script: "document.getElementById('out-link').click(); 1" })
+    await sleep(500)
+    check(
+      'AI 가 손대는 중의 링크 이동도 넘겨받지 않은 오리진으로는 안 간다',
+      bv.browserState().origin === loopOrigin && /막았습니다/.test(viaOut.note || ''),
+      viaOut.note,
+    )
+
+    const viaPop = await bv.browserOp({ action: 'eval', script: "document.getElementById('pop').click(); 1" })
+    await sleep(500)
+    check('새 창으로 여는 링크도 같다', bv.browserState().origin === loopOrigin && /막았습니다/.test(viaPop.note || ''), viaPop.note)
+
+    const bounced = await bv.browserOp({ action: 'navigate', url: `127.0.0.1:${port}/bounce` })
+    check(
+      '넘긴 주소가 남의 오리진으로 넘기면 «대기»로 돌아오고 주소는 새지 않는다',
+      bounced.needs === 'cross-origin' && bounced.origin === lanOrigin && !JSON.stringify(bounced).includes('token=leak') &&
+        bv.browserState().origin === loopOrigin,
+      JSON.stringify(bounced),
+    )
+
+    // 사람이 바깥 페이지에 들렀다 돌아왔다 — AI 의 «뒤로» 는 거기로 가지 않는다.
+    await bv.openBrowser(`${lanOrigin}/`)
+    await bv.browserOp({ action: 'navigate', url: base })
+    const back = await bv.browserOp({ action: 'navigate', url: 'back' })
+    check(
+      '«뒤로» 도 넘겨받지 않은 곳으로는 안 가고, 그 주소를 말하지 않는다',
+      back.needs === 'cross-origin' && back.origin === undefined && !String(back.note).includes(lan) && bv.browserState().origin === loopOrigin,
+      JSON.stringify(back),
+    )
+
+    // 넘겨받은 바깥 페이지가 루프백으로 보낼 때 — 처음 보는 포트는 막고, 띄운 적 있는 곳은 간다.
+    await bv.openBrowser(`${lanOrigin}/outside`)
+    bv.grantBrowser(true, lanOrigin)
+    bv.allowBrowserEval(true, lanOrigin)
+    const toFresh = await bv.browserOp({ action: 'eval', script: "document.querySelectorAll('a')[0].click(); 1" })
+    await sleep(500)
+    check(
+      '넘겨받은 바깥 페이지가 처음 보는 루프백으로 데려가지 못한다',
+      bv.browserState().origin === lanOrigin && /navigate 로 직접/.test(toFresh.note || ''),
+      toFresh.note,
+    )
+    await bv.browserOp({ action: 'eval', script: "document.querySelectorAll('a')[1].click(); 1" })
+    await sleep(800)
+    check('띄운 적 있는 루프백으로 돌아오는 것은 된다(로그인 콜백)', bv.browserState().origin === loopOrigin, bv.browserState().origin)
+    bv.grantBrowser(false, lanOrigin)
+  } else {
+    console.log('건너뜀  경계 밖 이동 6항목 — 이 기계에 LAN 주소가 없습니다')
+  }
+
   /* ── 타임라인이 거짓말하지 않는다 ───────────────────── */
+
+  // 사람이 주소를 직접 연다 — 이건 사람의 이동이다.
+  await bv.openBrowser(base)
+  bv.setBrowserBounds({ x: 0, y: 0, width: 1200, height: 700 })
+  await sleep(400)
 
   const ev = await bv.browserOp({ action: 'events' })
   check('AI 의 클릭은 AI 것으로 기록된다', ev.events.some((e) => e.kind === 'click' && e.by === 'ai'))
-  check('사람의 첫 이동은 사람 것으로 기록된다', ev.events.some((e) => e.kind === 'navigate' && e.by === 'user'))
+  check('AI 가 연 페이지의 첫 이동은 AI 것으로 기록된다', ev.events.some((e) => e.kind === 'navigate' && e.by === 'ai'))
+  check('사람이 연 페이지의 이동은 사람 것으로 기록된다', ev.events.some((e) => e.kind === 'navigate' && e.by === 'user'))
+  if (lan) check('넘겨받지 않은 사이트의 조작 기록은 안 간다', !ev.events.some((e) => e.origin === lanOrigin))
   const changed = ev.events.find((e) => e.kind === 'change' && typeof e.value === 'string')
   check('입력값은 마스킹되어 기록된다', !changed || !changed.value.includes('가나다'), changed && changed.value)
 
