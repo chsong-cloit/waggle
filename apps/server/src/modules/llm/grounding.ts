@@ -29,6 +29,14 @@ export interface Section {
   body: string
   /** 없으면 `doc_section`. 사용자가 적어 준 지시는 `user_input`. */
   kind?: string
+  /**
+   * 렌더할 때 절 길이 상한(`SECTION_BUDGET`)을 두지 않는다 — **펼친 절**.
+   *
+   * 모델이 「본문을 봐야 한다」고 해서 펼친 절을 다시 1,200자로 자르면, 펼치기 예산
+   * (`DOC_EXPAND_CHARS`)은 16,000자라고 적혀 있는데 실제로는 절마다 앞머리만 간다.
+   * 예산은 펼치는 쪽(`expandDocs`)이 이미 쟀다.
+   */
+  whole?: boolean
 }
 
 /** 사용자가 그 자리에서 적어 준 지시 — **이것도 근거다.** */
@@ -248,10 +256,27 @@ export function parseDocSectionRef(refId: string): { snapshotId: string; anchor:
   return { snapshotId: refId.slice(0, i), anchor: refId.slice(i + 1) }
 }
 
+/** 이 절 본문이 프롬프트에서 잘리는가 — 자르는 쪽(`clipSection`)과 세는 쪽이 같은 판정을 쓴다. */
+export function sectionClipped(body: string, limit = SECTION_BUDGET): boolean {
+  return body.trim().length > limit
+}
+
+/**
+ * 절 본문을 프롬프트에 실을 길이로 — **잘랐으면 잘랐다고 적는다.**
+ *
+ * 예전에는 조용히 1,200자에서 끊었다. 모델은 절 끝까지 봤다고 믿고 「이 절에는 그런 내용이
+ * 없다」고 답했고, 기록에는 「고정 — 절 전부」로 남았다. 둘 다 사실이 아니었다.
+ */
+export function clipSection(body: string, limit = SECTION_BUDGET): string {
+  const text = body.trim()
+  if (text.length <= limit) return text
+  return `${text.slice(0, limit).trimEnd()}\n…(이 절은 앞 ${limit.toLocaleString('en-US')}자만 실었습니다 — 전체 ${text.length.toLocaleString('en-US')}자)`
+}
+
 /** 절 목록 → 번호 붙은 프롬프트 블록. 1-based — 모델이 0-based 를 자주 틀린다. */
 export function renderSections(sections: Section[]): string {
   return sections
-    .map((s, i) => `[${i + 1}] ${s.docTitle} §${s.heading}\n${s.body.slice(0, SECTION_BUDGET).trim()}`)
+    .map((s, i) => `[${i + 1}] ${s.docTitle} §${s.heading}\n${s.whole ? s.body.trim() : clipSection(s.body)}`)
     .join('\n\n')
 }
 
@@ -392,6 +417,23 @@ export function dedupeSections(cites: Section[]): Section[] {
 
 /** 팀에 내놓은 상태 — 누구나 열어 본다(`DocService.mine` 이 막지 않는 상태). */
 export const SHARED_DOC_STATES = ['team', 'review'] as const
+
+/**
+ * **보는 사람에게 보이는 문서** — 팀에 내놓은 것 + 내가 쓴 것.
+ *
+ * 예전에는 이 선이 세 벌이었다: 목록(`state ≠ personal` 또는 내 것) · 상세(`mine`) · 검색
+ * (`team·review` 또는 내 개인 문서). 지금 상태 셋에서는 결과가 같지만, 상태가 하나 늘면
+ * 세 자리가 서로 다른 답을 낸다 — 목록에는 나오는데 열면 「사라졌습니다」인 문서가 생긴다.
+ * 목록·상세·검색·바깥 도구가 전부 이 둘(조건식 · 판정)을 쓴다. 둘은 같은 선이다.
+ */
+export function visibleDocWhere(userId: string): { OR: Array<Record<string, unknown>> } {
+  return { OR: [{ state: { in: [...SHARED_DOC_STATES] } }, { authorId: userId }] }
+}
+
+/** `visibleDocWhere` 의 판정 — 행 하나를 이미 들고 있을 때. */
+export function canSeeDoc(doc: { state: string; authorId: string }, userId?: string): boolean {
+  return (SHARED_DOC_STATES as readonly string[]).includes(doc.state) || (!!userId && doc.authorId === userId)
+}
 
 /**
  * **팀에 나온 문서** — 한 번이라도 승인돼 승인본이 있고, 팀에 나와 있는 것.

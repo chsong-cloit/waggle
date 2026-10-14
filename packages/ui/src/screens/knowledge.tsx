@@ -436,6 +436,11 @@ function DocDetail({
 
   const dirty = body !== doc.body
   const author = members.find((m) => m.id === doc.authorId)?.name ?? '—'
+  /*
+    **검토 중에는 본문을 잠근다** — 고치기 · 첨부 더하기. 서버도 같은 자리를 막는다(422).
+    팀장이 읽고 승인하는 본문이 그 사이에 바뀌면, 승인 순간 굳는 것이 팀장이 본 것이 아니게 된다.
+  */
+  const locked = doc.state === 'review'
 
   const save = async () => {
     try {
@@ -500,7 +505,8 @@ function DocDetail({
               반려
             </button>
             <button
-              onClick={() => void act('approve', {}, '승인했습니다. 이제 전원의 AI 세션에 들어갑니다.')}
+              // 내가 본 판을 함께 보낸다 — 그사이 다른 판이 올라왔으면 서버가 굳히지 않는다.
+              onClick={() => void act('approve', { version: doc.version }, '승인했습니다. 이제 전원의 AI 세션에 들어갑니다.')}
               disabled={offline}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
             >
@@ -610,15 +616,16 @@ function DocDetail({
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
                 aria-label="본문"
+                readOnly={locked}
                 disabled={offline}
                 className="h-80 w-full resize-y rounded-md border border-line bg-canvas px-3 py-2 font-mono text-mono-sm text-foreground"
               />
                 )}
               <div className="mt-2 flex items-center gap-2">
-                <button onClick={() => void save()} disabled={!dirty || offline} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
+                <button onClick={() => void save()} disabled={!dirty || offline || locked} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
                   저장
                 </button>
-                {doc.currentSnapshotId && dirty && (
+                {doc.currentSnapshotId && dirty && !locked && (
                   <button
                     onClick={async () => {
                       try { await api.delete(`/api/docs/${docId}/revision`); await load() }
@@ -682,11 +689,14 @@ function DocDetail({
               )}
             {/* `relative` — 안의 `sr-only` 파일 입력이 페이지를 기준으로 삼으면
                 이 패널이 잘라 주지 못한다. */}
-            <label className="relative mt-2 flex cursor-pointer items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary">
+            <label className={cn(
+              'relative mt-2 flex items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary',
+              locked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+            )}>
               <input
                 type="file"
                 className="sr-only"
-                disabled={offline}
+                disabled={offline || locked}
                 onChange={async (e) => {
                   const f = e.target.files?.[0]
                   if (!f) return

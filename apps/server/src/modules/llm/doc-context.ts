@@ -231,6 +231,18 @@ export interface PlannedDoc {
   matched: string[]
   /** 예산 때문에 절을 다 못 실었다. */
   cut: boolean
+  /**
+   * 실은 절 가운데 **앞부분만 실린 것**의 수 — 절이 `SECTION_CHARS` 보다 길면 렌더할 때 잘린다.
+   *
+   * 예산(`cut`)과 따로 센다. 고정 문서는 「절 전부」라고 기록되는데 긴 절은 앞 1,200자만
+   * 갔다 — 기록이 그 사실을 말하지 않으면 사람은 AI 가 절 끝까지 읽은 줄 안다.
+   */
+  trimmed: number
+}
+
+/** 절이 프롬프트에서 잘리는가 — `grounding.ts` 의 `sectionClipped` 와 같은 판정(같은 상한)이다. */
+function clipped(body: string): boolean {
+  return body.trim().length > SECTION_CHARS
 }
 
 export interface DocPlan {
@@ -288,7 +300,7 @@ export function planDocContext(input: {
       used += c
       anchors.push(s.anchor)
     }
-    if (anchors.length > 0) load.push({ docId: p.doc.docId, reason: 'pinned', anchors, matched: p.matched, cut })
+    if (anchors.length > 0) load.push({ docId: p.doc.docId, reason: 'pinned', anchors, matched: p.matched, cut, trimmed: trimmedOf(p.doc, anchors) })
     else pinnedLeft.push(p)
   }
 
@@ -316,7 +328,7 @@ export function planDocContext(input: {
     if (anchors.length === 0) break // 첫 절도 못 들어가면 뒤의 문서도 못 들어간다
     // 사람이 읽는 순서(문서 안 차례)로 되돌린다
     anchors.sort((a, b) => sections.findIndex((x) => x.anchor === a) - sections.findIndex((x) => x.anchor === b))
-    load.push({ docId: s.doc.docId, reason: 'match', anchors, matched: s.matched, cut })
+    load.push({ docId: s.doc.docId, reason: 'match', anchors, matched: s.matched, cut, trimmed: trimmedOf(s.doc, anchors) })
     loadedIds.add(s.doc.docId)
     matchedDocs += 1
   }
@@ -334,6 +346,11 @@ export function planDocContext(input: {
   }
 
   return { load, catalog, omitted, usedTokens: used, budgetTokens: input.budgetTokens }
+}
+
+/** 실은 절 가운데 앞부분만 실린 것의 수. */
+function trimmedOf(doc: DocCandidate, anchors: readonly string[]): number {
+  return anchors.filter((a) => clipped(doc.sections.find((x) => x.anchor === a)?.body ?? '')).length
 }
 
 /** 목록 한 줄의 내용 — `요약 (핵심어: …)`. 요약이 없으면 절 제목으로 대신한다. */
@@ -375,6 +392,8 @@ export function docExpandRule(max: number): string {
  * 돌려주는 것은 0-based 자리 번호다.
  */
 export function parseDocExpand(reply: string, count: number, max: number): number[] {
+  // 상한이 0 이면 펼치지 않는다 — 넣고 나서 상한을 보면 `DOC_EXPAND_MAX=0` 에서도 한 건이 펼쳐진다.
+  if (max <= 0) return []
   const first = reply.split('\n').find((l) => l.trim())
   if (!first) return []
   const m = first.trim().match(/^(?:펼치기|펼쳐|expand)\s*[:：]\s*(.+)$/i)
@@ -396,7 +415,11 @@ export function parseDocExpand(reply: string, count: number, max: number): numbe
 export interface DocContextReport {
   /** 범위 안 승인본 수. */
   scope: number
-  loaded: Array<{ docId: string; title: string; reason: 'pinned' | 'match' | 'expand'; sections: string[]; matched: string[]; cut: boolean }>
+  /**
+   * `cut` — **일부만 실렸다**: 예산 때문에 절을 다 못 실었거나, 실은 절이 앞부분만 갔다(`trimmed`).
+   * 화면은 이것을 「일부」로 적는다. `trimmed` 는 앞부분만 간 절의 수다.
+   */
+  loaded: Array<{ docId: string; title: string; reason: 'pinned' | 'match' | 'expand'; sections: string[]; matched: string[]; cut: boolean; trimmed?: number }>
   listed: number
   omitted: number
   usedTokens: number

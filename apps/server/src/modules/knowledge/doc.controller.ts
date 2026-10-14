@@ -63,12 +63,16 @@ export class DocController {
     return this.docs.promote(id, (req as any).userId as string)
   }
 
-  /** `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행 */
+  /**
+   * `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행.
+   * `version` 은 승인하는 사람이 화면에서 본 판이다 — 주면 그 판일 때만 굳는다.
+   */
   @Post('docs/:id/approve')
-  async approve(@Req() req: FastifyRequest, @Param('id') id: string) {
+  async approve(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body?: { version?: unknown }) {
     const userId = (req as any).userId as string
     const user = await this.docs.getUserRole(userId)
-    return this.docs.approve(id, userId, user?.role ?? 'member')
+    const seen = typeof body?.version === 'number' && Number.isInteger(body.version) ? body.version : undefined
+    return this.docs.approve(id, userId, user?.role ?? 'member', seen)
   }
 
   /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
@@ -87,14 +91,14 @@ export class DocController {
 
   /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
   @Get('docs/:id/snapshots')
-  async snapshots(@Param('id') id: string) {
-    return this.docs.snapshots(id)
+  async snapshots(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.snapshots(id, (req as any).userId as string)
   }
 
   /** `GET /api/docs/snapshot/:snapshotId/section/:anchor` — 문단 앵커 */
   @Get('docs/snapshot/:snapshotId/section/:anchor')
-  async section(@Param('snapshotId') snapshotId: string, @Param('anchor') anchor: string) {
-    return this.docs.section(snapshotId, anchor)
+  async section(@Req() req: FastifyRequest, @Param('snapshotId') snapshotId: string, @Param('anchor') anchor: string) {
+    return this.docs.section(snapshotId, anchor, (req as any).userId as string)
   }
 
   // ===== P8: 팀 문서 추가 =====
@@ -109,13 +113,13 @@ export class DocController {
   }
 
   @Get('docs/:id/attachments')
-  async listDocAttachments(@Param('id') id: string) {
-    return this.docs.listAttachments(id)
+  async listDocAttachments(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.listAttachments(id, (req as any).userId as string)
   }
 
   @Get('docs/:id/history')
-  async docHistory(@Param('id') id: string) {
-    return this.docs.history(id)
+  async docHistory(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.history(id, (req as any).userId as string)
   }
 
   @Delete('docs/:id/revision')

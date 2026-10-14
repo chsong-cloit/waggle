@@ -6,7 +6,7 @@ import { RunService } from '../llm/run.service.js'
 import { SandboxClient } from '../sandbox/sandbox.client.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
 import { isRenderableImage, visionAvailable, type VisionImage } from '../llm/vision.js'
-import { attachmentSection, docScopeWhere, type Section } from '../llm/grounding.js'
+import { attachmentSection, canSeeDoc, docScopeWhere, type Section } from '../llm/grounding.js'
 import { EXIT_NO_TEXT, EXTRACT_INPUT, extractScript, readExtractOutput } from './extract.js'
 import {
   IMAGE_DIGEST_PROMPT,
@@ -94,6 +94,41 @@ export class AttachmentDigestService {
   }
 
   /**
+   * `POST /api/attachments/:id/digest` — **볼 수 있는 사람만** 다시 읽힌다.
+   *
+   * 예전에는 id 만 알면 누구든 눌렀다. 다시 읽기는 누른 사람의 모델 키로 남의 파일을 읽고,
+   * 돌려주는 요약에 내용이 실린다 — 남의 문서 세션 데이터(A-10)와 남의 개인 문서 첨부가
+   * 그 한 줄로 새어 나갔다. 붙은 자리마다 «보는 사람» 이 다르다:
+   *  · 문서 세션 데이터 — 세션 주인만(세션은 개인 소유다)
+   *  · 팀 문서 첨부 — 그 문서를 볼 수 있는 사람(`canSeeDoc`, 목록·상세와 같은 선)
+   *  · 이슈 첨부 — 로그인한 사람(이슈는 팀이 함께 본다)
+   *
+   * 못 보는 것은 없는 것처럼 답한다(404) — 개인 문서 상세(`DocService.mine`)와 같은 이유다.
+   */
+  async redigest(attachmentId: string, userId: string) {
+    const row = await this.prisma.attachment.findUnique({
+      where: { id: attachmentId },
+      select: { id: true, sessionId: true, docId: true },
+    })
+    if (!row || !(await this.canRead(row, userId))) {
+      throw new NotFoundException({ code: 'target_gone', message: '첨부를 찾을 수 없습니다.' })
+    }
+    return this.digest(attachmentId, userId)
+  }
+
+  private async canRead(row: { sessionId: string | null; docId: string | null }, userId: string): Promise<boolean> {
+    if (row.sessionId) {
+      const session = await this.prisma.workSession.findUnique({ where: { id: row.sessionId }, select: { ownerId: true } })
+      return session?.ownerId === userId
+    }
+    if (row.docId) {
+      const doc = await this.prisma.doc.findUnique({ where: { id: row.docId }, select: { state: true, authorId: true } })
+      return !!doc && canSeeDoc(doc, userId)
+    }
+    return true
+  }
+
+  /**
    * 첨부 한 건을 읽어 요약을 적는다. `POST /api/attachments/:id/digest` 도 이 길로 온다.
    *
    * `summary` 는 **요약일 수도 사유일 수도 있다** — 어느 쪽인지는 `summaryState` 가 말한다.
@@ -117,8 +152,15 @@ export class AttachmentDigestService {
      * 「지금 모델로 다시 읽어 봐라」이고, 남의 옛 요약을 복사하는 것은 그 반대다.
      */
     if (opts.reuse && row.sha256) {
+      /*
+        물려받는 것은 **모델이 읽은 요약**뿐이다. 기계가 센 것만 적힌 요약(`plain` — 모델이 그때
+        실패했다)을 물려주면, 지금은 모델이 멀쩡한데도 새 첨부가 「모델이 읽지 못해…」로 시작한다.
+      */
       const twin = await this.prisma.attachment.findFirst({
-        where: { sha256: row.sha256, summaryState: 'ready', id: { not: attachmentId }, NOT: { summary: null } },
+        where: {
+          sha256: row.sha256, summaryState: 'ready', id: { not: attachmentId },
+          NOT: [{ summary: null }, { summaryBy: null }, { summaryBy: 'plain' }],
+        },
         orderBy: { summarizedAt: 'desc' },
         select: { summary: true, summaryBy: true },
       })
@@ -143,7 +185,19 @@ export class AttachmentDigestService {
        * 여기서 잡지 않으면 상태가 `pending` 으로 굳는다 — 화면은 영영 「읽는 중」을 보여 주고,
        * 그건 「읽고 있다」는 거짓말이다.
        */
-      return this.mark(attachmentId, 'failed', String(err instanceof Error ? err.message : err).slice(0, 300), null)
+      const reason = String(err instanceof Error ? err.message : err).slice(0, 300)
+      return this.mark(attachmentId, 'failed', reason, null).catch(async (markErr) => {
+        /*
+          **실패를 적는 것마저 실패하면** 상태가 `pending` 으로 굳는다 — 화면은 영영 「읽는 중」이다.
+          행이 사라졌을 수도(읽는 사이 지웠다), 사유 글이 DB 에 안 들어갔을 수도 있다. 사유를 빼고
+          상태만 한 번 더 적는다 — `updateMany` 는 행이 없어도 던지지 않는다.
+        */
+        this.logger.warn(`첨부 요약 실패를 적지 못했습니다(${attachmentId}): ${String(markErr)}`)
+        await this.prisma.attachment
+          .updateMany({ where: { id: attachmentId, summaryState: 'pending' }, data: { summaryState: 'failed', summarizedAt: new Date() } })
+          .catch(() => undefined)
+        throw err
+      })
     }
   }
 
@@ -313,7 +367,8 @@ export class AttachmentDigestService {
       where: { id },
       data: {
         summaryState: state,
-        summary,
+        // NUL 은 Postgres 글 칸에 못 들어간다 — 뽑아 온 글·모델 답에 섞여 오면 적기가 통째로 실패한다.
+        summary: summary === null ? null : summary.replace(/\u0000/g, ''),
         summaryBy: by,
         summarizedAt: state === 'pending' ? null : new Date(),
       },
@@ -377,10 +432,12 @@ export class AttachmentDigestService {
   async catalogFor(scope: DigestScope, limit: number): Promise<Catalog> {
     const rows = await this.listFor(scope, limit)
     if (rows.length === 0) return { rows, sections: [], rule: '' }
+    const max = loadConfig().ATTACHMENT_EXPAND_MAX
     return {
       rows,
       sections: rows.map((r, i) => attachmentSection({ ...r, label: expandLabel(i) })),
-      rule: expandRule(loadConfig().ATTACHMENT_EXPAND_MAX),
+      // 상한이 0 이면 펼치기를 받지 않는다 — 규칙을 실으면 모델은 답 대신 「펼치기: A1」을 쓴다.
+      rule: max > 0 ? expandRule(max) : '',
     }
   }
 

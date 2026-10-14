@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common'
-import { ulid } from 'ulid'
 import { z } from 'zod'
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server'
 import { PrismaService } from '../../prisma.service.js'
-import { DocService } from '../knowledge/doc.service.js'
+import { DocService, type DocAudit } from '../knowledge/doc.service.js'
 import { searchDocs } from '../knowledge/doc-search.js'
 import type { TokenOwner } from '../auth/access-token.service.js'
 import { errorText, pickSections, renderDoc, renderDocList } from './doc-render.js'
@@ -19,8 +18,19 @@ import { errorText, pickSections, renderDoc, renderDocList } from './doc-render.
  *    팀 지식이 되는 것은 Waggle 화면에서 팀장이 누를 때뿐이다(A-6 면역 목록 · A-8 · A-11).
  *  · **`read` 토큰에는 쓰는 도구가 아예 안 보인다.** 거절이 아니라 목록에서 빼기 — 모델이
  *    부를 수 없는 도구를 목록에 두면 부르고 실패하는 왕복만 는다.
- *  · **쓴 것은 감사 기록에 남는다**(A-7) — 「바깥 도구가 이 사람 토큰으로」.
+ *  · **쓴 것은 감사 기록에 남는다**(A-7) — 「바깥 도구가 이 사람 토큰으로」. 기록은 쓰기와 **같은
+ *    트랜잭션**이다(`DocAudit`): 기록이 실패하면 쓰기도 없던 일이 된다. 따로 적던 때는 문서가 생긴
+ *    뒤 기록이 실패해 도구가 실패를 돌려줬고, 바깥 AI 가 다시 불러 같은 문서가 둘이 됐다.
  */
+
+/**
+ * 바깥 도구가 한 번에 보내는 본문 상한(글자).
+ *
+ * 화면은 사람이 치는 만큼이지만 바깥 AI 는 파일 하나를 통째로 붙여 보낼 수 있다. 문서는 승인되면
+ * 절로 나뉘어 전원의 AI 맥락 후보가 된다 — 수십만 자짜리 «문서» 는 문서가 아니라 첨부감이다.
+ */
+const DOC_CONTENT_MAX = 100_000
+
 @Injectable()
 export class DocsMcpService {
   constructor(
@@ -122,14 +132,17 @@ export class DocsMcpService {
         '본문은 마크다운 — 「# 제목」·「## 절」 단위로 쓰면 승인 뒤 절마다 근거로 쓰인다.',
       inputSchema: z.object({
         title: z.string().min(1).max(200),
-        content: z.string().describe('마크다운 본문'),
+        content: z.string().max(DOC_CONTENT_MAX).describe(`마크다운 본문 (${DOC_CONTENT_MAX.toLocaleString('en-US')}자까지)`),
         epic: z.string().optional().describe('소속 에픽 키(예: WGL-12) 또는 제목. 비우면 전체 공통'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     }, async (args) => this.guard(async () => {
       const epicId = args.epic ? (await this.epicOf(args.epic)).id : undefined
-      const made = await this.docs.create(owner.userId, { title: args.title, content: args.content, epicId })
-      await this.audit(owner, 'doc.created', made.id, { title: args.title })
+      const made = await this.docs.create(
+        owner.userId,
+        { title: args.title, content: args.content, epicId },
+        auditOf(owner, 'doc.created', { title: args.title }),
+      )
       return `개인 문서를 만들었습니다 — id: ${made.id} · version: ${made.version}. 팀 문서로 올리려면 request_review 를 부르세요.`
     }))
 
@@ -141,7 +154,7 @@ export class DocsMcpService {
       inputSchema: z.object({
         doc: z.string().min(1).describe('문서 id 또는 정확한 제목'),
         version: z.number().int().min(0).describe('read_doc 이 준 version'),
-        content: z.string().optional().describe('바꿀 전체 본문(마크다운)'),
+        content: z.string().max(DOC_CONTENT_MAX).optional().describe(`바꿀 전체 본문(마크다운, ${DOC_CONTENT_MAX.toLocaleString('en-US')}자까지)`),
         title: z.string().min(1).max(200).optional(),
       }),
       // 본문을 통째로 바꾼다 — 승인 전 본문은 이력이 없으므로 되돌릴 수 없다. 클라이언트가 사람에게 묻게 한다.
@@ -149,8 +162,14 @@ export class DocsMcpService {
     }, async (args) => this.guard(async () => {
       if (args.content === undefined && args.title === undefined) return '바꿀 것(content 또는 title)이 없습니다.'
       const doc = await this.docOf(owner.userId, args.doc)
-      const done = await this.docs.update(doc.id, { title: args.title, content: args.content }, args.version, owner.userId)
-      await this.audit(owner, 'doc.updated', doc.id, { title: done.title, version: done.version })
+      // 검토 중인 문서는 여기서도 못 고친다 — 같은 `DocService.update` 가 막는다(팀장이 보고 있는 본문이다).
+      const done = await this.docs.update(
+        doc.id,
+        { title: args.title, content: args.content },
+        args.version,
+        owner.userId,
+        auditOf(owner, 'doc.updated', { title: args.title ?? doc.title, version: args.version + 1 }),
+      )
       return doc.state === 'personal'
         ? `고쳤습니다 — version: ${done.version}.`
         : `고쳤습니다 — version: ${done.version}. 승인본은 그대로입니다. 반영하려면 request_review 로 검토를 요청하세요.`
@@ -163,8 +182,7 @@ export class DocsMcpService {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     }, async ({ doc: ref }) => this.guard(async () => {
       const doc = await this.docOf(owner.userId, ref)
-      await this.docs.promote(doc.id, owner.userId)
-      await this.audit(owner, 'doc.review_requested', doc.id, { title: doc.title })
+      await this.docs.promote(doc.id, owner.userId, auditOf(owner, 'doc.review_requested', { title: doc.title }))
       return `«${doc.title}» 의 검토를 요청했습니다. 팀장·관리자의 「나를 기다리는 것」에 올라갔습니다.`
     }))
 
@@ -272,22 +290,17 @@ export class DocsMcpService {
       otherSections: section ? all.filter((s) => !picked.includes(s)).map((s) => s.heading) : undefined,
     }
   }
+}
 
-  /**
-   * 감사 기록 — **동기로, 실패하면 실패로**(A-7). 행위자는 사람이 아니라 그 사람 토큰을 든
-   * 바깥 AI 다: `actorKind: 'ai'` · `actorId` 는 토큰 주인 · `detail` 에 어느 토큰으로 왔는지.
-   */
-  private async audit(owner: TokenOwner, action: string, docId: string, extra: Record<string, unknown>) {
-    await this.prisma.auditEvent.create({
-      data: {
-        id: ulid(),
-        actorKind: 'ai',
-        actorId: owner.userId,
-        action,
-        targetKind: 'doc',
-        targetId: docId,
-        detail: { via: 'mcp', tokenId: owner.tokenId, tokenName: owner.tokenName, ...extra } as any,
-      },
-    })
+/**
+ * 감사 기록 — **쓰기와 같은 트랜잭션으로, 실패하면 실패로**(A-7). 행위자는 사람이 아니라 그 사람
+ * 토큰을 든 바깥 AI 다: `actorKind: 'ai'` · `actorId` 는 토큰 주인 · `detail` 에 어느 토큰으로 왔는지.
+ */
+function auditOf(owner: TokenOwner, action: string, extra: Record<string, unknown>): DocAudit {
+  return {
+    actorKind: 'ai',
+    actorId: owner.userId,
+    action,
+    detail: { via: 'mcp', tokenId: owner.tokenId, tokenName: owner.tokenName, ...extra },
   }
 }

@@ -1,6 +1,6 @@
 import { ulid } from 'ulid'
 import type { PrismaService } from '../../prisma.service.js'
-import { docScopeWhere, docSummarySection, type Section } from './grounding.js'
+import { clipSection, docScopeWhere, docSummarySection, type Section } from './grounding.js'
 import {
   SECTION_CHARS,
   catalogAbout,
@@ -147,7 +147,8 @@ export async function selectDocContext(
     sections,
     catalog,
     catalogDocs,
-    rule: opts.expandable && catalogDocs.length > 0 ? docExpandRule(opts.expandMax ?? 2) : '',
+    // 상한이 0 이면 펼치기를 받지 않는 자리다 — 규칙을 실으면 모델은 펼쳐 달라고 하고, 우리는 펼치지 않는다.
+    rule: opts.expandable && catalogDocs.length > 0 && (opts.expandMax ?? 2) > 0 ? docExpandRule(opts.expandMax ?? 2) : '',
     report: {
       scope: docs.length,
       loaded: plan.load.map((l) => {
@@ -158,7 +159,9 @@ export async function selectDocContext(
           reason: l.reason,
           sections: l.anchors.map((a) => doc?.sections.find((s) => s.anchor === a)?.heading ?? a),
           matched: l.matched,
-          cut: l.cut,
+          // 앞부분만 실린 절이 있으면 그것도 «일부» 다 — 조용히 자르지 않는다(A-9).
+          cut: l.cut || l.trimmed > 0,
+          trimmed: l.trimmed,
         }
       }),
       listed: catalogDocs.length,
@@ -179,6 +182,9 @@ export function docPicks(reply: string, ctx: DocContext, max: number): number[] 
  *
  * 펼친 만큼 기록(`report.loaded`)에도 «펼침» 으로 더한다 — 펼친 사실이 남지 않으면
  * 「그 문서는 요약만 봤다」로 기록이 거짓말을 한다. 예산을 넘는 절은 싣지 않고 «잘림» 으로 적는다.
+ *
+ * 펼친 절은 **통째로** 싣는다(`whole`). 예산은 절 전체 길이로 여기서 쟀다 — 렌더할 때 다시
+ * 1,200자로 자르면 「펼치기 16,000자」가 실제로는 절마다 앞머리뿐이 된다.
  */
 export function expandDocs(ctx: DocContext, picks: number[], charBudget: number): { sections: Section[]; note: string } {
   const sections: Section[] = []
@@ -194,14 +200,14 @@ export function expandDocs(ctx: DocContext, picks: number[], charBudget: number)
       if (used + s.body.length > charBudget) { cut = true; break }
       used += s.body.length
       const sec = sectionOf(doc, s.anchor)
-      if (sec) { sections.push(sec); anchors.push(s.anchor) }
+      if (sec) { sections.push({ ...sec, whole: true }); anchors.push(s.anchor) }
     }
     if (anchors.length === 0) continue
     opened.push(`${docLabel(i)} ${doc.title}${cut ? '(일부)' : ''}`)
     ctx.report.loaded.push({
       docId: doc.docId, title: doc.title, reason: 'expand',
       sections: anchors.map((a) => doc.sections.find((s) => s.anchor === a)?.heading ?? a),
-      matched: [], cut,
+      matched: [], cut, trimmed: 0,
     })
   }
   return {
@@ -273,7 +279,8 @@ export function renderDocBlock(ctx: DocContext): string {
   let at = ''
   for (const s of ctx.sections) {
     if (s.docId !== at) { lines.push('', `### ${s.docTitle}`); at = s.docId }
-    lines.push(`#### ${s.heading}`, s.body.slice(0, SECTION_CHARS).trim())
+    // 긴 절은 앞부분만 — 잘랐다고 적는다(본문 전부는 `read_doc` 으로).
+    lines.push(`#### ${s.heading}`, clipSection(s.body, SECTION_CHARS))
   }
   if (ctx.catalogDocs.length > 0) {
     lines.push('', '### 목록 (요약만 — 본문은 실려 있지 않습니다)')

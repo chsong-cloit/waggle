@@ -1,5 +1,5 @@
 import type { PrismaService } from '../../prisma.service.js'
-import { SHARED_DOC_STATES } from '../llm/grounding.js'
+import { visibleDocWhere } from '../llm/grounding.js'
 
 /**
  * 팀 문서 검색 — **제목만 보지 않는다.**
@@ -13,18 +13,9 @@ import { SHARED_DOC_STATES } from '../llm/grounding.js'
  * 몰라 하나씩 열어 봐야 한다.
  *
  * 상단 통합 검색과 팀 문서 화면의 검색이 **이 함수 하나**를 쓴다. 둘을 따로 두면 같은 말로
- * 찾았는데 두 자리의 결과가 다르다.
+ * 찾았는데 두 자리의 결과가 다르다. 누구에게 보이는지는 `visibleDocWhere`(`grounding.ts`) —
+ * 목록·상세·바깥 도구와 같은 선이다.
  */
-
-/** 보는 사람에게 보이는 문서 — 팀에 내놓은 것 + 내 개인 문서. 상세 조회(`DocService.mine`)와 같은 선. */
-export function visibleDocWhere(userId: string) {
-  return {
-    OR: [
-      { state: { in: [...SHARED_DOC_STATES] } },
-      { authorId: userId, state: 'personal' },
-    ],
-  }
-}
 
 export type DocMatchField = 'title' | 'summary' | 'keywords' | 'heading' | 'body'
 
@@ -60,22 +51,35 @@ export async function searchDocs(
   if (!term) return []
   const contains = { contains: term, mode: 'insensitive' as const }
 
-  // ① 승인본 색인에서 맞은 것 — **지금 승인본**만 센다(지난 판의 요약으로 찾아지면 안 된다).
-  const snaps = await prisma.docSnapshot.findMany({
-    where: {
-      OR: [
-        { summary: contains },
-        { keywords: contains },
-        { sections: { some: { OR: [{ heading: contains }, { summary: contains }] } } },
-      ],
-    },
-    select: { id: true },
-    take: 500,
-  })
-
   const scope: Record<string, unknown>[] = [visibleDocWhere(userId)]
   if (opts.epicId !== undefined) scope.push({ epicId: opts.epicId })
   if (opts.state !== undefined) scope.push({ state: opts.state })
+
+  /*
+    ① 승인본 색인에서 맞은 것 — **지금 승인본**만 센다(지난 판의 요약으로 찾아지면 안 된다).
+
+    예전에는 모든 판에서 먼저 500건을 집고 나서 지금 판인지를 봤다. 고쳐 승인하기를 거듭한
+    문서가 많으면 그 500건이 **지난 판으로 차서**, 지금 판에만 있는 말로는 문서가 안 찾혔다.
+    그래서 범위 안 문서의 지금 판 id 를 먼저 모으고, 그 안에서만 찾는다.
+  */
+  const current = await prisma.doc.findMany({
+    where: { AND: [...scope, { currentSnapshotId: { not: null } }] },
+    select: { currentSnapshotId: true },
+  })
+  const currentIds = current.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
+  const snaps = currentIds.length > 0
+    ? await prisma.docSnapshot.findMany({
+        where: {
+          id: { in: currentIds },
+          OR: [
+            { summary: contains },
+            { keywords: contains },
+            { sections: { some: { OR: [{ heading: contains }, { summary: contains }] } } },
+          ],
+        },
+        select: { id: true },
+      })
+    : []
 
   const docs = await prisma.doc.findMany({
     where: {

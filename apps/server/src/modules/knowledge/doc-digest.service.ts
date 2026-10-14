@@ -1,8 +1,8 @@
-import { Injectable, Logger, NotFoundException, type OnApplicationBootstrap } from '@nestjs/common'
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException, type OnApplicationBootstrap } from '@nestjs/common'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { RunService } from '../llm/run.service.js'
-import { extractJson } from '../llm/grounding.js'
+import { canSeeDoc, extractJson } from '../llm/grounding.js'
 import {
   docDigestPrompt,
   joinKeywords,
@@ -60,31 +60,53 @@ export class DocDigestService implements OnApplicationBootstrap {
    *
    * 요약이 틀렸거나 모델을 바꿨을 때. 기다렸다가 결과를 돌려준다 — 누른 사람은 바뀐
    * 요약을 그 자리에서 봐야 한다.
+   *
+   * **그 문서를 볼 수 있는 사람만** 누른다(상세와 같은 선 — `canSeeDoc`). 누른 사람의 모델 키로
+   * 읽으므로, 못 보는 문서를 id 만으로 읽히면 남의 글을 내 키로 모델에 보내는 문이 된다.
+   *
+   * 모델이 이번에 못 읽었으면 **이전에 모델이 읽어 둔 요약을 그대로 둔다**(`digest` 가 `kept`) —
+   * 다시 읽기를 눌렀다가 좋은 요약이 기계가 센 것으로 덮이면 누른 것이 손해다. 그 사실은 말한다.
    */
   async redigest(docId: string, userId: string) {
-    const doc = await this.prisma.doc.findUnique({ where: { id: docId }, select: { currentSnapshotId: true } })
-    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    const doc = await this.prisma.doc.findUnique({
+      where: { id: docId },
+      select: { currentSnapshotId: true, state: true, authorId: true },
+    })
+    if (!doc || !canSeeDoc(doc, userId)) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (!doc.currentSnapshotId) {
       throw new NotFoundException({ code: 'no_snapshot', message: '아직 승인본이 없습니다 — 승인되면 읽습니다.' })
     }
-    await this.enqueue(() => this.digest(doc.currentSnapshotId!, userId))
+    const how = await this.enqueue(() => this.digest(doc.currentSnapshotId!, userId))
+    if (how === 'kept') {
+      throw new ServiceUnavailableException({
+        code: 'llm_failed',
+        message: '모델이 읽지 못해 이전 요약을 그대로 두었습니다. 잠시 뒤 다시 읽어 보세요.',
+      })
+    }
     return this.prisma.docSnapshot.findUnique({
       where: { id: doc.currentSnapshotId },
       select: { id: true, summary: true, keywords: true, digestState: true, digestBy: true, digestedAt: true },
     })
   }
 
-  /** 승인본 하나를 읽어 색인을 적는다. */
-  async digest(snapshotId: string, userId: string): Promise<void> {
+  /**
+   * 승인본 하나를 읽어 색인을 적는다.
+   *
+   * 돌려주는 것 — 무엇으로 적었나: `model` 모델이 읽음 · `plain` 모델 없이 · `kept` 모델이 실패해
+   * **전에 모델이 적어 둔 것을 그대로 둠** · `gone` 승인본이 없다.
+   */
+  async digest(snapshotId: string, userId: string): Promise<'model' | 'plain' | 'kept' | 'gone'> {
     const snap = await this.prisma.docSnapshot.findUnique({
       where: { id: snapshotId },
       select: {
-        id: true, body: true,
+        id: true, body: true, digestState: true, digestBy: true,
         doc: { select: { title: true } },
         sections: { orderBy: { order: 'asc' }, select: { id: true, anchor: true, heading: true, body: true } },
       },
     })
-    if (!snap) return
+    if (!snap) return 'gone'
+    // 전에 **모델이** 읽어 둔 것이 있나 — 이번에 모델이 실패하면 그것을 덮지 않는다.
+    const hadModel = snap.digestState === 'ready' && !!snap.digestBy && snap.digestBy !== 'plain'
 
     await this.prisma.docSnapshot.update({ where: { id: snapshotId }, data: { digestState: 'pending' } })
 
@@ -114,6 +136,16 @@ export class DocDigestService implements OnApplicationBootstrap {
         // **색인을 실패시키지 않는다.** 모델 없이 적은 것으로 남긴다 — 고르기·검색은 그것으로 돈다.
         this.logger.warn(`팀 문서 색인에서 모델 호출 실패(${snapshotId}): ${String(err)}`)
       }
+
+      /*
+        모델이 이번에 못 읽었는데 **전에 모델이 읽어 둔 것이 있으면** 그대로 둔다.
+        기계가 센 것(`plain`)은 모델이 없을 때의 낮춘 길이지, 모델 요약을 갈아 치울 것이 아니다 —
+        다시 읽기를 눌렀다가 모델이 잠깐 끊겼다는 이유로 좋은 요약이 첫 문단으로 바뀌면 안 된다.
+      */
+      if (by === 'plain' && hadModel) {
+        await this.prisma.docSnapshot.update({ where: { id: snapshotId }, data: { digestState: 'ready' } })
+        return 'kept'
+      }
     }
 
     try {
@@ -131,10 +163,14 @@ export class DocDigestService implements OnApplicationBootstrap {
       await this.prisma.docSnapshot.update({ where: { id: snapshotId }, data: { digestState: 'failed', digestedAt: new Date() } }).catch(() => undefined)
       throw err
     }
+    return by === 'plain' ? 'plain' : 'model'
   }
 
   /**
-   * **옛 승인본을 채운다** — 색인 칸이 생기기 전에 승인된 문서들.
+   * **옛 승인본을 채운다** — 색인 칸이 생기기 전에 승인된 문서들, 그리고 **읽다 실패한 것**.
+   *
+   * 실패한 것(`failed`)도 다시 집는다. 예전에는 비어 있는 것만 봐서, 한 번 실패한 승인본은
+   * 사람이 «다시 읽기» 를 누르기 전까지 영영 실패로 남았다 — 검색과 선별이 그 문서를 요약 없이 본다.
    *
    * 지금 쓰는 승인본(`currentSnapshotId`)만 읽는다 — 지난 판은 맥락에도 검색에도 안 쓰인다.
    * api 와 worker 가 같은 이미지로 함께 뜨므로(A-2) **먼저 집은 쪽만** 읽는다: 비어 있는
@@ -155,14 +191,16 @@ export class DocDigestService implements OnApplicationBootstrap {
     })
     const ids = docs.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
     if (ids.length === 0) return
+    // 읽는 중(`pending`)은 집지 않는다 — 다른 프로세스가 지금 읽고 있을 수 있다.
+    const unread = { OR: [{ digestState: null }, { digestState: 'failed' }] }
     const todo = await this.prisma.docSnapshot.findMany({
-      where: { id: { in: ids }, digestState: null },
+      where: { id: { in: ids }, ...unread },
       select: { id: true, approvedBy: true },
     })
     let done = 0
     for (const t of todo) {
       const claimed = await this.prisma.docSnapshot.updateMany({
-        where: { id: t.id, digestState: null },
+        where: { id: t.id, ...unread },
         data: { digestState: 'pending' },
       })
       if (claimed.count === 0) continue // 다른 프로세스가 집었다

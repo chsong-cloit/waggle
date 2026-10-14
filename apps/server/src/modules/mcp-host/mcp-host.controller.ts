@@ -6,6 +6,7 @@ import { Public } from '../auth/public.decorator.js'
 import { AccessTokenService, type TokenOwner } from '../auth/access-token.service.js'
 import { loadConfig } from '../../config.js'
 import { DocsMcpService } from './docs-mcp.service.js'
+import { originAllowed } from './origin.js'
 
 /**
  * `/api/mcp` — **바깥 도구가 Waggle 에 붙는 자리**(MCP, Streamable HTTP).
@@ -66,11 +67,11 @@ export class McpHostController implements OnModuleDestroy {
   private async serve(req: FastifyRequest, reply: FastifyReply): Promise<void> {
     /*
       **오리진 확인.** 명령줄 도구는 Origin 을 보내지 않는다. 보냈다면 브라우저 안에서 온 것이고,
-      그 페이지가 우리가 허락한 곳(CORS_ORIGINS · 같은 호스트)이 아니면 받지 않는다 —
-      MCP 명세가 HTTP 서버에 요구하는 DNS 리바인딩 방어다.
+      그 페이지가 우리가 허락한 곳(CORS_ORIGINS · 같은 오리진 — 스킴·호스트·포트)이 아니면 받지
+      않는다 — MCP 명세가 HTTP 서버에 요구하는 DNS 리바인딩 방어다.
     */
     const origin = req.headers.origin
-    if (origin && !originAllowed(origin, req.hostname)) {
+    if (origin && !originAllowed(origin, `${req.protocol}://${req.host}`, loadConfig().CORS_ORIGINS)) {
       reply.code(403).send({ code: 'forbidden', message: '허락하지 않은 오리진입니다.' })
       return
     }
@@ -150,14 +151,4 @@ function headersOf(req: FastifyRequest): Headers {
     out.set(key, Array.isArray(value) ? value.join(', ') : value)
   }
   return out
-}
-
-/** 허락한 오리진인가 — 설정의 CORS_ORIGINS, 또는 이 서버와 같은 호스트. */
-function originAllowed(origin: string, hostname: string): boolean {
-  if (loadConfig().CORS_ORIGINS.includes(origin)) return true
-  try {
-    return new URL(origin).hostname === hostname
-  } catch {
-    return false
-  }
 }

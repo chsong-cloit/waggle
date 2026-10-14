@@ -209,6 +209,8 @@ export function expandRule(max: number): string {
  * 돌려주는 것은 **0-based 자리 번호**다 — 부르는 쪽이 목록과 바로 맞출 수 있게.
  */
 export function parseExpandRequest(reply: string, count: number, max: number): number[] {
+  // 상한이 0 이면 펼치지 않는다 — 넣고 나서 상한을 보면 `ATTACHMENT_EXPAND_MAX=0` 에서도 한 건이 펼쳐진다.
+  if (max <= 0) return []
   const first = reply.split('\n').find((l) => l.trim())
   if (!first) return []
   const m = first.trim().match(/^(?:펼치기|펼쳐|expand)\s*[:：]\s*(.+)$/i)

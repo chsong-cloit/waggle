@@ -21,9 +21,10 @@ export class AttachmentController {
    *
    * **기다린다.** 사람이 누른 것이라 화면이 결과를 바로 보여 줘야 한다 — 올릴 때와
    * 다른 점이 이것 하나다(그때는 올리기를 붙잡아 두지 않으려고 띄운다).
+   * 그 첨부를 볼 수 있는 사람만 누른다(`redigest`) — 붙은 자리마다 보는 사람이 다르다.
    */
   @Post(':id/digest')
   async digest(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.digests.digest(id, (req as any).userId as string)
+    return this.digests.redigest(id, (req as any).userId as string)
   }
 }
