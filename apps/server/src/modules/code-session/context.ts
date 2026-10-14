@@ -102,7 +102,12 @@ export function applyTrim(
   if (level === 1) return cleared
 
   // 2단계 — system 은 언제나 남긴다. 규칙을 잃으면 접은 의미가 없다.
-  const tail = cleared.slice(-COMPACT_KEEP_MESSAGES)
+  //
+  // **도구 응답 한가운데서 자르지 않는다.** 남길 꼬리가 `tool` 로 시작하면 그 응답을 부른
+  // assistant 가 접힌 쪽으로 넘어가고, 짝 없는 도구 응답은 모델 쪽에서 요청째 거절된다.
+  let from = Math.max(1, cleared.length - COMPACT_KEEP_MESSAGES)
+  while (from > 1 && cleared[from]?.role === 'tool') from--
+  const tail = cleared.slice(from)
   const folded = cleared.length - 1 - tail.length
   if (folded <= 0) return cleared
 
@@ -139,4 +144,49 @@ export function nextTrimLevel(promptTokens: number, current: 0 | 1 | 2, limit: n
   const { clearAt, compactAt } = contextThresholds(limit)
   const want: 0 | 1 | 2 = promptTokens >= compactAt ? 2 : promptTokens >= clearAt ? 1 : 0
   return want > current ? want : current
+}
+
+/** 실행되지 않은 도구 호출 자리에 채우는 응답. */
+export const UNANSWERED_TOOL = JSON.stringify({ error: '실행하지 않았습니다 — 턴이 이 호출 전에 멈췄습니다.' })
+
+/**
+ * **부른 도구마다 응답이 하나씩 있게** 짝을 맞춘다.
+ *
+ * 루프가 도구 호출 묶음 한가운데서 멈추면(같은 호출 반복 · 호출 상한 · 중단 · 오류) assistant 의
+ * `tool_calls` 중 일부만 응답을 갖는다. 그 기록이 다음 턴의 앞대화로 실리면 모델 쪽이
+ * «응답 없는 도구 호출» 로 요청째 거절한다 — 사람에게는 세션이 그 뒤로 영영 안 도는 것으로 보인다.
+ *
+ * 빠진 자리에는 «실행하지 않았다» 를 채운다. 지어낸 결과가 아니라 사실이다.
+ * 앞의 assistant 가 부르지 않은 도구 응답(짝 없는 응답)은 버린다 — 그것도 같은 이유로 거절된다.
+ */
+export function pairToolCalls(messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = []
+  let open: string[] = []
+  /** 빠진 응답을 넣을 자리 — 그 묶음의 마지막 도구 응답 바로 뒤(없으면 assistant 바로 뒤). */
+  let at = -1
+  const flush = () => {
+    if (open.length > 0) {
+      out.splice(at, 0, ...open.map((id) => ({ role: 'tool', tool_call_id: id, content: UNANSWERED_TOOL })))
+    }
+    open = []
+  }
+  for (const m of messages) {
+    if (m.role === 'tool') {
+      const id = String(m.tool_call_id ?? '')
+      if (!open.includes(id)) continue // 부른 적 없는 응답
+      open = open.filter((x) => x !== id)
+      out.push(m)
+      at = out.length
+      continue
+    }
+    // 그림 메시지처럼 도구 응답 사이에 끼는 user 는 그대로 두고, 다음 assistant 앞에서 닫는다
+    if (m.role === 'assistant') flush()
+    out.push(m)
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      open = (m.tool_calls as Array<{ id?: unknown }>).map((c) => String(c?.id ?? '')).filter(Boolean)
+      at = out.length
+    }
+  }
+  flush()
+  return out
 }

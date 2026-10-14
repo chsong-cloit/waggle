@@ -11,38 +11,43 @@ import { McpServerService } from '../mcp/mcp-server.service.js'
 import { CodeIndexService } from './code-index.service.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
 import { TransitionService } from '../work/transition.service.js'
+import { RunService } from '../llm/run.service.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
   HISTORY_WINDOW,
   TOOL_OUTPUT_BUDGET,
+  UNANSWERED_TOOL,
   applyTrim,
   nextTrimLevel,
+  pairToolCalls,
   roughTokens,
 } from './context.js'
 import { applyEdits, diffLines } from './patch.js'
 import { buildDodPrompt, parseDodReply, type DodItem } from './dod-check.js'
 import {
   EMPTY_RULES, type RuleSet, type Verdict,
-  decide, deniedPathPatterns, deniedPathsNote, isDeniedPath, parseRules,
+  decide, deniedPathPatterns, deniedPathsNote, deniedReadPatterns, isDeniedPath, normalizePath, parseRules,
+  withoutDeniedDiff, withoutDeniedMatches,
 } from './permissions.js'
 import { normalizeCommand } from './command.js'
-import { REVERSIBLE } from './verify.js'
+import { verifyCheck } from './verify.js'
 import { STOPPABLE, stoppedTools, toldKey, untoldStops } from './stop.js'
 import { readStream, type StreamProgress } from './stream.js'
 import { manyArgs } from './many-args.js'
-import { describeContext, toolAllowed, type ToolContext } from './tool-set.js'
+import { PLAN_ALLOWED, describeContext, toolAllowed, type ToolContext } from './tool-set.js'
 import { readSkillFile } from '../skill/skill-command.js'
 import {
   DOC_SHARE_CODE,
   docBudget,
   docsInScope,
+  pinnedDocIds,
   renderDocBlock,
   selectDocContext,
   type DocContext,
 } from '../llm/doc-selector.js'
 import { normalize, reportLabel, type DocCandidate } from '../llm/doc-context.js'
-import { searchDocs } from '../knowledge/doc-search.js'
+import { searchDocs, type DocHit } from '../knowledge/doc-search.js'
 import { isEmpty, merge, observe, render } from './observations.js'
 import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
 
@@ -626,8 +631,8 @@ const TOOLS = [
  */
 
 function isIrreversible(command: string, args: string[]): boolean {
-  const full = [command, ...args].join(' ').trim()
-  return !REVERSIBLE.some((re) => re.test(full))
+  // 목록에 든 도구라도 고치는 인자(`--fix` · `-delete`)나 폴더 밖 경로가 붙으면 확인이 아니다
+  return !verifyCheck([command, ...args].join(' ').trim()).ok
 }
 
 /**
@@ -638,6 +643,92 @@ function isIrreversible(command: string, args: string[]): boolean {
 function foldNote(folded: Array<Record<string, unknown>>, count: number): string | null {
   const seen = observe(folded)
   return isEmpty(seen) ? null : render(seen, count)
+}
+
+/** 모델이 보낸 도구 인자 — JSON **객체**여야 한다. 깨졌으면 무엇이 깨졌는지 돌려준다. */
+function parseArgs(raw: string | undefined): { args: Record<string, unknown> } | { error: string } {
+  const text = raw && raw.trim() ? raw : '{}'
+  try {
+    const v = JSON.parse(text) as unknown
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return { error: '객체가 아닙니다' }
+    return { args: v as Record<string, unknown> }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : '형식 오류' }
+  }
+}
+
+/** 브로커가 «그런 파일이 없다» 고 답했는가 — 앱은 `stat` 의 `ENOENT` 를 그대로 돌려준다. */
+function isMissing(e: unknown): boolean {
+  return !(e instanceof BrokerUnavailable) && /ENOENT|no such file/i.test(errorText(e))
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** 맞은 자리 앞뒤로 조금 — 검색 결과 한 줄에 앉을 만큼. 없으면 `null`. */
+function snippet(text: string, q: string, pad = 40): string | null {
+  const at = text.toLowerCase().indexOf(q.trim().toLowerCase())
+  if (!q.trim() || at < 0) return null
+  const from = Math.max(0, at - pad)
+  const to = Math.min(text.length, at + q.trim().length + pad)
+  return `${from > 0 ? '…' : ''}${text.slice(from, to).replace(/\s+/g, ' ').trim()}${to < text.length ? '…' : ''}`
+}
+
+/** 멈추느라 돌리지 못한 호출에도 응답 자리를 채운다 — 짝 없는 호출은 다음 요청을 깨뜨린다. */
+function answerRest(messages: Array<Record<string, unknown>>, rest: ToolCall[]): void {
+  for (const c of rest) {
+    messages.push({ role: 'tool', tool_call_id: c.id, name: c.function?.name, content: UNANSWERED_TOOL })
+  }
+}
+
+/**
+ * 앞 턴의 스킬을 이어 싣는 분량과 거슬러 볼 턴 수. 전개본은 본문·단계가 앞에 오고 파일 목록이
+ * 뒤에 오므로(`expandSkillCommand`), 머리부터 이만큼이면 절차는 남는다.
+ */
+const SKILL_CARRY_CHARS = 8_000
+const SKILL_CARRY_TURNS = 10
+
+/** 사람이 처리한 제안을 모델에게 알릴 때 산출물 하나에 쓰는 글자 수 — 출력·결과가 길면 자른다. */
+const OUTCOME_ITEM_CHARS = 1_200
+/** 한 번에 알리는 전체 상한 — 이걸 넘는 것은 «외 N건» 으로 센다. */
+const OUTCOME_TOTAL_CHARS = 6_000
+/** 사람이 «반영»·«실행»·«건너뛰기» 를 누르는 제안들. 계획은 승인이 곧 새 턴이라 따로 알릴 것이 없다. */
+const HUMAN_KINDS = ['edit', 'command', 'mcp_call', 'process', 'issue_comment', 'issue_transition']
+
+/** 도구 하나를 돌릴 때 함께 보는 이 턴의 사정. */
+interface ToolGate {
+  turnId: string
+  autoApprove: boolean
+  hooks: HookSpec[]
+  /** 계획 모드 — 바꾸는 도구는 목록에서 빠지고, 불려도 돌지 않는다. */
+  planMode: boolean
+  /** 규칙·훅 파일을 못 읽었을 때의 사유 — 있으면 이 턴은 아무것도 저절로 반영·실행하지 않는다. */
+  locked: string | null
+}
+const NO_GATE: ToolGate = { turnId: '', autoApprove: false, hooks: [], planMode: false, locked: null }
+
+/** 사람이 처리한 제안 한 건을 모델이 읽을 한 줄(+출력)로. */
+function outcomeLine(kind: string, p: Record<string, any>): string {
+  const cut = (v: unknown) => {
+    const t = typeof v === 'string' ? v : JSON.stringify(v ?? null)
+    return t.length > OUTCOME_ITEM_CHARS ? `${t.slice(0, OUTCOME_ITEM_CHARS)}…` : t
+  }
+  if (kind === 'edit') return `- 반영함 — ${p.path}`
+  if (kind === 'process') return `- 띄움 — ${p.command}`
+  if (kind === 'issue_comment') return `- 코멘트 남김 — ${p.issueKey}`
+  if (kind === 'issue_transition') return `- 상태 옮김 — ${p.issueKey} → ${p.toName}`
+  if (kind === 'command') {
+    if (p.declined) return `- 건너뜀(돌리지 않음) — 명령 ${p.command}`
+    const r = (p.result ?? {}) as { exitCode?: number; stdout?: string; stderr?: string }
+    const out = `${String(r.stdout ?? '')}\n${String(r.stderr ?? '')}`.trim()
+    return `- 실행함 — 명령 ${p.command} → 종료 코드 ${r.exitCode ?? '?'}${out ? `\n  출력: ${cut(out)}` : ''}`
+  }
+  // mcp_call
+  const what = `MCP ${p.server} · ${p.tool}`
+  if (p.declined) return `- 건너뜀(부르지 않음) — ${what}`
+  if (p.error && p.result === undefined) return `- 실패 — ${what}: ${cut(p.error)}`
+  return `- 실행함 — ${what}${p.error ? ' (도구가 오류로 답함)' : ''} → 결과: ${cut(p.result)}`
 }
 
 @Injectable()
@@ -654,6 +745,8 @@ export class AgentService {
     private readonly keys: LlmKeyService,
     /** 어디로 옮길 수 있는지를 아는 쪽. **판정은 여기 하나뿐이다** — 세션이 따로 세지 않는다. */
     private readonly transitions: TransitionService,
+    /** 근거를 함께 쓰는 산출물 저장 — 근거 없는 산출물은 여기서 튕긴다(A-12). */
+    private readonly runs: RunService,
   ) {}
 
 
@@ -661,7 +754,19 @@ export class AgentService {
    * 턴 하나를 끝까지 굴린다. 실패해도 **왜 멈췄는지 남기고** 끝낸다 —
    * 「도는 중」인 채로 버려두지 않는다.
    */
-  async runTurn(turnId: string, runId: string, sessionId: string, input: string): Promise<void> {
+  async runTurn(
+    turnId: string,
+    runId: string,
+    sessionId: string,
+    /** 사람이 친 그대로 — 기록·문서 선별·화면은 이걸 쓴다. */
+    input: string,
+    /**
+     * `prompt` — 모델이 받는 말. `/스킬` 이면 전개본이다(딸린 파일은 목록만, `'tool'` 모드).
+     * `skill` — 이 턴이 스킬로 풀렸는가. 그러면 `read_skill_file` 이 실린다.
+     */
+    opts: { prompt?: string; skill?: boolean } = {},
+  ): Promise<void> {
+    const prompt = opts.prompt ?? input
     let seq = 0
     const step = async (kind: string, label: string, detail?: unknown) => {
       seq += 1
@@ -677,12 +782,51 @@ export class AgentService {
         data: { state, endedAt: new Date(), ...(detail !== undefined ? { detail: detail as any } : {}) },
       })
     }
+    /**
+     * 이 턴에서 오간 것 — 루프가 돌기 시작하면 채워진다. 실패·중단으로 끝나도 **여기까지는 남긴다.**
+     * 안 남기면 다음 턴의 모델은 사람이 방금 무엇을 시켰는지조차 모르고, 「아까 그거」가 통하지 않는다.
+     */
+    let messages: Array<Record<string, unknown>> = []
+    let historyLen = -1
+    /**
+     * 모델에게는 전개본을 보냈지만 **기록에는 사람이 친 것**을 남길 메시지들.
+     *
+     * 전개본을 그대로 저장하면 그 턴이 앞 대화로 실릴 때마다 스킬 본문(수천 자)이 다시 실리고,
+     * 스킬을 부른 턴이 늘수록 창이 그것으로 찬다. 절차는 가장 최근 것 하나만 따로 이어 싣는다
+     * (`carriedSkill`).
+     */
+    const rawOf = new Map<Record<string, unknown>, string>()
+    /** 이 턴에서 오간 것을 저장할 모양으로 — 짝 없는 도구 호출을 채우고, 왜 멈췄는지 한 줄을 붙인다. */
+    const record = (note: string | null): Array<Record<string, unknown>> => {
+      const own = historyLen >= 0
+        ? pairToolCalls(messages.slice(1 + historyLen)).map((m) => (rawOf.has(m) ? { role: 'user', content: rawOf.get(m) } : m))
+        : [{ role: 'user', content: input }]
+      return note ? [...own, { role: 'user', content: note }] : own
+    }
+    /** 끼어든 말 — 모델에게는 전개본, 기록과 화면에는 친 그대로. */
+    const pushSteer = async (m: { text: string; raw?: string }) => {
+      const msg = { role: 'user', content: `[진행 중에 사람이 덧붙였습니다] ${m.text}` }
+      if (m.raw) rawOf.set(msg, `[진행 중에 사람이 덧붙였습니다] ${m.raw}`)
+      messages.push(msg)
+      const shown = m.raw ?? m.text
+      await step('note', `끼어듦 — ${shown.slice(0, 40)}${shown.length > 40 ? '…' : ''}`, { text: shown })
+    }
     const fail = async (reason: string) => {
-      await this.prisma.run.update({
-        where: { id: runId },
-        data: { state: 'failed', terminalReason: reason, endedAt: new Date() },
+      /**
+       * **사람이 먼저 끝낸 것을 덮지 않는다.** 중단(`cancelled`)된 턴·런을 여기서 `failed` 로
+       * 쓰면 「내가 멈췄다」가 「고장 났다」로 바뀐다. 도는 중일 때만 바꾼다(실행은 `RunService` 가 같은 규칙).
+       */
+      await this.runs.failRun(runId, reason)
+      const moved = await this.prisma.sessionTurn.updateMany({
+        where: { id: turnId, state: 'running' },
+        data: { state: 'failed', messages: record(`[이 턴은 끝나지 못했습니다 — ${reason}]`) as any },
       })
-      await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'failed' } })
+      if (moved.count === 0) {
+        await this.prisma.sessionTurn.updateMany({
+          where: { id: turnId, state: 'cancelled' },
+          data: { messages: record(`[사람이 이 턴을 중단했습니다 — 그 뒤 오류: ${reason}]`) as any },
+        })
+      }
     }
 
     try {
@@ -740,13 +884,23 @@ export class AgentService {
 
       const project = await this.projectRules(broker)
       // 프로젝트가 적어 둔 권한 규칙 — 없으면 코드에 박힌 것만 돈다
-      const { rules, error: rulesError } = await this.permissionRules(broker)
-      const { hooks, error: hooksError } = await this.projectHooks(broker)
+      const { rules, error: rulesError, unreadable: rulesUnreadable } = await this.permissionRules(broker)
+      const { hooks, error: hooksError, unreadable: hooksUnreadable } = await this.projectHooks(broker)
+      /**
+       * **규칙·훅 파일이 있는데 못 읽었으면 이 턴은 아무것도 저절로 하지 않는다.**
+       *
+       * 전에는 «없다» 와 «못 읽었다» 를 같이 취급해 규칙 없이 돌았다 — 팀이 막아 둔 경로·명령이
+       * 브로커가 한 번 늦게 답한 것만으로 풀렸다. 모르는 규칙은 막는 규칙일 수 있다.
+       * 읽기는 그대로 하고, 쓰기·실행·브라우저 조작·MCP 는 사람이 누르게 둔다.
+       */
+      const locked = rulesUnreadable || hooksUnreadable
+        ? '권한 규칙·훅 파일을 읽지 못해 이 턴은 자동으로 반영·실행하지 않습니다.'
+        : null
       for (const err of [rulesError, hooksError]) {
         if (!err) continue
         // **조용히 무시하지 않는다.** 규칙이 안 먹는 줄 모르면 사람은 막혔다고 믿고 일한다.
         await this.prisma.artifact.create({
-          data: { id: ulid(), runId, kind: 'note', payload: { text: err } as any },
+          data: { id: ulid(), runId, kind: 'note', payload: { text: locked ? `${err} ${locked}` : err } as any },
         })
       }
       // 그림을 실을 수 있는 모델인지 판단할 때 쓴다 — 판정도 그 사람 이름으로 나간다.
@@ -764,34 +918,70 @@ export class AgentService {
       // 「지금 그게 쓸모 있는 상태인가」를 알아야 파일을 하나씩 여는 대신 부른다.
       // 지도는 앱이 들고 있다 — 물어본다. 못 물어보면 «없음» 이고, 그러면 모델은
       // 파일을 하나씩 여는 쪽으로 간다(그게 맞다).
-      const raw = await broker.indexStatus().catch(() => null)
+      // 교환대는 앱이 끊기면 **약속을 돌려주기 전에** 던진다 — `.catch` 만으로는 못 받는다.
+      const raw = await Promise.resolve().then(() => broker.indexStatus()).catch(() => null)
       const indexed = raw && raw.state !== 'none'
         ? { state: raw.state, symbolCount: raw.symbolCount ?? 0, fileCount: raw.fileCount ?? 0 }
         : null
       const style = await this.outputStyle(broker)
       const denied = deniedPathsNote(rules)
-      const system = this.systemPrompt(session.planMode, work.path, context, project, indexed, style, denied)
+      /**
+       * **앞 턴에서 펼친 스킬을 이어 싣는다.** 기록에는 `/이름` 한 줄만 남기므로(위 `rawOf`), 다음 턴의
+       * 「다음 단계 해 줘」에서 모델은 절차를 잊는다. 이번 요청이 스킬이 아니면 가장 최근 것 하나만,
+       * 분량 안에서 싣는다 — 문서 세션과 같은 규칙이다.
+       */
+      const carried = opts.skill ? '' : await this.carriedSkill(sessionId, turnId)
+      const system = this.systemPrompt(
+        session.planMode, work.path,
+        carried ? `${context}\n\n## 이어 가는 스킬 — 앞 턴에서 불렀다. 그 절차를 이어 간다\n${carried}` : context,
+        project, indexed, style, denied,
+      )
 
       // **지난 턴을 이어 붙인다.** 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
       const history = await this.history(sessionId, turnId)
-      const messages: Array<Record<string, unknown>> = [
+      /**
+       * **지난 턴 뒤에 사람이 누른 것을 알린다.** 제안은 대기가 아니라 후속 호출이라, 사람이
+       * «반영»·«실행» 을 눌러도 그 결과는 모델에게 돌아갈 길이 없었다 — 다음 턴의 모델은
+       * 자기가 낸 편집이 들어갔는지, 명령이 무엇을 찍었는지 모른 채 같은 제안을 또 낸다.
+       */
+      const settled = await this.drainOutcomes(await this.recentRunIds(sessionId, turnId), turnId, '지난 응답 뒤에')
+      const asked: Record<string, unknown> = { role: 'user', content: prompt }
+      if (prompt !== input) rawOf.set(asked, input)
+      messages = [
         { role: 'system', content: system },
         ...history,
-        { role: 'user', content: input },
+        ...(settled ? [{ role: 'user', content: settled }] : []),
+        asked,
       ]
+      historyLen = history.length
 
       let toolSteps = 0
       let lastSignature = ''
       let repeats = 0
+      /** 왜 답을 못 내고 멈췄나 — 반복·상한·중단. 없으면 모델이 스스로 답을 냈다. */
+      let stopReason: string | null = null
+      let answered = false
+      let cancelled = false
       // 워크트리가 켜져 있으면 파일 도구가 그 안에서만 움직인다.
       // `root` 는 이 세션이 승인한 폴더 — 도구 하나하나가 **그 폴더로** 나가야 한다.
       const wt = { branch: session.worktreeBranch, path: session.worktreePath, root: work.path }
       // MCP — 붙지 않으면 빈 목록이고, 세션은 그대로 돈다.
       // **등록은 세 자리에서 온다**: 배포 설정 · 이 프로젝트 · 세션 주인 개인.
-      const servers = await this.mcpServers
-        .forSession(session.ownerId, await this.sessionProjectId(sessionId))
-        .catch(() => [] as McpServer[])
+      // 다만 **붙지 않은 것은 세션에 보인다** — 로그에만 남기면 사람은 「도구가 왜 없지」로 끝난다.
+      const mcpNote = async (text: string) => {
+        await this.prisma.artifact.create({ data: { id: ulid(), runId, kind: 'note', payload: { text } as any } })
+      }
+      let servers: McpServer[] = []
+      try {
+        servers = await this.mcpServers.forSession(session.ownerId, await this.sessionProjectId(sessionId))
+      } catch (e) {
+        await mcpNote(`MCP 등록을 읽지 못해 이 턴에는 MCP 도구가 없습니다 — ${e instanceof Error ? e.message : String(e)}`)
+      }
       const mcpTools = servers.length ? await this.mcp.load(sessionId, servers) : []
+      const silent = servers.filter((s) => !mcpTools.some((t) => t.serverId === s.id))
+      if (silent.length > 0) {
+        await mcpNote(`MCP 서버에서 도구를 받지 못했습니다 — ${silent.map((s) => s.name).join(' · ')}. 붙지 못했거나 내놓은 도구가 없습니다.`)
+      }
 
       /**
        * **이 턴의 형편** — 여기서 한 번 세우고 홉마다 다시 본다.
@@ -804,7 +994,8 @@ export class AgentService {
         planMode: session.planMode,
         issue: !!session.currentIssueId,
         // 스킬 문서가 맥락에 실렸을 때만 그 파일을 더 열어 볼 이유가 있다 — 팀 문서 부분은 빼고 본다
-        skill: /스킬|skill/i.test(built.docText ? context.replace(built.docText, '') : context),
+        // 이번 요청이 스킬로 풀렸거나 앞 턴의 스킬을 이어 가면 그 파일을 열 이유가 있다
+        skill: !!opts.skill || !!carried || /스킬|skill/i.test(built.docText ? context.replace(built.docText, '') : context),
         docs: built.docs.report.scope > 0,
         worktree: !!session.worktreePath,
         vision: await visionAvailable(apiKey).catch(() => true),
@@ -836,16 +1027,23 @@ export class AgentService {
       let level: 0 | 1 | 2 = 0
 
       for (let hop = 0; hop < MAX_HOPS; hop++) {
+        /**
+         * **사람이 턴을 중단했는가.** 끼어든 말을 읽는 자리와 같은 자리에서 본다 — 도는 중인
+         * 도구를 끊지는 못하지만, 중단된 턴이 다음 왕복을 시작하고 다음 쓰기를 내는 일은 없다.
+         */
+        if ((await this.turnFlags(turnId)).state === 'cancelled') {
+          cancelled = true
+          const id = await step('note', '사람이 턴을 중단했습니다 — 여기서 멈춥니다')
+          await finish(id, 'done')
+          break
+        }
+        // 이 턴에서 낸 제안을 사람이 **도는 동안** 눌렀으면 그것도 다음 판단에 닿게 한다
+        const meanwhile = await this.drainOutcomes([runId], turnId, '진행 중에')
+        if (meanwhile) messages.push({ role: 'user', content: meanwhile })
+
         // **사람이 끼어들었는가.** 도구 호출 사이가 안전한 자리다 — 실행 중인
         // 동작을 끊지 않으면서, 다음 판단에는 반영된다.
-        const steered = await this.drainSteer(turnId)
-        for (const text of steered) {
-          messages.push({
-            role: 'user',
-            content: `[진행 중에 사람이 덧붙였습니다] ${text}`,
-          })
-          await step('note', `끼어듦 — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`, { text })
-        }
+        for (const m of await this.drainSteer(turnId)) await pushSteer(m)
 
         /**
          * **사람이 접은 것은 유효 집합에서 뺀다.**
@@ -949,10 +1147,7 @@ export class AgentService {
             // 사람이 덧붙였으면 방금 쓰던 답은 답이 아니게 된다 — 갱신된 답이 곧 온다
             await dropDraft()
             if (reply.content) messages.push({ role: 'assistant', content: reply.content })
-            for (const text of late) {
-              messages.push({ role: 'user', content: `[진행 중에 사람이 덧붙였습니다] ${text}` })
-              await step('note', `끼어듦 — ${text.slice(0, 40)}${text.length > 40 ? '…' : ''}`, { text })
-            }
+            for (const m of late) await pushSteer(m)
             continue
           }
 
@@ -966,40 +1161,68 @@ export class AgentService {
           } else {
             await dropDraft()
           }
+          answered = true
           break
         }
 
         await dropDraft()
-        messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: calls })
 
         // **답하는 동안에도 사람은 누른다.** 위의 `banned` 는 이 요청을 보내기 전의
         // 것이라, 모델이 생각하는 몇십 초 사이에 누른 「멈춰」가 담겨 있지 않다.
         // 그 한 판을 그냥 돌리면 사람은 누르고도 같은 것을 한 번 더 보게 된다.
-        const bannedNow = stoppedTools(await this.stoppedOf(turnId))
+        const flags = await this.turnFlags(turnId)
+        if (flags.state === 'cancelled') {
+          // 중단된 턴은 방금 받은 도구 호출을 돌리지 않는다 — 짝 없는 호출도 기록에 남기지 않는다
+          if (reply.content) messages.push({ role: 'assistant', content: reply.content })
+          cancelled = true
+          const id = await step('note', '사람이 턴을 중단했습니다 — 받은 도구 호출을 돌리지 않았습니다')
+          await finish(id, 'done')
+          break
+        }
+        const bannedNow = stoppedTools(flags.stopped)
+        messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: calls })
 
-        for (const call of calls) {
+        for (const [i, call] of calls.entries()) {
           const name = call.function?.name
-          let args: Record<string, unknown> = {}
-          try { args = JSON.parse(call.function?.arguments || '{}') } catch { /* 인자가 깨졌으면 빈 것으로 */ }
+          /**
+           * **깨진 인자로 돌리지 않는다.** 전에는 JSON 이 깨지면 빈 인자(`{}`)로 그냥 돌렸다 —
+           * `edit_file` 이 빈 경로로, `propose_command` 가 빈 명령으로 나갔고, 모델은 그 결과를
+           * 자기가 보낸 것의 결과로 읽었다. 무엇이 깨졌는지 돌려주면 모델이 고쳐 다시 보낸다.
+           */
+          const parsed = parseArgs(call.function?.arguments)
+          if ('error' in parsed) {
+            const id = await step('check', `인자를 읽지 못했습니다 — ${name}`, { error: parsed.error })
+            await finish(id, 'failed')
+            messages.push({
+              role: 'tool', tool_call_id: call.id, name,
+              content: JSON.stringify({ error: `인자가 JSON 객체로 읽히지 않습니다 — ${parsed.error}. 고쳐서 다시 보내세요. 이 호출은 실행하지 않았습니다.` }),
+            })
+            continue
+          }
+          const args = parsed.args
 
           // 같은 도구를 같은 인자로 되풀이하면 멈춘다 — 답을 못 찾고 도는 중이다
           const signature = `${name}:${JSON.stringify(args)}`
           repeats = signature === lastSignature ? repeats + 1 : 0
           lastSignature = signature
           if (repeats >= REPEAT_LIMIT) {
-            const id = await step('check', `같은 호출이 ${REPEAT_LIMIT + 1}번 반복되어 멈췄습니다 — ${name}`)
+            stopReason = `같은 호출이 ${REPEAT_LIMIT + 1}번 반복되어 멈췄습니다 — ${name}`
+            const id = await step('check', stopReason)
             await finish(id, 'failed')
             messages.push({
               role: 'tool', tool_call_id: call.id, name,
               content: JSON.stringify({ error: '같은 호출을 반복하고 있습니다. 다른 방법을 쓰거나 사람에게 물으세요.' }),
             })
+            answerRest(messages, calls.slice(i + 1))
             hop = MAX_HOPS
             break
           }
 
           if (++toolSteps > MAX_TOOL_STEPS) {
-            const id = await step('check', `도구 호출 상한(${MAX_TOOL_STEPS})에 닿아 멈췄습니다`)
+            stopReason = `도구 호출 상한(${MAX_TOOL_STEPS})에 닿아 멈췄습니다`
+            const id = await step('check', stopReason)
             await finish(id, 'failed')
+            answerRest(messages, calls.slice(i))
             hop = MAX_HOPS
             break
           }
@@ -1014,11 +1237,10 @@ export class AgentService {
             continue
           }
 
+          const gate = { turnId, autoApprove: session.autoApprove, hooks, planMode: session.planMode, locked }
           const result = name.startsWith('mcp_')
-            ? await this.runMcpTool(runId, servers, mcpTools, name, args, step, finish)
-            : await this.runTool(runId, sessionId, session.ownerId, wt, name, args, step, finish, rules, {
-                turnId, autoApprove: session.autoApprove, hooks,
-              })
+            ? await this.runMcpTool(runId, sessionId, session.ownerId, wt.root, servers, mcpTools, name, args, step, finish, rules, gate)
+            : await this.runTool(runId, sessionId, session.ownerId, wt, name, args, step, finish, rules, gate)
 
           // 도구가 돈 **뒤**. 여기서는 막을 수 없다 — 이미 일어난 일이다.
           // 대신 「포매터를 돌렸다」·「이 변경은 리뷰가 필요하다」 같은 말을 얹는다.
@@ -1066,17 +1288,44 @@ export class AgentService {
         }
       }
 
+      /**
+       * **왕복 상한이 다 차서 끝났으면 그렇다고 남긴다.** 반복·호출 상한은 단계가 남는데 이 길만
+       * 아무 기록 없이 끝나, 사람에게는 답 없이 「완료」 가 된 턴으로 보였다.
+       */
+      if (!answered && !stopReason && !cancelled) {
+        stopReason = `모델 왕복 상한(${MAX_HOPS})에 닿아 멈췄습니다`
+        const id = await step('check', stopReason)
+        await finish(id, 'failed')
+      }
+
       // **검증이 통과했으면 완료 조건을 맞춰 본다.**
       // 「다 됐다」고 느끼는 순간이 바로 지금이라, 사람이 따로 부르게 두면 잊는다.
       // 안에서 조건을 다 보고 «돌 이유가 없다»면 조용히 돌아간다.
-      await this.checkDod(runId, sessionId, session.ownerId, step, finish)
+      // 중단된 턴은 대조하지 않는다 — 사람이 멈춘 일을 «다 됐다» 쪽으로 판정할 이유가 없다.
+      if (!cancelled) await this.checkDod(runId, sessionId, session.ownerId, step, finish)
 
-      await this.prisma.sessionTurn.update({
-        where: { id: turnId },
-        // 지난 턴이 아니라 **이 턴에서 새로 오간 것만** 남긴다 — 히스토리를 겹쳐 저장하지 않는다
-        data: { state: 'done', messages: messages.slice(1 + history.length) as any },
+      // 지난 턴이 아니라 **이 턴에서 새로 오간 것만** 남긴다 — 히스토리를 겹쳐 저장하지 않는다.
+      // 답 없이 멈췄으면 왜 멈췄는지 한 줄을 붙인다 — 다음 턴의 모델이 «끝냈다» 로 읽지 않게.
+      const note = stopReason ? `[이 턴은 답을 내지 못하고 멈췄습니다 — ${stopReason}]` : null
+      /**
+       * **사람이 먼저 끝낸 것을 덮지 않는다.** 중단(`cancelled`)은 루프가 도는 중에 따로 쓰인다.
+       * 전에는 여기서 `where id` 로 `done` 을 써서, 사람이 멈춘 턴이 「완료」 로 바뀌었다.
+       * 도는 중일 때만 끝냄으로 바꾸고, 이미 끝난 턴에는 오간 것만 남긴다.
+       */
+      const closed = await this.prisma.sessionTurn.updateMany({
+        where: { id: turnId, state: 'running' },
+        data: { state: 'done', messages: record(note) as any },
       })
-      await this.prisma.run.update({ where: { id: runId }, data: { state: 'done', endedAt: new Date() } })
+      if (closed.count === 0) {
+        await this.prisma.sessionTurn.updateMany({
+          where: { id: turnId, state: 'cancelled' },
+          data: { messages: record(note ?? '[사람이 이 턴을 중단했습니다 — 여기까지 한 것만 남았습니다]') as any },
+        })
+      }
+      // 실행도 같은 규칙 — 끝나지 않은 것만 끝낸다(`RunService` 가 판정한다). 답 없이 멈췄으면 그 이유를 남긴다.
+      if ((await this.runs.completeRun(runId)) && stopReason) {
+        await this.prisma.run.update({ where: { id: runId }, data: { terminalReason: stopReason } })
+      }
       // **DB 를 바꾸는 건 3단계뿐이다.** 치우기(1단계)는 이 턴의 전송본에만 있었고,
       // 원본은 그대로 남는다 — 사람이 나중에 무슨 일이 있었는지 되짚을 수 있어야 한다.
       if (level >= 2) await this.fold(sessionId)
@@ -1102,38 +1351,27 @@ export class AgentService {
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
     finish: (id: string, state: string, detail?: unknown) => Promise<void>,
     rules: RuleSet = EMPTY_RULES,
-    gate: { turnId: string; autoApprove: boolean; hooks: HookSpec[] } = { turnId: '', autoApprove: false, hooks: [] },
+    gate: ToolGate = NO_GATE,
   ): Promise<unknown> {
     // 세션 주인의 컴퓨터 — 인자로 더 받지 않는다. `userId` 가 이미 그 사람이다.
     // 폴더는 `wt.root`(이 세션이 승인한 것)로 묶는다 — 옆 세션이 연 폴더로 새지 않게.
     const broker = this.hub.for(userId, wt.root)
+
+    /**
+     * **계획 모드는 실행할 때도 지킨다.** 도구 목록에서 빼는 것만으로는 모자라다 — 모델은
+     * 앞 턴에서 본 도구 이름을 그대로 부를 수 있고, 그러면 목록에 없는 쓰기가 그냥 돌았다.
+     */
+    if (gate.planMode && !PLAN_ALLOWED.has(name)) {
+      const id = await step('check', `계획 모드라 막음 — ${name}`)
+      await finish(id, 'failed')
+      return { blocked: true, note: '계획 모드입니다. 지금은 바꾸는 도구를 쓸 수 없습니다 — 계획을 세우고 exit_plan_mode 로 승인을 받으세요.' }
+    }
+
     // **훅이 먼저다.** 권한 규칙은 무늬로 적는 것이고, 훅은 팀이 짠 판단이다.
     // 「스테이징에 배포할 때만 막아라」 같은 건 무늬로 적을 수 없다.
-    const pre = await this.runHooks(broker, gate.hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
-    for (const f of pre.failed) {
-      await this.prisma.artifact.create({
-        data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
-      })
-    }
-    if (pre.blocked) {
-      const id = await step('check', `훅이 막음 — ${name}`, { reason: pre.reason })
-      await finish(id, 'failed', { reason: pre.reason })
-      return { blocked: true, reason: pre.reason, note: '프로젝트 훅이 막았습니다. 다른 길을 찾으세요.' }
-    }
-    // 훅이 인자를 고쳤으면 그걸로 돈다 — 「이 경로 대신 저 경로」 같은 교정이 가능해진다
-    if (pre.updatedArgs) args = { ...args, ...pre.updatedArgs }
-    // **권한 규칙.** 프로젝트가 적어 둔 것 + 코드에 박힌 것. 막는 쪽이 언제나 이긴다.
-    const verdict: Verdict = decide(name, args, rules)
-
-    // 막힌 것은 **제안조차 세우지 않는다** — 사람이 실수로 누를 자리를 안 만든다
-    if (verdict.decision === 'deny') {
-      const id = await step('check', `막힘 — ${name}`, { rule: verdict.rule })
-      await finish(id, 'failed', { reason: verdict.reason })
-      return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
-    }
-
-    // 「사람이 확인해야 한다」는 표식 — 자동 승인이 켜져 있어도 지나가지 않는다
-    const danger = verdict.decision === 'ask' ? verdict.reason : null
+    const pre = await this.preToolHooks(broker, runId, sessionId, name, args, gate.hooks, step, finish)
+    if ('blocked' in pre) return pre.blocked
+    args = pre.args
 
     /**
      * 워크트리가 켜져 있으면 그 안으로 경로를 옮긴다. 도구는 이 사실을 몰라도 된다.
@@ -1147,6 +1385,35 @@ export class AgentService {
       if (clean === wt.path || clean.startsWith(`${wt.path}/`)) return clean
       return `${wt.path}/${clean}`.replace(/\/+/g, '/')
     }
+    /**
+     * 규칙에 견줄 경로 — **브로커가 실제로 닿는 자리**를 저장소 기준으로.
+     *
+     * 승인 폴더의 절대 경로로 오면 앞을 떼고, 워크트리 안이면 트리 앞머리를 뗀다. 그 밖으로
+     * 빠져나가는 `..` 는 빠져나간 그대로 잰다 — `src/../../.git` 은 트리 밖의 `.git` 이다.
+     */
+    const judged = (p: unknown): string => {
+      const full = normalizePath(at(normalizePath(String(p ?? ''), wt.root)))
+      return wt.path && full.startsWith(`${wt.path}/`) ? full.slice(wt.path.length + 1) : full
+    }
+    const subjectArgs: Record<string, unknown> = { ...args }
+    if (typeof args.path === 'string') subjectArgs.path = judged(args.path)
+    if (Array.isArray(args.paths)) subjectArgs.paths = args.paths.map(judged)
+
+    // **권한 규칙.** 프로젝트가 적어 둔 것 + 코드에 박힌 것. 막는 쪽이 언제나 이긴다.
+    const verdict: Verdict = decide(name, subjectArgs, rules)
+
+    // 막힌 것은 **제안조차 세우지 않는다** — 사람이 실수로 누를 자리를 안 만든다
+    if (verdict.decision === 'deny') {
+      const id = await step('check', `막힘 — ${name}`, { rule: verdict.rule })
+      await finish(id, 'failed', { reason: verdict.reason })
+      return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
+    }
+
+    // 「사람이 확인해야 한다」는 표식 — 자동 승인이 켜져 있어도 지나가지 않는다.
+    // 규칙 파일을 못 읽은 턴도 같다: 모르는 규칙이 막는 규칙일 수 있다.
+    const danger = verdict.decision === 'ask' ? verdict.reason : gate.locked
+    // 읽기를 막은 경로 — 검색·목록·diff 결과에서 거른다(주어로는 못 거르는 것들)
+    const readDenied = deniedReadPatterns(rules)
     /**
      * 이슈 한 장 읽기. **승인이 없다** — 읽는 일이고, 이 사람이 화면에서 볼 수 있는
      * 것과 같은 범위다(§7 도구표).
@@ -1175,8 +1442,10 @@ export class AgentService {
       try {
         const allowed = await this.docScope(sessionId)
         const found = await Promise.all(queries.map(async (q) => {
-          const hits = (await searchDocs(this.prisma, userId, q, { take: 30 })).filter((h) => allowed.has(h.id)).slice(0, 8)
-          return { query: q, docs: hits.map((h) => ({ id: h.id, title: h.title, where: h.match?.field ?? null, text: h.match?.text ?? null })) }
+          const hits = await this.approvedHits(
+            (await searchDocs(this.prisma, userId, q, { take: 30 })).filter((h) => allowed.has(h.id)), q,
+          )
+          return { query: q, docs: hits.slice(0, 8) }
         }))
         const total = found.reduce((n, f) => n + f.docs.length, 0)
         await finish(id, 'done', { queries: queries.length, matches: total })
@@ -1282,8 +1551,10 @@ export class AgentService {
       const id = await step('step', '파일 목록 보기')
       try {
         const r = await broker.tree()
-        await finish(id, 'done', { count: r.tree.length })
-        return { files: r.tree.map((t) => t.path).slice(0, 400) }
+        // 읽기를 막은 경로는 목록에도 안 낸다 — 이름이 곧 내용인 파일(`prod-db-password.txt`)이 있다
+        const files = r.tree.map((t) => t.path).filter((p) => !isDeniedPath(p, readDenied))
+        await finish(id, 'done', { count: files.length })
+        return { files: files.slice(0, 400) }
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
         return { error: String(e) }
@@ -1303,8 +1574,9 @@ export class AgentService {
 
       const id = await step('step', `검색 — ${queries.join(' · ')}`, { queries })
       // 브로커로 나란히 나간다 — 순서대로 보내면 한 번에 담은 뜻이 없다
+      // 읽기를 막은 파일의 줄은 결과에서 뺀다 — 검색이 막힌 파일을 읽는 길이 되면 안 된다
       const found = await Promise.all(queries.map(async (q) => {
-        try { return { query: q, matches: (await broker.search(q)).matches } }
+        try { return { query: q, matches: withoutDeniedMatches((await broker.search(q)).matches, readDenied).lines } }
         catch (e) { return { query: q, error: String(e) } }
       }))
       const total = found.reduce((n, f) => n + (f.matches?.length ?? 0), 0)
@@ -1393,6 +1665,8 @@ export class AgentService {
     }
 
     if (name === 'enter_worktree') {
+      // 트리를 만드는 것도 사람 컴퓨터에서 도는 명령이다 — 규칙을 모르는 턴에서는 만들지 않는다
+      if (gate.locked) return { blocked: true, note: `${gate.locked} 격리 트리도 만들지 않습니다.` }
       const raw = String(args.name ?? '').trim().replace(/[^\w.\-/]/g, '-')
       if (!raw) return { error: '브랜치 이름이 필요합니다.' }
       const branch = raw.startsWith('agent/') ? raw : `agent/${raw}`
@@ -1427,15 +1701,33 @@ export class AgentService {
     if (name === 'run_verify') {
       const cmd = String(args.command ?? '').trim()
       // **확인은 바꾸는 일이 아니다** — 되돌릴 수 있는 확인 명령만 승인 없이 돈다.
-      // 목록 밖이면 실행하지 않고 승인 경로로 돌린다.
-      if (!REVERSIBLE.some((re) => re.test(cmd))) {
+      // 목록 밖이거나, 목록 안이라도 고치는 인자(`--fix` · `-delete`)나 폴더 밖 경로가 붙으면
+      // 실행하지 않고 승인 경로로 돌린다.
+      const check = verifyCheck(cmd)
+      if (!check.ok) {
         return {
-          error: '확인 명령으로 분류되지 않았습니다. propose_command 로 승인을 받으세요.',
-          allowed: '타입 검사 · 테스트 · 린트 · 빌드 · 읽기 전용 git',
+          error: `${check.reason} propose_command 로 승인을 받으세요.`,
+          allowed: '타입 검사 · 테스트 · 린트 · 빌드 · 읽기 전용 git — 고치는 인자 없이, 작업 폴더 안에서',
         }
       }
       // 따옴표를 존중해 가른다 — 단순 split 은 `-m "두 낱말"` 을 두 인자로 쪼갠다
       const { command: head, args: rest } = normalizeCommand(cmd, [])
+      /**
+       * **팀이 «사람이 본다» 고 적은 확인은 사람이 누른다.** 전에는 `ask` 규칙을 계산만 하고
+       * 그냥 돌렸다 — `deny` 만 먹었다. 명령 제안과 같은 카드로 세워 같은 버튼으로 나가게 한다.
+       */
+      if (danger) {
+        const line = [head, ...rest].join(' ')
+        const id = await step('check', `명령 제안 — ${line}`, { why: '검증', irreversible: true })
+        await this.prisma.artifact.create({
+          data: {
+            id: ulid(), runId, kind: 'command', accepted: false,
+            payload: { command: line, args: rest, why: '검증', irreversible: true, safetyBlock: danger } as any,
+          },
+        })
+        await finish(id, 'done', { irreversible: true })
+        return { proposed: true, note: `${danger} 사람이 «실행»을 눌러야 나갑니다. 결과를 기다리지 말고 그 사실을 답에 적으세요.` }
+      }
       const id = await step('check', `검증 — ${cmd}`)
       try {
         // **워크트리에서는 그 폴더 안에서 돈다.** 전에는 모든 명령 앞에 `-C <경로>` 를
@@ -1490,7 +1782,7 @@ export class AgentService {
         try {
           // 갈래는 **도는 중에도 접힌다.** 다섯이 각자 다섯 왕복까지 가므로, 다음
           // 홉까지 기다리면 「중지」를 누르고도 스물다섯 번을 더 보게 된다.
-          const text = await this.probeOne(sessionId, userId, q, wt, gate.turnId)
+          const text = await this.probeOne(sessionId, userId, q, wt, gate.turnId, rules)
           await finish(sub, 'done', { answer: text.slice(0, 400) })
           return { question: q, answer: text }
         } catch (e) {
@@ -1518,6 +1810,11 @@ export class AgentService {
       try {
         const r = await broker.exec('git', wt.path ? ['-C', wt.path, ...argv] : argv)
         await finish(id, r.exitCode === 0 ? 'done' : 'failed', { exitCode: r.exitCode })
+        // diff 는 파일 내용을 보여 주는 길이다 — 읽기를 막은 파일의 덩어리는 뺀다
+        if (name === 'git_diff') {
+          const { diff, hidden } = withoutDeniedDiff(r.stdout, readDenied)
+          return { exitCode: r.exitCode, stdout: diff, stderr: r.stderr, ...(hidden.length > 0 ? { hidden: `읽기가 막힌 파일은 뺐습니다 — ${hidden.join(', ')}` } : {}) }
+        }
         return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
@@ -1641,6 +1938,22 @@ export class AgentService {
       const call = browserCall(name, args)
       if ('error' in call) return call
       const id = await step('step', call.label, { action: call.args.action })
+      /**
+       * **팀이 «사람이 한다» 고 적은 행위는 앱에 보내지 않는다.** 전에는 `ask` 규칙을 계산만
+       * 하고 그냥 보냈다. 브라우저에는 승인 카드가 없다 — 사람이 같은 창을 보고 있으므로,
+       * 앱이 막을 때와 같은 모양(«사람이 눌러야 합니다»)으로 돌려준다. 실패가 아니라 대기다.
+       */
+      // 규칙을 못 읽은 턴에서 막는 것은 **만지는 것**뿐이다 — 보기(구조·콘솔)는 읽기와 같다
+      const held = verdict.decision === 'ask'
+        ? verdict.reason
+        : name === 'browser_act' || name === 'browser_eval' ? gate.locked : null
+      if (held) {
+        await finish(id, 'failed', { needs: 'rule', rule: verdict.rule })
+        return {
+          ok: false, needs: 'rule', ...(verdict.rule ? { rule: verdict.rule } : {}),
+          note: `${held} 이 행위는 사람이 브라우저에서 직접 합니다 — 무엇을 눌러야 하는지 한 줄로 말하고 다음 할 일로 넘어가세요.`,
+        }
+      }
       try {
         const out = (await broker.browser(call.args)) as Record<string, unknown> | null
         const waiting = !!out && out.ok === false && typeof out.needs === 'string'
@@ -1732,16 +2045,23 @@ export class AgentService {
       }
 
       const id = await step('check', `상태 이동 제안 — ${target.key} · ${current ?? '?'} → ${hit.name}`, { why })
-      await this.prisma.artifact.create({
-        data: {
-          id: ulid(), runId, kind: 'issue_transition', accepted: false,
-          payload: {
-            issueId: target.id, issueKey: target.key, issueTitle: target.title,
-            fromStatusId: target.statusId, fromName: current,
-            toStatusId: hit.statusId, toName: hit.name, why,
-          } as any,
-        },
-      })
+      /**
+       * **근거를 같이 남긴다(A-12).** 전에는 산출물만 바로 써서 근거 행이 하나도 없었다 —
+       * 공유 상태를 바꾸자는 제안이 «무엇을 보고» 낸 것인지 되짚을 길이 없었다.
+       * 근거는 옮길 이슈와(모델이 적은 이유를 인용으로), 이 턴에서 통과한 검증이다.
+       */
+      const passed = (await this.prisma.artifact.findMany({ where: { runId, kind: 'verify' }, select: { payload: true } }))
+        .flatMap((a) => (((a.payload as any)?.checks ?? []) as Array<{ command?: string; ok?: boolean }>))
+        .filter((c) => c?.ok === true)
+        .map((c) => String(c.command ?? ''))
+      await this.runs.createArtifact(runId, 'issue_transition', {
+        issueId: target.id, issueKey: target.key, issueTitle: target.title,
+        fromStatusId: target.statusId, fromName: current,
+        toStatusId: hit.statusId, toName: hit.name, why,
+      }, [
+        { kind: 'issue', refId: target.id, quote: why.slice(0, 500) },
+        ...(passed.length > 0 ? [{ kind: 'run', refId: runId, quote: `통과한 검증 — ${passed.join(' · ')}`.slice(0, 500) }] : []),
+      ])
       await finish(id, 'done', { key: target.key, to: hit.name })
       return {
         proposed: true,
@@ -1916,41 +2236,107 @@ ${context || '(없음)'}`
    */
   private async runMcpTool(
     runId: string,
+    sessionId: string,
+    userId: string,
+    /** 이 세션이 승인한 폴더 — 훅이 그 폴더에서 돈다. */
+    root: string,
     servers: McpServer[],
     tools: McpTool[],
     name: string,
     args: Record<string, unknown>,
     step: (kind: string, label: string, detail?: unknown) => Promise<string>,
     finish: (id: string, state: string, detail?: unknown) => Promise<void>,
+    rules: RuleSet = EMPTY_RULES,
+    gate: ToolGate = NO_GATE,
   ): Promise<unknown> {
     const tool = tools.find((t) => t.name === name)
     if (!tool) return { error: `알 수 없는 MCP 도구: ${name}` }
 
-    if (tool.gated) {
+    // 계획 모드에서는 부작용을 밝힌 도구가 목록에 없다 — 불려도 돌지 않는다(목록만으로는 못 막는다)
+    if (gate.planMode && tool.gated) {
+      const id = await step('check', `계획 모드라 막음 — ${tool.server} · ${tool.originalName}`)
+      await finish(id, 'failed')
+      return { blocked: true, note: '계획 모드입니다. 지금은 바꾸는 도구를 쓸 수 없습니다 — 계획을 세우고 exit_plan_mode 로 승인을 받으세요.' }
+    }
+
+    /**
+     * **MCP 도구도 같은 문을 지난다** — 훅과 권한 규칙. 전에는 여기만 둘 다 건너뛰었다:
+     * 팀이 `PreToolUse` 훅으로 막아 둔 일도, `deny` 로 적어 둔 일도 MCP 로 부르면 그냥 나갔다.
+     * 규칙 주어는 «서버 도구» 다(`Mcp(github delete_*)`).
+     *
+     * `allow` 는 여기서 승인을 풀지 않는다. 사람 없이 부를 도구를 정하는 자리는 등록의
+     * «자동 승인»(`autoApprove`) 하나다 — 두 군데서 풀 수 있으면 어느 쪽이 풀었는지 모른다.
+     */
+    const pre = await this.preToolHooks(this.hub.for(userId, root), runId, sessionId, name, args, gate.hooks, step, finish)
+    if ('blocked' in pre) return pre.blocked
+    args = pre.args
+    const verdict = decide('mcp', { server: tool.server, tool: tool.originalName }, rules)
+    if (verdict.decision === 'deny') {
+      const id = await step('check', `막힘 — ${tool.server} · ${tool.originalName}`, { rule: verdict.rule })
+      await finish(id, 'failed', { reason: verdict.reason })
+      return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
+    }
+    const danger = verdict.decision === 'ask' ? verdict.reason : gate.locked
+
+    if (tool.gated || danger) {
       const id = await step('check', `승인 대기 — ${tool.server} · ${tool.originalName}`, { args })
       await this.prisma.artifact.create({
         data: {
           id: ulid(), runId, kind: 'mcp_call', accepted: false,
-          payload: { server: tool.server, serverId: tool.serverId, tool: tool.originalName, toolName: tool.name, args } as any,
+          payload: {
+            server: tool.server, serverId: tool.serverId, tool: tool.originalName, toolName: tool.name, args,
+            ...(danger ? { safetyBlock: danger } : {}),
+          } as any,
         },
       })
       await finish(id, 'done', { proposed: true })
       return {
         proposed: true,
-        note: '사람이 «실행»을 눌러야 나갑니다. 결과를 기다리지 말고 그 사실을 답에 적으세요.',
+        note: `${danger ? `${danger} ` : ''}사람이 «실행»을 눌러야 나갑니다. 결과를 기다리지 말고 그 사실을 답에 적으세요.`,
       }
     }
 
     const id = await step('step', `${tool.server} · ${tool.originalName}`, { args })
     try {
       const out = await this.mcp.call(servers, tool, args)
-      await finish(id, 'done')
+      // 도구가 «실패했다» 고 답한 것(`isError`)은 실패로 선다 — 성공 단계로 세우면 사람은 된 줄 안다
+      const failed = (out as { isError?: unknown } | null)?.isError === true
+      await finish(id, failed ? 'failed' : 'done', failed ? { error: 'isError' } : undefined)
       return out
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       await finish(id, 'failed', { error: msg })
       return { error: msg }
     }
+  }
+
+  /**
+   * `PreToolUse` 훅 — 도구가 돌기 **전**에 팀의 판단을 지난다. 막으면 막힌 결과를, 아니면
+   * (훅이 고쳤을 수 있는) 인자를 돌려준다. 파일 도구와 MCP 도구가 같은 길로 지난다.
+   */
+  private async preToolHooks(
+    broker: BrokerSession,
+    runId: string,
+    sessionId: string,
+    name: string,
+    args: Record<string, unknown>,
+    hooks: HookSpec[],
+    step: (kind: string, label: string, detail?: unknown) => Promise<string>,
+    finish: (id: string, state: string, detail?: unknown) => Promise<void>,
+  ): Promise<{ args: Record<string, unknown> } | { blocked: Record<string, unknown> }> {
+    const pre = await this.runHooks(broker, hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
+    for (const f of pre.failed) {
+      await this.prisma.artifact.create({
+        data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
+      })
+    }
+    if (pre.blocked) {
+      const id = await step('check', `훅이 막음 — ${name}`, { reason: pre.reason })
+      await finish(id, 'failed', { reason: pre.reason })
+      return { blocked: { blocked: true, reason: pre.reason, note: '프로젝트 훅이 막았습니다. 다른 길을 찾으세요.' } }
+    }
+    // 훅이 인자를 고쳤으면 그걸로 돈다 — 「이 경로 대신 저 경로」 같은 교정이 가능해진다
+    return { args: pre.updatedArgs ? { ...args, ...pre.updatedArgs } : args }
   }
 
   /**
@@ -1980,8 +2366,14 @@ ${context || '(없음)'}`
     wt: { path: string | null; root: string },
     /** 이 갈래가 속한 턴 — 사람이 「탐색 중지」를 누르면 여기서 읽고 접는다. */
     turnId = '',
+    /**
+     * 본 루프와 **같은 권한 규칙.** 갈래는 읽기만 하지만, 읽기를 막은 경로(`Read(…)`)를
+     * 갈래로 돌려 읽으면 막은 뜻이 없다 — 전에는 갈래 안에서 규칙을 한 번도 안 봤다.
+     */
+    rules: RuleSet = EMPTY_RULES,
   ): Promise<string> {
     const broker = this.hub.for(userId, wt.root)
+    const readDenied = deniedReadPatterns(rules)
     /**
      * **`repo_map` 이 여기 있어야 한다.**
      *
@@ -2017,8 +2409,10 @@ ${context || '(없음)'}`
      * 왕복 하나가 곧 체감 지연이다. 지도를 쥐여 준 뒤로는 다섯이면 충분하다.
      */
     for (let hop = 0; hop < 5; hop++) {
-      // 왕복 하나가 곧 지연이다 — 접혔으면 다음 왕복을 시작하지 않는다.
-      if (turnId && (await this.stoppedOf(turnId)).probe) {
+      // 왕복 하나가 곧 지연이다 — 접혔거나 턴이 중단됐으면 다음 왕복을 시작하지 않는다.
+      const flags = turnId ? await this.turnFlags(turnId) : null
+      if (flags?.state === 'cancelled') return '사람이 턴을 중단해 조사를 멈췄습니다.'
+      if (flags?.stopped.probe) {
         return hop === 0
           ? '사람이 탐색을 접어 조사하지 않았습니다.'
           : '사람이 탐색을 접어 여기까지만 봤습니다. 지금까지 안 것으로 판단하세요.'
@@ -2029,17 +2423,23 @@ ${context || '(없음)'}`
 
       messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: calls })
       for (const call of calls) {
-        let a: Record<string, unknown> = {}
-        try { a = JSON.parse(call.function?.arguments || '{}') } catch { /* 무시 */ }
+        // 깨진 인자로 돌리지 않는다 — 본 루프와 같은 규칙이다
+        const parsed = parseArgs(call.function?.arguments)
+        const a: Record<string, unknown> = 'args' in parsed ? parsed.args : {}
         const at = (rel: string) => (wt.path ? `${wt.path}/${rel}`.replace(/\/+/g, '/') : rel)
         let out: unknown
         try {
           const n = call.function?.name
-          if (n === 'repo_map') {
+          const verdict = 'args' in parsed ? decide(n, a, rules) : null
+          if ('error' in parsed) out = { error: `인자가 JSON 객체로 읽히지 않습니다 — ${parsed.error}. 고쳐서 다시 보내세요.` }
+          else if (verdict?.decision === 'deny') out = { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다.' }
+          else if (n === 'repo_map') {
             const about = String(a.about ?? '').split(',').map((x) => x.trim()).filter(Boolean)
             out = await this.index.repoMap(sessionId, about)
           }
-          else if (n === 'list_files') out = { files: (await broker.tree()).tree.map((t) => t.path).slice(0, 400) }
+          else if (n === 'list_files') {
+            out = { files: (await broker.tree()).tree.map((t) => t.path).filter((p) => !isDeniedPath(p, readDenied)).slice(0, 400) }
+          }
           /**
            * **갈래도 여럿을 한 번에 본다.**
            *
@@ -2058,19 +2458,23 @@ ${context || '(없음)'}`
           }
           else if (n === 'search_code') {
             const queries = manyArgs(a, 'query', 'queries')
+            const found = async (q: string) => withoutDeniedMatches((await broker.search(q)).matches, readDenied).lines
             if (queries.length === 0) out = { error: '찾을 문자열이 없습니다.' }
-            else if (queries.length === 1) out = await broker.search(queries[0])
+            else if (queries.length === 1) out = { matches: await found(queries[0]) }
             else {
               out = {
                 results: await Promise.all(queries.map(async (q) => {
-                  try { return { query: q, matches: (await broker.search(q)).matches } }
+                  try { return { query: q, matches: await found(q) } }
                   catch (e) { return { query: q, error: String(e) } }
                 })),
               }
             }
           }
           else if (n === 'git_status') out = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'status', '--short'])
-          else if (n === 'git_diff') out = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'diff'])
+          else if (n === 'git_diff') {
+            const r = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'diff'])
+            out = { ...r, stdout: withoutDeniedDiff(r.stdout, readDenied).diff }
+          }
           else if (n === 'git_log') out = await broker.exec('git', [...(wt.path ? ['-C', wt.path] : []), 'log', '--oneline', '-10'])
           else out = { error: '조사에서는 쓸 수 없는 도구입니다.' }
         } catch (e) {
@@ -2096,10 +2500,15 @@ ${context || '(없음)'}`
   private async history(sessionId: string, exceptTurnId: string): Promise<Array<Record<string, unknown>>> {
     const [turns, folded] = await Promise.all([
       this.prisma.sessionTurn.findMany({
-        where: { sessionId, id: { not: exceptTurnId }, state: 'done', cleared: false },
+        /*
+          **끝나지 못한 턴도 싣는다.** 전에는 `done` 만 실어서, 실패하거나 중단된 턴은 사람이
+          무엇을 시켰는지조차 다음 턴에서 사라졌다 — 「아까 그거 다시 해 줘」가 통하지 않았다.
+          그 턴의 기록 끝에는 왜 멈췄는지 한 줄이 붙어 있다(`runTurn` 의 `record`).
+        */
+        where: { sessionId, id: { not: exceptTurnId }, state: { in: ['done', 'failed', 'cancelled'] }, cleared: false },
         orderBy: { seq: 'desc' },
         take: HISTORY_WINDOW,
-        select: { input: true, messages: true },
+        select: { input: true, messages: true, state: true },
       }),
       this.prisma.sessionTurn.findMany({
         where: { sessionId, id: { not: exceptTurnId }, cleared: true },
@@ -2127,9 +2536,15 @@ ${context || '(없음)'}`
       })
     }
     for (const t of turns.reverse()) {
-      out.push({ role: 'user', content: t.input })
-      const msgs = Array.isArray(t.messages) ? (t.messages as Array<Record<string, unknown>>) : []
+      // 짝 없는 도구 호출이 남은 옛 기록도 여기서 채운다 — 그대로 실으면 요청째 거절된다
+      const msgs = pairToolCalls(Array.isArray(t.messages) ? (t.messages as Array<Record<string, unknown>>) : [])
+      // 기록은 사람이 친 말로 시작한다 — 그때는 다시 붙이지 않는다(전에는 같은 말이 두 번 실렸다)
+      if (msgs[0]?.role !== 'user') out.push({ role: 'user', content: t.input })
       out.push(...msgs)
+      // 기록 없이 끝난 옛 턴 — 끝나지 못했다는 사실만이라도 남긴다
+      if (msgs.length === 0 && t.state !== 'done') {
+        out.push({ role: 'user', content: '[이 요청은 끝나지 못했습니다 — 무엇을 했는지 기록이 남지 않았습니다]' })
+      }
     }
     return out
   }
@@ -2308,14 +2723,16 @@ ${context || '(없음)'}`
    * 권한 규칙으로 못 적는 판단을 위한 자리다 — 「스테이징에 배포할 때만」,
    * 「티켓 번호가 붙어야」 같은 것.
    */
-  private async projectHooks(broker: BrokerSession): Promise<{ hooks: HookSpec[]; error: string | null }> {
+  private async projectHooks(broker: BrokerSession): Promise<{ hooks: HookSpec[]; error: string | null; unreadable: boolean }> {
     try {
       const f = await broker.read('.waggle/hooks.json')
-      if (!f.content.trim()) return { hooks: [], error: null }
+      if (!f.content.trim()) return { hooks: [], error: null, unreadable: false }
       const r = parseHooks(f.content)
-      return { hooks: r.hooks, error: r.error ? `훅: ${r.error}` : null }
-    } catch {
-      return { hooks: [], error: null } // 없는 게 정상이다
+      return { hooks: r.hooks, error: r.error ? `훅: ${r.error}` : null, unreadable: false }
+    } catch (e) {
+      // 없는 게 정상이다. **있는데 못 읽은 것**은 다르다 — 팀이 막아 둔 훅이 안 돈다
+      if (isMissing(e)) return { hooks: [], error: null, unreadable: false }
+      return { hooks: [], error: `훅 파일을 읽지 못했습니다 — ${errorText(e)}`, unreadable: true }
     }
   }
 
@@ -2369,13 +2786,18 @@ ${context || '(없음)'}`
    * 각자 설정에 넣어 두면 「나는 되는데 너는 안 되네」가 되고, 그러면 아무도
    * 규칙을 신뢰하지 않는다. 코드와 같이 리뷰되고 같이 바뀌어야 한다.
    */
-  private async permissionRules(broker: BrokerSession): Promise<{ rules: RuleSet; error: string | null }> {
+  private async permissionRules(broker: BrokerSession): Promise<{ rules: RuleSet; error: string | null; unreadable: boolean }> {
     try {
       const f = await broker.read('.waggle/permissions.json')
-      if (!f.content.trim()) return { rules: EMPTY_RULES, error: null }
-      return parseRules(f.content)
-    } catch {
-      return { rules: EMPTY_RULES, error: null } // 파일이 없는 건 정상이다
+      if (!f.content.trim()) return { rules: EMPTY_RULES, error: null, unreadable: false }
+      return { ...parseRules(f.content), unreadable: false }
+    } catch (e) {
+      /**
+       * 파일이 없는 건 정상이다. **있는데 못 읽은 것**(브로커가 늦었다·권한·너무 크다)을 «없음» 으로
+       * 치면 팀이 막아 둔 경로·명령이 그 한 번에 풀린다 — 모르는 규칙은 막는 규칙일 수 있다.
+       */
+      if (isMissing(e)) return { rules: EMPTY_RULES, error: null, unreadable: false }
+      return { rules: EMPTY_RULES, error: `권한 규칙 파일을 읽지 못했습니다 — ${errorText(e)}`, unreadable: true }
     }
   }
 
@@ -2416,6 +2838,35 @@ ${context || '(없음)'}`
       if (oldest === undefined) break
       this.docCatalogs.delete(oldest)
     }
+  }
+
+  /**
+   * 검색에 걸린 문서를 **승인본 기준으로** 다시 본다(A-8).
+   *
+   * 통합 검색은 사람이 화면에서 보는 글(`Doc.body`)에서도 찾는다 — 사람에게는 맞는 일이다.
+   * 그런데 그 글은 승인 전 초안일 수 있고, 남의 문서면 그 사람이 아직 내놓지 않은 글이다.
+   * 그 조각이 모델에 실리면 승인 경로 밖의 글이 맥락으로 들어간다. 본문에서 맞은 것은
+   * **승인본 본문**에서 다시 찾아 그 앞뒤를 주고, 승인본에 없으면 결과에서 뺀다.
+   */
+  private async approvedHits(hits: DocHit[], q: string): Promise<Array<{ id: string; title: string; where: string | null; text: string | null }>> {
+    const fromBody = hits.filter((h) => !h.match || h.match.field === 'body')
+    const snapIds = fromBody.map((h) => h.currentSnapshotId).filter((x): x is string => !!x)
+    const bodies = snapIds.length > 0
+      ? new Map((await this.prisma.docSnapshot.findMany({
+          where: { id: { in: snapIds } }, select: { id: true, body: true },
+        })).map((x) => [x.id, x.body]))
+      : new Map<string, string>()
+    const out: Array<{ id: string; title: string; where: string | null; text: string | null }> = []
+    for (const h of hits) {
+      if (h.match && h.match.field !== 'body') {
+        out.push({ id: h.id, title: h.title, where: h.match.field, text: h.match.text })
+        continue
+      }
+      const body = h.currentSnapshotId ? bodies.get(h.currentSnapshotId) : undefined
+      const text = body ? snippet(body, q) : null
+      if (text) out.push({ id: h.id, title: h.title, where: 'body', text })
+    }
+    return out
   }
 
   /** 이 세션이 닿는 팀 문서 id — 이 에픽 + 전체 공통의 승인본(A-9). */
@@ -2479,9 +2930,9 @@ ${context || '(없음)'}`
    * **한 번만 전한다.** 표시를 안 남기면 매 홉마다 같은 말이 다시 실려서, 모델은
    * 사람이 계속 같은 말을 반복하는 줄 안다.
    */
-  private async drainSteer(turnId: string): Promise<string[]> {
+  private async drainSteer(turnId: string): Promise<Array<{ text: string; raw?: string }>> {
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId }, select: { steer: true } })
-    const queue = (Array.isArray(turn?.steer) ? turn.steer : []) as Array<{ text?: string; deliveredAt?: string }>
+    const queue = (Array.isArray(turn?.steer) ? turn.steer : []) as Array<{ text?: string; raw?: string; deliveredAt?: string }>
     const pending = queue.filter((m) => !m.deliveredAt && typeof m.text === 'string' && m.text.trim())
     if (pending.length === 0) return []
 
@@ -2490,7 +2941,100 @@ ${context || '(없음)'}`
       where: { id: turnId },
       data: { steer: queue.map((m) => (m.deliveredAt ? m : { ...m, deliveredAt: now })) as any },
     })
-    return pending.map((m) => String(m.text))
+    return pending.map((m) => ({ text: String(m.text), ...(typeof m.raw === 'string' && m.raw ? { raw: m.raw } : {}) }))
+  }
+
+  /**
+   * 앞 턴에서 **펼친 스킬** — 앞 대화에 실리는 창 안에서 가장 최근 것 하나를, 분량 안에서.
+   *
+   * 전개본은 그 턴의 실행 입력(`Run.input.prompt`)에만 남는다(기록에는 친 그대로).
+   */
+  private async carriedSkill(sessionId: string, exceptTurnId: string): Promise<string> {
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, id: { not: exceptTurnId }, cleared: false, runId: { not: null } },
+      orderBy: { seq: 'desc' },
+      take: SKILL_CARRY_TURNS,
+      select: { runId: true },
+    })
+    if (turns.length === 0) return ''
+    const runs = await this.prisma.run.findMany({
+      where: { id: { in: turns.map((t) => t.runId as string) } },
+      select: { id: true, input: true },
+    })
+    const inputOf = new Map(runs.map((r) => [r.id, (r.input ?? {}) as { prompt?: unknown; skillId?: unknown }]))
+    for (const t of turns) {
+      const input = inputOf.get(t.runId as string)
+      if (!input?.skillId || typeof input.prompt !== 'string') continue
+      return input.prompt.length > SKILL_CARRY_CHARS
+        ? `${input.prompt.slice(0, SKILL_CARRY_CHARS)}\n…(분량 때문에 스킬의 뒷부분은 싣지 않았습니다 — 그 대목이 필요하면 지어내지 말고 그렇다고 말한다.)`
+        : input.prompt
+    }
+    return ''
+  }
+
+  /** 턴의 지금 상태와 사람이 접은 것 — 한 번에 읽는다(홉마다 도는 자리라 왕복을 아낀다). */
+  private async turnFlags(turnId: string): Promise<{ state: string | null; stopped: Record<string, string> }> {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId }, select: { state: true, stopped: true } })
+    const raw = turn?.stopped
+    return {
+      state: turn?.state ?? null,
+      stopped: raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, string>) : {},
+    }
+  }
+
+  /** 이 세션의 최근 턴들이 돈 실행 — 사람이 그 뒤에 처리한 제안을 찾을 범위다. */
+  private async recentRunIds(sessionId: string, exceptTurnId: string): Promise<string[]> {
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, id: { not: exceptTurnId }, runId: { not: null } },
+      orderBy: { seq: 'desc' },
+      take: 20,
+      select: { runId: true },
+    })
+    return turns.map((t) => t.runId).filter((x): x is string => !!x)
+  }
+
+  /**
+   * 사람이 처리했는데 **아직 모델에게 알리지 않은** 제안 — 꺼내고 알렸다고 표시한다.
+   *
+   * 승인은 대기가 아니라 후속 호출이다. 모델은 「사람이 누르면 나갑니다」를 듣고 턴을 끝냈고,
+   * 사람이 나중에 누른 결과(명령 출력·MCP 결과·건너뜀)는 산출물에만 남았다. 다음 턴의 모델은
+   * 그걸 몰라 같은 제안을 다시 내거나, 결과를 지어냈다.
+   *
+   * 사람 손을 거친 것만 센다 — 승인 경로가 끝에 `humanAt` 을 남긴다. 저절로 반영된 것은
+   * 모델이 이미 결과를 받았다. **한 번만 알린다**(`reportedIn`) — 매 턴 다시 실리면 모델은
+   * 사람이 같은 것을 계속 누르는 줄 안다.
+   */
+  private async drainOutcomes(runIds: string[], turnId: string, when: string): Promise<string | null> {
+    if (runIds.length === 0) return null
+    const rows = await this.prisma.artifact.findMany({
+      where: { runId: { in: runIds }, kind: { in: HUMAN_KINDS } },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, kind: true, payload: true },
+    })
+    const fresh = rows.filter((a) => {
+      const p = (a.payload ?? {}) as Record<string, unknown>
+      return !p.reportedIn && (!!p.humanAt || p.declined === true)
+    })
+    if (fresh.length === 0) return null
+
+    const lines: string[] = []
+    let used = 0
+    for (const a of fresh) {
+      const line = outcomeLine(a.kind, (a.payload ?? {}) as Record<string, any>)
+      if (used + line.length > OUTCOME_TOTAL_CHARS) {
+        lines.push(`- 외 ${fresh.length - lines.length}건 — 산출물 카드에서 볼 수 있습니다`)
+        break
+      }
+      lines.push(line)
+      used += line.length
+    }
+    for (const a of fresh) {
+      await this.prisma.artifact.update({
+        where: { id: a.id },
+        data: { payload: { ...((a.payload ?? {}) as object), reportedIn: turnId } as any },
+      })
+    }
+    return `[${when} 사람이 처리한 제안입니다 — 이 결과를 알고 이어가세요]\n${lines.join('\n')}`
   }
 
   /** 이 턴에서 사람이 접은 것 — `{ probe: "<iso>", "probe:told": "<iso>" }`. */
@@ -2546,10 +3090,19 @@ ${context || '(없음)'}`
     const session = await this.prisma.workSession.findUnique({
       where: { id: sessionId }, select: { currentIssueId: true, epicId: true },
     })
-    const items = await this.prisma.contextItem.findMany({
-      where: { sessionId, excluded: false },
-      take: 80,
-    })
+    /*
+      **고정 문서는 따로 읽는다.** 전에는 맥락 행 전부에서 순서 없이 80개를 잘랐다 — 에픽 이슈가
+      여든을 넘으면 사람이 고정한 문서가 그 밖으로 밀려, 「꼭 볼 것」으로 고른 문서가 조용히 빠졌다.
+      나머지 행(이슈 제목 줄·개인 문서·컨벤션)은 상한을 두되 **늘 같은 것이 잘리게** 차례를 정한다.
+    */
+    const [pinned, items] = await Promise.all([
+      pinnedDocIds(this.prisma, sessionId),
+      this.prisma.contextItem.findMany({
+        where: { sessionId, excluded: false, kind: { not: 'doc' } },
+        orderBy: [{ includedAt: 'desc' }, { id: 'asc' }],
+        take: 80,
+      }),
+    ])
 
     const byKind = (k: string) => items.filter((i) => i.kind === k).map((i) => i.refId)
     const out: string[] = []
@@ -2570,7 +3123,7 @@ ${context || '(없음)'}`
     const docs = await selectDocContext(this.prisma, {
       epicId: session?.epicId ?? null,
       query: [input, cur?.title ?? '', cur?.descript ?? ''].join('\n'),
-      pinned: byKind('doc'),
+      pinned,
       budgetTokens: docBudget(windowTokens, DOC_SHARE_CODE),
     })
     const docText = renderDocBlock(docs)
@@ -2740,7 +3293,10 @@ ${context || '(없음)'}`
     const cur = statusId
       ? await this.prisma.status.findUnique({ where: { id: statusId }, select: { name: true } })
       : null
-    const available = await this.transitions.listTransitions(issueId, userId).catch(() => [])
+    // **세션 주인의 실제 역할로** 묻는다. 역할을 빼면 늘 «팀원» 기준으로 계산돼, 팀장만
+    // 갈 수 있는 곳을 팀장의 세션이 «갈 수 없다» 고 말했다(제안조차 못 세웠다).
+    const owner = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+    const available = await this.transitions.listTransitions(issueId, userId, owner?.role).catch(() => [])
     if (available.length === 0) return { current: cur?.name ?? null, next: [] }
 
     // 전이 이름이 아니라 **도착 상태 이름**이다. 「완료로 보내기」가 아니라 「완료」 —

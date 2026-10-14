@@ -90,9 +90,13 @@ export class CodeSessionController {
     return this.sessions.git(id, (req as any).userId as string)
   }
 
+  /*
+   * 지도·색인 자리는 **세션 주인만** 부른다(A-10). 전에는 요청자를 안 봐서, 세션 id 만 알면
+   * 남의 컴퓨터에 있는 저장소의 뼈대·심볼·영향 범위를 물을 수 있었다 — 그 사람의 앱에 일을 시키면서.
+   */
   @Get('sessions/:id/repo-map')
   async repoMap(@Req() req: FastifyRequest, @Param('id') id: string, @Query('mentioned') mentioned?: string) {
-    void req
+    await this.index.ownedBy(id, (req as any).userId as string)
     return this.index.repoMap(id, mentioned ? mentioned.split(',').filter(Boolean) : [])
   }
 
@@ -136,12 +140,14 @@ export class CodeSessionController {
    * 서버가 경로를 지정하면 승인 밖을 색인하라고 시킬 수 있게 된다.
    */
   @Post('sessions/:id/index')
-  async buildIndex(@Param('id') id: string) {
+  async buildIndex(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.index.ownedBy(id, (req as any).userId as string)
     return this.index.build(id)
   }
 
   @Get('sessions/:id/index')
-  async indexStatus(@Param('id') id: string) {
+  async indexStatus(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.index.ownedBy(id, (req as any).userId as string)
     return this.index.status(id)
   }
 
@@ -152,12 +158,14 @@ export class CodeSessionController {
    */
 
   @Get('sessions/:id/index/symbols')
-  async findSymbols(@Param('id') id: string, @Query('name') name?: string) {
+  async findSymbols(@Req() req: FastifyRequest, @Param('id') id: string, @Query('name') name?: string) {
+    await this.index.ownedBy(id, (req as any).userId as string)
     return this.index.findSymbols(id, name)
   }
 
   @Get('sessions/:id/index/impact')
-  async impactAnalysis(@Param('id') id: string, @Query('symbolName') symbolName: string) {
+  async impactAnalysis(@Req() req: FastifyRequest, @Param('id') id: string, @Query('symbolName') symbolName: string) {
+    await this.index.ownedBy(id, (req as any).userId as string)
     return this.index.impactAnalysis(id, symbolName)
   }
 
@@ -232,6 +240,12 @@ export class CodeSessionController {
     return this.sessions.approveCommand(turnId, cmdId, (req as any).userId as string)
   }
 
+  /** 「건너뛰기」 — 이 MCP 호출은 부르지 않는다. 명령 카드와 같은 반대편 버튼이다. */
+  @Post('turns/:turnId/mcp/:artifactId/decline')
+  async declineMcpCall(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('artifactId') artifactId: string) {
+    return this.sessions.declineMcpCall(turnId, artifactId, (req as any).userId as string)
+  }
+
   /** 「건너뛰기」 — 이 명령은 돌리지 않는다. 승인 카드의 반대편이다. */
   @Post('turns/:turnId/commands/:cmdId/decline')
   async declineCommand(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('cmdId') cmdId: string) {
@@ -298,7 +312,8 @@ export class CodeSessionController {
   }
 
   @Post('sessions/:id/index/rebuild')
-  async rebuildIndex(@Param('id') id: string) {
+  async rebuildIndex(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.index.ownedBy(id, (req as any).userId as string)
     return this.index.rebuild(id)
   }
 
@@ -311,8 +326,8 @@ export class CodeSessionController {
   // ===== 로컬 승인 — 제외 경로·승인 CRUD =====
 
   @Get('grants/exclusions')
-  async listExclusions(@Query('sessionId') sessionId?: string) {
-    return this.sessions.listExclusions(sessionId)
+  async listExclusions(@Req() req: FastifyRequest, @Query('sessionId') sessionId?: string) {
+    return this.sessions.listExclusions(sessionId, (req as any).userId as string)
   }
 
   @Post('grants/exclusions')
@@ -321,8 +336,8 @@ export class CodeSessionController {
   }
 
   @Delete('grants/exclusions')
-  async removeExclusion(@Body() body: { id: string }) {
-    return this.sessions.removeExclusion(body.id)
+  async removeExclusion(@Req() req: FastifyRequest, @Body() body: { id: string }) {
+    return this.sessions.removeExclusion(body.id, (req as any).userId as string)
   }
 
   @Patch('grants/:id')

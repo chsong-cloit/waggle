@@ -144,3 +144,86 @@ test('쿠키 «값»만 골라 막을 수 있다', () => {
   assert.equal(decide('browser_inspect', { what: 'storage', kind: 'cookie', reveal: true }, rules).decision, 'deny')
   assert.equal(decide('browser_inspect', { what: 'storage', kind: 'cookie' }, rules).decision, 'default')
 })
+
+/* ── 정규화한 경로·주소로 잰다 ─────────────────────────────
+ *
+ * 원문으로 재면 `src/../.git/config` 가 보호 경로를, `admin.내부` 가 `https://admin*` 를
+ * 비켜 간다. 브로커와 앱은 그 글자를 풀어서 쓰므로, 규칙도 푼 글자를 봐야 한다.
+ */
+import { navigateTarget, normalizePath, subjectsOf, withoutDeniedDiff, withoutDeniedMatches } from '../src/modules/code-session/permissions.ts'
+
+test('경로를 풀어서 잰다 — .. · ./ · 겹친 / 로 보호 경로를 비켜 가지 못한다', () => {
+  assert.equal(normalizePath('src/../.git/config'), '.git/config')
+  assert.equal(normalizePath('./src//generated/./a.ts'), 'src/generated/a.ts')
+  assert.equal(normalizePath('../outside.ts'), '../outside.ts', '폴더 밖으로 나가는 것은 나간 그대로')
+  assert.equal(normalizePath('/repo/src/a.ts', '/repo'), 'src/a.ts', '승인 폴더의 절대 경로는 상대 경로로')
+
+  for (const path of ['src/../.git/config', './/.git/hooks/pre-commit', 'pkg/.git/config', '.GIT/config', 'a/../.ENV']) {
+    const v = decide('edit_file', { path }, R({ allow: ['Edit(**)'] }))
+    assert.equal(v.decision, 'ask', path)
+    assert.equal(v.builtin, true, path)
+  }
+  assert.equal(decide('edit_file', { path: 'src//generated/a.ts' }, R({ deny: ['Edit(src/generated/**)'] })).decision, 'deny')
+  // 이름만 비슷한 것은 보호 경로가 아니다
+  assert.equal(decide('edit_file', { path: '.github/workflows/ci.yml' }, EMPTY_RULES).decision, 'default')
+  assert.equal(decide('edit_file', { path: '.gitignore' }, EMPTY_RULES).decision, 'default')
+})
+
+test('읽기 규칙은 묶음 읽기·그림·diff 에도 걸린다', () => {
+  const rules = R({ deny: ['Read(.env)', 'Read(secret/**)'] })
+  assert.equal(decide('read_file', { paths: ['src/a.ts', '.env'] }, rules).decision, 'deny', '묶음 속에 끼워 읽지 못한다')
+  assert.equal(decide('read_file', { path: './src/../.env' }, rules).decision, 'deny')
+  assert.equal(decide('read_image', { path: 'secret/plan.png' }, rules).decision, 'deny')
+  assert.equal(decide('git_diff', { path: 'secret/keys.txt' }, rules).decision, 'deny')
+  assert.equal(decide('read_file', { paths: ['src/a.ts', 'src/b.ts'] }, rules).decision, 'default')
+  assert.deepEqual(subjectsOf('read_file', { paths: ['a.ts', './a.ts'], path: 'b.ts' }), ['a.ts', 'b.ts'])
+  // 통째로 막으면 검색·문서·목록도 막힌다
+  for (const tool of ['search_code', 'search_docs', 'read_doc', 'list_files']) {
+    assert.equal(decide(tool, { query: 'x', doc: 'D1' }, R({ deny: ['Read(*)'] })).decision, 'deny', tool)
+  }
+})
+
+test('지나가는 것은 주어가 전부 허용될 때뿐이다', () => {
+  const rules = R({ allow: ['Read(src/**)'] })
+  assert.equal(decide('read_file', { paths: ['src/a.ts', 'src/b.ts'] }, rules).decision, 'allow')
+  assert.equal(decide('read_file', { paths: ['src/a.ts', 'docs/b.md'] }, rules).decision, 'default')
+})
+
+test('검색 결과·diff 에서 읽기가 막힌 파일을 뺀다', () => {
+  const pats = ['.env', 'secret/**']
+  const r = withoutDeniedMatches(['./src/a.ts:3:API_KEY', './.env:1:API_KEY=x', './secret/k.txt:9:키', 'Binary file ./x matches'], pats)
+  assert.deepEqual(r.lines, ['./src/a.ts:3:API_KEY', 'Binary file ./x matches'])
+  assert.equal(r.hidden, 2)
+
+  const diff = 'diff --git a/src/a.ts b/src/a.ts\n+ok\ndiff --git a/.env b/.env\n+API_KEY=x\n'
+  const d = withoutDeniedDiff(diff, pats)
+  assert.equal(d.diff, 'diff --git a/src/a.ts b/src/a.ts\n+ok\n')
+  assert.deepEqual(d.hidden, ['.env'])
+})
+
+test('주소는 앱이 열 모양으로 잰다 — 스킴을 빼고 와도 규칙에 걸린다', () => {
+  assert.equal(navigateTarget('admin.내부/users'), 'https://admin.내부/users')
+  assert.equal(navigateTarget('localhost:3000/x'), 'http://localhost:3000/x', '루프백은 http')
+  assert.equal(navigateTarget('127.0.0.1:5173'), 'http://127.0.0.1:5173')
+  assert.equal(navigateTarget('https:////admin.내부'), 'https://admin.내부')
+  assert.equal(navigateTarget('back'), 'back')
+
+  const rules = R({ deny: ['Browser(navigate https://admin*)'] })
+  for (const url of ['https://admin.내부/users', 'admin.내부/users', '//admin.내부/users', 'HTTPS://admin.내부']) {
+    assert.equal(decide('browser_act', { action: 'navigate', url }, rules).decision, 'deny', url)
+  }
+  assert.equal(decide('browser_act', { action: 'navigate', url: 'wiki.내부' }, rules).decision, 'default')
+})
+
+test('MCP 도구는 «서버 도구» 를 주어로 규칙을 받는다', () => {
+  assert.equal(subjectOf('mcp', { server: 'github', tool: 'delete_repo' }), 'github delete_repo')
+  assert.equal(decide('mcp', { server: 'github', tool: 'delete_repo' }, R({ deny: ['Mcp(github delete_*)'] })).decision, 'deny')
+  assert.equal(decide('mcp', { server: 'jira', tool: 'create_issue' }, R({ ask: ['Mcp(jira *)'] })).decision, 'ask')
+  assert.equal(decide('mcp', { server: 'github', tool: 'list_prs' }, R({ deny: ['Mcp(github delete_*)'] })).decision, 'default')
+})
+
+test('경로 규칙으로 읽는 것은 Edit · Read 뿐이다 — 브라우저·MCP 무늬는 경로가 아니다', () => {
+  const pats = deniedPathPatterns(R({ deny: ['Edit(gen/**)', 'Browser(navigate *admin*)', 'Mcp(github *)', 'Read(.env)'] }))
+  assert.deepEqual(pats, ['gen/**', '.env'])
+  assert.doesNotMatch(deniedPathsNote(R({ deny: ['Browser(eval *)'] })), /eval/)
+})

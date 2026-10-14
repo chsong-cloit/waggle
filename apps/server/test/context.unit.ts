@@ -122,3 +122,43 @@ test('남길 말이 없으면(null) 기본 문구로 돌아간다', () => {
   const out = applyTrim(long, 2, () => null)
   assert.match(String(out[1].content), /접혔습니다/)
 })
+
+/* ── 부른 도구마다 응답이 하나씩 ─────────────────────────── */
+import { UNANSWERED_TOOL, pairToolCalls } from '../src/modules/code-session/context.ts'
+
+test('멈춘 자리의 도구 호출에 «실행하지 않았다» 응답을 채운다', () => {
+  const msgs = [
+    { role: 'user', content: '고쳐 줘' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] },
+    { role: 'tool', tool_call_id: 'a', content: '{}' },
+    { role: 'user', content: '[그림]' },
+  ]
+  const out = pairToolCalls(msgs)
+  assert.deepEqual(out.map((m) => m.role), ['user', 'assistant', 'tool', 'tool', 'tool', 'user'])
+  assert.deepEqual(out.slice(2, 5).map((m) => m.tool_call_id), ['a', 'b', 'c'])
+  assert.equal(out[3].content, UNANSWERED_TOOL)
+})
+
+test('짝이 맞으면 그대로 두고, 부른 적 없는 응답은 버린다', () => {
+  const ok = [
+    { role: 'assistant', content: null, tool_calls: [{ id: 'a' }] },
+    { role: 'tool', tool_call_id: 'a', content: '{}' },
+    { role: 'assistant', content: '끝' },
+  ]
+  assert.deepEqual(pairToolCalls(ok), ok)
+  const orphan = [{ role: 'tool', tool_call_id: 'z', content: '{}' }, { role: 'assistant', content: '끝' }]
+  assert.deepEqual(pairToolCalls(orphan), [{ role: 'assistant', content: '끝' }])
+})
+
+test('접을 때 도구 응답 한가운데서 자르지 않는다', () => {
+  const msgs: Array<Record<string, unknown>> = [{ role: 'system', content: 's' }]
+  for (let i = 0; i < 30; i++) {
+    msgs.push({ role: 'assistant', content: null, tool_calls: [{ id: `t${i}a` }, { id: `t${i}b` }] })
+    msgs.push({ role: 'tool', tool_call_id: `t${i}a`, content: '{}' })
+    msgs.push({ role: 'tool', tool_call_id: `t${i}b`, content: '{}' })
+  }
+  const out = applyTrim(msgs, 2)
+  // system · 접힘 줄 다음은 assistant 여야 한다 — tool 로 시작하면 짝이 없다
+  assert.equal(out[2].role, 'assistant')
+  assert.deepEqual(pairToolCalls(out.slice(2)), out.slice(2))
+})

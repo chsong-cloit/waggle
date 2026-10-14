@@ -46,10 +46,17 @@ export interface Verdict {
  * 어디서나 위험하거나, 되돌릴 근거 자체를 지우는 일이다. 파일로 풀 수 없다.
  */
 
-/** 이 경로로의 쓰기는 항상 사람이 확인한다. */
+/**
+ * 이 경로로의 쓰기는 항상 사람이 확인한다.
+ *
+ * **정규화한 경로에 건다**(`normalizePath`). 원문에 걸면 `src/../.git/config` 가 `^\.git`
+ * 을 비켜 간다 — 브로커는 그 경로를 풀어서 `.git/config` 에 쓴다.
+ * 대소문자를 가리지 않는다: macOS 의 파일 시스템은 `.GIT` 과 `.git` 을 같은 폴더로 연다.
+ * `.git` 은 어느 층에 있어도 같다(하위 모듈의 `.git` 도 되돌릴 근거다).
+ */
 export const BUILTIN_ASK_PATHS = [
-  /^\.git\b/, /^\.claude\b/, /^\.hermes\b/, /^\.waggle\b/,
-  /^\.env\b/, /(^|\/)\.env($|\.)/,
+  /(^|\/)\.git(\/|$)/i, /^\.claude\b/i, /^\.hermes\b/i, /^\.waggle\b/i,
+  /^\.env\b/i, /(^|\/)\.env($|\.)/i,
 ]
 
 /** 이 명령은 항상 사람이 확인한다. */
@@ -72,9 +79,25 @@ const TOOL_ALIAS: Record<string, string> = {
   propose_edit: 'Edit',
   propose_command: 'Bash',
   run_verify: 'Bash',
+  /**
+   * **읽는 길은 전부 `Read` 다.** 예전에는 `read_file` 의 `path` 하나만 봤다 — `paths` 로 묶어
+   * 읽거나, 그림으로 읽거나, `git diff` 로 보면 `Read(.env)` 가 비켜 갔다. 검색·목록은 주어가
+   * 경로가 아니라서(`''`) 통째로 막는 `Read(*)` 에만 걸리고, 결과에서 막힌 경로를 거른다
+   * (`isDeniedPath`). 갈래 조사(`probe`)는 갈래 안의 도구 하나하나가 같은 판정을 받는다.
+   */
   read_file: 'Read',
+  read_image: 'Read',
   search_code: 'Read',
   list_files: 'Read',
+  git_diff: 'Read',
+  read_doc: 'Read',
+  search_docs: 'Read',
+  /**
+   * MCP 도구는 등록마다 이름이 생기므로 표에 적을 수 없다 — 부르는 쪽이 `mcp` 로 묻고
+   * 주어는 «서버 도구» 다: `deny: ["Mcp(github delete_*)"]` · `ask: ["Mcp(jira *)"]`.
+   * 이름에 `/` 가 경계일 이유가 없어 명령처럼 잰다.
+   */
+  mcp: 'Mcp',
   /**
    * 공유 브라우저는 **한 덩어리로** 규칙을 받는다.
    *
@@ -125,9 +148,67 @@ function hits(rule: string, alias: string, subject: string): boolean {
   if (parsed.pattern === '' || parsed.pattern === '*') return true
   // 주소에는 `/` 가 경계가 아니다 — `Browser(navigate https://admin.내부/*)` 가
   // 경로 규칙으로 해석되면 한 칸도 못 넘어간다.
-  const kind = alias === 'Bash' || alias === 'Browser' ? 'command' : 'path'
-  const norm = kind === 'path' ? subject.replace(/^\.\//, '') : subject
+  const kind = alias === 'Bash' || alias === 'Browser' || alias === 'Mcp' ? 'command' : 'path'
+  const norm = kind === 'path' ? normalizePath(subject) : subject
   return toRegExp(parsed.pattern, kind).test(norm)
+}
+
+/**
+ * 판정에 쓸 경로 — **브로커가 실제로 닿는 자리와 같은 글자로.**
+ *
+ * `./` · 겹친 `/` · `..` 를 푼다. 풀지 않으면 `src/../.git/config` 가 보호 경로를,
+ * `src//generated/a.ts` 가 `Edit(src/generated/**)` 를 비켜 간다. 승인 폴더(`root`)의
+ * 절대 경로로 오면 그 앞을 떼어 상대 경로로 본다. 폴더 밖으로 나가는 `..` 는 남긴다 —
+ * 그건 브로커가 «작업공간 밖» 으로 막는다.
+ */
+export function normalizePath(raw: string, root?: string | null): string {
+  let p = String(raw ?? '').trim().replace(/\\/g, '/')
+  let abs = p.startsWith('/')
+  const base = root ? String(root).replace(/\\/g, '/').replace(/\/+$/, '') : ''
+  if (base && (p === base || p.startsWith(`${base}/`))) {
+    p = p.slice(base.length)
+    abs = false
+  }
+  const out: string[] = []
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (out.length > 0 && out[out.length - 1] !== '..') out.pop()
+      else if (!abs) out.push('..')
+      continue
+    }
+    out.push(seg)
+  }
+  return `${abs ? '/' : ''}${out.join('/')}`
+}
+
+/** 자기 컴퓨터 주소인가 — 앱(`browser-view.ts`)의 판정과 같은 선. */
+function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
+}
+
+/**
+ * 판정에 쓸 주소 — **앱이 실제로 열 주소와 같은 모양으로.**
+ *
+ * 앱은 스킴 없이 온 주소에 «어디인가» 로 스킴을 붙인다(루프백이면 `http`, 아니면 `https`).
+ * 원문으로 판정하면 `admin.내부/users` 가 `Browser(navigate https://admin*)` 를 비켜 가고,
+ * 앱은 그 주소를 `https://admin.내부/users` 로 연다. 스킴 뒤에 `/` 를 덧대도 같은 곳이라
+ * 둘로 줄인다. 그 밖의 글자는 건드리지 않는다 — 사람이 적은 무늬가 원문을 겨눈다.
+ */
+export function navigateTarget(raw: string): string {
+  const s = String(raw ?? '').trim()
+  if (!s || /^(back|forward|reload)$/i.test(s)) return s
+  if (/^https?:/i.test(s)) return s.replace(/^(https?:)\/*/i, '$1//')
+  const bare = s.replace(/^\/+/, '')
+  try {
+    const host = new URL(`http://${bare}`).hostname
+    return `${isLoopbackHost(host) ? 'http' : 'https'}://${bare}`
+  } catch {
+    return s // 앱도 못 여는 주소다 — 원문 그대로 재고, 열기는 앱이 거절한다
+  }
 }
 
 /** 이 도구 호출에서 «무엇에 대한» 판단인지 — 경로 또는 명령 한 줄. */
@@ -147,12 +228,34 @@ export function subjectOf(tool: string, args: Record<string, unknown>): string {
     return args.reveal === true ? `${what} reveal` : what
   }
   if (tool === 'browser_act') {
-    return `${String(args.action ?? '')} ${String(args.url ?? args.ref ?? args.key ?? '')}`.trim()
+    const action = String(args.action ?? '')
+    if (action === 'navigate') return `navigate ${navigateTarget(String(args.url ?? ''))}`.trim()
+    return `${action} ${String(args.url ?? args.ref ?? args.key ?? '')}`.trim()
   }
   if (tool === 'propose_command' || tool === 'run_verify') {
     return [String(args.command ?? ''), ...(Array.isArray(args.args) ? args.args.map(String) : [])].join(' ').trim()
   }
-  return String(args.path ?? '').replace(/^\.\//, '')
+  if (tool === 'mcp') return `${String(args.server ?? '')} ${String(args.tool ?? '')}`.trim()
+  // 경로가 주어가 아닌 읽기 — 통째로 막는 `Read(*)` 에만 걸린다. 결과는 부르는 쪽이 거른다.
+  if (tool === 'search_code' || tool === 'search_docs' || tool === 'read_doc' || tool === 'list_files') return ''
+  return normalizePath(String(args.path ?? ''))
+}
+
+/**
+ * 주어가 여럿일 수 있다 — `read_file` 은 `paths` 로 여덟 장까지 한 번에 읽는다.
+ *
+ * 하나만 보면 막힌 파일을 묶음 속에 끼워 읽게 된다. 그래서 **전부를 잰다**: 하나라도
+ * 막히면 막히고, 하나라도 물어야 하면 묻고, 지나가는 것은 전부가 지나갈 때뿐이다.
+ */
+export function subjectsOf(tool: string, args: Record<string, unknown>): string[] {
+  if (tool === 'read_file') {
+    const list = [
+      ...(Array.isArray(args.paths) ? (args.paths as unknown[]) : []),
+      ...(args.path !== undefined ? [args.path] : []),
+    ].map((x) => normalizePath(String(x ?? ''))).filter(Boolean)
+    return list.length > 0 ? [...new Set(list)] : ['']
+  }
+  return [subjectOf(tool, args)]
 }
 
 /**
@@ -164,29 +267,38 @@ export function subjectOf(tool: string, args: Record<string, unknown>): string {
 export function decide(tool: string, args: Record<string, unknown>, rules: RuleSet): Verdict {
   const alias = TOOL_ALIAS[tool]
   if (!alias) return { decision: 'default', reason: null, rule: null, builtin: false }
-  const subject = subjectOf(tool, args)
+  const subjects = subjectsOf(tool, args)
+  /** 이 규칙 목록에서 걸리는 첫 (규칙, 주어). */
+  const first = (list: string[]): { rule: string; subject: string } | null => {
+    for (const subject of subjects) {
+      const rule = list.find((r) => hits(r, alias, subject))
+      if (rule) return { rule, subject }
+    }
+    return null
+  }
 
   // ① 막는 것 — 아무것도 이걸 못 이긴다
-  const denied = rules.deny.find((r) => hits(r, alias, subject))
+  const denied = first(rules.deny)
   if (denied) {
     return {
       decision: 'deny',
-      reason: `«${subject}» 는 프로젝트 규칙 \`${denied}\` 로 막혀 있습니다.`,
-      rule: denied,
+      reason: `«${denied.subject}» 는 프로젝트 규칙 \`${denied.rule}\` 로 막혀 있습니다.`,
+      rule: denied.rule,
       builtin: false,
     }
   }
 
   // ② 코드에 박힌 것 — 파일로 풀 수 없다
-  if (alias === 'Edit' && BUILTIN_ASK_PATHS.some((re) => re.test(subject))) {
+  const guarded = alias === 'Edit' ? subjects.find((s) => BUILTIN_ASK_PATHS.some((re) => re.test(s))) : undefined
+  if (guarded !== undefined) {
     return {
       decision: 'ask',
-      reason: `«${subject}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`,
+      reason: `«${guarded}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`,
       rule: null,
       builtin: true,
     }
   }
-  if (alias === 'Bash' && BUILTIN_ASK_COMMANDS.some((re) => re.test(subject))) {
+  if (alias === 'Bash' && subjects.some((s) => BUILTIN_ASK_COMMANDS.some((re) => re.test(s)))) {
     return {
       decision: 'ask',
       reason: '되돌릴 수 없거나 위험한 명령입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.',
@@ -196,20 +308,20 @@ export function decide(tool: string, args: Record<string, unknown>, rules: RuleS
   }
 
   // ③ 팀이 「이건 늘 봐야 한다」고 적어 둔 것
-  const asked = rules.ask.find((r) => hits(r, alias, subject))
+  const asked = first(rules.ask)
   if (asked) {
     return {
       decision: 'ask',
-      reason: `프로젝트 규칙 \`${asked}\` 에 따라 사람이 확인합니다.`,
-      rule: asked,
+      reason: `프로젝트 규칙 \`${asked.rule}\` 에 따라 사람이 확인합니다.`,
+      rule: asked.rule,
       builtin: false,
     }
   }
 
-  // ④ 팀이 「이건 묻지 마라」고 적어 둔 것
-  const allowed = rules.allow.find((r) => hits(r, alias, subject))
-  if (allowed) {
-    return { decision: 'allow', reason: `프로젝트 규칙 \`${allowed}\``, rule: allowed, builtin: false }
+  // ④ 팀이 「이건 묻지 마라」고 적어 둔 것 — 주어가 **전부** 걸려야 지나간다
+  const allowed = subjects.map((s) => rules.allow.find((r) => hits(r, alias, s)))
+  if (allowed.length > 0 && allowed.every(Boolean)) {
+    return { decision: 'allow', reason: `프로젝트 규칙 \`${allowed[0]}\``, rule: allowed[0]!, builtin: false }
   }
 
   return { decision: 'default', reason: null, rule: null, builtin: false }
@@ -260,18 +372,64 @@ export function parseRules(text: string): { rules: RuleSet; error: string | null
  *      시끄럽게 알린다. 「막혔다」고 해 놓고 안 막히는 것보다는 낫다.
  */
 
-/** deny 규칙 중 경로를 겨누는 것들의 무늬. */
+/**
+ * deny 규칙 중 경로를 겨누는 것들의 무늬.
+ *
+ * **경로 규칙은 `Edit` · `Read` 뿐이다.** `Bash` 만 빼던 시절에는 `Browser(navigate *admin*)`
+ * 까지 경로 무늬로 읽혀, 모델에게 「`navigate *admin*` 경로는 바꾸지 마세요」라고 말하고
+ * 명령 앞뒤로 그 무늬에 걸리는 파일을 재고 있었다.
+ */
 export function deniedPathPatterns(rules: RuleSet): string[] {
   return rules.deny
     .map((r) => parseRule(r))
-    .filter((p): p is { tool: string; pattern: string } => !!p && p.tool !== 'Bash')
+    .filter((p): p is { tool: string; pattern: string } => !!p && (p.tool === 'Edit' || p.tool === 'Read'))
+    .map((p) => p.pattern)
+}
+
+/** 읽기를 막은 무늬 — 검색 결과·목록·diff 에서 그 경로를 거를 때 쓴다. 고치기만 막은 것은 읽어도 된다. */
+export function deniedReadPatterns(rules: RuleSet): string[] {
+  return rules.deny
+    .map((r) => parseRule(r))
+    .filter((p): p is { tool: string; pattern: string } => !!p && p.tool === 'Read')
     .map((p) => p.pattern)
 }
 
 /** 이 경로가 막힌 무늬에 걸리는가. */
 export function isDeniedPath(path: string, patterns: string[]): boolean {
-  const norm = path.replace(/^\.\//, '')
+  const norm = normalizePath(path)
   return patterns.some((p) => p === '*' || p === '' || toRegExp(p, 'path').test(norm))
+}
+
+/**
+ * 검색 결과 줄(`경로:줄:내용`)에서 읽기가 막힌 파일의 줄을 뺀다.
+ *
+ * `Read(.env)` 로 막아 둬도 `search_code("API_KEY")` 가 그 줄을 통째로 돌려주면 막은 뜻이 없다.
+ * 경로를 못 읽어 낸 줄은 남긴다 — 무엇인지 모르는 것을 지우면 검색이 조용히 비게 된다.
+ */
+export function withoutDeniedMatches(lines: string[], patterns: string[]): { lines: string[]; hidden: number } {
+  if (patterns.length === 0) return { lines, hidden: 0 }
+  const kept = lines.filter((line) => {
+    const m = /^(.+?):\d+:/.exec(String(line))
+    return !m || !isDeniedPath(m[1], patterns)
+  })
+  return { lines: kept, hidden: lines.length - kept.length }
+}
+
+/** `git diff` 출력에서 읽기가 막힌 파일의 덩어리를 뺀다 — diff 도 파일 내용을 보여 주는 길이다. */
+export function withoutDeniedDiff(diff: string, patterns: string[]): { diff: string; hidden: string[] } {
+  if (patterns.length === 0 || !diff) return { diff, hidden: [] }
+  const parts = diff.split(/^(?=diff --git )/m)
+  const hidden: string[] = []
+  const kept = parts.filter((part) => {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(part)
+    if (!m) return true
+    if (isDeniedPath(m[1], patterns) || isDeniedPath(m[2], patterns)) {
+      hidden.push(m[2])
+      return false
+    }
+    return true
+  })
+  return { diff: kept.join(''), hidden }
 }
 
 /** 모델에게 「이 경로는 무엇으로도 건드리지 마라」고 말할 한 줄. */

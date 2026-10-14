@@ -1444,16 +1444,27 @@ function ArtifactBlock({
           {String(p.tool ?? '')}({JSON.stringify(p.args ?? {})})
         </pre>
         {p.error && <p className="m-0 mt-1 text-body-sm text-danger">{String(p.error)}</p>}
-        {!artifact.accepted && (
-          <div className="mt-2">
-            <button
-              onClick={() => void call(`/api/turns/${turnId}/mcp/${artifact.id}/approve`)}
-              className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
-            >
-              실행
-            </button>
-          </div>
-        )}
+        {artifact.accepted
+          ? null
+          : p.declined
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 돌리지 않았습니다.</p>
+            : (
+              <div className="mt-2 flex gap-2">
+                <button
+                  onClick={() => void call(`/api/turns/${turnId}/mcp/${artifact.id}/approve`)}
+                  className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+                >
+                  실행
+                </button>
+                {/* 명령 카드와 같은 반대편 버튼 — 없으면 부르고 싶지 않은 호출이 영영 «대기» 로 남는다 */}
+                <button
+                  onClick={() => void call(`/api/turns/${turnId}/mcp/${artifact.id}/decline`)}
+                  className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
+                >
+                  건너뛰기
+                </button>
+              </div>
+            )}
         {result && (
           <pre className="m-0 mt-2 max-h-60 overflow-auto rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{result}</pre>
         )}
@@ -2884,7 +2895,8 @@ function BrowserPane() {
         */}
         {state?.open && !state.auto && (
           <button
-            onClick={async () => setState(await pane.browserGrant(!granted))}
+            // 화면이 보여 주던 오리진을 같이 보낸다 — 읽는 사이 페이지가 옮겨 갔으면 앱이 넘기지 않는다
+            onClick={async () => setState(await pane.browserGrant(!granted, state.origin))}
             className={cn(
               'flex-none rounded-md px-2.5 py-1 text-label font-semibold',
               granted ? 'border border-line text-foreground hover:bg-inset' : 'bg-accent text-accent-fg hover:bg-accent-hover',
@@ -2898,7 +2910,7 @@ function BrowserPane() {
             <input
               type="checkbox"
               checked={state?.evalAllowed === true}
-              onChange={async (e) => setState(await pane.browserAllowEval(e.target.checked))}
+              onChange={async (e) => setState(await pane.browserAllowEval(e.target.checked, state?.origin ?? null))}
             />
             값·스크립트 허용
           </label>

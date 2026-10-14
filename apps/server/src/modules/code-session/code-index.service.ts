@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common'
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common'
 import { PrismaService } from '../../prisma.service.js'
 import { BrokerHub } from '../broker/broker.hub.js'
 import type { BrokerSession } from '../broker/broker.session.js'
@@ -48,6 +48,16 @@ export class CodeIndexService {
       select: { path: true },
     })
     return this.hub.for(session.ownerId, work?.path ?? null)
+  }
+
+  /**
+   * 부른 사람이 그 세션의 주인인가(A-10). 화면에서 오는 자리(컨트롤러)가 먼저 부른다 —
+   * 에이전트 루프는 이미 세션 주인 이름으로 돌고 있으므로 다시 묻지 않는다.
+   */
+  async ownedBy(sessionId: string, userId: string): Promise<void> {
+    const session = await this.prisma.workSession.findUnique({ where: { id: sessionId }, select: { ownerId: true } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 조회할 수 있습니다.' })
   }
 
   /** 앱이 꺼져 있으면 지도를 물어볼 곳이 없다 — 그 사실을 그대로 말한다. */
