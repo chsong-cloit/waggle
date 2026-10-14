@@ -1,10 +1,20 @@
 import { useEffect, useState, useCallback } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { Icon, icons } from '@/components/icon'
 
 /**
- * 워크플로 편집기 — `project-settings` 워크플로 탭(R-22~R-25).
- * 전이 표(키보드 경로) + 조건/검증/후처리 3탭 + 영향 요약 + 되돌리기.
+ * 워크플로 편집기 — 프로젝트 설정의 「워크플로」 탭(R-22~R-25).
+ *
+ * **이 화면은 탭 본문이지 표면이 아니다.** 예전에는 자기 머리(`h-12` 헤더)와 자기
+ * 스크롤 영역을 들고 있었는데, 프로젝트 설정이 이미 「워크플로」라는 제목과 설명을
+ * 그 위에 그리고 있어서 **머리가 두 개 쌓였다.** 게다가 `flex-1`·`overflow-auto`·
+ * `sticky top-0` 은 전부 «내가 창을 채운다»는 전제인데 실제로는 폭 `max-w-3xl`
+ * 세로 흐름 안에 들어 있어서, 표 오른쪽에 붙던 `w-80` 상세 칸이 표를 짓눌렀다.
+ *
+ * 그래서 머리를 지우고, 상세는 표 아래로 내린다 — 좁은 칸에서는 위아래가 옆보다 낫다.
+ * 글자 크기·색도 다른 화면과 같은 토큰을 쓴다(`text-sm`·`text-muted-foreground` 는
+ * 이 파일에만 있던 방언이었다).
  */
 
 interface WfStatus {
@@ -39,6 +49,16 @@ interface ImpactResult {
 
 type Tab = 'conditions' | 'validators' | 'postFunctions'
 
+/** 세 칸의 이름 — 표 머리와 상세 탭이 **같은 말**을 쓴다. */
+const TAB_LABEL: Record<Tab, string> = {
+  conditions: '옮길 수 있는 사람',
+  validators: '채워져야 하는 것',
+  postFunctions: '옮긴 뒤 할 일',
+}
+
+const inputCls = 'w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground'
+const btnCls = 'rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60'
+
 export function WorkflowEditor({ projectId }: { projectId: string }) {
   const [workflow, setWorkflow] = useState<Workflow | null>(null)
   const [loading, setLoading] = useState(true)
@@ -68,7 +88,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
 
   const onSave = async () => {
     if (!workflow) return
-    // 영향 요약 먼저
+    // 저장이 무엇을 바꾸는지 저장 «전»에 말한다.
     try {
       const imp = await api.post<ImpactResult>(`/api/projects/${projectId}/workflow/impact`, {
         transitions: workflow.transitions,
@@ -108,6 +128,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
         postFunctions: [],
       }],
     })
+    setSelectedIdx(workflow.transitions.length)
     setDirty(true)
   }
 
@@ -126,252 +147,333 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
     setDirty(true)
   }
 
-  if (loading) return <div className="p-4 text-sm text-muted-foreground">불러오는 중…</div>
-  if (error) return <div className="m-4 rounded-md bg-danger-surface px-3 py-2 text-body-sm text-danger">{error} <button onClick={() => void load()} className="underline">다시 시도</button></div>
+  if (loading) return <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
+  if (error && !workflow) {
+    return (
+      <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-danger-surface px-3 py-2 text-body-sm text-danger">
+        <Icon paths={icons.warning} size={15} className="flex-none" />
+        {error}
+        <button onClick={() => void load()} className="underline">다시 시도</button>
+      </p>
+    )
+  }
   if (!workflow) return null
 
   const selected = selectedIdx >= 0 ? workflow.transitions[selectedIdx] : null
   const statusMap = new Map(workflow.statuses.map((s) => [s.id, s.name]))
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* 헤더 */}
-      <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
-        <h2 className="text-sm font-semibold text-foreground">워크플로</h2>
-        <span className="text-xs text-muted-foreground">전이 {workflow.transitions.length}개</span>
-        {workflow.orphanedStatusIds.length > 0 && (
-          <span className="rounded-sm bg-warning-surface px-1.5 py-0.5 text-label font-medium text-warning">고립 상태 {workflow.orphanedStatusIds.length}개</span>
-        )}
-        <div className="flex-1" />
-        <button onClick={addTransition} className="rounded border border-border px-3 py-1 text-xs">전이 추가</button>
-        <button
-          onClick={onSave}
-          disabled={!dirty || saving}
-          className="rounded bg-accent px-3 py-1 text-xs text-accent-foreground disabled:opacity-50"
-        >
-          {saving ? '저장 중…' : '저장'}
-        </button>
-      </header>
-
-      {/* 고립 상태 경고 */}
-      {workflow.orphanedStatusIds.length > 0 && (
-        <div className="border-b border-border bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          고립 상태: {workflow.orphanedStatusIds.map((id) => statusMap.get(id) ?? id).join(', ')} — 전입·전출 전이가 없습니다.
-        </div>
+    <div className="flex flex-col gap-3">
+      {error && (
+        <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-danger-surface px-3 py-2 text-body-sm text-danger">
+          <Icon paths={icons.warning} size={14} className="flex-none" />
+          {error}
+        </p>
       )}
 
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {/* 전이 표 */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-panel">
-              <tr className="border-b border-border text-xs text-muted-foreground">
-                <th className="px-2 py-2 text-left">전이명</th>
-                <th className="px-2 py-2 text-left">시작</th>
-                <th className="px-2 py-2 text-left">도착</th>
-                <th className="px-2 py-2 text-left">조건</th>
-                <th className="px-2 py-2 text-left">검증</th>
-                <th className="px-2 py-2 text-left">후처리</th>
-                <th className="px-2 py-2"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {workflow.transitions.map((t, idx) => (
-                <tr
-                  key={idx}
-                  onClick={() => setSelectedIdx(idx)}
-                  className={cn('cursor-pointer border-b border-border hover:bg-inset', selectedIdx === idx && 'bg-accent/5')}
-                >
-                  <td className="px-2 py-2">
-                    <input
-                      value={t.name}
-                      onChange={(e) => updateTransition(idx, { name: e.target.value })}
-                      className="w-full rounded border border-border bg-inset px-2 py-1 text-sm"
-                    />
-                  </td>
-                  <td className="px-2 py-2 text-xs">{statusMap.get(t.fromStatusId) ?? t.fromStatusId}</td>
-                  <td className="px-2 py-2 text-xs">{statusMap.get(t.toStatusId) ?? t.toStatusId}</td>
-                  <td className="px-2 py-2 text-xs">{t.conditions.length}</td>
-                  <td className="px-2 py-2 text-xs">{t.validators.length}</td>
-                  <td className="px-2 py-2 text-xs">{t.postFunctions.length}</td>
-                  <td className="px-2 py-2"><button onClick={(e) => { e.stopPropagation(); removeTransition(idx) }} className="text-label text-ink-muted hover:text-danger">삭제</button></td>
-                </tr>
-              ))}
-              {workflow.transitions.length === 0 && (
-                <tr><td colSpan={7} className="px-2 py-4 text-center text-xs text-muted-foreground">전이가 없습니다. «전이 추가»로 시작하세요.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+      {/* 어느 상태로도 오갈 수 없는 상태 — 저장 전에 이름으로 짚어 준다 */}
+      {workflow.orphanedStatusIds.length > 0 && (
+        <p className="m-0 flex items-start gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2 text-body-sm text-warning">
+          <Icon paths={icons.warning} size={14} className="mt-0.5 flex-none" />
+          <span>
+            {workflow.orphanedStatusIds.map((id) => statusMap.get(id) ?? id).join(' · ')}
+            {' '}— 드나드는 전이가 없어 이슈가 들어가면 나올 수 없습니다.
+          </span>
+        </p>
+      )}
 
-        {/* 상세 — 조건/검증/후처리 3탭 */}
-        {selected && (
-          <aside className="w-80 flex-none border-l border-border bg-panel p-4" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-            <div className="mb-3 flex gap-1">
-              {(['conditions', 'validators', 'postFunctions'] as const).map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  className={cn('rounded px-2 py-1 text-xs', tab === t ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-inset')}
-                >
-                  {t === 'conditions' ? '조건' : t === 'validators' ? '검증' : '후처리'}
-                </button>
-              ))}
-            </div>
-
-            {/* 시작·도착 상태 선택 */}
-            <div className="mb-3 space-y-2">
-              <div>
-                <label className="text-xs text-muted-foreground">시작 상태</label>
-                <select
-                  value={selected.fromStatusId}
-                  onChange={(e) => updateTransition(selectedIdx, { fromStatusId: e.target.value })}
-                  className="w-full rounded border border-border bg-inset px-2 py-1 text-sm"
-                >
-                  {workflow.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs text-muted-foreground">도착 상태</label>
-                <select
-                  value={selected.toStatusId}
-                  onChange={(e) => updateTransition(selectedIdx, { toStatusId: e.target.value })}
-                  className="w-full rounded border border-border bg-inset px-2 py-1 text-sm"
-                >
-                  {workflow.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-            </div>
-
-            {/* 조건 탭 */}
-            {tab === 'conditions' && (
-              <div className="space-y-2">
-                {selected.conditions.map((c, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <select
-                      value={c.type}
-                      onChange={(e) => {
-                        const next = [...selected.conditions]
-                        next[i] = { ...c, type: e.target.value }
-                        updateTransition(selectedIdx, { conditions: next })
-                      }}
-                      className="flex-1 rounded border border-border bg-inset px-2 py-1 text-xs"
-                    >
-                      <option value="role">역할</option>
-                      <option value="assignee_self">담당자 본인</option>
-                      <option value="reporter_self">보고자 본인</option>
-                      <option value="has_assignee">담당자 있음</option>
-                    </select>
-                    {c.type === 'role' && (
-                      <select
-                        value={c.role ?? 'admin'}
-                        onChange={(e) => {
-                          const next = [...selected.conditions]
-                          next[i] = { ...c, role: e.target.value }
-                          updateTransition(selectedIdx, { conditions: next })
-                        }}
-                        className="rounded border border-border bg-inset px-1 py-1 text-xs"
-                      >
-                        <option value="admin">관리자</option>
-                        <option value="lead">팀장</option>
-                        <option value="member">팀원</option>
-                      </select>
-                    )}
-                    <button onClick={() => {
-                      updateTransition(selectedIdx, { conditions: selected.conditions.filter((_, j) => j !== i) })
-                    }} className="text-xs text-muted-foreground">✕</button>
-                  </div>
-                ))}
-                <button onClick={() => updateTransition(selectedIdx, { conditions: [...selected.conditions, { type: 'role', role: 'member' }] })} className="text-xs text-accent">+ 조건 추가</button>
-                <p className="text-xs text-muted-foreground">조건은 AND로 결합됩니다. 미충족 시 전이가 선택지에 보이지 않습니다.</p>
-              </div>
-            )}
-
-            {/* 검증 탭 */}
-            {tab === 'validators' && (
-              <div className="space-y-2">
-                {selected.validators.map((v, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <select
-                      value={v.type}
-                      onChange={(e) => {
-                        const next = [...selected.validators]
-                        next[i] = { ...v, type: e.target.value }
-                        updateTransition(selectedIdx, { validators: next })
-                      }}
-                      className="flex-1 rounded border border-border bg-inset px-2 py-1 text-xs"
-                    >
-                      <option value="field_required">필수 필드</option>
-                      <option value="dod_checked">완료 조건 체크</option>
-                      <option value="size_required">크기 추정</option>
-                    </select>
-                    {v.type === 'field_required' && (
-                      <select
-                        value={v.field ?? 'assigneeId'}
-                        onChange={(e) => {
-                          const next = [...selected.validators]
-                          next[i] = { ...v, field: e.target.value }
-                          updateTransition(selectedIdx, { validators: next })
-                        }}
-                        className="rounded border border-border bg-inset px-1 py-1 text-xs"
-                      >
-                        <option value="assigneeId">담당자</option>
-                        <option value="size">크기</option>
-                        <option value="description">설명</option>
-                      </select>
-                    )}
-                    <button onClick={() => {
-                      updateTransition(selectedIdx, { validators: selected.validators.filter((_, j) => j !== i) })
-                    }} className="text-xs text-muted-foreground">✕</button>
-                  </div>
-                ))}
-                <button onClick={() => updateTransition(selectedIdx, { validators: [...selected.validators, { type: 'field_required', field: 'assigneeId' }] })} className="text-xs text-accent">+ 검증 추가</button>
-                <p className="text-xs text-muted-foreground">검증 미충족 시 차단 + 사유 목록이 표시됩니다. (422)</p>
-              </div>
-            )}
-
-            {/* 후처리 탭 */}
-            {tab === 'postFunctions' && (
-              <div className="space-y-2">
-                {selected.postFunctions.map((p, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <select
-                      value={p.type}
-                      onChange={(e) => {
-                        const next = [...selected.postFunctions]
-                        next[i] = { ...p, type: e.target.value }
-                        updateTransition(selectedIdx, { postFunctions: next })
-                      }}
-                      className="flex-1 rounded border border-border bg-inset px-2 py-1 text-xs"
-                    >
-                      <option value="set_done_at">완료 일시 설정</option>
-                      <option value="clear_assignee">담당자 제거</option>
-                    </select>
-                    <button onClick={() => {
-                      updateTransition(selectedIdx, { postFunctions: selected.postFunctions.filter((_, j) => j !== i) })
-                    }} className="text-xs text-muted-foreground">✕</button>
-                  </div>
-                ))}
-                <button onClick={() => updateTransition(selectedIdx, { postFunctions: [...selected.postFunctions, { type: 'set_done_at' }] })} className="text-xs text-accent">+ 후처리 추가</button>
-                <p className="text-xs text-muted-foreground">후처리 실패 시 전이 자체가 롤백됩니다.</p>
-              </div>
-            )}
-          </aside>
-        )}
+      <div className="flex items-center gap-2">
+        <span className="font-mono text-mono-sm text-ink-secondary">전이 {workflow.transitions.length}개</span>
+        <div className="flex-1" />
+        <button onClick={addTransition} className={btnCls}>전이 추가</button>
+        <button
+          onClick={() => void onSave()}
+          disabled={!dirty || saving}
+          className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+        >
+          {saving ? '저장 중' : '저장'}
+        </button>
       </div>
 
-      {/* 영향 요약 모달 */}
-      {showImpact && impact && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim" onClick={() => setShowImpact(false)}>
-          <div className="w-96 space-y-3 rounded-lg bg-panel p-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-sm font-semibold text-foreground">저장 전 영향 요약</h3>
-            <p className="text-sm text-foreground">{impact.message}</p>
-            {impact.strandedCount > 0 && (
-              <p className="rounded-md bg-warning-surface px-3 py-2 text-body-sm text-warning">⚠ {impact.strandedCount}건이 갈 곳이 없어집니다.</p>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-body-sm">
+          <thead>
+            <tr className="border-b border-line text-left">
+              {['이름', '시작', '도착', TAB_LABEL.conditions, TAB_LABEL.validators, TAB_LABEL.postFunctions, ''].map((h, i) => (
+                <th key={i} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {workflow.transitions.map((t, idx) => (
+              <tr
+                key={idx}
+                onClick={() => setSelectedIdx(idx)}
+                aria-selected={selectedIdx === idx}
+                className={cn('cursor-pointer border-b border-line', selectedIdx === idx ? 'bg-inset' : 'hover:bg-inset')}
+              >
+                <td className="px-2 py-1.5">
+                  <input
+                    value={t.name}
+                    onChange={(e) => updateTransition(idx, { name: e.target.value })}
+                    aria-label={`전이 ${idx + 1} 이름`}
+                    className={inputCls}
+                  />
+                </td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-ink-secondary">{statusMap.get(t.fromStatusId) ?? t.fromStatusId}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-ink-secondary">{statusMap.get(t.toStatusId) ?? t.toStatusId}</td>
+                <td className="px-2 py-1.5 text-center font-mono text-mono-sm text-ink-secondary">{t.conditions.length}</td>
+                <td className="px-2 py-1.5 text-center font-mono text-mono-sm text-ink-secondary">{t.validators.length}</td>
+                <td className="px-2 py-1.5 text-center font-mono text-mono-sm text-ink-secondary">{t.postFunctions.length}</td>
+                <td className="px-2 py-1.5">
+                  <button
+                    onClick={(e) => { e.stopPropagation(); removeTransition(idx) }}
+                    className="rounded-md px-1.5 py-0.5 text-label text-ink-secondary hover:bg-danger-surface hover:text-danger"
+                  >
+                    삭제
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {workflow.transitions.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-2 py-6 text-center text-body-sm text-ink-secondary">
+                  전이가 없습니다. «전이 추가»로 시작하세요.
+                </td>
+              </tr>
             )}
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setShowImpact(false)} className="rounded px-3 py-1.5 text-sm text-muted-foreground">취소</button>
-              <button onClick={() => void confirmSave()} className="rounded bg-accent px-3 py-1.5 text-sm text-accent-foreground">저장</button>
+          </tbody>
+        </table>
+      </div>
+
+      {/*
+        상세는 표 **아래**다. 옆에 붙이면 이 탭의 폭(max-w-3xl)에서 표가 반으로
+        줄어 상태 이름이 잘린다.
+      */}
+      {selected && (
+        <section className="rounded-lg border border-line bg-panel p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="m-0 text-body-sm font-semibold text-foreground">«{selected.name}» 상세</h3>
+            <div className="flex-1" />
+            <button onClick={() => setSelectedIdx(-1)} className={btnCls}>닫기</button>
+          </div>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-label text-ink-secondary">시작 상태</span>
+              <select
+                value={selected.fromStatusId}
+                onChange={(e) => updateTransition(selectedIdx, { fromStatusId: e.target.value })}
+                className={cn(inputCls, 'mt-1')}
+              >
+                {workflow.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-label text-ink-secondary">도착 상태</span>
+              <select
+                value={selected.toStatusId}
+                onChange={(e) => updateTransition(selectedIdx, { toStatusId: e.target.value })}
+                className={cn(inputCls, 'mt-1')}
+              >
+                {workflow.statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </label>
+          </div>
+
+          <div className="mt-3 flex gap-1" role="group" aria-label="전이 상세">
+            {(Object.keys(TAB_LABEL) as Tab[]).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                aria-pressed={tab === t}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-label',
+                  tab === t ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset',
+                )}
+              >
+                {TAB_LABEL[t]}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'conditions' && (
+            <div className="mt-2 flex flex-col gap-2">
+              {selected.conditions.map((c, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={c.type}
+                    onChange={(e) => {
+                      const next = [...selected.conditions]
+                      next[i] = { ...c, type: e.target.value }
+                      updateTransition(selectedIdx, { conditions: next })
+                    }}
+                    aria-label={`조건 ${i + 1}`}
+                    className={cn(inputCls, 'flex-1')}
+                  >
+                    <option value="role">이 역할인 사람</option>
+                    <option value="assignee_self">담당자 본인</option>
+                    <option value="reporter_self">보고자 본인</option>
+                    <option value="has_assignee">담당자가 있을 때</option>
+                  </select>
+                  {c.type === 'role' && (
+                    <select
+                      value={c.role ?? 'admin'}
+                      onChange={(e) => {
+                        const next = [...selected.conditions]
+                        next[i] = { ...c, role: e.target.value }
+                        updateTransition(selectedIdx, { conditions: next })
+                      }}
+                      aria-label={`조건 ${i + 1} 역할`}
+                      className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
+                    >
+                      <option value="admin">관리자</option>
+                      <option value="lead">팀장</option>
+                      <option value="member">팀원</option>
+                    </select>
+                  )}
+                  <button
+                    onClick={() => updateTransition(selectedIdx, { conditions: selected.conditions.filter((_, j) => j !== i) })}
+                    aria-label={`조건 ${i + 1} 삭제`}
+                    className={btnCls}
+                  >
+                    삭제
+                  </button>
+                </div>
+              ))}
+              <button
+                onClick={() => updateTransition(selectedIdx, { conditions: [...selected.conditions, { type: 'role', role: 'member' }] })}
+                className={cn(btnCls, 'self-start')}
+              >
+                조건 추가
+              </button>
+              <p className="m-0 text-label text-ink-secondary">
+                하나라도 어긋나면 이 전이가 선택지에 보이지 않습니다.
+              </p>
+            </div>
+          )}
+
+          {tab === 'validators' && (
+            <div className="mt-2 flex flex-col gap-2">
+              {selected.validators.map((v, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={v.type}
+                    onChange={(e) => {
+                      const next = [...selected.validators]
+                      next[i] = { ...v, type: e.target.value }
+                      updateTransition(selectedIdx, { validators: next })
+                    }}
+                    aria-label={`검사 ${i + 1}`}
+                    className={cn(inputCls, 'flex-1')}
+                  >
+                    <option value="field_required">이 값이 채워져 있을 것</option>
+                    <option value="dod_checked">완료 조건이 모두 체크되어 있을 것</option>
+                    <option value="size_required">크기가 정해져 있을 것</option>
+                  </select>
+                  {v.type === 'field_required' && (
+                    <select
+                      value={v.field ?? 'assigneeId'}
+                      onChange={(e) => {
+                        const next = [...selected.validators]
+                        next[i] = { ...v, field: e.target.value }
+                        updateTransition(selectedIdx, { validators: next })
+                      }}
+                      aria-label={`검사 ${i + 1} 필드`}
+                      className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
+                    >
+                      <option value="assigneeId">담당</option>
+                      <option value="size">크기</option>
+                      <option value="description">설명</option>
+                    </select>
+                  )}
+                  <button
+                    onClick={() => updateTransition(selectedIdx, { validators: selected.validators.filter((_, j) => j !== i) })}
+                    aria-label={`검사 ${i + 1} 삭제`}
+                    className={btnCls}
+                  >
+                    삭제
+                  </button>
+                </div>
+              ))}
+              <button
+                onClick={() => updateTransition(selectedIdx, { validators: [...selected.validators, { type: 'field_required', field: 'assigneeId' }] })}
+                className={cn(btnCls, 'self-start')}
+              >
+                검사 추가
+              </button>
+              <p className="m-0 text-label text-ink-secondary">
+                채워지지 않으면 옮기기가 막힙니다.
+              </p>
+            </div>
+          )}
+
+          {tab === 'postFunctions' && (
+            <div className="mt-2 flex flex-col gap-2">
+              {selected.postFunctions.map((p, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={p.type}
+                    onChange={(e) => {
+                      const next = [...selected.postFunctions]
+                      next[i] = { ...p, type: e.target.value }
+                      updateTransition(selectedIdx, { postFunctions: next })
+                    }}
+                    aria-label={`할 일 ${i + 1}`}
+                    className={cn(inputCls, 'flex-1')}
+                  >
+                    <option value="set_done_at">완료 일시를 남긴다</option>
+                    <option value="clear_assignee">담당을 비운다</option>
+                  </select>
+                  <button
+                    onClick={() => updateTransition(selectedIdx, { postFunctions: selected.postFunctions.filter((_, j) => j !== i) })}
+                    aria-label={`할 일 ${i + 1} 삭제`}
+                    className={btnCls}
+                  >
+                    삭제
+                  </button>
+                </div>
+              ))}
+              <button
+                onClick={() => updateTransition(selectedIdx, { postFunctions: [...selected.postFunctions, { type: 'set_done_at' }] })}
+                className={cn(btnCls, 'self-start')}
+              >
+                할 일 추가
+              </button>
+              <p className="m-0 text-label text-ink-secondary">
+                실패하면 상태도 옮겨지지 않습니다.
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {showImpact && impact && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+          role="dialog" aria-modal="true" aria-label="저장 전 영향"
+          onClick={() => setShowImpact(false)}
+        >
+          <div className="w-full max-w-md rounded-xl border border-line bg-panel p-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="m-0 text-body font-semibold text-foreground">저장하면 이렇게 됩니다</h3>
+            <p className="m-0 mt-2 text-body-sm text-foreground">{impact.message}</p>
+            {impact.strandedCount > 0 && (
+              <p className="m-0 mt-2 flex items-center gap-2 rounded-md bg-warning-surface px-3 py-2 text-body-sm text-warning">
+                <Icon paths={icons.warning} size={14} className="flex-none" />
+                이슈 {impact.strandedCount}건이 갈 곳이 없어집니다.
+              </p>
+            )}
+            <div className="mt-3 flex justify-end gap-2">
+              <button onClick={() => setShowImpact(false)} className={btnCls}>취소</button>
+              <button
+                onClick={() => void confirmSave()}
+                disabled={saving}
+                className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+              >
+                {saving ? '저장 중' : '저장'}
+              </button>
             </div>
           </div>
         </div>

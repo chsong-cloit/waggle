@@ -29,19 +29,26 @@ type Tab =
   | 'general' | 'statuses' | 'workflow' | 'types' | 'fields'
   | 'screens' | 'board' | 'permissions' | 'notifications' | 'automation' | 'components' | 'mcp'
 
+/**
+ * 탭 설명은 **여기서 무엇을 하는지** 한 줄로만 말한다.
+ *
+ * 예전에는 「승인 파이프라인의 선행 평가자입니다」·「타입을 추가해도 계층은 3단
+ * 그대로입니다」처럼 내부 구조를 적어 뒀다. 그건 이 탭을 만든 사람에게 하는 말이지
+ * 여는 사람에게 하는 말이 아니다 — 읽어도 무엇을 눌러야 할지 모른다.
+ */
 const TAB: Array<{ id: Tab; label: string; desc: string }> = [
-  { id: 'general', label: '일반', desc: '프로젝트의 이름과 이슈 키 형식을 정합니다.' },
+  { id: 'general', label: '일반', desc: '프로젝트 이름과 이슈 키 형식을 정합니다.' },
   { id: 'statuses', label: '상태', desc: '이슈가 놓일 자리를 정합니다. 여기서 정한 것이 보드의 열이 됩니다.' },
-  { id: 'workflow', label: '워크플로', desc: '전이 규칙과 각 전이의 조건·검증·후처리를 정합니다.' },
-  { id: 'types', label: '이슈 타입', desc: '타입을 추가해도 계층은 3단 그대로입니다.' },
-  { id: 'fields', label: '필드', desc: '팀이 직접 정의하는 필드입니다.' },
-  { id: 'screens', label: '화면 배치', desc: '이슈 타입마다 어떤 필드를 어느 순서로 보일지 정합니다.' },
-  { id: 'board', label: '보드', desc: '보드의 구성을 정합니다. 바꾸면 보드에 즉시 반영됩니다.' },
-  { id: 'permissions', label: '권한', desc: '역할마다 어떤 행위가 허용되는지 정합니다. 승인 파이프라인의 선행 평가자입니다.' },
-  { id: 'notifications', label: '알림', desc: '어떤 이벤트가 누구에게 가는지 정합니다. 별도 발송 채널을 만들지 않습니다.' },
-  { id: 'automation', label: '자동화', desc: '규칙이 일으키는 행위도 승인 파이프라인을 그대로 지납니다.' },
-  { id: 'components', label: '컴포넌트', desc: '프로젝트 내부 구획입니다. 질의·자동화 조건으로 쓸 수 있습니다.' },
-  { id: 'mcp', label: '바깥 도구', desc: '팀의 코딩 세션이 함께 쓰는 MCP 서버입니다. 부작용을 밝힌 도구는 사람이 승인해야 나갑니다.' },
+  { id: 'workflow', label: '워크플로', desc: '어느 상태에서 어느 상태로 옮길 수 있는지 정합니다.' },
+  { id: 'types', label: '이슈 타입', desc: '스토리·태스크·버그 같은 이슈 종류를 정합니다.' },
+  { id: 'fields', label: '필드', desc: '팀이 직접 만드는 입력 칸입니다.' },
+  { id: 'screens', label: '화면 배치', desc: '이슈 타입마다 어떤 칸을 어느 순서로 보일지 정합니다.' },
+  { id: 'board', label: '보드', desc: '보드의 묶음 기준·상한·카드에 보일 값을 정합니다.' },
+  { id: 'permissions', label: '권한', desc: '역할마다 무엇을 할 수 있는지 정합니다.' },
+  { id: 'notifications', label: '알림', desc: '어떤 일이 누구에게 가는지 정합니다.' },
+  { id: 'automation', label: '자동화', desc: '어떤 일이 생겼을 때 자동으로 할 것을 정합니다.' },
+  { id: 'components', label: '컴포넌트', desc: '프로젝트를 나누는 이름표입니다.' },
+  { id: 'mcp', label: 'MCP', desc: '팀의 코딩 세션이 함께 쓰는 바깥 도구입니다.' },
 ]
 
 const CATEGORY: Array<{ id: StatusCategory; label: string }> = [
@@ -85,9 +92,7 @@ export function ProjectSettings() {
       <div className="min-h-0 min-w-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-4">
           <div>
-            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">
-              프로젝트 설정 · 이 프로젝트가 어떻게 굴러가는지의 정의
-            </p>
+            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">프로젝트 설정</p>
             <h1 className="m-0 mt-1 text-heading text-foreground">{TAB.find((t) => t.id === tab)!.label}</h1>
             <p className="m-0 mt-1 text-body-sm text-ink-secondary">{TAB.find((t) => t.id === tab)!.desc}</p>
           </div>
@@ -135,7 +140,7 @@ function OfflineBanner() {
   return (
     <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2 text-body-sm text-warning">
       <Icon paths={icons.warning} size={15} className="flex-none" />
-      서버에 연결할 수 없어 설정을 바꿀 수 없습니다. 지금 값은 마지막으로 저장된 내용입니다.
+      서버에 연결할 수 없어 설정을 바꿀 수 없습니다.
     </p>
   )
 }
@@ -267,7 +272,7 @@ function NewProject() {
     <div className="flex flex-col gap-2 border-t border-line pt-4">
       <p className="m-0 text-label text-ink-secondary">새 프로젝트</p>
       {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
-      {made && <p className="m-0 text-body-sm text-success">«{made}» 를 만들었습니다. 상태·전이·이슈 타입이 함께 섰습니다.</p>}
+      {made && <p className="m-0 text-body-sm text-success">«{made}» 를 만들었습니다. 바로 쓸 수 있습니다.</p>}
       <div className="flex gap-2">
         <input
           value={name} onChange={(e) => setName(e.target.value)} placeholder="프로젝트 이름"
@@ -279,7 +284,7 @@ function NewProject() {
           className="w-28 rounded-md border border-border bg-inset px-3 py-2 font-mono text-body text-foreground"
         />
       </div>
-      <p className="m-0 text-caption text-ink-secondary">키는 나중에 바꿀 수 없습니다 — 이슈 이름에 그대로 붙습니다.</p>
+      <p className="m-0 text-caption text-ink-secondary">키는 나중에 바꿀 수 없습니다.</p>
       <div className="flex gap-2">
         <button
           type="button"
@@ -425,10 +430,15 @@ function StatusesTab({ projectId }: { projectId: string }) {
               >아래로</button>
 
               {stranded > 0 ? (
-                // 이동 대상 드롭다운은 그리지 않는다 — 저장 페이로드에 moveTo 가 없다. 경고까지만.
-                <span className="flex flex-none items-center gap-1 text-label text-warning">
-                  <Icon paths={icons.warning} size={13} />
-                  이 상태에 이슈 {stranded}건이 있습니다. 어디로 옮길지 먼저 고르세요.
+                /*
+                  이동 대상 드롭다운은 그리지 않는다 — 저장 페이로드에 `moveTo` 가 없다.
+                  그래서 문구도 «어디로 옮길지 먼저 고르세요» 라고 하면 안 된다.
+                  여기에 고를 자리가 없으니, 그건 있지도 않은 컨트롤을 찾게 만드는 말이다.
+                  좁은 줄에서 밀려나지 않게 `flex-none` 도 뗀다.
+                */
+                <span className="flex min-w-0 items-start gap-1 text-label text-warning">
+                  <Icon paths={icons.warning} size={13} className="mt-0.5 flex-none" />
+                  <span>이슈 {stranded}건이 여기 있어 지울 수 없습니다. 보드에서 먼저 옮기세요.</span>
                 </span>
               ) : (
                 <button
@@ -449,13 +459,13 @@ function StatusesTab({ projectId }: { projectId: string }) {
         >
           상태 추가
         </button>
-        <p className="m-0 mt-2 text-caption text-ink-secondary">완료 판정은 상태 이름이 아니라 범주로 합니다.</p>
+        <p className="m-0 mt-2 text-caption text-ink-secondary">«완료»로 분류한 상태에 들어가면 끝난 것으로 봅니다.</p>
       </div>
 
       {noDone && (
         <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-danger-surface px-3 py-2 text-body-sm text-danger">
           <Icon paths={icons.warning} size={15} className="flex-none" />
-          완료 범주인 상태가 최소 하나 있어야 합니다.
+          «완료»로 분류한 상태가 최소 하나 있어야 합니다.
         </p>
       )}
 

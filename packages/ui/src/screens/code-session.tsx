@@ -7,6 +7,8 @@ import { useSlashSkills } from '@/components/slash-skills'
 import { Icon, icons } from '@/components/icon'
 import { Markdown } from '@/components/markdown'
 import { AutoTextarea, CopyButton } from '@/components/primitives'
+import { DocPins } from '@/components/doc-pins'
+import { DocReport } from '@/components/doc-report'
 
 /**
  * `code-session` — 코딩 세션(R-48~R-6F). 시안 Code1~Code9.
@@ -68,7 +70,10 @@ interface Checkpoint {
 interface Progress { path: string; content: string; hasProgress: boolean }
 interface ContextRef { id: string; title?: string | null; key?: string | null; link?: string | null }
 interface Context {
+  /** 사람이 고정한 팀 문서. 나머지는 턴마다 요청에 맞춰 고른다. */
   docs: Array<ContextRef & { kind: string }>
+  /** 이 세션이 닿는 팀 문서(이 에픽 + 전체 공통의 승인본) 수. */
+  docScope?: number
   issues: ContextRef[]
   comments: Array<{ id: string }>
   notes: ContextRef[]
@@ -84,7 +89,11 @@ interface EpicRow { id: string; title: string }
 interface RunArtifact { id: string; kind: string; payload: Record<string, unknown>; accepted: boolean; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }
 interface RunDetail {
   id: string; kind: string; state: string; terminalReason: string | null
-  steps: Array<{ id: string; seq: number; kind: string; label: string; state: string; detail: unknown }>
+  steps: Array<{
+    id: string; seq: number; kind: string; label: string; state: string; detail: unknown
+    startedAt: string; endedAt: string | null
+  }>
+  startedAt?: string; endedAt?: string | null
   artifacts: RunArtifact[]
 }
 
@@ -119,7 +128,7 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
        */
       setState(serverSaysAttached
         ? { on: true, reason: null }
-        : { on: false, reason: '이 컴퓨터의 앱이 붙어 있지 않습니다. 데스크탑 앱을 켜면 이 창에서도 파일 도구가 돕니다.' })
+        : { on: false, reason: '데스크탑 앱을 켜야 파일을 읽을 수 있습니다.' })
       return
     }
     if (!workPath) {
@@ -141,7 +150,7 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
     void bridge.startBroker(base, token, workPath)
       .then(() => { if (alive) setState({ on: true, reason: null }) })
       .catch((e: unknown) => {
-        if (alive) setState({ on: false, reason: `로컬 브로커를 켜지 못했습니다 — ${String(e)}` })
+        if (alive) setState({ on: false, reason: `데스크탑 앱에 붙지 못했습니다 — ${String(e)}` })
       })
 
     /**
@@ -160,7 +169,7 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
       void bridge.brokerStatus().then((s) => {
         if (!alive) return
         if (!s.running) {
-          setState({ on: false, reason: s.error ?? '로컬 브로커 연결이 끊겼습니다.' })
+          setState({ on: false, reason: s.error ?? '데스크탑 앱 연결이 끊겼습니다.' })
           return
         }
         const open = s.workdirs ?? (s.workdir ? [s.workdir] : [])
@@ -186,7 +195,7 @@ function sameFolder(a: string, b: string): boolean {
 }
 
 const INDEX_STATE_LABEL: Record<string, string> = {
-  none: '아직 만들지 않음', building: '만드는 중', ready: '완료', degraded: '저하 — 문자열 검색만',
+  none: '아직 만들지 않음', building: '만드는 중', ready: '완료', degraded: '일부만 색인됨 — 문자열 검색만',
 }
 
 export function CodeSession() {
@@ -352,7 +361,7 @@ function SessionLink({ s, on, onClick }: { s: Session; on: boolean; onClick: () 
     <button
       onClick={onClick}
       aria-current={on ? 'page' : undefined}
-      title={s.running ? '도는 중입니다' : undefined}
+      title={s.running ? '실행 중입니다' : undefined}
       /* `relative` 는 장식이 아니다 — 아래 `sr-only` 때문이다.
          `sr-only` 는 `position: absolute` 인데 positioned 조상이 없으면 컨테이닝 블록이
          **페이지**가 된다. 그러면 목록의 `overflow-y-auto` 가 잘라 주지 못해, 목록이
@@ -395,7 +404,7 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
             <>
               <p className="m-0 mt-2 text-body-sm text-foreground">먼저 에픽이 있어야 합니다.</p>
               <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-                세션의 컨텍스트 범위는 에픽 단위입니다 — 에픽이 없으면 참조 범위를 정할 수 없습니다.
+                세션은 에픽 하나를 맥락으로 씁니다.
               </p>
               <div className="mt-3 flex justify-end gap-2">
                 <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">닫기</button>
@@ -542,7 +551,7 @@ function SessionView({
         `/api/sessions/${sessionId}/turns`, { input: input.trim() },
       )
       setInput('')
-      if (r.steered) setNote(r.note ?? '진행 중인 작업은 유지되고, 다음 판단부터 반영됩니다.')
+      if (r.steered) setNote(r.note ?? '다음 판단부터 반영됩니다.')
       await load()
       // 목록의 «도는 중» 표식도 바로 켜지게 한다 — 내가 방금 보낸 것부터 안 보이면 이상하다
       onChanged()
@@ -677,7 +686,7 @@ function SessionView({
                     {turns.length === 0
                       ? (
                         <p className="m-0 text-body-sm text-ink-secondary">
-                          무엇을 할지 입력하세요. 읽기는 별도 승인이 필요 없습니다 — 폴더 승인에 포함됩니다.
+                          무엇을 할지 입력하세요.
                         </p>
                       )
                       : (
@@ -703,7 +712,7 @@ function SessionView({
                 {session.planMode && (
                   <p className="m-0 mb-2 flex items-center gap-2 rounded-md border border-dashed border-line-strong bg-inset px-2.5 py-1.5 text-body-sm text-foreground">
                     <Icon paths={icons.lock} size={13} className="flex-none text-ink-secondary" />
-                    계획 모드 — 편집·실행 도구가 제공되지 않습니다. 요청이 거절되는 것이 아니라 호출 자체가 불가능합니다.
+                    계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.
                   </p>
                 )}
                 <div className="relative flex gap-2">
@@ -782,6 +791,8 @@ const TURN_STATE_LABEL: Record<string, string> = {
 function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: string; onChanged: () => void }) {
   const [run, setRun] = useState<RunDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  /** 사람이 이 턴의 갈래 조사를 접었는가 — 서버가 받은 즉시 버튼이 그렇게 보인다. */
+  const [probesOff, setProbesOff] = useState(false)
 
   /**
    * 이 턴의 실행 상태를 **끝날 때까지 따라간다.**
@@ -796,7 +807,7 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
   /**
    * 이 턴의 실행을 **다시 읽는다.**
    *
-   * 승인 버튼(명령 실행·편집 반영·바깥 도구 호출)을 누르면 서버는 산출물을 고치는데,
+   * 승인 버튼(명령 실행·편집 반영·MCP 호출)을 누르면 서버는 산출물을 고치는데,
    * 위의 폴링은 실행이 끝난 뒤(`done`) 멈춰 있다 — 그래서 눌러도 카드가 그대로였다.
    * **누르고 아무 일도 안 일어나는 것처럼 보이는 것**이 여기서 제일 나쁜 결과다.
    */
@@ -823,7 +834,9 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
       } catch {
         if (alive) setRun(null)
       }
-      timer = setTimeout(tick, 1500)
+      // 도는 동안은 자주 본다 — 생각이 한 줄씩 자라는 것이 보여야 «흐른다»고 느낀다.
+      // 1.5초에 한 번이면 글이 덩어리로 툭툭 나타나고, 그건 스트림이 아니라 새로고침이다.
+      timer = setTimeout(tick, 700)
     }
     void tick()
 
@@ -861,20 +874,28 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
             {!done && (
               <div className="mb-2 flex items-center gap-2">
                 <span className="text-body-sm text-ink-secondary">{RUN_STATE_LABEL[run.state] ?? run.state}</span>
+                {/* 얼마나 붙잡고 있는지 — 「몇 분이나 물고 있는 건지 모르겠다」는 여기서 답한다 */}
+                {run.startedAt && <Elapsed from={run.startedAt} to={null} live />}
                 {run.terminalReason && <span className="text-body-sm text-warning">{run.terminalReason}</span>}
                 {/*
                   **둘은 다른 일이다.** 「탐색 중지」는 갈래 조사만 접고 턴은 계속 돈다.
                   예전에는 이것만 있어서, 실행이 죽은 채 `running` 으로 굳은 턴을
                   화면에서 끝낼 방법이 없었다 — 세션을 통째로 닫는 것 말고는.
                 */}
+                {/*
+                  누른 것은 **바로** 보여야 한다. 루프는 다음 도구 호출 경계에서 접는데,
+                  그때까지 버튼이 멀쩡히 눌리는 모습이면 사람은 또 누르고, 또 눌러도
+                  그대로인 것을 보게 된다 — 서버가 받았다는 것만이라도 즉시 말한다.
+                */}
                 <button
                   onClick={async () => {
-                    try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); onChanged() }
+                    try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); setProbesOff(true); onChanged() }
                     catch (e) { setErr((e as ApiError).message) }
                   }}
-                  className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                  disabled={probesOff}
+                  className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  탐색 중지
+                  {probesOff ? '탐색 접음' : '탐색 중지'}
                 </button>
                 {turn.state === 'running' && (
                   <button
@@ -900,10 +921,15 @@ function TurnBlock({ turn, sessionId, onChanged }: { turn: Turn; sessionId: stri
                 다만 **끝난 뒤에는 접는다.** 도는 동안에는 이게 유일한 소식이라 펴 두고,
                 답이 나온 뒤에도 펴 두면 답이 늘 열두 줄 아래에서 시작한다. */}
             {run.steps.length > 0 && <Steps steps={run.steps} defaultOpen={!done} />}
+            {done && run.startedAt && run.endedAt && (
+              <p className="m-0 mb-2 text-label text-ink-secondary">
+                이 턴에 걸린 시간 — <Elapsed from={run.startedAt} to={run.endedAt} live={false} inline />
+              </p>
+            )}
 
             {run.artifacts.map((a) => (
               <ArtifactBlock
-                key={a.id} turnId={turn.id} sessionId={sessionId} artifact={a}
+                key={a.id} turnId={turn.id} artifact={a} live={!done}
                 onChanged={() => { void reload(); onChanged() }} onError={setErr}
               />
             ))}
@@ -947,14 +973,90 @@ function Steps({ steps, defaultOpen }: { steps: RunDetail['steps']; defaultOpen:
       </button>
       <ol className="m-0 mt-1 list-none rounded-lg border border-line">
         {steps.map((s) => (
-          <li key={s.id} className="flex items-start gap-2 border-b border-line px-2.5 py-1.5 text-body-sm last:border-b-0">
-            <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
-            <span className="flex-1 text-foreground">{s.label}</span>
-            <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
+          <li key={s.id} className="border-b border-line px-2.5 py-1.5 text-body-sm last:border-b-0">
+            <div className="flex items-start gap-2">
+              <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
+              <span className="flex-1 text-foreground">{s.label}</span>
+              {/* 어느 단계가 오래 걸렸는지 — 이게 없으면 「몇 분이나 물고 있나」에 아무도 답 못 한다 */}
+              <Elapsed from={s.startedAt} to={s.endedAt} live={s.state === 'running'} />
+              <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
+            </div>
+            {s.kind === 'think' && <Think detail={s.detail} running={s.state === 'running'} />}
+            {s.kind === 'note' && <DocReport detail={s.detail} />}
           </li>
         ))}
       </ol>
     </div>
+  )
+}
+
+/**
+ * **모델이 답하기 전에 한 생각.**
+ *
+ * 이게 없을 때 화면은 「실행 중」 넉 자였다. 추론 모델은 첫 도구 호출까지 수십 초를
+ * 쓰는데, 그동안 멈춘 턴과 생각하는 턴이 **화면에서 똑같이 생겼다.**
+ *
+ * 답이 아니라 과정이므로 본문처럼 크게 두지 않는다 — 접힌 칸 안에서 흐르고, 도는
+ * 동안에는 끝을 따라간다. 사람이 위로 올려 읽고 있으면 따라가지 않는다: 읽는 중에
+ * 바닥으로 끌려 내려가는 것만큼 성가신 것이 없다.
+ */
+function Think({ detail, running }: { detail: unknown; running: boolean }) {
+  const text = String((detail as { text?: unknown } | null)?.text ?? '')
+  const box = useRef<HTMLDivElement | null>(null)
+  const stick = useRef(true)
+
+  useEffect(() => {
+    const el = box.current
+    if (!el || !running || !stick.current) return
+    el.scrollTop = el.scrollHeight
+  }, [text, running])
+
+  if (!text.trim()) {
+    return <p className="m-0 mt-1 pl-6 text-label text-ink-secondary">…</p>
+  }
+
+  return (
+    <div
+      ref={box}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+      }}
+      className="mt-1 max-h-44 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-line pl-2.5 font-mono text-mono-sm leading-relaxed text-ink-secondary"
+    >
+      {text}
+    </div>
+  )
+}
+
+/**
+ * 걸린 시간 한 조각.
+ *
+ * **도는 동안에는 흐른다.** 멈춰 있는 숫자는 「이게 지금 도는 건가」를 답해 주지
+ * 못하고, 그 물음이 바로 사람이 답답해하던 것이다. 끝난 것은 확정된 시간을 적는다.
+ *
+ * 1초 아래는 안 적는다 — 파일 하나 읽는 데 걸린 40ms 는 소식이 아니다.
+ */
+function Elapsed({ from, to, live, inline }: { from: string; to: string | null; live: boolean; inline?: boolean }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!live) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [live])
+
+  const start = Date.parse(from)
+  const end = to ? Date.parse(to) : now
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null
+  const sec = Math.max(0, (end - start) / 1000)
+  if (!live && sec < 1) return null
+
+  const text = sec < 60 ? `${sec.toFixed(sec < 10 ? 1 : 0)}초` : `${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초`
+  if (inline) return <span className="font-mono text-mono-sm text-foreground">{text}</span>
+  return (
+    <span className={cn('flex-none font-mono text-mono-sm', sec >= 30 ? 'text-warning' : 'text-ink-secondary')}>
+      {text}
+    </span>
   )
 }
 
@@ -971,9 +1073,18 @@ const STEP_STATE_LABEL: Record<string, string> = {
  * 되돌릴 수 없는 명령은 자동 승인이 켜져 있어도 사람이 누른다(시안 Code4~6).
  */
 function ArtifactBlock({
-  turnId, sessionId, artifact, onChanged, onError,
-}: { turnId: string; sessionId?: string; artifact: RunArtifact; onChanged: () => void; onError: (m: string) => void }) {
+  turnId, artifact, live, onChanged, onError,
+}: {
+  turnId: string
+  artifact: RunArtifact
+  /** 이 턴이 아직 도는가 — 「멈춰」류 버튼은 도는 동안에만 뜻이 있다. */
+  live: boolean
+  onChanged: () => void
+  onError: (m: string) => void
+}) {
   const p = artifact.payload as Record<string, any>
+  /** 사람이 검증을 접었는가 — 누른 것이 바로 보이게. 턴 헤더의 「탐색 중지」와 같은 규칙이다. */
+  const [verifyOff, setVerifyOff] = useState(false)
 
   const call = async (path: string, body?: unknown) => {
     try { await api.post(path, body ?? {}); onChanged() }
@@ -994,15 +1105,31 @@ function ArtifactBlock({
   if (artifact.kind === 'answer') {
     const text = String(p.text ?? '').trim()
     if (!text) return null
+    /**
+     * **아직 쓰이는 중인 답.** 서버가 조각을 받는 대로 이 자리에 쌓는다.
+     *
+     * 다 쓰인 뒤에 통째로 떨구면 긴 답일수록 마지막 몇십 초가 다시 빈 화면이 된다.
+     * 흐르는 동안에는 «복사»를 감춘다 — 반만 쓰인 글을 복사해 가면 그건 답이 아니다.
+     */
+    const writing = p.streaming === true
     return (
       <section className="group/answer">
         <Markdown text={text} size="md" />
-        <div className="mt-2 flex items-center gap-2">
-          <CopyButton text={text} label="답 복사" />
-          {artifact.grounds.length > 0 && (
-            <span className="text-label text-ink-secondary">근거 {artifact.grounds.length}건</span>
+        {writing
+          ? (
+            <p className="m-0 mt-1 flex items-center gap-1.5 text-label text-ink-secondary">
+              <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
+              쓰는 중
+            </p>
+          )
+          : (
+            <div className="mt-2 flex items-center gap-2">
+              <CopyButton text={text} label="답 복사" />
+              {artifact.grounds.length > 0 && (
+                <span className="text-label text-ink-secondary">근거 {artifact.grounds.length}건</span>
+              )}
+            </div>
           )}
-        </div>
       </section>
     )
   }
@@ -1072,7 +1199,7 @@ function ArtifactBlock({
             : <p className="m-0 mt-2 text-label text-ink-secondary">켤 수 있는 항목이 없습니다.</p>}
 
         <p className="m-0 mt-1.5 text-label text-ink-secondary">
-          켜면 이슈의 완료 조건이 바뀝니다. 전부 켜지면 상태를 옮길 수 있게 됩니다.
+          켜면 이슈의 완료 조건이 바뀝니다.
         </p>
       </section>
     )
@@ -1112,7 +1239,7 @@ function ArtifactBlock({
           )}
 
         <p className="m-0 mt-1.5 text-label text-ink-secondary">
-          팀이 읽는 자리입니다. 자동 승인이 켜져 있어도 여기는 사람이 누릅니다.
+          자동 승인이 켜져 있어도 여기는 사람이 누릅니다.
         </p>
       </section>
     )
@@ -1157,7 +1284,7 @@ function ArtifactBlock({
           )}
 
         <p className="m-0 mt-1.5 text-label text-ink-secondary">
-          보드는 팀의 화면입니다. 자동 승인이 켜져 있어도 여기는 사람이 누릅니다.
+          자동 승인이 켜져 있어도 여기는 사람이 누릅니다.
         </p>
       </section>
     )
@@ -1186,32 +1313,40 @@ function ArtifactBlock({
             검증 계획 — <span className="font-mono text-mono-sm">{Array.isArray(p.verify) ? p.verify.join(' · ') : String(p.verify)}</span>
           </p>
         )}
-        {!artifact.accepted && (
-          <>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                onClick={async () => {
-                  await call(`/api/turns/${turnId}/plan/approve`, { steps })
-                  // 계획을 승인했으면 계획 모드는 끝난다 — 사람이 토글을 또 찾아가지 않게
-                  if (sessionId) await api.patch(`/api/sessions/${sessionId}`, { planMode: false }).catch(() => undefined)
-                  onChanged()
-                }}
-                className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
-              >
-                이대로 진행
-              </button>
-              <button onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps: steps.slice(0, -1) })} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
-                마지막 단계 제외
-              </button>
-              <button onClick={() => void call(`/api/turns/${turnId}/probes/stop`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
-                다시 계획
-              </button>
-            </div>
-            <p className="m-0 mt-1.5 text-label text-ink-secondary">
-              자동 승인이 켜져 있어도 <strong className="font-semibold text-foreground">계획 승인은 직접 하셔야 합니다</strong>.
-            </p>
-          </>
-        )}
+        {/*
+          **누른 것이 화면에 보여야 한다.** 승인도 거절도 이어질 턴을 여는 일이라,
+          누르고 나면 이 카드는 더 이상 무엇을 기다리는 자리가 아니다. 버튼을 닫고
+          어느 쪽으로 갔는지 한 줄 남긴다 — 그 줄이 없으면 「눌렸나?」가 남는다.
+        */}
+        {artifact.accepted
+          ? <p className="m-0 mt-2 text-label text-ink-secondary">승인했습니다 — 이어서 진행합니다.</p>
+          : p.rejected
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">다시 세워 달라고 했습니다.</p>
+            : (
+              <>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps })}
+                    className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+                  >
+                    이대로 진행
+                  </button>
+                  <button
+                    onClick={() => void call(`/api/turns/${turnId}/plan/approve`, { steps: steps.slice(0, -1) })}
+                    disabled={steps.length < 2}
+                    className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    마지막 단계 제외
+                  </button>
+                  <button onClick={() => void call(`/api/turns/${turnId}/plan/reject`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
+                    다시 계획
+                  </button>
+                </div>
+                <p className="m-0 mt-1.5 text-label text-ink-secondary">
+                  자동 승인이 켜져 있어도 <strong className="font-semibold text-foreground">계획 승인은 직접 하셔야 합니다</strong>.
+                </p>
+              </>
+            )}
       </section>
     )
   }
@@ -1269,35 +1404,39 @@ function ArtifactBlock({
           )
           : irreversible && (
             <p className="m-0 mt-1 text-body-sm text-danger">
-              자동 승인과 무관하게 직접 승인해야 합니다. 분류되지 않은 명령은 비가역으로 간주합니다.
+              되돌릴 수 없는 명령은 언제나 직접 승인해야 합니다.
             </p>
           )}
-        {!artifact.accepted && (
-          <div className="mt-3 flex gap-2">
-            <button onClick={() => void call(`/api/turns/${turnId}/commands/${artifact.id}/approve`)} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
-              실행
-            </button>
-            <button onClick={() => void call(`/api/turns/${turnId}/verify/stop`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
-              건너뛰기
-            </button>
-          </div>
-        )}
+        {artifact.accepted
+          ? null
+          : p.declined
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 돌리지 않았습니다.</p>
+            : (
+              <div className="mt-3 flex gap-2">
+                <button onClick={() => void call(`/api/turns/${turnId}/commands/${artifact.id}/approve`)} className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover">
+                  실행
+                </button>
+                {/* 「건너뛰기」는 이 명령을 **안 돌린다**는 말이다. 전에는 검증 중단에
+                    물려 있어서, 눌러도 카드가 그대로 승인을 기다리고 있었다. */}
+                <button onClick={() => void call(`/api/turns/${turnId}/commands/${artifact.id}/decline`)} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset">
+                  건너뛰기
+                </button>
+              </div>
+            )}
       </section>
     )
   }
 
   /**
-   * 바깥 도구 호출 제안 — **읽기 전용이라고 밝히지 않은 도구는 사람이 누른다.**
-   *
-   * 등록이 화면으로 나오면서 누구나 MCP 서버를 붙일 수 있게 됐다. 그 서버의 쓰기 도구가
-   * 조용히 도는 일이 없어야 한다(A-6·A-11) — 명령 승인과 같은 모양으로 태운다.
+   * MCP 도구 호출 제안 — 읽기 전용이라고 밝히지 않은 도구는 사람이 누른다(A-6·A-11).
+   * 명령 승인과 같은 모양이다.
    */
   if (artifact.kind === 'mcp_call') {
     const result = p.result !== undefined ? JSON.stringify(p.result, null, 2) : null
     return (
       <section className="mt-2 rounded-lg border border-line bg-panel p-3">
         <div className="flex items-center gap-2">
-          <span className="text-body-sm font-semibold text-foreground">바깥 도구 호출 요청</span>
+          <span className="text-body-sm font-semibold text-foreground">MCP 도구 호출</span>
           <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{String(p.server ?? '')}</span>
           {artifact.accepted && <span className="text-label text-ink-secondary">호출됨</span>}
         </div>
@@ -1306,19 +1445,14 @@ function ArtifactBlock({
         </pre>
         {p.error && <p className="m-0 mt-1 text-body-sm text-danger">{String(p.error)}</p>}
         {!artifact.accepted && (
-          <>
-            <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-              이 도구는 읽기 전용이라고 밝히지 않았습니다. 사람이 눌러야 나갑니다.
-            </p>
-            <div className="mt-2">
-              <button
-                onClick={() => void call(`/api/turns/${turnId}/mcp/${artifact.id}/approve`)}
-                className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
-              >
-                실행
-              </button>
-            </div>
-          </>
+          <div className="mt-2">
+            <button
+              onClick={() => void call(`/api/turns/${turnId}/mcp/${artifact.id}/approve`)}
+              className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+            >
+              실행
+            </button>
+          </div>
         )}
         {result && (
           <pre className="m-0 mt-2 max-h-60 overflow-auto rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{result}</pre>
@@ -1338,7 +1472,7 @@ function ArtifactBlock({
         {p.why && <p className="m-0 mt-1 text-body-sm text-foreground">{p.why}</p>}
         <pre className="m-0 mt-1.5 overflow-x-auto rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{p.command}</pre>
         <p className="m-0 mt-1 text-label text-ink-secondary">
-          장기 실행 명령입니다. 실행 후 «실행 중»에서 중지할 수 있습니다.
+          오래 도는 명령입니다. «실행 중»에서 멈출 수 있습니다.
         </p>
         {!artifact.accepted && (
           <button
@@ -1392,9 +1526,20 @@ function ArtifactBlock({
           <span className="text-body-sm font-semibold text-foreground">검증</span>
           {p.attempt != null && <span className="font-mono text-mono-sm text-ink-secondary">{p.attempt}회차</span>}
           <div className="flex-1" />
-          <button onClick={() => void call(`/api/turns/${turnId}/verify/stop`)} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">
-            여기서 멈춰
-          </button>
+          {/* 끝난 턴에는 접을 루프가 없다 — 그려 두면 눌러도 아무 일이 없고, 그게 「고장」으로 읽힌다. */}
+          {live && (
+            <button
+              onClick={async () => {
+                // 거절당했으면 「접음」으로 보이면 안 된다 — `call` 은 오류를 삼키므로 직접 부른다
+                try { await api.post(`/api/turns/${turnId}/verify/stop`, {}); setVerifyOff(true); onChanged() }
+                catch (e) { onError((e as ApiError).message) }
+              }}
+              disabled={verifyOff}
+              className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {verifyOff ? '검증 접음' : '여기서 멈춰'}
+            </button>
+          )}
         </div>
         <ul className="m-0 mt-2 list-none">
           {checks.map((c, i) => (
@@ -1495,7 +1640,7 @@ function CurrentIssuePicker({
         )
         : (
           <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-            아직 없습니다. 고르면 그 이슈가 맥락 맨 앞에 실리고, 완료 조건을 맞춰 볼 수 있습니다.
+            아직 없습니다. 고르면 그 이슈를 먼저 읽습니다.
           </p>
         ))}
 
@@ -1706,6 +1851,7 @@ function RightRail({
   const [revertNote, setRevertNote] = useState<string | null>(null)
   const [indexing, setIndexing] = useState(false)
   const [indexNote, setIndexNote] = useState<string | null>(null)
+  const [pinNote, setPinNote] = useState<string | null>(null)
   useEffect(() => { setNote(session.resumeNote); savedNote.current = session.resumeNote }, [session.resumeNote])
 
   const work = grants.find((g) => g.tier === 'work')
@@ -1718,7 +1864,7 @@ function RightRail({
       <CurrentIssuePicker session={session} offline={offline} onPatch={onPatch} />
 
       <section className="mt-3 border-t border-line pt-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">컨텍스트</p>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">AI 가 읽는 것</p>
         {context
           ? (
             <>
@@ -1734,15 +1880,17 @@ function RightRail({
                 만들어 붙이지 않는다.
               */}
               <ul className="m-0 mt-1 list-none text-body-sm text-foreground">
-                <ContextGroup label="문서" items={context.docs} />
+                <li>팀 문서 {context.docScope ?? context.docs.length}</li>
                 <ContextGroup label="이슈" items={context.issues} />
                 <li>코멘트 {context.comments.length}</li>
                 <ContextGroup label="개인 문서" items={context.notes} />
                 <li>컨벤션 {context.conventions.length}</li>
               </ul>
               <p className="m-0 mt-1 text-label text-ink-secondary">
-                에픽 단위 · 승인본만 흐릅니다.
+                이 에픽과 전체 공통의 승인된 팀 문서만 읽습니다.
               </p>
+              <DocPins session={{ kind: 'code', id: session.id }} onError={setPinNote} className="mt-2" />
+              {pinNote && <p className="m-0 mt-1 text-label text-danger">{pinNote}</p>}
               {context.budget && <ContextBudget budget={context.budget} />}
             </>
           )
@@ -1752,7 +1900,7 @@ function RightRail({
       <GitPane sessionId={session.id} />
 
       <section className="mt-3 border-t border-line pt-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">코드 인덱스</p>
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">코드 색인</p>
         <p className="m-0 mt-1 text-body-sm text-foreground">
           {INDEX_STATE_LABEL[index?.state ?? 'none'] ?? index?.state}
           {index && index.symbolCount > 0 && (
@@ -1763,8 +1911,7 @@ function RightRail({
         </p>
         {index?.state !== 'ready' && (
           <p className="m-0 mt-1 text-label text-ink-secondary">
-            색인이 없어도 <strong className="font-semibold text-foreground">문자열 검색은 동작</strong>합니다.
-            심볼·참조 질의와 저장소 뼈대는 색인 후 열립니다.
+            색인이 끝나야 코드를 찾아볼 수 있습니다. 그전에도 <strong className="font-semibold text-foreground">문자열 검색은 됩니다</strong>.
           </p>
         )}
 
@@ -1802,7 +1949,7 @@ function RightRail({
           disabled={offline || indexing}
           className="mt-1.5 rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
         >
-          {indexing ? '색인 중…' : '다시 색인'}
+          {indexing ? '색인 중' : '다시 색인'}
         </button>
         {indexNote && <p className="m-0 mt-1 text-label text-foreground">{indexNote}</p>}
       </section>
@@ -1815,7 +1962,7 @@ function RightRail({
           // **무엇이 문제인지 말한다.** 「없습니다」만 있으면 읽기로 승인해 둔 사람은
           // 「승인했는데?」 하고 막힌다 — 실제로 그렇게 막혔다.
           <p className="m-0 mt-1 text-body-sm text-warning">
-            읽기 전용으로 승인되어 있습니다. «로컬 접근» 탭에서 편집을 허용하세요.
+            읽기 전용입니다. «로컬 접근» 탭에서 편집을 허용하세요.
           </p>
         ) : (
           <p className="m-0 mt-1 text-body-sm text-ink-secondary">승인된 폴더가 없습니다.</p>
@@ -1824,7 +1971,7 @@ function RightRail({
           <p className="m-0 mt-0.5 text-label text-ink-secondary">읽기 전용 {refs.length}개</p>
         )}
         <p className={cn('m-0 mt-1 text-label', broker.on ? 'text-ink-secondary' : 'text-warning')}>
-          {broker.on ? '로컬 브로커 켜짐 — 파일을 읽을 수 있습니다.' : broker.reason ?? '로컬 브로커 꺼짐'}
+          {broker.on ? '데스크탑 앱이 붙어 있어 파일을 읽을 수 있습니다.' : broker.reason ?? '데스크탑 앱이 붙어 있지 않습니다.'}
         </p>
       </section>
 
@@ -1849,7 +1996,7 @@ function RightRail({
           계획 모드 — 쓰기 도구 제외
         </label>
         <p className="m-0 mt-1 text-label text-ink-secondary">
-          이 세션에만 적용됩니다. 계획 승인과 비가역 명령은 자동 승인과 무관하게 직접 승인해야 합니다.
+          이 세션에만 적용됩니다. 계획 승인과 되돌릴 수 없는 명령은 그래도 직접 누릅니다.
         </p>
       </section>
 
@@ -1889,14 +2036,14 @@ function RightRail({
             ))}
           </ul>
         )}
-        <p className="m-0 mt-1 text-label text-ink-secondary">장기 실행 명령은 턴을 점유하지 않습니다.</p>
+        <p className="m-0 mt-1 text-label text-ink-secondary">오래 도는 명령은 대화를 막지 않습니다.</p>
       </section>
 
       <section className="mt-3 border-t border-line pt-3">
         <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">복원 지점</p>
         {checkpoints.length === 0 ? (
           <p className="m-0 mt-1 text-label text-ink-secondary">
-            변경을 반영하면 직전 상태가 자동으로 저장됩니다.
+            변경을 반영하기 직전 상태가 자동으로 저장됩니다.
           </p>
         ) : (
           <ul className="m-0 mt-1.5 list-none space-y-1.5 p-0">
@@ -2006,7 +2153,7 @@ function AccessPane({
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
       <p className="m-0 text-body-sm text-ink-secondary">
-        승인된 폴더 밖으로는 읽기·편집 모두 불가능합니다. 시도한 경로는 차단 기록에 남습니다.
+        승인된 폴더 밖은 읽지도 고치지도 못합니다.
       </p>
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
 
@@ -2017,7 +2164,7 @@ function AccessPane({
           <span className="h-px flex-1 bg-line" />
         </div>
         {grants.length === 0
-          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">승인된 폴더가 없습니다. 폴더를 승인해야 파일에 접근할 수 있습니다.</p>
+          ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">승인된 폴더가 없습니다.</p>
           : (
             <table className="mt-2 w-full table-auto border-collapse text-body-sm">
               <thead>
@@ -2078,7 +2225,7 @@ function AccessPane({
           )}
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
           코딩 세션에는 <strong className="font-semibold text-foreground">편집 가능 폴더가 하나</strong> 있어야 합니다.
-          읽기 전용 폴더에서는 편집 도구가 아예 제공되지 않습니다 — 요청이 거절되는 것이 아니라 호출 자체가 불가능합니다.
+          읽기 전용 폴더는 AI 가 고치지 못합니다.
         </p>
 
         <div className="mt-2 flex items-end gap-2">
@@ -2191,7 +2338,7 @@ function AccessPane({
             </table>
           )}
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          어떤 경로에 접근하려 했는지 기록됩니다 — 조용히 실패하지 않습니다.
+          막힌 접근은 여기 남습니다.
         </p>
       </section>
     </div>
@@ -2241,7 +2388,7 @@ function GitPane({ sessionId }: { sessionId: string }) {
       <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">git</p>
       {!git.reachable ? (
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          git 상태를 읽지 못했습니다 — 앱이 붙어 있지 않거나 저장소가 아닙니다.
+          git 상태를 읽지 못했습니다.
         </p>
       ) : (
         <>
@@ -2253,7 +2400,7 @@ function GitPane({ sessionId }: { sessionId: string }) {
           </p>
           {git.branch?.startsWith('agent/') && (
             <p className="m-0 mt-1 text-label text-ink-secondary">
-              격리 트리입니다 — 사람의 작업 트리는 건드리지 않습니다.
+              따로 떼어 둔 작업 사본입니다. 내 폴더는 건드리지 않습니다.
             </p>
           )}
           {git.commitMessage && (
@@ -2446,7 +2593,7 @@ function FilesPane({ sessionId }: { sessionId: string }) {
               <pre className="m-0 whitespace-pre-wrap break-words p-3 font-mono text-mono-sm text-foreground">{open.text}</pre>
             </>
           )
-          : <p className="m-0 p-4 text-body-sm text-ink-secondary">왼쪽에서 파일을 고르면 여기 펼쳐집니다. 읽기만 합니다 — 고치는 것은 대화에서 제안으로 옵니다.</p>}
+          : <p className="m-0 p-4 text-body-sm text-ink-secondary">왼쪽에서 파일을 고르면 여기 펼쳐집니다. 읽기 전용입니다.</p>}
       </div>
     </div>
   )
@@ -2568,7 +2715,7 @@ function ContextBudget({ budget }: { budget: NonNullable<Context['budget']> }) {
       {budget.level !== 'ok' && (
         <p className="m-0 mt-1 text-label text-ink-secondary">
           {budget.level === 'full'
-            ? '거의 찼습니다. 이대로 커지면 세션이 열리지 않습니다 — 에픽에서 끝난 이슈를 정리하거나, 이 에픽을 쪼개세요.'
+            ? '거의 찼습니다. 에픽에서 끝난 이슈를 정리하거나 에픽을 쪼개세요.'
             : `문서 ${budget.docs}건 · 이슈 ${budget.issues}건이 실려 있습니다. 에픽이 더 자라면 상한에 닿습니다.`}
         </p>
       )}
@@ -2661,8 +2808,8 @@ function BrowserPane() {
           </p>
           <p className="m-0 mt-1.5 text-label text-ink-secondary">
             {bridge
-              ? '화면은 새로 갈렸는데 앱 껍데기가 예전 것입니다. 앱을 다시 띄우면 이 자리에 브라우저가 뜹니다.'
-              : '브라우저 화면은 이 컴퓨터에서 뜨고, AI 는 그 화면을 봅니다 — 서버가 대신 열 수 있는 것이 아닙니다.'}
+              ? '앱을 다시 띄우면 이 자리에 브라우저가 뜹니다.'
+              : '브라우저는 이 컴퓨터에서 뜹니다.'}
           </p>
         </div>
       </div>
@@ -2724,17 +2871,23 @@ function BrowserPane() {
         <Icon paths={granted ? icons.check : icons.info} size={13} className={cn('flex-none', granted ? 'text-accent' : 'text-ink-secondary')} />
         <p className="m-0 min-w-0 flex-1 text-label text-foreground">
           {!state?.open
-            ? '주소를 열면 이 세션에 넘길 수 있습니다.'
+            ? '내 컴퓨터 주소(localhost)는 AI 가 직접 엽니다.'
+            : state.auto
+            ? <>내 컴퓨터입니다 — <span className="font-mono text-mono-sm font-semibold">{state.origin}</span> 는 넘기기 없이 AI 가 읽고 조작합니다.</>
             : granted
             ? <>이 세션이 <span className="font-mono text-mono-sm font-semibold">{state.origin}</span> 를 읽고 조작할 수 있습니다.</>
             : <>AI 는 아직 이 페이지를 보지 못합니다 — <span className="font-mono text-mono-sm">{state.origin}</span> 를 넘겨야 주소부터 보입니다.</>}
         </p>
-        {state?.open && (
+        {/*
+          루프백은 «거둘» 수 없다 — 자기 컴퓨터라서 열린 것이지 사람이 넘겨서가 아니다.
+          그래도 버튼을 그리면 눌러도 아무 일이 없고, 그건 사람에게 「고장」으로 읽힌다.
+        */}
+        {state?.open && !state.auto && (
           <button
             onClick={async () => setState(await pane.browserGrant(!granted))}
             className={cn(
               'flex-none rounded-md px-2.5 py-1 text-label font-semibold',
-              granted ? 'border border-line text-foreground hover:bg-inset' : 'bg-accent text-on-accent hover:opacity-90',
+              granted ? 'border border-line text-foreground hover:bg-inset' : 'bg-accent text-accent-fg hover:bg-accent-hover',
             )}
           >
             {granted ? '넘기기 거두기' : 'AI에 넘기기'}
@@ -2770,8 +2923,8 @@ function BrowserPane() {
             <div className="max-w-md">
               <p className="m-0 text-body-sm text-foreground">브라우저가 열려 있지 않습니다.</p>
               <p className="m-0 mt-1.5 text-label text-ink-secondary">
-                주소를 열면 이 자리에 뜹니다. 사람과 AI 가 <strong className="font-semibold text-foreground">같은 화면</strong>을 봅니다 —
-                AI 는 넘겨받은 뒤에야 읽고 조작할 수 있고, 무엇을 했는지는 아래에 남습니다.
+                내 컴퓨터에서 도는 주소(localhost)는 <strong className="font-semibold text-foreground">AI 가 스스로 엽니다</strong> —
+                «방금 만든 화면 봐 줘»라고 하면 됩니다. 바깥 주소는 여기서 열고 넘기세요.
               </p>
             </div>
           </div>

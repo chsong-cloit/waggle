@@ -383,7 +383,7 @@ async function execute(command: BrokerCommand, workdir: string): Promise<BrokerR
       }
 
       /**
-       * 바깥 도구(MCP) — 개인이 등록한 `stdio` 서버를 **여기서** 띄운다.
+       * MCP — 개인이 등록한 `stdio` 서버를 **여기서** 띄운다.
        *
        * 작업 폴더 밖의 명령이다(`npx …`). 경로 검사(`safePath`)를 지나지 않는 유일한
        * 자리인데, 그 명령을 적은 사람이 **이 컴퓨터의 주인** 이기 때문이다 — 팀 공용
@@ -784,7 +784,7 @@ export function disconnectBroker(): void {
     if (rec.exitCode === null) { try { rec.child.kill('SIGTERM') } catch { /* 이미 죽었으면 그만 */ } }
   }
   live.clear()
-  // 바깥 도구도 같은 이유로 내린다 — 연결이 끊겼는데 MCP 프로세스만 살아 있을 이유가 없다.
+  // MCP 프로세스도 같은 이유로 내린다 — 연결이 끊겼는데 MCP 프로세스만 살아 있을 이유가 없다.
   mcpStopAll()
 }
 

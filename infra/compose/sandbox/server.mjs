@@ -59,7 +59,33 @@ try:
 except Exception:
     pass
 
-socket.socket = _blocked
+# **소켓은 «치우지» 않고 «막는다».**
+#
+# 예전에는 \`socket.socket = _blocked\` 로 클래스 자리에 함수를 꽂았다. 그러면 소켓을 만들
+# 수는 없지만, **\`socket.socket\` 을 상속하는 표준 라이브러리가 통째로 죽는다** —
+# \`ssl.py\` 의 \`class SSLSocket(socket)\` 이 그렇다. 그리고 \`ssl\` 은 \`urllib.request\` 가,
+# \`urllib\` 은 \`xml.sax.saxutils\` 가 끌어온다. 즉 **xml 을 다루는 라이브러리를 import 하는
+# 것만으로** 다음이 터졌다:
+#
+#     TypeError: function() argument 'code' must be code, not str
+#
+# 이 말은 사람에게 「네 코드가 틀렸다」로 읽힌다. 실제로는 **우리가 깐 덫**이다.
+# (첨부 pptx 에서 글을 뽑다가 실제로 걸렸다. 같은 덫에 다른 문서 라이브러리도 언제든 걸린다.)
+#
+# 클래스는 클래스로 두고 **연결만** 막는다. 막는 세기는 그대로다 — 나가는 길은 애초에
+# 컨테이너가 \`internal: true\` 망에만 붙어 구조적으로 없고, 이 층은 어디까지나 이중이다.
+_real_socket = socket.socket
+
+
+class _NoNetSocket(_real_socket):
+    def connect(self, *a, **k):
+        _blocked()
+
+    def connect_ex(self, *a, **k):
+        _blocked()
+
+
+socket.socket = _NoNetSocket
 socket.create_connection = _blocked
 os.system = _blocked
 os.popen = _blocked
@@ -167,13 +193,45 @@ async function listTree(root, dir = root, depth = 0, acc = []) {
   return acc
 }
 
+/**
+ * 자식 프로세스에 **반드시 물려줘야 하는** 환경변수.
+ *
+ * 왜 여기 적나 — 이미지(`Dockerfile`)에도 같은 값이 있지만, `spawn` 에 `env` 를 통째로
+ * 새로 주면 **이미지의 값은 하나도 안 간다.** 그래서 이 세 개는 지금까지 **아무 효력이
+ * 없었다.** 이미지 주석에는 「OpenBLAS 스레드를 1로 제한」이라고 적혀 있는데 실제로는
+ * 제한되지 않고 있었던 것이다.
+ *
+ * 무엇이 터지나 — 파이썬이 뜰 때마다 numpy/OpenBLAS 가 **스레드를 15개** 만들려 한다.
+ * 리눅스에서 스레드는 `RLIMIT_NPROC` 에 함께 세어지고 그 상한은 **프로세스가 아니라
+ * 사용자 단위**다. 실행이 서넛만 겹쳐도 넘친다:
+ *
+ *     OpenBLAS blas_thread_init: pthread_create failed ... Resource temporarily unavailable
+ *
+ * 그리고 그 뒤가 진짜 문제다 — 프로세스가 **나감값 0 에 빈 출력**으로 끝난다.
+ * 부르는 쪽에서는 「성공했는데 결과가 없다」로 보인다. 첨부 넷을 한꺼번에 올렸을 때
+ * 넷 다 「글자가 없습니다」로 적힌 적이 있다. 파일에는 글이 멀쩡히 있었다.
+ */
+const CHILD_ENV = {
+  PATH: '/usr/local/bin:/usr/bin:/bin',
+  PYTHONDONTWRITEBYTECODE: '1',
+  // 스레드를 1로 — 위 설명. 이게 없으면 동시 실행이 서로를 죽인다.
+  OPENBLAS_NUM_THREADS: '1',
+  OMP_NUM_THREADS: '1',
+  MKL_NUM_THREADS: '1',
+  NUMEXPR_NUM_THREADS: '1',
+  // 화면 없는 곳에서 그림을 그린다. 없으면 백엔드를 고르다 죽는 형상이 있다.
+  MPLBACKEND: 'Agg',
+  // matplotlib 이 폰트 목록을 캐시할 곳. 못 쓰면 매 실행이 폰트를 다시 훑는다.
+  MPLCONFIGDIR: '/tmp/mpl',
+}
+
 /** 명령 실행 — 셸을 거치지 않는다(`sh -c` 는 인자 주입 경로가 된다). */
 function execCommand(cwd, command, args, wallSeconds) {
   return new Promise((done) => {
     const started = Date.now()
     const child = spawn(command, args, {
       cwd,
-      env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: cwd, PYTHONDONTWRITEBYTECODE: '1' },
+      env: { ...CHILD_ENV, HOME: cwd },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''

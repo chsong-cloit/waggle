@@ -24,6 +24,9 @@ import { AutomationModule } from './modules/automation/automation.module.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { BrokerModule } from './modules/broker/broker.module.js'
 import { McpModule } from './modules/mcp/mcp.module.js'
+// 반대 방향 — 바깥 도구가 MCP 로 Waggle 팀 문서를 읽고 쓴다(`/api/mcp`).
+import { McpHostModule } from './modules/mcp-host/mcp-host.module.js'
+import { AttachmentModule } from './modules/attachment/attachment.module.js'
 
 /**
  * v2 모듈러 모놀리스 루트.
@@ -47,8 +50,11 @@ import { McpModule } from './modules/mcp/mcp.module.js'
     KnowledgeModule,
     CodeSessionModule,
     SkillModule,
-    // 바깥 도구 — 프로젝트·개인이 등록한 MCP 서버
+    // MCP — 프로젝트·개인이 등록한 서버
     McpModule,
+    McpHostModule,
+    // 첨부 요약 — 붙는 자리는 셋(이슈·문서·세션)이고 읽는 규칙은 하나다.
+    AttachmentModule,
     SessionModule,
     // 실행 커널
     RunModule,

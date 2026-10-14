@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { searchDocs } from '../knowledge/doc-search.js'
 
 /**
  * 검색 서비스 — §2-1 통합 검색.
  *
- * 에픽·이슈·문서·스킬 4유형 동시 검색.
+ * 에픽·이슈·문서·스킬 4유형 동시 검색. **대소문자를 가리지 않는다** — 「API」로 찾으면
+ * 「api 키」도 나와야 한다(예전에는 갈랐다).
  * 권한 필터 — 남의 세션·남의 개인 문서 제외.
  * 이슈 키 형식(WGL-142)이면 redirect 반환.
  */
@@ -32,7 +34,7 @@ export class SearchService {
 
     if (searchTypes.includes('epic')) {
       const epics = await this.prisma.issue.findMany({
-        where: { level: 'epic', archived: false, title: { contains: q } },
+        where: { level: 'epic', archived: false, title: { contains: q, mode: 'insensitive' } },
         take: 20,
         select: { id: true, key: true, title: true, level: true },
       })
@@ -41,7 +43,7 @@ export class SearchService {
 
     if (searchTypes.includes('issue')) {
       const issues = await this.prisma.issue.findMany({
-        where: { archived: false, title: { contains: q }, level: { not: 'epic' } },
+        where: { archived: false, title: { contains: q, mode: 'insensitive' }, level: { not: 'epic' } },
         take: 20,
         select: { id: true, key: true, title: true, typeKey: true, level: true },
       })
@@ -49,23 +51,19 @@ export class SearchService {
     }
 
     if (searchTypes.includes('doc')) {
-      // 개인 문서는 소유자만
-      const docs = await this.prisma.doc.findMany({
-        where: {
-          OR: [
-            { state: 'team', title: { contains: q } },
-            { authorId: userId, state: 'personal', title: { contains: q } },
-          ],
-        },
-        take: 20,
-        select: { id: true, title: true, state: true },
+      // 제목만 보지 않는다 — 본문과 승인할 때 적어 둔 요약·핵심어·절 제목까지. 개인 문서는
+      // 소유자만, 검토 중(`review`)은 팀에 내놓은 문서라 누구에게나. 규칙은 `searchDocs` 한 곳에.
+      const docs = await searchDocs(this.prisma, userId, q, { take: 20 })
+      groups.push({
+        type: 'doc',
+        items: docs.map((d) => ({ id: d.id, title: d.title, state: d.state, match: d.match })),
+        nextCursor: null,
       })
-      groups.push({ type: 'doc', items: docs, nextCursor: null })
     }
 
     if (searchTypes.includes('skill')) {
       const skills = await this.prisma.skill.findMany({
-        where: { OR: [{ published: true }, { ownerId: userId }], name: { contains: q } },
+        where: { OR: [{ published: true }, { ownerId: userId }], name: { contains: q, mode: 'insensitive' } },
         take: 20,
         select: { id: true, name: true, published: true },
       })

@@ -27,6 +27,8 @@ import { InboxModule } from '../inbox/inbox.module.js'
 // 이슈가 생기거나 상태가 바뀔 때 자동화 규칙을 물린다(R-24).
 import { AutomationModule } from '../automation/automation.module.js'
 import { StorageModule } from '../storage/storage.module.js'
+// 첨부를 붙일 때 한 번 읽어 요약을 적어 둔다 — 읽는 규칙은 거기 한 곳에 있다.
+import { AttachmentModule } from '../attachment/attachment.module.js'
 
 /**
  * v2 work 모듈 — 프로젝트·이슈·스프린트·에픽.
@@ -37,7 +39,7 @@ import { StorageModule } from '../storage/storage.module.js'
  * 3순위: 이슈 CRUD·전이·코멘트·첨부·링크·질의·저장조건·스프린트.
  */
 @Module({
-  imports: [LlmModule, InboxModule, StorageModule, AutomationModule],
+  imports: [LlmModule, InboxModule, StorageModule, AttachmentModule, AutomationModule],
   controllers: [
     ProjectController, EpicController, EpicAiController,
     SprintAiController, IssueController, IssueAiController, BoardAdvancedController,

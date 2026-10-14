@@ -12,12 +12,23 @@
 const TODAY = '2026-08-21'
 const NOW = '2026-08-21T09:12:00.000Z'
 
+/**
+ * 부팅 응답.
+ *
+ * **`preferences` 와 `homeLayout` 이 빠져 있었다.** 그래서 프리뷰를 열면
+ * `bootstrap()` 이 `me.preferences.theme` 에서 터지고, 열일곱 표면이 전부
+ * 「로그인 실패 — Cannot read properties of undefined」 한 장으로 끝났다.
+ * 서버(`AuthService.me`)가 주는 모양과 같게 맞춘다 — 프리뷰가 실제 응답보다
+ * 좁으면 화면은 여기서만 터진다.
+ */
 export const me = {
   user: { id: 'u-1', name: '송찬흠', loginId: 'chsong', role: 'admin', email: 'chsong@waggle.dev' },
   team: { id: 't-1', name: '플랫폼팀' },
   aiConnected: true,
   permissions: ['project.admin', 'skill.publish', 'issue.write'],
   projectId: 'p-1',
+  preferences: { theme: 'system', presenceOptOut: false },
+  homeLayout: ['waiting', 'myIssues', 'schedule', 'sprint'],
 }
 
 export const home = {
@@ -321,8 +332,114 @@ export const skills = [
 
 export const docs = [
   { id: 'd-1', title: '세션 재개 규칙', state: 'team' as const, epicId: 'ep-1', updatedAt: '2026-08-19T06:00:00.000Z', body: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.\n\n## 예외\n체크포인트로 되돌린 경우 되돌린 지점의 근거를 쓴다.' },
-  { id: 'd-2', title: '상태 교체 안전 절차', state: 'review' as const, epicId: 'ep-2', updatedAt: '2026-08-20T23:40:00.000Z', body: '상태를 지우기 전에 영향 미리보기를 본다.\n고립 이슈가 1건이라도 있으면 교체를 막는다.' },
+  { id: 'd-2', title: '상태 교체 안전 절차', state: 'review' as const, epicId: 'ep-2', updatedAt: '2026-08-20T23:40:00.000Z', body: '상태를 삭제하기 전에 영향 미리보기를 본다.\n고립 이슈가 1건이라도 있으면 교체를 막는다.' },
   { id: 'd-3', title: '내 디버깅 메모', state: 'personal' as const, epicId: null, updatedAt: '2026-08-21T07:30:00.000Z', body: '레일 권한 숨김이 새로고침 후 되돌아오는 건 bootstrap이 /api/me보다 먼저 렌더하기 때문.' },
+]
+
+/**
+ * 문서 한 장의 전부 — `GET /api/docs/:id`.
+ *
+ * 프리뷰에 없었다. 그래서 목록에서 문서를 **열 수가 없었고**, 문서 상세의 오른쪽 패널
+ * (첨부·이력·승인)은 시안 검토에서 한 번도 보이지 않았다. 목록만 보이는 화면은
+ * 화면의 절반이다.
+ */
+export const docDetail = {
+  id: 'd-1', title: '세션 재개 규칙', state: 'team' as const, epicId: 'ep-1',
+  authorId: 'u-2', version: 4, currentSnapshotId: 'ds-1',
+  lastApprovedAt: '2026-08-19T06:00:00.000Z', updatedAt: '2026-08-19T06:00:00.000Z',
+  body: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.\n\n## 예외\n체크포인트로 되돌린 경우 되돌린 지점의 근거를 쓴다.',
+  approvedBody: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.',
+  approvedSections: [
+    { anchor: 's1', heading: '재개 규칙', order: 0 },
+    { anchor: 's2', heading: '예외', order: 1 },
+  ],
+  approvedAt: '2026-08-19T06:00:00.000Z',
+}
+
+/** 승인·반려 이력 — `GET /api/docs/:id/history`. */
+export const docHistory = [
+  { at: '2026-08-19T06:00:00.000Z', kind: 'approved' as const, actorId: 'u-2', snapshotId: 'ds-1', reason: null },
+  { at: '2026-08-14T03:00:00.000Z', kind: 'rejected' as const, actorId: 'u-1', snapshotId: null, reason: '재개 조건이 예외까지 다루지 않았습니다.' },
+]
+
+/**
+ * 문서 첨부 — **요약이 붙은 채로** 온다.
+ *
+ * 여러 상태를 일부러 함께 둔다: 읽은 것 · 못 읽는 형식 · 열었지만 글자가 없는 것.
+ * 셋은 화면에서 다르게 보여야 하고(사람이 할 일이 다르다), 프리뷰가 「읽은 것」만
+ * 보여 주면 나머지는 아무도 눈으로 확인하지 못한 채 배포된다.
+ *
+ * pdf·xlsx 는 **격리 실행기의 파이썬이 뽑은 글**로 요약된다 — 요약 첫 줄의 「파이썬이
+ * 뽑은 글」이 그 표시다.
+ */
+export const docAttachments = [
+  {
+    id: 'att-1', filename: '2026-결제개편-기획서.pdf', mimeType: 'application/pdf', bytes: 2_310_144,
+    createdAt: '2026-08-19T05:40:00.000Z',
+    summary: 'PDF · 18쪽 · 2,310,144바이트 (파이썬이 뽑은 글)\n결제 개편 기획서입니다. 취소·환불 정책, 부분 환불 조건, 정산 주기를 다룹니다.\n앞 세 쪽은 배경과 목표이고, 4쪽부터 화면별 요구사항이 표로 정리되어 있습니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+  {
+    id: 'att-8', filename: '옛-정산표.hwp', mimeType: 'application/octet-stream', bytes: 88_400,
+    createdAt: '2026-08-19T05:41:00.000Z',
+    summary: 'application/octet-stream — 글도 그림도 아니라 읽지 못합니다.',
+    summaryState: 'unsupported', summaryBy: null,
+  },
+  {
+    id: 'att-2', filename: '결제-취소-흐름.png', mimeType: 'image/png', bytes: 486_233,
+    createdAt: '2026-08-19T05:42:00.000Z',
+    summary: '결제 취소 흐름도. «승인 → 24시간 이내 취소 → 환불 대기 → 환불 완료» 네 칸이 가로로 이어지고,\n두 번째 칸 아래에 «24시간 초과 시 부분 환불»이라는 갈래가 붙어 있습니다.\n오른쪽 아래에 «2026-08-12 초안»이라고 적혀 있습니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+  {
+    id: 'att-3', filename: '취소율.csv', mimeType: 'text/csv', bytes: 18_442,
+    createdAt: '2026-08-20T01:10:00.000Z',
+    summary: '18,442바이트 · 전체 241줄\n칸 4개: 월 · 결제건수 · 취소건수 · 취소사유\n월별 결제·취소 건수와 사유 표입니다. 사유는 «고객변심»·«재고없음»·«기타» 세 값이 보입니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+]
+
+/**
+ * 이슈 첨부 — 그림과 **그림이 아닌 것**을 함께 둔다.
+ *
+ * 이슈 화면의 그림은 AI 에게 원본 그대로 실린다(사람이 «지금 이걸 보라»고 붙이는 자리다).
+ * 로그·표 같은 첨부는 요약만 실린다 — 그 차이가 화면에서 보이려면 둘 다 있어야 한다.
+ */
+export const issueAttachments = [
+  {
+    id: 'att-6', filename: '재현-화면.png', mimeType: 'image/png', bytes: 322_119,
+    createdAt: '2026-08-21T02:10:00.000Z',
+    summary: '이슈 목록 화면이고 오른쪽 위에 빨간 오류 띠가 떠 있습니다.\n띠에 적힌 글자: «상태를 옮기지 못했습니다 (409)».\n목록 세 번째 줄 WGL-088 의 상태 칸이 비어 있습니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+  {
+    id: 'att-7', filename: 'api-오류.log', mimeType: 'text/plain', bytes: 64_820,
+    createdAt: '2026-08-21T02:12:00.000Z',
+    summary: '64,820바이트 · 전체 812줄\n서버 로그입니다. `PATCH /api/issues/:id` 에서 409 가 반복되고, 직전 줄마다 «version mismatch»가 함께 찍혀 있습니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+]
+
+/** 문서 세션에 올린 데이터 파일. 목록 모양은 첨부와 같다 — 요약을 같이 준다. */
+export const docSessionData = [
+  {
+    id: 'att-4', filename: '스프린트24-이슈.csv', mimeType: 'text/csv', bytes: 9_120,
+    createdAt: '2026-08-26T00:29:00.000Z',
+    summary: '9,120바이트 · 전체 35줄\n칸 5개: 키 · 제목 · 상태 · 크기 · 담당\n스프린트 24의 이슈 목록입니다. 상태는 «할 일»·«진행 중»·«검토»·«완료» 네 값이 보입니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+  {
+    id: 'att-5', filename: '번다운.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: 41_003,
+    createdAt: '2026-08-26T00:29:30.000Z',
+    summary: 'XLSX · 시트 2개: 번다운 · 용량 · 41,003바이트 (파이썬이 뽑은 글)\n일자별 계획선과 실제선이 든 번다운 표입니다. 칸은 날짜 · 남은포인트 · 계획선이고,\n«용량» 시트에는 사람별 가용 시간이 들어 있습니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  },
+  {
+    id: 'att-9', filename: '스캔한-회의록.pdf', mimeType: 'application/pdf', bytes: 1_204_880,
+    createdAt: '2026-08-26T00:30:00.000Z',
+    summary: '열기는 했지만 글자가 없습니다 — 스캔한 그림일 수 있습니다.',
+    summaryState: 'unsupported', summaryBy: null,
+  },
 ]
 
 export const docSnapshots = [
@@ -445,9 +562,16 @@ export const workflow = {
 export const impact = { columnsBefore: 4, columnsAfter: 3, strandedIssues: [{ id: 'i-4', key: 'WGL-097', statusId: 'st-3' }], isolatedStatuses: [] }
 
 export const releases = [
-  { id: 'rel-1', name: '0.9.0', state: 'in_progress' as const, releasedAt: null, description: '세션 근거 표시와 상태 교체 안전 장치', issueCount: 24 },
-  { id: 'rel-2', name: '0.8.2', state: 'released' as const, releasedAt: '2026-08-07T08:00:00.000Z', description: '보드 분류 성능', issueCount: 11 },
-  { id: 'rel-3', name: '1.0.0', state: 'planned' as const, releasedAt: null, description: '지식 승격 흐름 완성', issueCount: 0 },
+  { id: 'rel-1', name: '0.9.0', state: 'active' as const, dueOn: '2026-09-25T00:00:00.000Z', releasedAt: null, notes: '', version: 1 },
+  { id: 'rel-2', name: '0.8.2', state: 'released' as const, dueOn: null, releasedAt: '2026-08-07T08:00:00.000Z', notes: '- 보드 묶음 성능 (WGL-064)', version: 3 },
+  { id: 'rel-3', name: '1.0.0', state: 'planned' as const, dueOn: '2026-11-01T00:00:00.000Z', releasedAt: null, notes: '', version: 1 },
+]
+
+/** `GET /api/releases/:id/issues` — 릴리스에 담긴 이슈. */
+export const releaseIssues = [
+  { id: 'i-6', key: 'WGL-088', title: '상태 교체 영향 미리보기', statusId: 'st-4', dueOn: null },
+  { id: 'i-7', key: 'WGL-081', title: '레일 권한 숨김이 새로고침 후 되돌아옴', statusId: 'st-4', dueOn: null },
+  { id: 'i-1', key: 'WGL-118', title: '세션 컨텍스트 패널 근거 인용 표시', statusId: 'st-2', dueOn: '2026-08-28' },
 ]
 
 export const releaseCandidates = [
@@ -458,32 +582,46 @@ export const releaseCandidates = [
 
 // kind·state 는 `schema.prisma#Run`(789·794행)의 값만 쓴다.
 // 6개 상태 중 5개를 깔아 배지가 전부 다르게 보이는지 시안에서 확인한다.
+/**
+ * 실행 목록.
+ *
+ * **종류·근거·산출물의 값은 서버가 실제로 만드는 것만 쓴다.** `retro`·`notes` 처럼
+ * 아무도 안 만드는 값을 넣어 두면 프리뷰에서 날 enum 이 찍히고, 그걸 보고 화면이
+ * 번역을 안 한다고 읽게 된다 — 고칠 곳이 화면이 아니라 여기인데.
+ */
 export const runs = [
   { id: 'r-208', kind: 'split', state: 'done', startedAt: '2026-08-20T18:20:00.000Z', endedAt: '2026-08-20T18:22:10.000Z', ownerId: 'u-1', ownerName: '송찬흠', artifactCount: 5 },
   { id: 'r-207', kind: 'epic_draft', state: 'failed', startedAt: '2026-08-20T14:02:00.000Z', endedAt: '2026-08-20T14:02:31.000Z', ownerId: 'u-2', ownerName: '박서윤', artifactCount: 0 },
   { id: 'r-206', kind: 'session_turn', state: 'running', startedAt: NOW, endedAt: null, ownerId: 'u-1', ownerName: '송찬흠', artifactCount: 2 },
-  { id: 'r-204', kind: 'retro', state: 'awaiting', startedAt: '2026-08-20T09:00:00.000Z', endedAt: null, ownerId: 'u-2', ownerName: '박서윤', artifactCount: 1 },
-  { id: 'r-205', kind: 'notes', state: 'cancelled', startedAt: '2026-08-19T02:00:00.000Z', endedAt: '2026-08-19T02:00:40.000Z', ownerId: 'u-3', ownerName: '김도현', artifactCount: 0 },
+  { id: 'r-204', kind: 'issue_estimate', state: 'awaiting', startedAt: '2026-08-20T09:00:00.000Z', endedAt: null, ownerId: 'u-2', ownerName: '박서윤', artifactCount: 1 },
+  { id: 'r-205', kind: 'sprint_plan', state: 'cancelled', startedAt: '2026-08-19T02:00:00.000Z', endedAt: '2026-08-19T02:00:40.000Z', ownerId: 'u-3', ownerName: '김도현', artifactCount: 0 },
 ]
 
 export const runDetail = {
   id: 'r-208', kind: 'split', state: 'done',
   startedAt: '2026-08-20T18:20:00.000Z', endedAt: '2026-08-20T18:22:10.000Z', ownerName: '송찬흠',
+  // `seq`·`label` 은 화면이 줄마다 그리는 칸이다 — 없으면 번호도 이름도 빈 줄이 된다.
   steps: [
-    { id: 'rs-1', kind: 'step', state: 'done', input: 'epicId=ep-1', output: '팀 문서 3건 · 이슈 12건', grounds: [{ kind: 'doc', refId: 'd-1', quote: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.' }] },
-    { id: 'rs-2', kind: 'fanout', state: 'done', input: 'maxCount=5', output: '후보 5건', grounds: [{ kind: 'issue', refId: 'WGL-118', quote: '인용은 원문 그대로여야 한다.' }] },
-    { id: 'rs-3', kind: 'check', state: 'done', input: '중복 검사', output: '중복 1건 제외', grounds: [{ kind: 'issue', refId: 'WGL-097', quote: '이미 같은 제목이 있다.' }] },
+    { id: 'rs-1', seq: 1, kind: 'step', state: 'done', label: '에픽의 팀 문서·이슈 적재', detail: { input: 'epicId=ep-1', output: '팀 문서 3건 · 이슈 12건' } },
+    { id: 'rs-2', seq: 2, kind: 'fanout', state: 'done', label: '후보 만들기', detail: { input: 'maxCount=5', output: '후보 5건' } },
+    { id: 'rs-3', seq: 3, kind: 'check', state: 'done', label: '이미 있는 이슈와 대조', detail: { input: '중복 검사', output: '중복 1건 제외' } },
   ],
   artifacts: [
-    { id: 'ar-1', kind: 'issue_candidate', payload: { title: '인용문 240자 상한', size: 2 }, grounds: [{ kind: 'issue', refId: 'WGL-118' }] },
-    { id: 'ar-2', kind: 'issue_candidate', payload: { title: '«원문 보기» 링크', size: 3 }, grounds: [{ kind: 'doc', refId: 'd-1' }] },
+    { id: 'ar-1', kind: 'candidate', accepted: true, payload: { title: '인용문 240자 상한', size: 2 }, grounds: [{ id: 'g-a1', kind: 'issue', refId: 'WGL-118', quote: 'WGL-118 인용문 240자 상한' }] },
+    { id: 'ar-2', kind: 'candidate', accepted: false, payload: { title: '«원문 보기» 링크', size: 3 }, grounds: [{ id: 'g-a2', kind: 'doc_section', refId: 'd-1#재개', quote: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.' }] },
   ],
+  skillVersion: null,
+  terminalReason: null,
+  actorId: 'u-1',
+  input: { epicId: 'ep-1', maxCount: 5 },
 }
 
+// 화면이 읽는 칸은 `actorId`·`actorKind`·`createdAt` 이다 — `actorName`·`at` 을 주면
+// 주체가 «—», 시각이 «Invalid Date» 로 뜬다.
 export const audit = [
-  { id: 'au-1', actorName: '송찬흠', action: 'skill.publish', targetKind: 'skill', targetId: 's-1', at: '2026-08-20T10:00:00.000Z' },
-  { id: 'au-2', actorName: '박서윤', action: 'doc.promote', targetKind: 'doc', targetId: 'd-1', at: '2026-08-19T06:00:00.000Z' },
-  { id: 'au-3', actorName: '김도현', action: 'project.status.replace', targetKind: 'project', targetId: 'p-1', at: '2026-08-18T01:30:00.000Z' },
+  { id: 'au-1', actorKind: 'human', actorId: 'u-1', action: 'issue.transitioned', targetKind: 'issue', targetId: 'i-1', detail: null, createdAt: '2026-08-20T10:00:00.000Z' },
+  { id: 'au-2', actorKind: 'human', actorId: 'u-2', action: 'doc.promoted', targetKind: 'doc', targetId: 'd-1', detail: null, createdAt: '2026-08-19T06:00:00.000Z' },
+  { id: 'au-3', actorKind: 'automation', actorId: null, action: 'issue.created', targetKind: 'issue', targetId: 'i-3', detail: null, createdAt: '2026-08-18T01:30:00.000Z' },
 ]
 
 export const draftResult = {
@@ -944,3 +1082,142 @@ export const docRun = {
     grounds: [{ id: 'gg-1', kind: 'issue', refId: 'WGL-088', quote: 'WGL-088' }],
   }],
 }
+
+/** 내 설정 — 알림 구독. 서버(`AuthService.notifications`)와 같은 모양이다. */
+export const notifications = {
+  subscriptions: [
+    { event: 'issue.assigned', enabled: true, blockedByScheme: false },
+    { event: 'issue.transitioned', enabled: true, blockedByScheme: false },
+    { event: 'issue.commented', enabled: true, blockedByScheme: true },
+    { event: 'doc.promoted', enabled: true, blockedByScheme: false },
+    { event: 'approval.created', enabled: true, blockedByScheme: false },
+  ],
+}
+
+/** 내 설정 — 내 AI 키. 기본값은 가리지 않는다(비밀이 아니다). */
+export const llmKey = { source: 'default', value: 'chsong-waggle', masked: 'chsong-waggle' }
+
+/** 내 설정·프로젝트 설정이 함께 쓰는 MCP 서버 목록. */
+export const mcpServers = [
+  {
+    id: 'mcp-1', name: 'wiki', transport: 'http', url: 'https://mcp.사내/wiki',
+    command: '', args: [], headerKeys: ['authorization'], envKeys: [],
+    enabled: true, autoApprove: true, managed: false,
+  },
+  {
+    id: 'mcp-2', name: 'filesystem', transport: 'stdio', url: '',
+    command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'],
+    headerKeys: [], envKeys: [], enabled: false, autoApprove: false, managed: false,
+  },
+  {
+    id: 'mcp-3', name: 'sentry', transport: 'http', url: 'https://mcp.sentry.io',
+    command: '', args: [], headerKeys: ['authorization'], envKeys: [],
+    enabled: true, autoApprove: false, managed: true,
+  },
+]
+
+/* ── 프로젝트 설정 탭 · 조직 설정 ─────────────────────────────────
+ *
+ * 탭마다 자기 데이터를 자기가 읽는다(`project-settings.tsx`). 여기가 비어 있으면
+ * 그 탭은 프리뷰에서 **빨간 띠 한 줄**로만 보인다 — 시안 검토가 안 된다.
+ * 모양은 서버가 실제로 돌려주는 것과 같게 둔다.
+ */
+
+/** `GET /api/projects/:id/permission-scheme` — `OperationService.getPermissionScheme` */
+export const permissionScheme = {
+  grants: {
+    admin: ['*'],
+    lead: ['issue.create', 'issue.transition', 'issue.delete', 'comment.create', 'sprint.manage', 'workflow.edit', 'doc.approve'],
+    member: ['issue.create', 'issue.transition', 'comment.create'],
+  },
+}
+
+/** `GET /api/projects/:id/notification-scheme` */
+export const notificationScheme = {
+  routes: {
+    'issue.created': ['lead'],
+    'issue.transitioned': ['assignee', 'reporter', 'watchers'],
+    'issue.commented': ['assignee', 'reporter', 'mentioned'],
+    'issue.assigned': ['assignee'],
+    'issue.due': ['assignee', 'lead'],
+    'doc.promotion_requested': ['lead'],
+    'doc.promoted': ['reporter'],
+    'run.finished': ['assignee'],
+  },
+}
+
+export const issueTypes = [
+  { id: 'it-1', key: 'story', name: '스토리', level: 'standard', icon: '◆', active: true, builtin: true },
+  { id: 'it-2', key: 'task', name: '태스크', level: 'standard', icon: '■', active: true, builtin: true },
+  { id: 'it-3', key: 'bug', name: '버그', level: 'standard', icon: '●', active: true, builtin: true },
+  { id: 'it-4', key: 'subtask', name: '하위 이슈', level: 'subtask', icon: '▸', active: true, builtin: true },
+  { id: 'it-5', key: 'spike', name: '스파이크', level: 'standard', icon: '✦', active: false, builtin: false },
+]
+
+export const customFields = [
+  { id: 'cf-1', name: '영향 범위', kind: 'select', options: ['화면', '서버', '둘 다'], required: false, appliesTo: ['bug'] },
+  { id: 'cf-2', name: '재현 경로', kind: 'textarea', options: [], required: true, appliesTo: ['bug'] },
+]
+
+export const boardConfig = {
+  swimlaneBy: 'epic',
+  wipLimits: { 'st-2': 3 },
+  quickFilters: [],
+  cardFields: ['type', 'assignee', 'epic', 'due', 'size', 'priority'],
+  version: 3,
+}
+
+export const components = [
+  { id: 'cp-1', name: '세션', descript: '코딩·문서 세션 전반', defaultAssignee: 'u-1' },
+  { id: 'cp-2', name: '보드', descript: '보드와 백로그', defaultAssignee: null },
+]
+
+export const rules = [
+  {
+    id: 'ru-1', name: '버그는 최고 우선순위로', enabled: true,
+    trigger: { kind: 'issue.created' }, actions: [{ kind: 'set_field' }], _count: { executions: 7 },
+  },
+  {
+    id: 'ru-2', name: '담당 없으면 코멘트', enabled: false,
+    trigger: { kind: 'issue.transitioned' }, actions: [{ kind: 'comment' }], _count: { executions: 0 },
+  },
+]
+
+export const ruleRuns = [
+  { id: 'rr-1', result: 'ok', durationMs: 42, detail: { applied: ['priority → 최고'] }, createdAt: '2026-08-21T08:00:00.000Z' },
+  { id: 'rr-2', result: 'loop_blocked', durationMs: 3, detail: { note: '같은 규칙이 자기 변경에 다시 반응했습니다' }, createdAt: '2026-08-20T11:20:00.000Z' },
+  { id: 'rr-3', result: 'failed', durationMs: 120, detail: { error: '담당자 후보를 찾지 못했습니다' }, createdAt: '2026-08-19T04:10:00.000Z' },
+]
+
+/** `GET /api/projects/:id/screens/:typeKey` — 화면 배치. */
+export const screenLayout = {
+  typeKey: 'task',
+  layout: [
+    { key: 'title', hidden: false },
+    { key: 'description', hidden: false },
+    { key: 'dod', hidden: false },
+    { key: 'size', hidden: false },
+    { key: 'labels', hidden: true },
+    { key: 'attachments', hidden: false },
+  ],
+}
+
+/** `GET /api/admin/llm-status` — 값은 보여 주기만 한다(A-18). */
+export const llmStatus = {
+  baseUrl: 'http://llm.사내:8000/v1',
+  hasApiKey: true,
+  modelCode: 'qwen2.5-coder-32b',
+  modelText: 'qwen2.5-72b-instruct',
+  maxTokens: 4096,
+  contextTokens: 32_768,
+  reachable: true,
+  latencyMs: 38,
+  vision: 'auto' as const,
+  visionMaxImages: 4,
+}
+
+/** 이슈 목록의 저장한 조건. */
+export const savedFilters = [
+  { id: 'sf-1', name: '내 미완료', where: null, shared: false, ownerId: 'u-1', subscribed: false },
+  { id: 'sf-2', name: '이번 스프린트 버그', where: null, shared: true, ownerId: 'u-2', subscribed: true },
+]

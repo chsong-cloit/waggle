@@ -10,6 +10,8 @@
  *   `[[SLOW:ms]]`      지연
  *   `[[FAIL:status]]`  HTTP 오류 (과부하 재시도 경로 검증용)
  *   `[[TOOL:name]]`    해당 도구를 tool_call 로 호출
+ *   `[[THINK:없음]]`   생각(`delta.reasoning`)을 안 내놓는 모델 흉내
+ *   `[[EXPAND:A1]]`    첨부(A1)·팀 문서(D1) «펼치기» 를 한 번 요구한다 — 2단 호출을 시험하려고 있다
  */
 import { createServer } from 'node:http'
 
@@ -136,8 +138,27 @@ function fillShape(shape, prompt, cites) {
   return `[stub] ${clean.slice(0, 160)}`
 }
 
+/**
+ * 첨부 «펼치기» 를 한 번만 요구한다.
+ *
+ * 왜 «한 번만» 이 저절로 되나: 펼치기 규칙은 **첫 호출의 프롬프트에만** 실린다
+ * (두 번째 호출에는 규칙을 주지 않는다 — 다시 펼쳐 달라고 하면 끝나지 않으므로).
+ * 그래서 「규칙이 보이면 펼쳐 달라고 답한다」로 두면 상태를 들지 않고도 1회가 된다.
+ *
+ * 이 지시자가 없으면 아무 일도 없다 — 다른 시험의 답을 바꾸지 않는다.
+ */
+function expandRequest(text) {
+  const want = directive(text, 'EXPAND')
+  if (!want) return null
+  // 첨부 규칙은 `펼치기: A1, A2`, 문서 규칙은 `펼치기: D1, D2` 를 견본으로 적는다 — 어느 쪽이든 규칙이 보이면
+  if (!/펼치기: [AD]1, [AD]2/.test(String(text))) return null
+  return `펼치기: ${want}`
+}
+
 /** 결정적 답변 — 입력을 요약해 되돌려 준다. 모델 품질이 아니라 배선을 검증하는 것이 목적이다. */
 function answer(text) {
+  const expand = expandRequest(text)
+  if (expand) return expand
   const shape = shapeFromPrompt(text)
   if (shape) return JSON.stringify(fillShape(shape, text, citableSections(text)))
   const clean = String(text).replace(/\[\[[^\]]+\]\]/g, '').trim()
@@ -239,9 +260,38 @@ const server = createServer(async (req, res) => {
     'cache-control': 'no-cache',
     connection: 'keep-alive',
   })
+  /**
+   * **생각도 조각으로 보낸다.**
+   *
+   * 제품은 `delta.reasoning` 을 모아 화면의 「생각하는 중」 칸에 흘린다. 스텁이 그걸
+   * 안 보내면 그 경로는 E2E 에서 한 번도 안 돌고, 「붙어 있다」고 적을 근거가 없다.
+   * 지시자 `[[THINK:없음]]` 으로 **안 내놓는 모델**도 흉내 낼 수 있다 — 그쪽도 제품이
+   * 견뎌야 하는 형상이다.
+   */
+  const thinking = directive(prompt, 'THINK') === '없음'
+    ? []
+    : `이 요청을 봅니다. ${toolName ? `${toolName} 을 부르는 것이 맞겠습니다.` : '바로 답할 수 있습니다.'}`
+      .match(/.{1,12}/gs) ?? []
+  for (const piece of thinking) {
+    res.write(
+      `data: ${JSON.stringify({
+        id,
+        object: 'chat.completion.chunk',
+        created,
+        model: MODEL,
+        choices: [{ index: 0, delta: { reasoning: piece }, finish_reason: null }],
+      })}\n\n`,
+    )
+    await new Promise((r) => setTimeout(r, 10))
+  }
+
   const chunks = toolName ? [message] : answer(prompt).match(/.{1,24}/gs) ?? ['']
   for (const chunk of chunks) {
-    const delta = toolName ? { tool_calls: message.tool_calls } : { content: chunk }
+    // 도구 호출은 **`index` 를 달아** 보낸다 — 제공 측이 그렇게 보내고, 제품은 그걸로
+    // 조각을 짝짓는다. 안 달면 갈래 여럿이 한 칸에 겹쳐 담기는 것을 못 잡는다.
+    const delta = toolName
+      ? { tool_calls: message.tool_calls.map((t, index) => ({ index, ...t })) }
+      : { content: chunk }
     res.write(
       `data: ${JSON.stringify({
         id,
@@ -262,6 +312,20 @@ const server = createServer(async (req, res) => {
       choices: [{ index: 0, delta: {}, finish_reason: toolName ? 'tool_calls' : 'stop' }],
     })}\n\n`,
   )
+  // 사용량은 **달라고 했을 때만** 보낸다(`stream_options.include_usage`) — 제공 측이
+  // 그렇게 동작하므로, 스텁이 늘 보내면 「안 달라고 해도 오더라」는 잘못된 안심이 생긴다.
+  if (body.stream_options?.include_usage) {
+    res.write(
+      `data: ${JSON.stringify({
+        id,
+        object: 'chat.completion.chunk',
+        created,
+        model: MODEL,
+        choices: [],
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      })}\n\n`,
+    )
+  }
   res.write('data: [DONE]\n\n')
   res.end()
 })

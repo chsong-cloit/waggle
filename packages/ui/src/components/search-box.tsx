@@ -24,6 +24,8 @@ interface SearchItem {
   state?: string
   published?: boolean
   typeKey?: string
+  /** 팀 문서만 — 어디서 맞았나. 제목 말고 본문·요약에서 찾아진 것은 그 자리를 보여 준다. */
+  match?: { field: 'title' | 'summary' | 'keywords' | 'heading' | 'body'; text: string } | null
 }
 interface SearchGroup {
   type: 'epic' | 'issue' | 'doc' | 'skill'
@@ -38,10 +40,14 @@ interface RecentEntry {
   query: string
 }
 
+const MATCH_LABEL: Record<NonNullable<SearchItem['match']>['field'], string> = {
+  title: '제목', summary: '요약', keywords: '핵심어', heading: '절 제목', body: '본문',
+}
+
 const GROUP_LABEL: Record<SearchGroup['type'], string> = {
   epic: '에픽',
   issue: '이슈',
-  doc: '문서',
+  doc: '팀 문서',
   skill: '스킬',
 }
 
@@ -183,7 +189,7 @@ export function SearchBox() {
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
           placeholder="검색"
-          aria-label="에픽·이슈·문서·스킬 검색"
+          aria-label="에픽·이슈·팀 문서·스킬 검색"
           className="min-w-0 flex-1 bg-transparent text-body-sm text-foreground outline-none placeholder:text-ink-secondary"
         />
         {q === '' && (
@@ -210,11 +216,11 @@ export function SearchBox() {
               </>
             ) : (
               <p className="m-0 px-2 py-2 text-body-sm text-ink-secondary">
-                에픽 · 이슈 · 문서 · 스킬을 찾습니다. 이슈 키(<span className="font-mono">WGL-142</span>)를 넣으면 바로 갑니다.
+                이슈 키(<span className="font-mono">WGL-142</span>)를 넣으면 바로 갑니다.
               </p>
             )
           ) : busy && groups === null ? (
-            <p className="m-0 px-2 py-2 text-body-sm text-ink-secondary">찾는 중…</p>
+            <p className="m-0 px-2 py-2 text-body-sm text-ink-secondary">찾는 중입니다.</p>
           ) : offline ? (
             <p className="m-0 px-2 py-2 text-body-sm text-ink-secondary">
               서버에 연결할 수 없어 찾지 못했습니다. 연결되면 다시 시도하세요.
@@ -222,7 +228,7 @@ export function SearchBox() {
           ) : flat.length === 0 ? (
             // 「없습니다」만 두면 어디를 뒤졌는지 몰라 사람이 다시 물어본다.
             <p className="m-0 px-2 py-2 text-body-sm text-ink-secondary">
-              «{q.trim()}» 은 에픽 · 이슈 · 문서 · 스킬 어디에도 없습니다. 남의 세션과 남의 개인 문서는 검색되지 않습니다.
+              «{q.trim()}» 을 찾지 못했습니다.
             </p>
           ) : (
             (groups ?? []).map((g) =>
@@ -248,8 +254,13 @@ export function SearchBox() {
                         {item.key && (
                           <span className="flex-none font-mono text-label text-ink-secondary">{item.key}</span>
                         )}
-                        <span className="min-w-0 flex-1 truncate text-body-sm text-foreground">
-                          {labelFor(item)}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-body-sm text-foreground">{labelFor(item)}</span>
+                          {item.match && item.match.field !== 'title' && (
+                            <span className="block truncate text-label text-ink-secondary">
+                              {MATCH_LABEL[item.match.field]} · {item.match.text}
+                            </span>
+                          )}
                         </span>
                         {g.type === 'doc' && item.state && (
                           <span className="flex-none text-label text-ink-secondary">
@@ -258,7 +269,7 @@ export function SearchBox() {
                         )}
                         {g.type === 'skill' && (
                           <span className="flex-none text-label text-ink-secondary">
-                            {item.published ? '전원 배포' : '내 것'}
+                            {item.published ? '공통' : '내 것'}
                           </span>
                         )}
                       </button>

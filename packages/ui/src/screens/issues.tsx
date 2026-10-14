@@ -8,7 +8,7 @@ import { api, ApiError } from '@/lib/api'
 import { getMe } from '@/lib/auth'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
-import { TypeBadge, DueChip } from '@/components/primitives'
+import { DueChip, OfflineNotice, TypeBadge } from '@/components/primitives'
 
 /**
  * `issues` — 이슈 목록(R-22~R-28 · R-39 · R-122).
@@ -202,12 +202,7 @@ export function Issues() {
         </button>
       </header>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
 
       {/* ── 조건 ── */}
       <div className="flex-none border-b border-border bg-panel px-4 py-3">
@@ -478,9 +473,9 @@ function StatusPill({ name, category }: { name: string; category: string }) {
 
 function ModeTabs({ mode, onChange }: { mode: 'chips' | 'text' | 'nl'; onChange: (m: 'chips' | 'text' | 'nl') => void }) {
   const tabs = [
-    { id: 'chips', label: '빌더' },
-    { id: 'text', label: '텍스트로 보기' },
-    { id: 'nl', label: '자연어로 조건 만들기' },
+    { id: 'chips', label: '골라서' },
+    { id: 'text', label: '직접 써서' },
+    { id: 'nl', label: '말로' },
   ] as const
   return (
     <div className="flex gap-1" role="group" aria-label="조건 편집 방식">
@@ -601,7 +596,7 @@ function CondAdder({
 }
 
 /**
- * 텍스트 질의식 — 빌더와 **양방향**.
+ * 조건식 — 칩과 **양방향**.
  * 오류는 어느 토큰이 왜 틀렸는지 지목한다(시안 Issues2).
  */
 function TextMode({ node, onChange }: { node: QueryGroup; onChange: (n: QueryGroup) => void }) {
@@ -631,7 +626,7 @@ function TextMode({ node, onChange }: { node: QueryGroup; onChange: (n: QueryGro
 
   return (
     <div className="mt-3">
-      <label className="block text-label text-ink-secondary" htmlFor="wg-q">텍스트 질의식 — 빌더와 양방향으로 이어져 있습니다</label>
+      <label className="block text-label text-ink-secondary" htmlFor="wg-q">조건식</label>
       <input
         id="wg-q"
         value={text}
@@ -746,7 +741,7 @@ function NaturalMode({ onApply, disabled }: { onApply: (n: QueryGroup) => void; 
             >
               고치기
             </button>
-            <span className="text-body-sm text-ink-secondary">실행 전에 사람이 확인합니다.</span>
+            
           </div>
         </div>
       )}
@@ -883,7 +878,7 @@ function SavedFilters({ filters, onPick, onChanged }: {
 
           {!isOwner && (
             <p className="m-0 mt-2 text-label text-ink-secondary">
-              남이 만든 조건은 고치거나 지울 수 없습니다. 바꿔서 쓰려면 복제하세요.
+              바꿔서 쓰려면 복제하세요.
             </p>
           )}
         </div>
@@ -1152,13 +1147,13 @@ function BulkBar({
 
       {axis === 'deleted' && (
         <>
-          <span className="text-body-sm text-danger">{count}건을 지웁니다. 되돌릴 수 없습니다.</span>
+          <span className="text-body-sm text-danger">{count}건을 삭제합니다. 되돌릴 수 없습니다.</span>
           <button
             onClick={() => void apply()}
             disabled={busy}
             className="rounded-md bg-danger px-3 py-1 text-label font-medium text-danger-fg disabled:opacity-60"
           >
-            {busy ? '지우는 중' : '지웁니다'}
+            {busy ? '삭제 중' : '삭제'}
           </button>
         </>
       )}
@@ -1193,7 +1188,7 @@ function BulkResultPanel({ result, onClose }: { result: BulkOutcome; onClose: ()
               <span className="text-foreground">{s.reason}</span>
               {s.key && (
                 <a href={`#/issue?key=${s.key}`} className="ml-auto text-label text-ink-secondary hover:text-foreground">
-                  → 이동
+                  열기
                 </a>
               )}
             </li>

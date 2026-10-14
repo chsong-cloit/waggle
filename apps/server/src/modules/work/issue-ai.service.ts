@@ -6,13 +6,14 @@ import { RunService } from '../llm/run.service.js'
 import { loadConfig } from '../../config.js'
 import { type VisionImage } from '../llm/vision.js'
 import { AttachmentService } from './attachment.service.js'
+import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
+import { DIGEST_LIST_LIMIT } from '../attachment/digest.js'
 import { IssueService } from './issue.service.js'
 import {
   CITE_RULE,
   dedupeSections,
   extractJson,
   issueSection,
-  loadDocSections,
   renderSections,
   resolveCites,
   toGrounds,
@@ -21,6 +22,8 @@ import {
   type Section,
 } from '../llm/grounding.js'
 import { normalizeSplitItem, splitItemRule, type SplitItem } from './split-prompt.js'
+import { docBudget, selectDocContext } from '../llm/doc-selector.js'
+import { reportLabel, type DocContextReport } from '../llm/doc-context.js'
 
 /**
  * 이슈 AI 서비스 — «AI로 하위 이슈 쪼개기».
@@ -38,12 +41,13 @@ export class IssueAiService {
     private readonly runs: RunService,
     private readonly issues: IssueService,
     private readonly attachments: AttachmentService,
+    private readonly digests: AttachmentDigestService,
   ) {}
 
   /** `GET /api/issues/:id/split/eligibility` — 근거 0건 판정 */
   async eligibility(issueId: string): Promise<{ ok: boolean; reason?: string; needsInstruction?: boolean }> {
     const issue = await this.mustBeSplittable(issueId)
-    const sections = await this.buildSections(issue)
+    const { sections } = await this.buildSections(issue)
     // 근거가 하나도 없어도 막지 않는다 — 사용자가 무엇을 하려는지 적어 주면 그것이 근거다.
     // 다만 **무엇이 필요한지**는 미리 말한다: 화면은 이 칸이 빌 때 실행시키지 않는다.
     if (sections.length === 0) return { ok: true, reason: 'no_grounds', needsInstruction: true }
@@ -77,7 +81,7 @@ export class IssueAiService {
       select: { id: true, key: true, title: true },
     })
 
-    const sections = await this.buildSections(issue, instruction)
+    const { sections, report } = await this.buildSections(issue, instruction)
 
     const runId = await this.runs.createRun({
       kind: 'subtask_split',
@@ -86,6 +90,8 @@ export class IssueAiService {
       actorId,
       input: { issueTitle: issue.title, instruction: instruction ?? null } as any,
     })
+    // 팀 문서를 무엇을 싣고 무엇을 목록으로만 뒀는지 — 「왜 그 문서를 안 봤나」의 답이다.
+    await this.runs.recordStep(runId, reportLabel(report), report)
 
     // 근거가 없으면 후보도 만들지 않는다(R-87). 여기서 LLM 을 부르면 그 결과는
     // 이 이슈가 아니라 모델의 사전학습 지식이고, 화면에서는 구분되지 않는다.
@@ -232,7 +238,7 @@ JSON 만 출력하세요.
   private async buildSections(
     issue: { id: string; title: string; descript: string; dod: unknown; epicId: string | null },
     instruction?: string,
-  ): Promise<Section[]> {
+  ): Promise<{ sections: Section[]; report: DocContextReport }> {
     const out: Section[] = []
 
     const said = instruction?.trim()
@@ -254,9 +260,40 @@ JSON 만 출력하세요.
       if (epic && epicBody) out.push(issueSection(epic.id, `에픽 · ${epic.title}`, epicBody))
     }
 
-    out.push(...(await loadDocSections(this.prisma, issue.epicId)))
+    /*
+      **팀 문서는 고른다**(`doc-context.ts`). 기준 글은 사람이 적은 요청 + 이 이슈의 제목·본문이다 —
+      쪼갤 재료가 거기 있으므로, 그 말이 들어 있는 문서가 관련 문서다. 에픽 없는 이슈는
+      전체 공통 문서만 본다(A-9). 목록 줄은 맨 뒤 — 본문을 실은 절이 앞 번호를 받는다.
+    */
+    const docs = await selectDocContext(this.prisma, {
+      epicId: issue.epicId,
+      query: [said ?? '', issue.title, body].join('\n'),
+      budgetTokens: docBudget(await this.runs.inputRoom()),
+    })
+    out.push(...docs.sections)
     out.push(...(await this.imageSections(issue.id)))
-    return out
+    out.push(...(await this.digestSections(issue.id, issue.epicId)))
+    out.push(...docs.catalog)
+    return { sections: out, report: docs.report }
+  }
+
+  /**
+   * 그림이 **아닌** 첨부와, 이 에픽이 읽는 **팀 문서의 첨부** — 요약만 싣는다.
+   *
+   * 지금까지 이 둘은 AI 에게 없는 것이었다. 붙여 둔 로그 파일도, 문서에 붙은 기획서도
+   * 사람만 봤다. 원문을 실으면 맥락이 터지므로 **붙일 때 적어 둔 요약**을 싣는다 —
+   * 모델은 그것으로 「이 파일이 이 판단에 필요한가」까지는 알 수 있다.
+   *
+   * 이 이슈의 그림은 여기서 빼고 원본 그대로 싣는다(`imageSections`). 이슈 화면은
+   * 사람이 「지금 이걸 보라」고 스크린샷을 붙이는 자리라, 요약으로 바꾸면 방금 붙인
+   * 화면이 한 줄 글로 줄어든다.
+   */
+  private async digestSections(issueId: string, epicId: string | null): Promise<Section[]> {
+    const [mine, docs] = await Promise.all([
+      this.digests.sectionsFor({ issueId }, DIGEST_LIST_LIMIT, { skipImages: true }),
+      this.digests.sectionsFor({ epicId }, DIGEST_LIST_LIMIT),
+    ])
+    return [...mine, ...docs]
   }
 
   /** 첨부 그림을 근거 절로 — 만드는 규칙은  한 곳에 있다. */

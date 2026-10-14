@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /**
- * 바깥 도구 — **MCP 서버 등록.**
+ * MCP 서버 등록.
  *
  * 팀이 이미 가진 도구(사내 위키·티켓·배포 시스템·브라우저 자동화)를 코딩 세션의 AI 가
  * 쓰게 하는 길이다. 예전에는 서버 환경변수(`MCP_SERVERS`)에만 적을 수 있었다 — 즉
@@ -111,7 +111,7 @@ export const McpServerView = z
   .strict()
 export type McpServerView = z.infer<typeof McpServerView>
 
-/** 「붙나」 — 등록하기 전에 눌러 본다. 도구 목록이 나오면 붙은 것이다. */
+/** 연결 확인 — 등록하기 전에 눌러 본다. 도구 목록이 나오면 붙은 것이다. */
 export const McpProbeResult = z
   .object({
     ok: z.boolean(),

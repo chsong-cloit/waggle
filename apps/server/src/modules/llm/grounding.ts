@@ -91,6 +91,75 @@ export function parseImageGroundRef(refId: string): { attachmentId: string; sha2
 }
 
 /**
+ * 첨부 **요약** 근거 — 「원문이 아니라 요약을 읽고 썼다」.
+ *
+ * `image` 와 무엇이 다른가: `image` 는 모델이 **그 그림을 실제로 봤다**는 기록이고,
+ * 이쪽은 **요약만 봤다**는 기록이다. 둘을 한 종류로 묶으면 되짚기에서 「그림을 보고
+ * 판단했다」와 「요약을 읽고 판단했다」가 같은 칩이 되고, 그 둘은 믿을 만한 정도가 다르다.
+ *
+ * 표기는 `image` 와 같은 `첨부id#해시` 다 — 첨부를 지워도 되짚을 수 있어야 하는 이유가
+ * 같고, 읽는 쪽(`parseImageGroundRef`)도 하나여야 한다.
+ */
+export const ATTACHMENT_KIND = 'attachment'
+
+/**
+ * 첨부 한 건을 «요약 절» 로 만든다.
+ *
+ * 본문에 원문은 없다 — **그것이 요점이다.** 이름·형식·크기와 요약만 적고, 원문이
+ * 실려 있지 않다는 사실을 절 안에 적어 둔다. 모델이 「파일을 봤다」고 믿고 숫자를
+ * 지어내는 것을 막는 문장이다.
+ */
+export function attachmentSection(a: {
+  id: string
+  filename: string
+  mimeType: string
+  bytes: number
+  sha256: string | null
+  summary: string | null
+  summaryState: string | null
+  /** 이 턴에 **원문까지 실었는가**. 실었으면 절이 그렇게 말해야 한다 — 아니면 절이 거짓말을 한다. */
+  expanded?: boolean
+  /**
+   * 모델이 이 첨부를 **지목할 때 쓰는 이름**(`A1`). 펼치기를 받는 자리에서만 붙인다.
+   *
+   * 근거 번호(`[1]`)를 그대로 쓰지 않는 이유: 근거 목록에는 문서 절·이슈·요청이 섞여
+   * 있고 번호는 그 사이에서 밀린다. 「[7]을 펼쳐 줘」를 받으면 우리가 펼치는 것과
+   * 모델이 가리킨 것이 어긋나는데, 그 어긋남은 아무 데도 티가 나지 않는다.
+   */
+  label?: string
+}): Section {
+  const size = a.bytes >= 1024 ? `${Math.round(a.bytes / 1024)}KB` : `${a.bytes}B`
+  const head = `${a.label ? `[${a.label}] ` : ''}${a.filename} (${a.mimeType} · ${size})`
+  const body =
+    a.summaryState === 'ready' && a.summary
+      ? `${head}\n요약(원문이 아니라 요약입니다):\n${a.summary}`
+      : `${head}\n${summaryMiss(a.summaryState, a.summary)}`
+  return {
+    kind: ATTACHMENT_KIND,
+    docId: imageGroundRef(a.id, a.sha256),
+    docTitle: `첨부 · ${a.filename}`,
+    snapshotId: a.id,
+    anchor: 'attachment',
+    heading: '첨부 요약',
+    body: `${body}\n${a.expanded ? '이 턴에는 원문도 함께 실렸습니다.' : '원문은 이 자리에 실려 있지 않습니다.'}`,
+  }
+}
+
+/**
+ * 요약이 없을 때 **그 사실을 적는다.**
+ *
+ * 빈 자리로 두면 모델은 「내용이 없는 파일」로 읽는다. 아직 못 읽었는지, 읽을 수 없는
+ * 형식인지, 읽다 실패했는지는 답의 신뢰도를 다르게 만드는 정보다.
+ */
+function summaryMiss(state: string | null, reason: string | null): string {
+  if (state === 'pending') return '아직 읽는 중이라 요약이 없습니다 — 내용은 모른다고 보고 답하세요.'
+  // 「못 읽는 형식」과 「열었지만 글자가 없음」을 한 문장으로 뭉치지 않는다 — 사유를 그대로 싣는다.
+  if (state === 'unsupported') return `${reason || '내용을 읽을 수 없는 형식입니다.'} 이름만 알 수 있습니다.`
+  if (state === 'failed') return `읽다가 실패했습니다${reason ? ` (${reason})` : ''} — 내용은 모른다고 보고 답하세요.`
+  return '요약이 없습니다 — 내용은 모른다고 보고 답하세요.'
+}
+
+/**
  * 사용자가 적은 자연어를 «절» 하나로 만든다.
  *
  * 팀 문서가 0건인 에픽은 근거가 없어 무엇을 물어도 «근거 없음»으로 떨어졌다.
@@ -110,6 +179,31 @@ export function userInstructionSection(epicId: string, text: string): Section {
     anchor: 'user',
     heading: '요청',
     body: text.trim(),
+  }
+}
+
+/**
+ * 팀 문서 **요약** 근거 — 「본문이 아니라 목록 한 줄(요약)을 읽고 썼다」.
+ *
+ * 맥락 선별(`doc-context.ts`)은 요청과 안 맞는 문서를 본문 대신 한 줄 요약으로 싣는다.
+ * 모델이 그 줄을 인용하면 근거는 «문서 절» 이 아니라 «문서 요약» 이어야 한다 — 둘은 믿을
+ * 만한 정도가 다르고(첨부의 `image` 와 `attachment` 를 가르는 것과 같은 이유), 되짚기에서
+ * 「본문의 어느 문단」 으로 착지시키면 거짓말이 된다.
+ *
+ * refId 는 **승인본 id** 다 — 문서를 고쳐도 그때 읽은 요약으로 되짚는다(A-8).
+ */
+export const DOC_SUMMARY_KIND = 'doc_summary'
+
+/** 목록 한 줄을 근거 절로. `label`(`D3`)을 절 제목에 박아 두면 목록이 곧 근거다. */
+export function docSummarySection(d: { docId: string; title: string; snapshotId: string; line: string; label: string }): Section {
+  return {
+    kind: DOC_SUMMARY_KIND,
+    docId: d.docId,
+    docTitle: d.title,
+    snapshotId: d.snapshotId,
+    anchor: 'summary',
+    heading: `${d.label} 요약`,
+    body: d.line,
   }
 }
 
@@ -235,6 +329,15 @@ export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string
     if (s.kind === IMAGE_KIND) {
       return { kind: IMAGE_KIND, refId: s.docId, quote: s.docTitle }
     }
+    // 문서 요약 — 되짚을 곳은 그 승인본이다(문단이 아니라 문서 단위).
+    if (s.kind === DOC_SUMMARY_KIND) {
+      return { kind: DOC_SUMMARY_KIND, refId: s.snapshotId, quote: s.body.slice(0, QUOTE_LEN).trim() || s.docTitle }
+    }
+    // 요약 절의 되짚을 곳도 그 첨부다. 다만 인용문은 «읽은 요약» 이어야 한다 —
+    // 제목만 남기면 되짚기에서 「무엇을 읽고 썼나」가 파일 이름으로 줄어든다.
+    if (s.kind === ATTACHMENT_KIND) {
+      return { kind: ATTACHMENT_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() || s.docTitle }
+    }
     return {
       kind: 'doc_section',
       refId: docSectionRef(s.snapshotId, s.anchor),
@@ -253,7 +356,8 @@ export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string
  */
 export function groundLabel(s: Section): string {
   if (s.kind === USER_INPUT_KIND) return '내가 적은 내용'
-  if (s.kind === ISSUE_KIND || s.kind === IMAGE_KIND) return s.docTitle
+  if (s.kind === ISSUE_KIND || s.kind === IMAGE_KIND || s.kind === ATTACHMENT_KIND) return s.docTitle
+  if (s.kind === DOC_SUMMARY_KIND) return `${s.docTitle} · 요약`
   return s.heading ? `${s.docTitle} § ${s.heading}` : s.docTitle
 }
 
@@ -286,44 +390,42 @@ export function dedupeSections(cites: Section[]): Section[] {
   })
 }
 
-/**
- * AI 가 읽을 문서 절 — 팀 문서 승인본 + 이 에픽 소속 문서의 **최신 스냅샷**.
- *
- * `Doc.body`(편집 중)는 절대 싣지 않는다. 승인 전 본문을 근거로 쓰면 문서를 고치는
- * 순간 과거 산출물의 근거가 조용히 바뀌고, «그때 무엇을 보고 만들었나»를 잃는다.
- *
- * 에픽 AI 와 이슈 AI 가 **같은 함수**를 본다 — 갈라 놓으면 「에픽에서는 근거가 붙는데
- * 이슈에서는 안 붙는」 차이가 생기고, 그 차이는 화면에서 설명되지 않는다.
- */
-export async function loadDocSections(prisma: PrismaService, epicId: string | null): Promise<Section[]> {
-  const docs = await prisma.doc.findMany({
-    where: epicId ? { OR: [{ state: 'team' }, { epicId }] } : { state: 'team' },
-    include: {
-      snapshots: {
-        orderBy: { approvedAt: 'desc' },
-        take: 1,
-        include: { sections: { orderBy: { order: 'asc' } } },
-      },
-    },
-  })
+/** 팀에 내놓은 상태 — 누구나 열어 본다(`DocService.mine` 이 막지 않는 상태). */
+export const SHARED_DOC_STATES = ['team', 'review'] as const
 
-  const out: Section[] = []
-  for (const doc of docs) {
-    const snap = doc.snapshots[0]
-    if (!snap) continue // 아직 승인 전 — AI 가 읽을 판이 없다
-    for (const sec of snap.sections) {
-      if (!sec.body.trim()) continue // 빈 절은 인용 번호만 낭비한다
-      out.push({
-        docId: doc.id,
-        docTitle: doc.title,
-        snapshotId: snap.id,
-        anchor: sec.anchor,
-        heading: sec.heading,
-        body: sec.body,
-      })
-    }
-  }
-  return out
+/**
+ * **팀에 나온 문서** — 한 번이라도 승인돼 승인본이 있고, 팀에 나와 있는 것.
+ *
+ * 예전에는 AI 맥락·검색·코딩 세션 적재·홈 카드가 저마다 `state: 'team'` 을 적었다.
+ * 그래서 팀 문서를 고쳐 승인 요청(`team → review`)을 보내는 순간, 승인본이 멀쩡히 있는데도
+ * 그 문서가 **네 곳에서 동시에 사라졌다** — 승인이 날 때까지 아무의 AI 에도 안 실리고
+ * 검색에도 안 나왔다. 문서가 많은 팀일수록 늘 어딘가 개정 중이라 늘 무언가가 빠져 있다.
+ *
+ * 기준은 상태 이름이 아니라 **승인본이 있느냐**다. `review` 는 «다음 판을 검토 중» 일 뿐
+ * 지금 판이 무효라는 뜻이 아니다. 처음 올린 문서는 승인본이 없으므로 여기 안 든다(A-8).
+ *
+ * 조건은 이 한 곳에만 둔다 — 쓰는 쪽은 전부 이걸 가져다 쓴다.
+ */
+export const PUBLISHED_DOC_WHERE = {
+  state: { in: [...SHARED_DOC_STATES] },
+  currentSnapshotId: { not: null },
+}
+
+/**
+ * AI 가 읽는 **문서의 범위** — 이 에픽의 승인본 + 전체 공통(에픽 없는) 승인본. A-9 그대로다.
+ *
+ * 예전에는 «승인된 팀 문서 **전부**»였다 — 다른 에픽의 문서까지 실렸다. 그래서 다른 팀이
+ * 문서 하나를 승인하는 순간 **모든 에픽**의 프롬프트가 함께 커졌고, 창을 넘으면 같이 멈췄다.
+ * 에픽 없는 자리(에픽에 안 묶인 이슈 등)에서는 전체 공통만 본다.
+ *
+ * 따로 뽑아 둔 이유: 문서의 «첨부 요약»을 싣는 쪽(`AttachmentDigestService`)도 같은
+ * 범위를 봐야 한다. 조건을 두 벌로 두면 「문서는 실리는데 그 문서의 첨부는 안 실리는」
+ * 에픽이 생기고, 그 차이는 화면에서 설명되지 않는다.
+ */
+export function docScopeWhere(epicId: string | null): Record<string, unknown> {
+  return epicId
+    ? { ...PUBLISHED_DOC_WHERE, OR: [{ epicId }, { epicId: null }] }
+    : { ...PUBLISHED_DOC_WHERE, epicId: null }
 }
 
 /** 화면에 실리는 근거 한 건 — 저장된 Provenance + 되짚은 원문. */
@@ -391,6 +493,24 @@ export async function resolveGround(
     }
   }
 
+  if (g.kind === DOC_SUMMARY_KIND) {
+    const snapshot = await prisma.docSnapshot.findUnique({
+      where: { id: g.refId },
+      select: { id: true, summary: true, body: true, doc: { select: { id: true, title: true } } },
+    })
+    if (!snapshot) return { ...g, gone: true }
+    return {
+      ...g,
+      docId: snapshot.doc.id,
+      docTitle: snapshot.doc.title,
+      snapshotId: snapshot.id,
+      anchor: null,
+      heading: '요약',
+      // 그때 모델이 읽은 것은 인용문(목록 한 줄)이다. 요약이 없던 판이면 본문 머리를 보여 준다.
+      body: snapshot.summary ?? snapshot.body.slice(0, SECTION_BUDGET),
+    }
+  }
+
   if (g.kind === 'issue') {
     const issue = await prisma.issue.findUnique({
       where: { id: g.refId },
@@ -400,11 +520,14 @@ export async function resolveGround(
     return { ...g, issueId: issue.id, issueKey: issue.key, issueTitle: issue.title }
   }
 
-  if (g.kind === IMAGE_KIND) {
+  // 그림 근거와 요약 근거는 **같은 표기**(`첨부id#해시`)를 쓴다 — 해석기도 하나다.
+  if (g.kind === IMAGE_KIND || g.kind === ATTACHMENT_KIND) {
     const { attachmentId, sha256 } = parseImageGroundRef(g.refId)
     const attachment = await prisma.attachment.findUnique({
       where: { id: attachmentId },
-      select: { id: true, filename: true, mimeType: true, issueId: true, sha256: true },
+      // 이슈 «키»까지 함께 준다 — 화면은 `#/issue?key=…` 로만 이슈를 연다.
+      // id 만 주면 「원본이 붙은 이슈 열기」가 빈 이슈 화면으로 떨어졌다.
+      select: { id: true, filename: true, mimeType: true, issueId: true, sha256: true, issue: { select: { key: true } } },
     })
 
     if (attachment) {
@@ -415,6 +538,7 @@ export async function resolveGround(
         attachmentMime: attachment.mimeType,
         imageSha: attachment.sha256 ?? sha256 ?? undefined,
         issueId: attachment.issueId ?? undefined,
+        issueKey: attachment.issue?.key ?? undefined,
       }
     }
 

@@ -119,6 +119,53 @@ const schema = z.object({
    */
   LLM_VISION_MAX_IMAGES: z.coerce.number().int().positive().default(4),
 
+  /**
+   * 첨부를 **올릴 때 한 번 읽어 요약을 적어 두는가.**
+   *
+   * 왜 켜 두나 — 첨부를 맥락에 통째로 싣는 방식은 두 가지로 무너진다. 큰 파일 한 장이
+   * 창을 통째로 먹거나(글), 사람이 붙인 그림이 매 턴 다시 실려 토큰을 태운다(그림).
+   * 올릴 때 한 번 읽고 **요약만 남기면** 맥락에는 한 줄이 실리고, 원문은 필요할 때
+   * 펼친다(「쓸 때 읽는다」).
+   *
+   * `off` 로 두면 요약을 만들지 않는다 — 첨부는 그대로 남고 이름만 맥락에 실린다.
+   * 기능을 끄는 것이 아니라 **낮추는 것**이다(NFR-4).
+   */
+  ATTACHMENT_DIGEST: z.enum(['on', 'off']).default('on'),
+
+  /**
+   * 요약을 만들 때 모델에게 보여 줄 **글 첨부의 앞부분** 길이.
+   *
+   * 전문을 보여 주면 요약 한 번에 맥락 창을 태운다. 요약이 답해야 할 물음은
+   * 「무엇을 담은 파일인가 · 칸이 어떻게 생겼나」이고, 그건 앞부분이면 답이 나온다.
+   */
+  ATTACHMENT_DIGEST_HEAD_CHARS: z.coerce.number().int().positive().default(6_000),
+
+  /**
+   * 한 턴에 **펼칠 수 있는 첨부 건수** 상한.
+   *
+   * 펼치기는 모델이 「요약만으로는 모르겠다」고 말했을 때만 도는 두 번째 호출이다.
+   * 상한이 없으면 모델이 전부 펼쳐 달라고 말하고, 그 순간 요약을 둔 이유가 사라진다.
+   */
+  ATTACHMENT_EXPAND_MAX: z.coerce.number().int().nonnegative().default(2),
+
+  /** 펼친 **글** 첨부가 한 턴에 차지할 수 있는 글자 수 상한. 넘치면 자르고 잘랐다고 적는다. */
+  ATTACHMENT_EXPAND_CHARS: z.coerce.number().int().positive().default(24_000),
+
+  /**
+   * 팀 문서를 **승인할 때 한 번 읽어** 요약·핵심어·절마다 한 줄을 적어 두는가.
+   *
+   * 검색이 본문 말고 요약·핵심어로도 찾고, AI 맥락이 요청에 맞는 문서만 고르는 재료다.
+   * `off` 면 모델을 부르지 않고 제목·절 제목·첫 문단으로 적는다(`plain`) — 고르기와 검색은
+   * 그대로 돈다. 기능을 끄는 것이 아니라 **낮추는 것**이다(NFR-4).
+   */
+  DOC_DIGEST: z.enum(['on', 'off']).default('on'),
+
+  /** 한 턴에 펼칠 수 있는 **목록 문서**(`D1`…) 건수 상한. 첨부 펼치기와 같은 이유로 둔다. */
+  DOC_EXPAND_MAX: z.coerce.number().int().nonnegative().default(2),
+
+  /** 펼친 팀 문서 본문이 한 턴에 차지할 수 있는 글자 수 상한. */
+  DOC_EXPAND_CHARS: z.coerce.number().int().positive().default(16_000),
+
   CORS_ORIGINS: z
     .string()
     .default('')

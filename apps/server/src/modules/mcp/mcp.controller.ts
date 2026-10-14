@@ -6,10 +6,8 @@ import { PrismaService } from '../../prisma.service.js'
 import { McpServerService } from './mcp-server.service.js'
 
 /**
- * 바깥 도구(MCP) 등록.
- *
- * 자리가 둘이라 라우트도 둘이다 — 프로젝트 것과 내 것. 고치고 지우는 것은 등록 id 하나로
- * 한다(어느 자리 것인지는 서버가 안다).
+ * MCP 서버 등록. 자리가 둘이라 라우트도 둘이다 — 프로젝트 것과 내 것.
+ * 고치고 지우는 것은 등록 id 하나로 한다.
  */
 @Controller('api')
 export class McpController {
@@ -54,7 +52,7 @@ export class McpController {
     return this.servers.remove(id, (req as any).userId as string, await this.role(req))
   }
 
-  /** 붙나 눌러 본다 — 도구 목록이 나오면 붙은 것이다. */
+  /** 연결 확인 — 도구 목록이 나오면 붙은 것이다. */
   @Post('mcp-servers/:id/probe')
   async probe(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.servers.probe(id, (req as any).userId as string, await this.role(req))

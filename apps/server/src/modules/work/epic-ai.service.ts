@@ -4,12 +4,13 @@ import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
 import { loadConfig } from '../../config.js'
 import { AttachmentService } from './attachment.service.js'
+import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
+import { DIGEST_LIST_LIMIT } from '../attachment/digest.js'
 import { type VisionImage } from '../llm/vision.js'
 import {
   CITE_RULE,
   dedupeSections,
   extractJson,
-  loadDocSections,
   renderSections,
   resolveCites,
   toGrounds,
@@ -19,6 +20,8 @@ import {
   type Section,
 } from '../llm/grounding.js'
 import { normalizeDod, normalizeSplitItem, splitItemRule } from './split-prompt.js'
+import { docBudget, loadDocCandidates, selectDocContext } from '../llm/doc-selector.js'
+import { reportLabel, type DocContextReport } from '../llm/doc-context.js'
 import {
   DRAFT_FIELDS,
   draftPrompt,
@@ -43,6 +46,7 @@ export class EpicAiService {
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
     private readonly attachments: AttachmentService,
+    private readonly digests: AttachmentDigestService,
   ) {}
 
   /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
@@ -60,8 +64,8 @@ export class EpicAiService {
       그것이 근거가 된다. 그래서 막는 대신 **무엇이 필요한지** 알린다:
       `needsInstruction` 이면 화면은 입력칸을 비운 채로 실행시키지 않는다.
     */
-    const sections = await this.loadSections(epicId)
-    if (sections.length === 0) {
+    const docs = await loadDocCandidates(this.prisma, epicId)
+    if (docs.length === 0) {
       return { ok: true, reason: 'no_team_docs', needsInstruction: true }
     }
 
@@ -116,7 +120,7 @@ export class EpicAiService {
 
     // AI 가 읽는 것은 승인 스냅샷의 «절»이다 — 문서 통째가 아니라 절 단위여야
     // 근거 칩이 문단으로 착지한다(R-16). 사용자가 적어 준 요청은 **맨 앞**에 둔다.
-    const sections = await this.buildSections(epicId, instruction)
+    const { sections, report } = await this.buildSections(epic, instruction)
 
     if (known.length === 0 || sections.length === 0) {
       return {
@@ -141,6 +145,8 @@ export class EpicAiService {
       actorId,
       input: { fields, epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
+    // 팀 문서를 무엇을 싣고 무엇을 목록으로만 뒀는지 — 「왜 그 문서를 안 봤나」의 답이다.
+    await this.runs.recordStep(runId, reportLabel(report), report)
 
     // 호출은 한 번이다. 그래서 «형식을 어겼다»·«호출이 죽었다»도 한 번 판정하고
     // 모든 칸이 같은 사유를 받는다 — 칸마다 다른 이유를 지어내지 않는다.
@@ -265,8 +271,8 @@ export class EpicAiService {
       select: { id: true, key: true, title: true },
     })
 
-    // 근거 목록 — 사용자가 적어 준 요청 + 팀 문서 절
-    const sections = await this.buildSections(epicId, instruction)
+    // 근거 목록 — 사용자가 적어 준 요청 + 고른 팀 문서 절 + 문서 목록 줄
+    const { sections, report } = await this.buildSections(epic, instruction)
 
     if (sections.length === 0) {
       // 근거가 없으면 후보도 만들지 않는다(R-87). 여기서 LLM 을 부르면 그 결과는
@@ -311,6 +317,7 @@ JSON 만 출력하세요.
       actorId,
       input: { epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
+    await this.runs.recordStep(runId, reportLabel(report), report)
 
     let candidates: any[] = []
     /**
@@ -509,10 +516,6 @@ JSON 만 출력하세요.
 
   private undoStore = new Map<string, { epicId: string; items: string[]; createdAt: number }>()
 
-  /** AI 가 읽을 절 — 규칙은 `grounding.loadDocSections` 하나에 있다(이슈 AI 와 공유). */
-  private loadSections(epicId: string): Promise<Section[]> {
-    return loadDocSections(this.prisma, epicId)
-  }
 
   /**
    * 근거 목록 = «사용자가 적어 준 요청» + «승인된 팀 문서 절».
@@ -520,13 +523,42 @@ JSON 만 출력하세요.
    * 사용자 입력이 앞이다. 뒤에 두면 문서가 많은 에픽에서 번호가 밀려
    * 모델이 정작 사용자가 시킨 말을 인용하지 않는다.
    */
-  private async buildSections(epicId: string, instruction?: string): Promise<Section[]> {
-    const docs = await this.loadSections(epicId)
+  private async buildSections(
+    epic: { id: string; title: string; goal: string; scope: string },
+    instruction?: string,
+  ): Promise<{ sections: Section[]; report: DocContextReport }> {
+    const epicId = epic.id
     const said = instruction?.trim()
-    const base = said ? [userInstructionSection(epicId, said), ...docs] : docs
+    /*
+      **팀 문서는 고른다** — 이 에픽 + 전체 공통의 승인본을 전부 싣지 않는다(`doc-context.ts`).
+      기준 글은 사람이 적은 요청과 에픽의 제목·목표·범위다. 맞는 문서는 맞는 절만, 나머지는
+      한 줄 목록으로. 이 자리는 한 번에 JSON 을 받으므로 «펼치기» 는 없다 — 목록 줄을 인용하면
+      «문서 요약» 근거가 된다.
+    */
+    const docs = await selectDocContext(this.prisma, {
+      epicId,
+      query: [said ?? '', epic.title, epic.goal, epic.scope].join('\n'),
+      budgetTokens: docBudget(await this.runs.inputRoom()),
+    })
+    const base = said ? [userInstructionSection(epicId, said), ...docs.sections] : docs.sections
     // 에픽에 붙인 사진도 근거다 — 회의실 화이트보드를 찍어 올리는 것이 가장 자연스러운
     // 입력 방식인데, 지금까지 그 사진은 사람만 봤다.
-    return [...base, ...(await this.imageSections(epicId))]
+    // 그림이 아닌 첨부와 팀 문서의 첨부는 **요약만** 싣는다 — 원문은 맥락을 통째로 먹는다.
+    const [images, digests] = await Promise.all([
+      this.imageSections(epicId),
+      this.digestSections(epicId),
+    ])
+    // 목록 줄은 맨 뒤다 — 본문을 실은 절이 앞 번호를 받는다.
+    return { sections: [...base, ...images, ...digests, ...docs.catalog], report: docs.report }
+  }
+
+  /** 그림이 아닌 첨부 + 이 에픽이 읽는 문서의 첨부. 규칙은 `AttachmentDigestService` 한 곳에 있다. */
+  private async digestSections(epicId: string): Promise<Section[]> {
+    const [mine, docs] = await Promise.all([
+      this.digests.sectionsFor({ issueId: epicId }, DIGEST_LIST_LIMIT, { skipImages: true }),
+      this.digests.sectionsFor({ epicId }, DIGEST_LIST_LIMIT),
+    ])
+    return [...mine, ...docs]
   }
 
   /** 첨부 그림을 근거 절로. 규칙은 `AttachmentService` 한 곳에 있다(이슈 AI 와 공유). */

@@ -3,6 +3,9 @@ import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { LlmKeyService } from './llm-key.service.js'
+import { AttachmentStoreService } from '../storage/attachment-store.service.js'
+import { FileStoreService } from '../storage/file-store.service.js'
+import { SandboxClient } from '../sandbox/sandbox.client.js'
 import { isRenderableImage, toContentParts, visionAvailable, type VisionImage } from './vision.js'
 
 /**
@@ -23,6 +26,8 @@ export class RunService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly keys: LlmKeyService = new LlmKeyService(prisma),
+    private readonly attachments: AttachmentStoreService = new AttachmentStoreService(prisma, new FileStoreService()),
+    private readonly sandboxes: SandboxClient = new SandboxClient(),
   ) {}
 
   /**
@@ -82,6 +87,36 @@ export class RunService {
       where: { id: runId },
       data: { state: 'failed', terminalReason: reason, endedAt: new Date() },
     })
+  }
+
+  /**
+   * 실행에 **이미 끝난 한 줄**을 남긴다.
+   *
+   * 「돈 일」이 아니라 「정한 일」을 적는 자리다 — 이번 호출에 팀 문서를 무엇을 싣고
+   * 무엇을 목록으로만 두고 무엇을 뺐는지. 그게 기록에 없으면 「왜 그 문서를 안 봤나」를
+   * 아무도 답하지 못한다(A-9 — 조용히 자르지 않는다). 화면은 실행 단계 목록으로 보여 준다.
+   */
+  async recordStep(runId: string, label: string, detail?: unknown): Promise<void> {
+    const seq = (await this.prisma.runStep.count({ where: { runId } })) + 1
+    const now = new Date()
+    await this.prisma.runStep.create({
+      data: {
+        id: ulid(), runId, seq, kind: 'note', label, state: 'done',
+        detail: (detail ?? null) as any, startedAt: now, endedAt: now,
+      },
+    })
+  }
+
+  /**
+   * 글 모델의 **입력 자리** — 창 크기에서 답 몫(`LLM_MAX_TOKENS`)을 뺀 것.
+   *
+   * 제공 측은 «입력 + 답 몫» 이 창을 넘으면 요청을 통째로 거부한다(400). 그러니 맥락을
+   * 채울 때 기준은 창 전체가 아니라 이 자리다. 창은 설정(`LLM_CONTEXT_TOKENS`)이 있으면
+   * 그걸, 없으면 제공 측 `/models` 의 `max_model_len` 을, 그것도 없으면 보수적인 32k 를 쓴다.
+   */
+  async inputRoom(): Promise<number> {
+    const config = loadConfig()
+    return Math.max(0, (await textWindow()) - config.LLM_MAX_TOKENS)
   }
 
   /**
@@ -165,7 +200,12 @@ export class RunService {
       input: run.input,
       startedAt: run.startedAt.toISOString(),
       endedAt: run.endedAt?.toISOString() ?? null,
-      steps: run.steps.map((s) => ({ id: s.id, seq: s.seq, kind: s.kind, label: s.label, state: s.state, detail: s.detail })),
+      steps: run.steps.map((s) => ({
+        id: s.id, seq: s.seq, kind: s.kind, label: s.label, state: s.state, detail: s.detail,
+        // 화면이 단계마다 걸린 시간을 적는다 — 「몇 분이나 물고 있나」에 답하는 자리다
+        startedAt: s.startedAt.toISOString(),
+        endedAt: s.endedAt?.toISOString() ?? null,
+      })),
       artifacts: run.artifacts.map((a) => ({
         id: a.id,
         kind: a.kind,
@@ -350,13 +390,26 @@ export class RunService {
     if (!turn) return []
     const rows = await this.prisma.attachment.findMany({
       where: { sessionId: turn.sessionId },
-      select: { filename: true, data: true },
+      select: { filename: true, sha256: true, data: true },
       orderBy: { createdAt: 'asc' },
       take: 10,
     })
-    return rows
-      .filter((r) => r.data)
-      .map((r) => ({ name: r.filename, contentBase64: Buffer.from(r.data as Uint8Array).toString('base64') }))
+
+    /**
+     * 내용은 **보관소**에서 읽는다 — DB 의 `data` 만 보면 안 된다.
+     *
+     * 첨부가 파일로 나간 뒤(T6)에도 여기는 `data` 만 읽고 있었다. 문서 세션이 파일을
+     * 보관소에 넣기 시작하는 순간, 이 자리는 **조용히 빈 목록**을 보낸다 — 모델에게는
+     * 「올린 파일은 현재 폴더에 있습니다」라고 말해 놓고 실제로는 안 넣는 것이고,
+     * 사람 눈에는 «AI 가 코드를 잘못 썼다» 로 보인다. 예전에 같은 모양으로 한 번 겪었다.
+     */
+    const out: Array<{ name: string; contentBase64: string }> = []
+    for (const row of rows) {
+      const data = await this.attachments.read(row)
+      if (!data) continue
+      out.push({ name: row.filename, contentBase64: data.toString('base64') })
+    }
+    return out
   }
 
   async sandbox(id: string, code: string) {
@@ -372,26 +425,11 @@ export class RunService {
      */
     const files = await this.sandboxFiles(run.originKind, run.originId)
 
-    const config = loadConfig()
+    // 실행기에 말을 거는 길은 **한 곳**이다(`SandboxClient`) — 첨부에서 글을 뽑는 쪽도
+    // 같은 길을 쓴다. 주소·상한·실패 해석을 두 벌로 두면 한쪽만 고쳐진다.
     let result: { stdout: string; stderr: string; exitCode: number; artifacts?: unknown[] }
     try {
-      const res = await fetch(`${config.SANDBOX_URL}/execute`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code, files }),
-        signal: AbortSignal.timeout((config.SANDBOX_WALL_SECONDS + 10) * 1_000),
-      })
-      if (!res.ok) {
-        const body = await res.text().catch(() => '')
-        throw new Error(`격리 실행기가 거절했습니다 ${res.status} ${body.slice(0, 200)}`)
-      }
-      const data = (await res.json()) as Record<string, unknown>
-      result = {
-        stdout: String(data.stdout ?? ''),
-        stderr: String(data.stderr ?? ''),
-        exitCode: Number(data.exitCode ?? 0),
-        artifacts: Array.isArray(data.artifacts) ? data.artifacts : [],
-      }
+      result = await this.sandboxes.execute(code, files)
     } catch (e) {
       // **여기서 대신 돌리지 않는다.** 격리가 안 되면 실행도 안 된다 —
       // 「격리된 곳에서만 돈다」는 화면의 약속이고, 약속을 못 지키면 실행을 접는다.
@@ -444,4 +482,34 @@ export class RunService {
     }
     return out
   }
+}
+
+/** 창을 모를 때 쓰는 보수적 기본값 — 코딩 세션(`code-session/context.ts`)과 같은 값이다. */
+const FALLBACK_TEXT_WINDOW = 32_000
+
+/**
+ * 글 모델의 창 크기 — 한 번 물어 프로세스 안에 둔다.
+ *
+ * 인스턴스가 아니라 모듈에 두는 이유: `RunService` 는 DI 없이 `new` 로도 만들어진다.
+ * 인스턴스마다 두면 그 자리마다 `/models` 를 다시 묻는다. 창은 사람마다 다르지 않다.
+ */
+let cachedWindow: { model: string; tokens: number } | null = null
+async function textWindow(): Promise<number> {
+  const config = loadConfig()
+  if (config.LLM_CONTEXT_TOKENS > 0) return config.LLM_CONTEXT_TOKENS
+  if (cachedWindow?.model === config.LLM_MODEL_TEXT) return cachedWindow.tokens
+  let tokens = FALLBACK_TEXT_WINDOW
+  try {
+    const res = await fetch(`${config.LLM_BASE_URL}/models`, {
+      headers: config.LLM_API_KEY ? { authorization: `Bearer ${config.LLM_API_KEY}` } : {},
+      signal: AbortSignal.timeout(5_000),
+    })
+    const data = (await res.json()) as { data?: Array<{ id: string; max_model_len?: number }> }
+    const mine = data.data?.find((m) => m.id === config.LLM_MODEL_TEXT) ?? data.data?.[0]
+    if (typeof mine?.max_model_len === 'number' && mine.max_model_len > 0) tokens = mine.max_model_len
+  } catch {
+    // 못 물었으면 보수적인 값으로 간다 — 크게 잡았다가 틀리면 요청이 통째로 거부된다
+  }
+  cachedWindow = { model: config.LLM_MODEL_TEXT, tokens }
+  return tokens
 }

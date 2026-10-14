@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
 
 /**
- * 바깥 도구(MCP) 등록 — **프로젝트 설정과 내 설정이 같은 부품을 쓴다.**
+ * MCP 서버 등록 — **프로젝트 설정과 내 설정이 같은 부품을 쓴다.**
  *
  * 자리만 다르고 하는 일은 같다. 다른 것은 셋뿐이다:
  *  ① `stdio`(내 컴퓨터에서 도는 명령)는 **내 설정에만** 있다 — 팀 공용으로 두면
@@ -59,13 +59,8 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
         </p>
       )}
 
-      <div className="flex items-start gap-2">
-        <p className="m-0 flex-1 text-body-sm text-ink-secondary">
-          {scope === 'project'
-            ? '팀 전체의 코딩 세션이 이 도구들을 씁니다. 읽기 전용이라고 밝히지 않은 도구는 세션에서 사람이 «실행»을 눌러야 나갑니다.'
-            : '내 세션에서만 쓰는 도구입니다. 내 컴퓨터에서 도는 명령(stdio)은 데스크탑 앱이 붙어 있을 때만 열립니다.'}
-        </p>
-        <button onClick={() => setAdding(true)} disabled={locked} className={btnCls}>도구 추가</button>
+      <div className="flex items-center justify-end">
+        <button onClick={() => setAdding(true)} disabled={locked} className={btnCls}>서버 추가</button>
       </div>
 
       {adding && (
@@ -80,32 +75,28 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
       )}
 
       {rows === null && <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
-      {rows?.length === 0 && (
-        <p className="m-0 text-body-sm text-ink-secondary">
-          등록된 도구가 없습니다. MCP 서버를 붙이면 코딩 세션의 AI 가 그 도구를 함께 씁니다.
-        </p>
-      )}
+      {rows?.length === 0 && <p className="m-0 text-body-sm text-ink-secondary">등록된 MCP 서버가 없습니다.</p>}
 
       {rows && rows.length > 0 && (
         <ul className="m-0 list-none">
           {rows.map((s) => (
             <li key={s.id} className="border-b border-line py-2 last:border-b-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-mono-sm text-foreground">{s.name}</span>
+                <span className="min-w-0 truncate font-mono text-mono-sm text-foreground">{s.name}</span>
                 <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{s.transport}</span>
                 {!s.enabled && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">꺼짐</span>}
-                {s.autoApprove && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">승인 없이</span>}
-                {s.managed && <span className="rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">서버 설정</span>}
-                <span className="flex-1" />
+                {s.autoApprove && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">자동 승인</span>}
+                {s.managed && <span className="rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary" title="배포 설정에서 온 것이라 여기서 고칠 수 없습니다">고정</span>}
+                <span className="ml-auto" />
                 {/* 배포 설정에서 온 것은 고칠 컨트롤을 **그리지 않는다** — 비활성이 아니라 부재(A-13.1) */}
                 {!s.managed && (
                   <>
                     <button
-                      onClick={() => void act(async () => setProbe({ id: s.id, result: await api.post<McpProbeResult>(`/api/mcp-servers/${s.id}/probe`, {}) }), '붙나 확인했습니다.')}
+                      onClick={() => void act(async () => setProbe({ id: s.id, result: await api.post<McpProbeResult>(`/api/mcp-servers/${s.id}/probe`, {}) }), '연결을 확인했습니다.')}
                       disabled={locked}
                       className={btnCls}
                     >
-                      붙나 보기
+                      연결 확인
                     </button>
                     <button
                       onClick={() => void act(() => api.patch(`/api/mcp-servers/${s.id}`, { enabled: !s.enabled }), s.enabled ? `«${s.name}» 을 껐습니다.` : `«${s.name}» 을 켰습니다.`)}
@@ -119,7 +110,7 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
                       disabled={locked}
                       className={btnCls}
                     >
-                      지우기
+                      삭제
                     </button>
                   </>
                 )}
@@ -131,8 +122,7 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
               {(s.headerKeys.length > 0 || s.envKeys.length > 0) && (
                 <p className="m-0 text-label text-ink-secondary">
                   {s.headerKeys.length > 0 && <>헤더 {s.headerKeys.join(' · ')} </>}
-                  {s.envKeys.length > 0 && <>환경값 {s.envKeys.join(' · ')} </>}
-                  <span>— 값은 저장돼 있고 다시 보여 주지 않습니다.</span>
+                  {s.envKeys.length > 0 && <>환경값 {s.envKeys.join(' · ')}</>}
                 </p>
               )}
 
@@ -145,12 +135,12 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
   )
 }
 
-/** 붙나 본 결과 — 도구 목록이 나오면 붙은 것이다. */
+/** 연결 확인 결과. */
 function Probe({ result }: { result: McpProbeResult }) {
   if (!result.ok) {
     return (
       <p className="m-0 mt-1.5 rounded-md border border-danger bg-danger-surface px-2 py-1.5 text-body-sm text-danger">
-        붙지 못했습니다 — {result.error}
+        {result.error}
       </p>
     )
   }
@@ -159,14 +149,16 @@ function Probe({ result }: { result: McpProbeResult }) {
       <p className="m-0 text-body-sm text-foreground">도구 {result.tools.length}개</p>
       <ul className="m-0 mt-1 list-none">
         {result.tools.slice(0, 20).map((t) => (
-          <li key={t.name} className="truncate py-0.5 text-label text-ink-secondary">
-            <span className="font-mono text-foreground">{t.name}</span>
-            {t.gated ? <span className="ml-1.5">승인 필요</span> : <span className="ml-1.5">바로 호출</span>}
-            {t.description && <span className="ml-1.5">{t.description}</span>}
+          <li key={t.name} className="flex items-center gap-2 py-0.5 text-label text-ink-secondary">
+            <span className="flex-none font-mono text-foreground">{t.name}</span>
+            <span className="flex-none rounded-sm border border-line px-1 text-ink-secondary">
+              {t.gated ? '승인 필요' : '바로 호출'}
+            </span>
+            {t.description && <span className="min-w-0 truncate">{t.description}</span>}
           </li>
         ))}
       </ul>
-      {result.tools.length > 20 && <p className="m-0 text-label text-ink-secondary">…그리고 {result.tools.length - 20}개 더</p>}
+      {result.tools.length > 20 && <p className="m-0 text-label text-ink-secondary">그리고 {result.tools.length - 20}개 더</p>}
     </div>
   )
 }
@@ -214,18 +206,17 @@ function ServerForm({ scope, onCancel, onSave }: {
         <label className="block">
           <span className="text-label text-ink-secondary">이름</span>
           <input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="wiki" className={cn(inputCls, 'mt-1')} />
-          <span className="mt-0.5 block text-label text-ink-secondary">도구 이름이 됩니다 — <span className="font-mono">mcp_{d.name || '이름'}_…</span></span>
         </label>
         <label className="block">
-          <span className="text-label text-ink-secondary">방식</span>
+          <span className="text-label text-ink-secondary">연결 방식</span>
           <select
             value={d.transport}
             onChange={(e) => set({ transport: e.target.value as McpTransport })}
             className={cn(inputCls, 'mt-1')}
           >
-            <option value="http">http — 서버가 부릅니다</option>
-            {/* 팀 공용에 stdio 를 두면 남이 적은 명령이 팀원 컴퓨터에서 돈다 — 고를 자리를 그리지 않는다 */}
-            {scope === 'user' && <option value="stdio">stdio — 내 컴퓨터에서 명령을 띄웁니다</option>}
+            <option value="http">http</option>
+            {/* stdio 는 그 사람 컴퓨터에서 돈다 — 팀 공용에는 고를 자리를 그리지 않는다 */}
+            {scope === 'user' && <option value="stdio">stdio</option>}
           </select>
         </label>
       </div>
@@ -259,17 +250,12 @@ function ServerForm({ scope, onCancel, onSave }: {
           placeholder={d.transport === 'http' ? 'authorization=Bearer xxx' : 'GITHUB_TOKEN=ghp_…'}
           className={cn(inputCls, 'mt-1 font-mono text-mono-sm')}
         />
-        <span className="mt-0.5 block text-label text-ink-secondary">저장하면 다시 보여 주지 않습니다. 바꿀 때만 다시 적으세요.</span>
       </label>
 
       <label className="mt-2 flex items-center gap-1.5 text-body-sm text-foreground">
         <input type="checkbox" checked={d.autoApprove} onChange={(e) => set({ autoApprove: e.target.checked })} />
-        이 서버의 도구는 승인 없이 부른다
+        승인 없이 바로 호출 — 조회만 하는 서버에만 켜세요
       </label>
-      <p className="m-0 mt-0.5 text-label text-ink-secondary">
-        조회만 하는 서버일 때만 켜세요. 기본은 «묻는다» 입니다 — 도구가 읽기 전용이라고 스스로 밝히지 않으면
-        부작용이 있다고 봅니다.
-      </p>
 
       <div className="mt-3 flex justify-end gap-2">
         <button onClick={onCancel} className={btnCls}>취소</button>

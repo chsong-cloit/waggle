@@ -217,6 +217,11 @@
   --color-line: var(--w-border-subtle);
   --color-line-mid: var(--w-border);
   --color-line-strong: var(--w-border-strong);
+  /* `border-border-strong` 으로 부르는 자리가 아홉 곳 있었는데 매핑이 없었다 —
+     정의되지 않은 색은 «무시»된다. 테두리는 base 레이어의 기본선으로 떨어져
+     「한 단 강한 테두리」가 조용히 사라졌고, `bg-border-strong` 은 아무것도
+     칠하지 않았다(split-candidate 의 도트가 안 보였다). line-strong 의 별칭이다. */
+  --color-border-strong: var(--w-border-strong);
 
   /* 액센트 */
   --color-focus-ring: var(--w-focus-ring);

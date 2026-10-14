@@ -64,7 +64,64 @@ const RETIRED = [
   { word: '일반 세션', instead: '문서 세션' },
   { word: '하위태스크', instead: '하위 이슈' },
   { word: '그때 것 보기', instead: '승인 당시 원문' },
+  // 아래 넷은 화면 문구를 한 바퀴 정리하면서 걷어낸 말이다. 전부 **같은 것을
+  // 두 이름으로 부르던** 자리라, 한쪽만 고치면 며칠 뒤 다시 갈라진다.
+  { word: '판으로', instead: '보드로' },
+  { word: '줄기', instead: '에픽' },
+  { word: '워처', instead: '지켜보는 사람' },
+  { word: '블로킹', instead: '막힘' },
 ]
+
+/**
+ * 화면 문구의 **결** — 주석이 아니라 사람이 읽는 말에만 건다.
+ *
+ * 왜 따로 있나
+ * ───────────
+ * 1,900줄짜리 문구를 한 판에 늘어놓고 나서야 보인 것들이다. 화면을 하나씩 보면
+ * 전부 말이 되는데, 전부 모아 놓으면 **같은 일을 다섯 가지 말로 부르고 있었다** —
+ * 지우기·삭제·지웁니다·빼기·제거. 인용부호도 «» 28곳에 「」 3곳, 「…」은 붙었다
+ * 말았다 했다. 사람 눈으로는 한 화면 안에서만 보이므로 영영 안 걸린다.
+ *
+ * 주석은 보지 않는다. 「무엇을 버렸는지」는 주석에 적을 수 있어야 한다.
+ */
+const COPY_RULES = [
+  { bad: /…/, why: '말줄임표는 쓰지 않습니다 — 「만드는 중…」과 「만드는 중」이 섞였습니다.' },
+  { bad: /[「」]/, why: '인용부호는 «» 하나만 씁니다.' },
+  { bad: /지우기|지웁니다|지우는 중/, why: '없애는 것은 「삭제」입니다.' },
+  { bad: /해 주세요|적어 주세요|정해 주세요/, why: '「…하세요」로 씁니다.' },
+  { bad: /로컬 브로커/, why: '사람이 켜는 것은 「데스크탑 앱」입니다.' },
+  { bad: /전이 후처리/, why: '「자동 처리」로 씁니다.' },
+]
+
+/** 주석을 지운다 — 문자열 안의 `//` 를 오해하지 않게 상태를 따라 읽는다. */
+function stripComments(src) {
+  let out = ''
+  let i = 0
+  let quote = null
+  while (i < src.length) {
+    const c = src[i]
+    const d = src[i + 1]
+    if (quote) {
+      if (c === '\\') { out += '  '; i += 2; continue }
+      if (c === quote) quote = null
+      out += c; i++; continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; out += c; i++; continue }
+    if (c === '{' && d === '/' && src[i + 2] === '*') {
+      i += 3; out += '   '
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/' && src[i + 2] === '}')) { out += src[i] === '\n' ? '\n' : ' '; i++ }
+      i += 3; out += '   '; continue
+    }
+    if (c === '/' && d === '/') { while (i < src.length && src[i] !== '\n') { out += ' '; i++ } continue }
+    if (c === '/' && d === '*') {
+      i += 2; out += '  '
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) { out += src[i] === '\n' ? '\n' : ' '; i++ }
+      i += 2; out += '  '; continue
+    }
+    out += c; i++
+  }
+  return out
+}
 
 /**
  * 치환 사고의 흔적 — 「자리」를 「세션」으로 바꾸면서 조사까지 함께 바뀐 자리들.
@@ -136,6 +193,20 @@ for (const file of targets) {
     }
     for (const bad of MANGLED) {
       if (line.includes(bad)) fail(`${rel}:${i + 1} 조사가 어긋납니다 「${bad.trim()}」 — 일괄 치환 사고의 모양입니다.`)
+    }
+  })
+}
+
+/* ── ④ 화면 문구의 결 (주석 제외) ───────────────────────────────────── */
+
+for (const file of walk(UI_SRC, (n) => /\.tsx?$/.test(n))) {
+  const rel = relative(ROOT, file).split(sep).join('/')
+  // 붙여넣기 예시가 마크다운 말줄임표를 쓴다 — 그건 사람이 칠 글의 본보기다.
+  if (rel.endsWith('skill-import.tsx')) continue
+  stripComments(readFileSync(file, 'utf8')).split('\n').forEach((line, i) => {
+    if (!/[가-힣]/.test(line)) return
+    for (const { bad, why } of COPY_RULES) {
+      if (bad.test(line)) fail(`${rel}:${i + 1} ${why}`)
     }
   })
 }

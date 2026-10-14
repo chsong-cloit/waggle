@@ -64,7 +64,7 @@ export function splitFrontmatter(raw: string): { head: Record<string, unknown>; 
 /**
  * 파일 목록을 스킬들로 묶는다.
  *
- * - `SKILL.md` 가 있는 폴더 하나 = 스킬 하나. 그 아래 파일은 그 스킬에 딸린다.
+ * - `SKILL.md` 가 있는 폴더 하나 = 스킬 하나. 그 아래 파일은 그 스킬의 것이다.
  * - 어느 스킬에도 속하지 않은 `.md` 가 머리말에 `name` 을 가지면 **한 장짜리 스킬**이다
  *   (`seed-skills/*.md`, Claude 명령 파일).
  * - 나머지는 속할 곳이 없다고 알린다 — 조용히 버리지 않는다.

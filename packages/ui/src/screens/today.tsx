@@ -1,9 +1,11 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
+import { WAITING_KIND_LABEL } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { useAuth, getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { OfflineNotice } from '@/components/primitives'
 
 /**
  * `home` — 홈 (T-19 · R-10 · R-77 · R-78 · R-85).
@@ -34,11 +36,11 @@ interface SprintSummary {
   sizeCommitted: number; sizeDone: number
 }
 /**
- * 주 열에 놓이는 절과 그 이름.
+ * 주 열에 놓이는 묶음과 그 이름.
  *
- * **차례를 바꿀 수 있는 절의 목록이기도 하다.** 서버가 주는 `homeLayout` 에는
+ * **순서를 바꿀 수 있는 묶음의 목록이기도 하다.** 서버가 주는 `homeLayout` 에는
  * «이번 스프린트»처럼 오른쪽 레일에 사는 것도 섞여 오는데, 그걸 거르지 않으면
- * 차례 목록에 이름만 뜨고 아래에는 아무것도 안 그려진다 — 눌러도 안 움직이는
+ * 순서 목록에 이름만 뜨고 아래에는 아무것도 안 그려진다 — 눌러도 안 움직이는
  * 줄이 하나 생기는 셈이다.
  */
 const SECTION_LABEL: Record<string, string> = {
@@ -54,11 +56,6 @@ interface HomeResponse {
   errors: Array<{ section: string; code: string; message: string }>
 }
 
-/** 대기 항목 유형 — 계약의 `WaitingKind` 5종. 색이 아니라 라벨이 뜻을 진다. */
-const KIND_LABEL: Record<string, string> = {
-  promotion: '승격', change: '변경', question: '되묻기', run_done: '완료', mention: '멘션',
-}
-
 export function Today() {
   const auth = useAuth()
   const me = getMe()
@@ -69,11 +66,11 @@ export function Today() {
   const [settled, setSettled] = useState<Record<string, true>>({})
   /** 처리하지 못한 건과 이유. 「처리했습니다」와 같은 자리에 반대 사실을 적는다. */
   const [failed, setFailed] = useState<Record<string, string>>({})
-  /** 주 열 절의 차례. 서버가 «나를 기다리는 것»을 맨 앞에 못 박아 준다. */
+  /** 주 열의 순서. 서버가 «나를 기다리는 것»을 맨 앞에 못 박아 준다. */
   const [layout, setLayout] = useState<string[]>(() => getMe()?.homeLayout ?? ['waiting', 'myIssues', 'schedule'])
   const [editing, setEditing] = useState(false)
 
-  /** 주 열이 실제로 그리는 절만 차례의 대상이다([[SECTION_LABEL]]). */
+  /** 주 열이 실제로 그리는 묶음만 순서의 대상이다([[SECTION_LABEL]]). */
   const columnOrder = layout.filter((id) => id in SECTION_LABEL)
 
   const move = async (at: number, dir: -1 | 1) => {
@@ -150,7 +147,7 @@ export function Today() {
     (home.schedule?.length ?? 0) === 0 &&
     home.sprint === null
 
-  /** 주 열의 절들. 차례는 서버가 준다(`homeLayout`). */
+  /** 주 열의 묶음들. 순서는 서버가 준다(`homeLayout`). */
   const BLOCKS: Record<string, React.ReactNode> = {
     // 처리 전까지 상단에 남는다 — 서버가 맨 앞에 못 박는 이유다.
     waiting: (
@@ -162,8 +159,8 @@ export function Today() {
                   key={w.id}
                   className="flex items-center gap-3 border-b border-l-2 border-line border-l-accent-bar px-3 py-2 last:border-b-0"
                 >
-                  <span className="w-11 flex-none rounded-sm border border-border px-1.5 py-0.5 text-center text-label text-ink-secondary">
-                    {KIND_LABEL[w.kind] ?? w.kind}
+                  <span className="flex-none whitespace-nowrap rounded-sm border border-border px-1.5 py-0.5 text-center text-label text-ink-secondary">
+                    {WAITING_KIND_LABEL[w.kind] ?? w.kind}
                   </span>
                   <a href={w.deepLink} className="min-w-0 flex-1 text-body-sm text-foreground hover:text-accent-strong">
                     {w.title}
@@ -178,7 +175,7 @@ export function Today() {
 
                   {settled[w.id] ? (
                     <span className="flex flex-none items-center gap-1 text-label text-success">
-                      <Icon paths={icons.check} size={14} />처리했습니다.
+                      <Icon paths={icons.check} size={14} />처리했습니다
                     </span>
                   ) : w.inlineApprovable ? (
                     rejecting === w.id ? (
@@ -247,27 +244,27 @@ export function Today() {
           emptyLink={{ href: '#/issues', label: '이슈 목록' }}
         >
           {home?.myIssues && home.myIssues.length > 0 && (
-            <div className="overflow-hidden rounded-lg border border-border bg-card">
-              <table className="w-full text-body-sm">
+            <div className="overflow-x-auto rounded-lg border border-border bg-card">
+              <table className="w-full min-w-[34rem] table-fixed text-body-sm">
                 <thead className="bg-panel">
                   <tr className="text-label text-ink-secondary">
                     <th className="w-24 px-3 py-2 text-left font-medium">키</th>
                     <th className="px-3 py-2 text-left font-medium">제목</th>
                     <th className="w-24 px-3 py-2 text-left font-medium">상태</th>
                     <th className="w-32 px-3 py-2 text-left font-medium">에픽</th>
-                    <th className="w-28 px-3 py-2 text-left font-medium">마감</th>
+                    <th className="w-24 px-3 py-2 text-left font-medium">마감</th>
                   </tr>
                 </thead>
                 <tbody>
                   {home.myIssues.map((i) => (
                     <tr key={i.id} className="border-t border-line hover:bg-inset">
                       <td className="px-3 py-2"><span className="font-mono text-mono-sm text-ink-secondary">{i.key}</span></td>
-                      <td className="px-3 py-2">
-                        <a href={`#/issue?key=${i.key}`} className="text-foreground hover:text-accent-strong">{i.title}</a>
+                      <td className="max-w-0 px-3 py-2">
+                        <a href={`#/issue?key=${i.key}`} className="block truncate text-foreground hover:text-accent-strong" title={i.title}>{i.title}</a>
                       </td>
-                      <td className="px-3 py-2 text-ink-secondary">{i.statusName}</td>
-                      <td className="px-3 py-2 text-ink-secondary">{i.epicTitle ?? '—'}</td>
-                      <td className="px-3 py-2">
+                      <td className="truncate px-3 py-2 text-ink-secondary">{i.statusName}</td>
+                      <td className="truncate px-3 py-2 text-ink-secondary" title={i.epicTitle ?? undefined}>{i.epicTitle ?? '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-2">
                         {i.overdue ? (
                           <span className="inline-flex items-center gap-1 text-label text-danger">
                             <Icon paths={icons.warning} size={13} className="flex-none" />마감 지남
@@ -293,13 +290,14 @@ export function Today() {
               empty={home?.schedule?.length === 0 ? '오늘 일정이 없습니다.' : undefined}
             >
               {home?.schedule && home.schedule.length > 0 && (
-                <div className="overflow-hidden rounded-lg border border-border bg-card">
-                  <table className="w-full text-body-sm">
+                <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                  <table className="w-full min-w-[26rem] table-fixed text-body-sm">
                     <thead className="bg-panel">
                       <tr className="text-label text-ink-secondary">
                         <th className="w-20 px-3 py-2 text-left font-medium">시각</th>
                         <th className="px-3 py-2 text-left font-medium">일정</th>
-                        <th className="w-20 px-3 py-2 text-left font-medium">출처</th>
+                        <th className="w-16 px-3 py-2 text-left font-medium">출처</th>
+                        <th className="w-20 px-3 py-2" />
                       </tr>
                     </thead>
                     <tbody>
@@ -310,8 +308,8 @@ export function Today() {
                               {new Date(s.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
                             </span>
                           </td>
-                          <td className="px-3 py-2">
-                            <a href={s.deepLink ?? '#/calendar'} className="text-foreground hover:text-accent-strong">{s.title}</a>
+                          <td className="max-w-0 px-3 py-2">
+                            <a href={s.deepLink ?? '#/calendar'} className="block truncate text-foreground hover:text-accent-strong" title={s.title}>{s.title}</a>
                           </td>
                           <td className="px-3 py-2">
                             <span className="rounded-sm border border-border px-1.5 py-0.5 text-label text-ink-secondary">팀</span>
@@ -355,17 +353,12 @@ export function Today() {
       {me && !me.aiConnected && (
         <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
           <Icon paths={icons.warning} size={15} className="flex-none" />
-          AI가 연결되지 않았습니다. 관리자에게 문의하세요. 나머지 기능은 정상 동작합니다.
+          AI가 연결되지 않았습니다. 관리자에게 문의하세요.
         </div>
       )}
-      {offline && (
-        <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={15} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
-        </div>
-      )}
+      {offline && <OfflineNotice />}
 
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-4">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-4">
         <div className="flex items-baseline justify-between">
           <h1 className="m-0 text-heading text-foreground">홈</h1>
           <span className="font-mono text-mono-sm text-ink-secondary">{today}</span>
@@ -378,56 +371,61 @@ export function Today() {
         )}
 
         {/*
-          **차례는 사람이 정한다.**
+          **순서는 사람이 정한다.**
 
           `PUT /api/me/home-layout` 은 있었는데 부팅 응답이 그 값을 안 줘서, 저장해도
           새로 고치면 원래대로 돌아갔다 — 저장되는 것처럼 보이는데 안 남는 것이 제일
-          나쁘다. 이제 서버가 차례를 주고 여기서 그대로 그린다.
+          나쁘다. 이제 서버가 순서를 주고 여기서 그대로 그린다.
 
           «나를 기다리는 것»은 서버가 맨 앞에 못 박는다 — 처리 안 한 것이 화면에서
           밀려 내려가면 안 본다.
         */}
-        <div className="flex items-center gap-2">
-          <div className="flex-1" />
-          <button
-            onClick={() => setEditing((v) => !v)}
-            aria-pressed={editing}
-            className="rounded-md border border-border px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
-          >
-            {editing ? '차례 다 바꿨습니다' : '차례 바꾸기'}
-          </button>
-        </div>
+        {/*
+          **두 칸이다.** 예전에는 묶음을 전부 세로로 쌓은 «뒤에» 빈 칸 하나와
+          너비 80짜리 칸을 나란히 놓아서, 오른쪽 레일이 본문 오른쪽이 아니라
+          **페이지 맨 아래 오른쪽 구석**에 앉았다 — 옆에는 아무것도 없는 빈 칸이
+          한 칸 만큼 자리를 차지했다. 좁은 창에서는 아래로 쌓인다.
+        */}
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            <div className="flex justify-end">
+              <button
+                onClick={() => setEditing((v) => !v)}
+                aria-pressed={editing}
+                className="rounded-md border border-border px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+              >
+                {editing ? '순서 바꾸기 끝' : '순서 바꾸기'}
+              </button>
+            </div>
 
-        {columnOrder.map((id, at) => (
-          <Fragment key={id}>
-            {editing && at > 0 && (
-              // 아래 절에 붙은 손잡이처럼 보이게 둔다 — 버튼 두 개만 떠 있으면
-              // 어느 절을 미는 건지 알 수 없다.
-              <div className="-mb-2 flex items-center gap-1 rounded-t-lg border border-b-0 border-border bg-inset px-2 py-1">
-                <span className="text-label text-ink-secondary">「{SECTION_LABEL[id]}」 절</span>
-                <button
-                  onClick={() => void move(at, -1)}
-                  disabled={at <= 1}
-                  aria-label={`「${SECTION_LABEL[id]}」 절을 위로`}
-                  className="rounded-md border border-border bg-card px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40"
-                >위로</button>
-                <button
-                  onClick={() => void move(at, 1)}
-                  disabled={at >= columnOrder.length - 1}
-                  aria-label={`「${SECTION_LABEL[id]}」 절을 아래로`}
-                  className="rounded-md border border-border bg-card px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40"
-                >아래로</button>
-              </div>
-            )}
-            {BLOCKS[id]}
-          </Fragment>
-        ))}
+            {columnOrder.map((id, at) => (
+              <Fragment key={id}>
+                {editing && at > 0 && (
+                  // 아래 묶음에 붙은 손잡이처럼 보이게 둔다 — 버튼 두 개만 떠 있으면
+                  // 어느 것을 미는 건지 알 수 없다.
+                  <div className="-mb-2 flex items-center gap-1 rounded-t-lg border border-b-0 border-border bg-inset px-2 py-1">
+                    <span className="text-label text-ink-secondary">{SECTION_LABEL[id]}</span>
+                    <button
+                      onClick={() => void move(at, -1)}
+                      disabled={at <= 1}
+                      aria-label={`${SECTION_LABEL[id]} 위로`}
+                      className="rounded-md border border-border bg-card px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40"
+                    >위로</button>
+                    <button
+                      onClick={() => void move(at, 1)}
+                      disabled={at >= columnOrder.length - 1}
+                      aria-label={`${SECTION_LABEL[id]} 아래로`}
+                      className="rounded-md border border-border bg-card px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-40"
+                    >아래로</button>
+                  </div>
+                )}
+                {BLOCKS[id]}
+              </Fragment>
+            ))}
+          </div>
 
-        {/* 이번 스프린트 — 요약 카드라 레일에 둔다. 차례를 바꾸는 대상이 아니다. */}
-        <div className="flex items-start gap-4">
-          <div className="min-w-0 flex-1" />
-
-          <div className="w-80 flex-none">
+          {/* 요약 카드는 레일에 둔다 — 순서를 바꾸는 대상이 아니다. */}
+          <aside className="flex w-full flex-none flex-col gap-3 xl:w-80">
             {/*
               **이 팀이 아는 것.**
 
@@ -441,10 +439,10 @@ export function Today() {
             {home?.teamDocs && home.teamDocs.count > 0 && (
               <a
                 href="#/knowledge"
-                className="mb-3 flex items-center gap-3 rounded-lg border border-border bg-card p-3 no-underline hover:border-accent"
+                className="flex items-center gap-3 rounded-lg border border-border bg-card p-3 no-underline hover:border-accent"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="m-0 text-body-sm font-medium text-foreground">이 팀이 아는 것 {home.teamDocs.count}건</p>
+                  <p className="m-0 text-body-sm font-medium text-foreground">승인된 팀 문서 {home.teamDocs.count}건</p>
                   <p className="m-0 mt-0.5 text-label text-ink-secondary">내 AI 세션에 이미 실려 있습니다.</p>
                 </div>
                 <span aria-hidden="true" className="flex-none text-ink-secondary">→</span>
@@ -466,7 +464,7 @@ export function Today() {
                     href="#/board"
                     className="flex-none rounded-md border border-border px-2.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
                   >
-                    판으로
+                    보드로
                   </a>
                 </div>
               ) : (
@@ -475,7 +473,7 @@ export function Today() {
                 </p>
               ))}
             </Section>
-          </div>
+          </aside>
         </div>
       </div>
     </div>

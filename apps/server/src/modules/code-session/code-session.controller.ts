@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req } from '@nestjs/common'
+import { Controller, Get, Post, Put, Patch, Delete, HttpCode, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { CodeSessionService } from './code-session.service.js'
 import { CodeIndexService } from './code-index.service.js'
@@ -173,6 +173,12 @@ export class CodeSessionController {
     return this.sessions.approvePlan(turnId, (req as any).userId as string, body.steps)
   }
 
+  /** 「다시 계획」 — 거절은 승인의 반대편이지 탐색 중단이 아니다. */
+  @Post('turns/:turnId/plan/reject')
+  async rejectPlan(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Body() body: { why?: string }) {
+    return this.sessions.rejectPlan(turnId, (req as any).userId as string, body?.why ?? '')
+  }
+
   /** 제안된 완료 조건 체크를 실제로 켠다 — 그 뒤는 원래 있던 전이 규칙이 이어받는다. */
   @Post('turns/:turnId/dod/apply')
   async applyDodCheck(
@@ -215,7 +221,7 @@ export class CodeSessionController {
     return this.sessions.applyEdit(turnId, editId, (req as any).userId as string, body.excludeLines ?? [])
   }
 
-  /** 승인 대기 중인 바깥 도구 호출을 실제로 보낸다 — 명령 승인과 같은 모양이다. */
+  /** 승인 대기 중인 MCP 도구 호출을 실제로 보낸다 — 명령 승인과 같은 모양이다. */
   @Post('turns/:turnId/mcp/:artifactId/approve')
   async approveMcpCall(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('artifactId') artifactId: string) {
     return this.sessions.approveMcpCall(turnId, artifactId, (req as any).userId as string)
@@ -224,6 +230,12 @@ export class CodeSessionController {
   @Post('turns/:turnId/commands/:cmdId/approve')
   async approveCommand(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('cmdId') cmdId: string) {
     return this.sessions.approveCommand(turnId, cmdId, (req as any).userId as string)
+  }
+
+  /** 「건너뛰기」 — 이 명령은 돌리지 않는다. 승인 카드의 반대편이다. */
+  @Post('turns/:turnId/commands/:cmdId/decline')
+  async declineCommand(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('cmdId') cmdId: string) {
+    return this.sessions.declineCommand(turnId, cmdId, (req as any).userId as string)
   }
 
   @Post('turns/:turnId/verify/stop')
@@ -241,6 +253,17 @@ export class CodeSessionController {
   @Get('sessions/:id/context')
   async getContext(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.sessions.getContext(id, (req as any).userId as string)
+  }
+
+  /** 꼭 볼 팀 문서를 고정한다 — 고정 안 한 문서는 턴마다 요청에 맞춰 고른다. */
+  @Get('sessions/:id/docs')
+  async refDocs(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.refDocs(id, (req as any).userId as string)
+  }
+
+  @Put('sessions/:id/docs')
+  async setRefDocs(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { docIds?: string[] }) {
+    return this.sessions.setRefDocs(id, (req as any).userId as string, body.docIds ?? [])
   }
 
   @Post('sessions/:id/resume-note')

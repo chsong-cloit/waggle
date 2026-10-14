@@ -3,6 +3,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { OfflineNotice } from '@/components/primitives'
 
 /**
  * `flow` — 리포트(R-100~R-109). 시안 Flow1~4.
@@ -122,8 +123,7 @@ export function Flow() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">리포트</h1>
-        <span className="text-body-sm text-ink-secondary">스프린트가 어떻게 흘렀나</span>
+        <h1 className="m-0 flex-none text-heading text-foreground">리포트</h1>
         <div className="flex-1" />
         <select
           value={sprintId}
@@ -161,12 +161,7 @@ export function Flow() {
         </button>
       </header>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
       {failed && !offline && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{failed}</p>}
 
       <nav className="flex flex-none gap-1 border-b border-border px-4" aria-label="지표">
@@ -225,7 +220,6 @@ export function Flow() {
           <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
             <p className="m-0 text-body text-foreground">비교할 데이터가 아직 없습니다.</p>
             <p className="m-0 text-body-sm text-ink-secondary">스프린트를 한 번 종료하면 추이·처리량을 볼 수 있습니다.</p>
-            <p className="m-0 text-body-sm text-ink-secondary">지금은 이번 스프린트의 현재 상태만 있습니다.</p>
             <a href="#/board" className="mt-1 rounded-md border border-line px-3 py-1.5 text-label text-foreground no-underline hover:bg-inset">
               이번 스프린트 현황 보기
             </a>
@@ -304,7 +298,7 @@ function BurndownChart({ data, onPick }: { data: Burndown; onPick: (date: string
     <>
       <div className="flex items-baseline gap-3">
         <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">남은 양 추이</h2>
-        <span className="text-label text-ink-secondary">기준: 크기</span>
+        <span className="text-label text-ink-secondary">기준 · 크기</span>
         {data.unsized > 0 && <span className="text-label text-warning">크기 미입력 {data.unsized}건은 1로 셌습니다</span>}
       </div>
 
@@ -421,13 +415,13 @@ function CfdTable({ data, statuses }: { data: Cfd; statuses: Array<{ id: string;
   const cols = [...new Set(data.points.flatMap((p) => Object.keys(p.counts)))]
 
   if (data.points.length === 0 || cols.length === 0) {
-    return <p className="m-0 mt-3 text-body-sm text-ink-secondary">아직 쌓인 것이 없습니다 — 이슈가 상태를 오간 기록이 있어야 그립니다.</p>
+    return <p className="m-0 mt-3 text-body-sm text-ink-secondary">이슈가 상태를 오간 뒤에 그려집니다.</p>
   }
 
   return (
     <section className="mt-3">
       <p className="m-0 mb-2 text-body-sm text-ink-secondary">
-        날마다 각 상태에 <b>몇 건이 앉아 있었나.</b> 한 열의 숫자가 며칠째 안 줄면 거기가 막힌 자리입니다.
+        한 열의 숫자가 며칠째 안 줄면 거기가 막힌 자리입니다.
       </p>
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-body-sm">
@@ -517,7 +511,9 @@ function EpicTable({ data }: { data: EpicReport }) {
               {data.epics.map((e) => (
                 <tr key={e.id} className="border-b border-line">
                   <td className="px-2 py-1.5">
-                    <a href="#/epics" className="text-foreground no-underline hover:underline">{e.title}</a>
+                    {/* `#/epics` 만 주면 목록으로만 가고 어느 에픽인지 사라진다 —
+                        에픽 화면은 `?epic=<id>` 로 그 에픽을 열어 준다. */}
+                    <a href={`#/epics?epic=${e.id}`} className="text-foreground no-underline hover:underline">{e.title}</a>
                   </td>
                   <td className="px-2 py-1.5">
                     {/* 하위가 없으면 0% 가 아니다 — 0% 는 «시작 안 함»이라는 뜻이 된다 */}

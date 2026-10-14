@@ -11,7 +11,13 @@ type Handler = (m: RegExpMatchArray, body: unknown) => unknown
 
 const ROUTES: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/api\/me$/, () => f.me],
-  ['GET', /^\/api\/me\/notifications$/, () => []],
+  // 서버는 `{ subscriptions: [...] }` 를 준다. 빈 배열을 주면 화면이 `r.subscriptions`
+  // 에서 `undefined` 를 받아 렌더 도중 터진다 — 프리뷰가 실제보다 좁으면 안 된다.
+  ['GET', /^\/api\/me\/notifications$/, () => f.notifications],
+  ['GET', /^\/api\/me\/llm-key$/, () => f.llmKey],
+  ['GET', /^\/api\/me\/mcp-servers$/, () => f.mcpServers],
+  ['GET', /^\/api\/projects\/[^/]+\/mcp-servers$/, () => f.mcpServers],
+  ['GET', /^\/api\/health$/, () => ({ build: 'preview', uptimeSeconds: 12_345 })],
   ['POST', /^\/api\/auth\/login$/, () => ({ token: 'preview', expiresAt: '2099-01-01T00:00:00.000Z', user: f.me.user, landing: { kind: 'home' } })],
   ['POST', /^\/api\/auth\/logout$/, () => null],
 
@@ -95,6 +101,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/doc-sessions$/, () => ({ id: 'gs-1' })],
   ['POST', /^\/api\/doc-sessions\/[^/]+\/turns$/, () => ({ id: 'gt-2' })],
   ['POST', /^\/api\/doc-sessions\/[^/]+\/close$/, () => ({ ok: true })],
+  ['GET', /^\/api\/doc-sessions\/[^/]+\/data$/, () => f.docSessionData],
   ['GET', /^\/api\/doc-sessions\/([^/]+)$/, (m) => ({ ...f.docSession, id: m[1] })],
 
   ['GET', /^\/api\/skills$/, () => f.skills],
@@ -104,15 +111,43 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/skills$/, () => ({ id: 's-new' })],
   ['GET', /^\/api\/skills\/([^/]+)$/, (m) => f.skills.find((s) => s.id === m[1]) ?? f.skills[0]],
 
+  ['GET', /^\/api\/issues\/[^/]+\/attachments$/, () => f.issueAttachments],
   ['GET', /^\/api\/docs$/, () => f.docs],
+  ['GET', /^\/api\/docs\/[^/]+\/attachments$/, () => f.docAttachments],
+  ['POST', /^\/api\/docs\/[^/]+\/attachments$/, () => f.docAttachments[2]],
   ['GET', /^\/api\/docs\/[^/]+\/snapshots$/, () => f.docSnapshots],
   ['POST', /^\/api\/docs\/[^/]+\/(approve|reject|promote)$/, () => ({ state: 'team' })],
   ['PATCH', /^\/api\/docs\/[^/]+$/, () => ({ updatedAt: '2026-08-21T09:00:00.000Z' })],
   ['POST', /^\/api\/docs$/, () => ({ id: 'd-new' })],
+  ['GET', /^\/api\/docs\/[^/]+\/history$/, () => f.docHistory],
+  // 목록에서 문서를 **열 수 있어야** 오른쪽 패널(첨부 요약·이력·승인)이 시안 검토에 보인다.
+  ['GET', /^\/api\/docs\/([^/]+)$/, (m) => ({ ...f.docDetail, id: m[1] })],
 
   ['GET', /^\/api\/reports\/events$/, () => f.reportEvents],
   ['GET', /^\/api\/reports\/([a-z]+)$/, (m) => f.reports[m[1]] ?? {}],
   ['POST', /^\/api\/projects\/[^/]+\/retro-draft$/, () => ({ text: '스프린트 24는 34포인트로 시작해 19포인트를 끝냈습니다.\n도중에 8포인트가 추가됐습니다.\n«검토» 상태가 08-16에 새로 생겼습니다.' })],
+
+  ['GET', /^\/api\/admin\/llm-status$/, () => f.llmStatus],
+  ['POST', /^\/api\/admin\/llm-probe$/, () => ({ ok: true, answer: '네, 응답할 수 있습니다.', latencyMs: 214 })],
+  ['POST', /^\/api\/admin\/vision-probe$/, () => ({ supported: true, latencyMs: 480 })],
+
+  ['GET', /^\/api\/projects\/[^/]+\/permission-scheme$/, () => f.permissionScheme],
+  ['POST', /^\/api\/projects\/[^/]+\/permission-scheme$/, () => f.permissionScheme],
+  ['GET', /^\/api\/projects\/[^/]+\/notification-scheme$/, () => f.notificationScheme],
+  ['POST', /^\/api\/projects\/[^/]+\/notification-scheme$/, () => f.notificationScheme],
+  ['GET', /^\/api\/projects\/[^/]+\/issue-types$/, () => f.issueTypes],
+  ['GET', /^\/api\/projects\/[^/]+\/custom-fields$/, () => f.customFields],
+  ['GET', /^\/api\/projects\/[^/]+\/board-config$/, () => f.boardConfig],
+  ['PUT', /^\/api\/projects\/[^/]+\/board-config$/, () => f.boardConfig],
+  ['GET', /^\/api\/projects\/[^/]+\/components$/, () => f.components],
+  ['GET', /^\/api\/projects\/[^/]+\/rules$/, () => f.rules],
+  ['GET', /^\/api\/rules\/[^/]+\/executions$/, () => f.ruleRuns],
+  ['POST', /^\/api\/rules\/[^/]+\/dry-run$/, () => ({ affectedCount: 4, sample: [{ id: 'i-1', key: 'WGL-118', title: '' }, { id: 'i-2', key: 'WGL-121', title: '' }] })],
+  ['GET', /^\/api\/projects\/[^/]+\/screens\/[^/]+$/, () => f.screenLayout],
+  ['PUT', /^\/api\/projects\/[^/]+\/screens\/[^/]+$/, () => ({ ok: true })],
+
+  ['GET', /^\/api\/saved-filters$/, () => f.savedFilters],
+  ['GET', /^\/api\/search\/recent$/, () => []],
 
   ['GET', /^\/api\/projects\/[^/]+\/statuses$/, () => f.statuses],
   ['PUT', /^\/api\/projects\/[^/]+\/statuses$/, () => ({ version: 7 })],
@@ -124,10 +159,24 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/projects\/[^/]+\/releases\/[^/]+\/notes-draft$/, () => ({ text: '## 0.9.0\n\n- 상태 교체 전 영향 미리보기\n- 레일 권한 숨김 수정' })],
   ['POST', /^\/api\/projects\/[^/]+\/releases\/[^/]+\/release$/, () => ({ state: 'released' })],
   ['PATCH', /^\/api\/projects\/[^/]+\/releases\/[^/]+$/, () => ({ version: 2 })],
+  ['GET', /^\/api\/releases\/[^/]+\/issues$/, () => f.releaseIssues],
+  ['POST', /^\/api\/releases\/[^/]+\/notes-draft$/, () => ({ draft: '- 상태 교체 전 영향 미리보기 (WGL-088)\n- 레일 권한 숨김 수정 (WGL-081)', issueCount: 2 })],
+  ['POST', /^\/api\/releases\/[^/]+\/release$/, () => ({ state: 'released' })],
+  ['POST', /^\/api\/releases\/[^/]+\/issues\/[^/]+$/, () => ({ ok: true })],
+  ['DELETE', /^\/api\/releases\/[^/]+\/issues\/[^/]+$/, () => ({ ok: true })],
+  ['PATCH', /^\/api\/releases\/[^/]+$/, () => ({ version: 2 })],
   ['GET', /^\/api\/projects\/[^/]+\/releases$/, () => f.releases],
   ['POST', /^\/api\/projects\/[^/]+\/releases$/, () => ({ id: 'rel-new' })],
   ['PATCH', /^\/api\/projects\/[^/]+$/, () => ({ version: 7 })],
   ['GET', /^\/api\/projects\/[^/]+$/, () => f.project],
+
+  // 「다시 읽기」 — 눌러도 404 가 나지 않게. 목록은 고정이라 프리뷰에서 요약이 바뀌지는
+  // 않는다(가짜 서버는 상태를 들지 않는다) — 버튼이 도는지까지만 본다.
+  ['POST', /^\/api\/attachments\/([^/]+)\/digest$/, (m) => ({
+    ...f.docAttachments[1], id: m[1],
+    summary: '다시 읽었습니다 — 결제 취소 흐름도. 네 칸이 가로로 이어집니다.',
+    summaryState: 'ready', summaryBy: 'waggle-text',
+  })],
 
   ['GET', /^\/api\/runs\/([^/]+)$/, (m) => f.codeRuns[m[1]] ?? (m[1] === 'gr-1' ? f.docRun : f.runDetail)],
   ['GET', /^\/api\/runs$/, () => f.runs],

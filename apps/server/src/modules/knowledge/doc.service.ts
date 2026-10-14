@@ -3,7 +3,11 @@ import { ulid } from 'ulid'
 import { createHash } from 'node:crypto'
 import { PrismaService } from '../../prisma.service.js'
 import { InboxService } from '../inbox/inbox.service.js'
+import { AttachmentStoreService } from '../storage/attachment-store.service.js'
+import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
 import { josa } from '@waggle/contracts'
+import { DocDigestService } from './doc-digest.service.js'
+import { searchDocs } from './doc-search.js'
 
 /**
  * 팀 문서 서비스 — `knowledge` 화면(R-29~R-33).
@@ -12,7 +16,8 @@ import { josa } from '@waggle/contracts'
  * T-52: 승격·승인 → 스냅샷 발행 · 반려(사유) · 팀장 부재 시 관리자
  * T-53: 스냅샷 → 문단 분해 → DocSection · 근거 칩 착지점
  * T-54: 수정본 분리(body=편집 중) · diff · 승인 시 새 스냅샷
- * T-55: 첨부 — 본문에 안 실림, 링크로만
+ * T-55: 첨부 — **본문에 안 실린다.** 대신 붙일 때 한 번 읽어 «요약» 을 적어 두고,
+ *       AI 는 그 요약을 읽는다(`AttachmentDigestService`). 원문은 필요할 때만 펼친다.
  *
  * 핵심: AI는 스냅샷만 읽는다. body는 편집 중이므로 AI 컨텍스트에서 제외.
  * 승인 전까지 AI 근거는 이전 스냅샷 기준으로 불변.
@@ -22,14 +27,38 @@ export class DocService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly inbox: InboxService,
+    private readonly store: AttachmentStoreService,
+    private readonly digests: AttachmentDigestService,
+    /** 승인본 색인(요약·핵심어). 첨부 요약(`digests`)과 다른 것이다 — 이쪽은 문서 본문을 읽는다. */
+    private readonly indexer: DocDigestService,
   ) {}
 
-  /** `GET /api/docs?epicId=&state=` — 문서 목록 */
-  async list(params: { epicId?: string; state?: string; authorId?: string }) {
-    const where: any = {}
+  /**
+   * `GET /api/docs?epicId=&state=` — 문서 목록.
+   *
+   * **남의 개인 문서는 목록에도 안 나온다.** 상세·수정·대조는 `mine` 이 막고 있었는데
+   * 목록만 전부를 내려줬다 — 제목과 작성자가 그대로 보이고, 「개인 문서」 탭이 남의 초안으로
+   * 찼다. 누르면 「대상이 사라졌습니다」다. 사람이 늘수록 그 탭이 쓸모없어진다.
+   */
+  async list(requesterId: string, params: { epicId?: string; state?: string; authorId?: string; q?: string }) {
+    const where: any = { OR: [{ state: { not: 'personal' } }, { authorId: requesterId }] }
     if (params.epicId !== undefined) where.epicId = params.epicId
     if (params.state !== undefined) where.state = params.state
     if (params.authorId !== undefined) where.authorId = params.authorId
+
+    /**
+     * `q` 가 있으면 **찾은 것만**, 어디서 맞았는지와 함께.
+     *
+     * 문서가 늘면 한 표를 훑어 찾을 수 없다. 찾는 규칙은 상단 통합 검색과 같은
+     * 함수(`searchDocs`)다 — 두 자리가 같은 말에 다른 결과를 내면 둘 다 못 믿는다.
+     */
+    let matches: Map<string, { field: string; text: string } | null> | null = null
+    const term = params.q?.trim()
+    if (term) {
+      const hits = await searchDocs(this.prisma, requesterId, term, { take: 200, epicId: params.epicId, state: params.state })
+      matches = new Map(hits.map((h) => [h.id, h.match]))
+      where.id = { in: hits.map((h) => h.id) }
+    }
 
     const docs = await this.prisma.doc.findMany({
       where,
@@ -53,6 +82,7 @@ export class DocService {
       currentSnapshotId: d.currentSnapshotId,
       lastApprovedAt: d.snapshots[0]?.approvedAt ?? null,
       updatedAt: d.updatedAt,
+      ...(matches ? { match: matches.get(d.id) ?? null } : {}),
     }))
   }
 
@@ -107,6 +137,11 @@ export class DocService {
 
     const currentSnapshot = doc.snapshots[0] ?? null
 
+    /*
+      **AI 가 이 문서를 무엇으로 알고 있나** — 승인할 때 적은 요약·핵심어를 같이 준다.
+      검색과 AI 맥락 선별이 이걸로 문서를 고른다. 틀렸으면 사람이 그 자리에서 다시 읽힌다
+      (`POST /api/docs/:id/digest`) — 첨부 요약을 화면에 보여 주는 것과 같은 이유다.
+    */
     return {
       id: doc.id,
       title: doc.title,
@@ -122,8 +157,18 @@ export class DocService {
         anchor: s.anchor,
         heading: s.heading,
         order: s.order,
+        summary: s.summary,
       })) ?? [],
       approvedAt: currentSnapshot?.approvedAt ?? null,
+      digest: currentSnapshot
+        ? {
+            summary: currentSnapshot.summary,
+            keywords: currentSnapshot.keywords,
+            state: currentSnapshot.digestState,
+            by: currentSnapshot.digestBy,
+            at: currentSnapshot.digestedAt,
+          }
+        : null,
     }
   }
 
@@ -151,6 +196,8 @@ export class DocService {
     if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 삭제할 수 있습니다.' })
 
     await this.prisma.doc.delete({ where: { id } })
+    // 검토 중에 지웠으면 승인자들에게 간 요청이 갈 곳 없는 줄로 남는다.
+    await this.closeRequests(id)
     return { id }
   }
 
@@ -285,15 +332,24 @@ export class DocService {
       })
     }
 
+    // 승인본 색인(요약·핵심어) — 기다리지 않는다. 승인 응답을 모델 호출만큼 붙잡지 않게.
+    this.indexer.schedule(snapshot.id, approverId)
+
     // 문서 상태 갱신
-
-    await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'approved')
-
-    return this.prisma.doc.update({
+    const updated = await this.prisma.doc.update({
       where: { id },
       data: { state: 'team', currentSnapshotId: snapshot.id, version: { increment: 1 } },
       select: { id: true, state: true, currentSnapshotId: true, version: true },
     })
+
+    await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'approved')
+    await this.closeRequests(id)
+    return updated
+  }
+
+  /** 다른 승인자들의 «나를 기다리는 것» 에서 이 문서의 승인 요청을 걷는다. */
+  private closeRequests(docId: string): Promise<void> {
+    return this.inbox.resolveByRef({ kind: 'promotion', refKind: 'doc', refId: docId })
   }
 
   /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
@@ -313,13 +369,24 @@ export class DocService {
       throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 반려할 수 있습니다.' })
     }
 
+    /**
+     * **반려는 «이번 판» 을 돌려보내는 것이지 문서를 거두는 것이 아니다.**
+     *
+     * 예전에는 무조건 `personal` 로 돌렸다. 처음 올린 문서라면 맞지만, 이미 팀 문서인
+     * 것의 **개정본**을 반려하면 문서 전체가 작성자의 개인 문서로 떨어졌다 — 다른 사람은
+     * 열 수 없게 되고(404), 승인본이 멀쩡히 있는데 아무의 AI 에도 안 실렸다.
+     *
+     * 승인본이 있으면 `team` 으로 돌린다. 반려된 수정본은 본문(`body`)에 그대로 남아
+     * 작성자가 고쳐 다시 올리거나 「수정본 버리기」로 버린다.
+     */
     const updated = await this.prisma.doc.update({
       where: { id },
-      data: { state: 'personal' },
+      data: { state: doc.currentSnapshotId ? 'team' : 'personal' },
       select: { id: true, state: true },
     })
 
     await this.notifyAuthor(doc.id, doc.title, doc.authorId, 'rejected', why)
+    await this.closeRequests(id)
 
     // **사유를 남긴다.** 화면은 「사유가 이력에 남는다」고 약속한다(시안 Know5).
     // 받아 놓고 버리면 그 약속이 거짓이 되고, 작성자는 왜 돌아왔는지 알 수 없다.
@@ -456,6 +523,11 @@ export class DocService {
     }
   }
 
+  /** 문서 상태만 — 수신함이 «아직 처리할 것이 남았나» 를 볼 때 쓴다. 없으면 `null`. */
+  async stateOf(id: string): Promise<string | null> {
+    return (await this.prisma.doc.findUnique({ where: { id }, select: { state: true } }))?.state ?? null
+  }
+
   /** 사용자 역할 조회 — 승인·반려 권한 확인용 */
   async getUserRole(userId: string) {
     return this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } })
@@ -499,12 +571,22 @@ export class DocService {
 
   // ===== P8: 팀 문서 추가 =====
 
-  /** `POST /api/docs/:id/attachments` — 문서 첨부 (본문으로 안 실림, 링크로만) */
   /**
    * `POST /api/docs/:id/attachments` — 문서 첨부.
    *
-   * 첨부는 **본문이 아니다**(시안 Know2). 내려받기·미리보기 대상일 뿐,
-   * 컨텍스트에 본문으로 실리지 않는다 — 승인한 적 없는 내용이 세션에 흘러들지 않게.
+   * 첨부는 여전히 **본문이 아니다**(시안 Know2). 승인한 적 없는 내용이 문서 본문인 척
+   * 세션에 흘러들면 안 되기 때문이다. 바뀐 것은 「그래서 AI 는 아무것도 모른다」 쪽이다.
+   *
+   * 화면에는 「AI 는 읽지 않습니다」라고 적혀 있었다. 그 문장 때문에 사람이 기획서를
+   * 붙여 놓고 「이거 보고 정리해 줘」라고 하면 **아무 일도 일어나지 않았다.** 파일은 여기
+   * 있는데 AI 만 못 보는 상태다.
+   *
+   * 그래서 시점을 나눈다: 붙일 때 한 번 읽어 **요약**을 적어 두고(`schedule`), 맥락에는
+   * 그 요약이 「첨부 요약 — 승인본이 아님」으로 실린다. 원문은 모델이 「요약만으로는
+   * 모르겠다」고 말한 턴에서만 실린다. 본문과 첨부의 구분은 그대로 살아 있다.
+   *
+   * 내용은 **파일 보관소**로 나간다. 예전에는 여기만 DB 안에 바이트를 넣고 있었다 —
+   * 「첨부를 DB 밖으로」(T6)가 이슈 첨부에만 적용돼 있었던 것이다.
    */
   async addAttachment(id: string, userId: string, file: { filename: string; mimeType?: string; contentBase64: string }) {
     const doc = await this.prisma.doc.findUnique({ where: { id } })
@@ -522,22 +604,29 @@ export class DocService {
       data: {
         id: ulid(), docId: id,
         filename: file.filename,
-        mimeType: file.mimeType || 'application/octet-stream',
+        mimeType: file.mimeType || guessMime(file.filename),
         bytes: data.length,
-        data,
+        sha256: await this.store.put(data),
         uploaderId: userId,
+        summaryState: 'pending',
       },
-      select: { id: true, filename: true, mimeType: true, bytes: true, createdAt: true },
+      select: { id: true, filename: true, mimeType: true, bytes: true, summary: true, summaryState: true, createdAt: true },
     })
+
+    // 기다리지 않는다 — 올리기 응답을 모델 호출만큼 붙잡아 두면 화면이 멈춘 줄 안다.
+    this.digests.schedule(a.id, userId)
     return a
   }
 
-  /** `GET /api/docs/:id/attachments` */
+  /** `GET /api/docs/:id/attachments` — 요약을 함께 준다(화면이 「AI 가 무엇으로 알고 있나」를 보여 준다). */
   async listAttachments(id: string) {
     return this.prisma.attachment.findMany({
       where: { docId: id },
       orderBy: { createdAt: 'asc' },
-      select: { id: true, filename: true, mimeType: true, bytes: true, createdAt: true },
+      select: {
+        id: true, filename: true, mimeType: true, bytes: true, createdAt: true,
+        summary: true, summaryState: true, summaryBy: true,
+      },
     })
   }
 
@@ -562,4 +651,28 @@ export class DocService {
     return { id, message: '되돌릴 스냅샷이 없습니다.' }
   }
 
+}
+
+/**
+ * 확장자로 짐작한다 — 브라우저가 파일을 열 수 있게 하는 최소한의 성의.
+ *
+ * 예전에는 전부 `application/octet-stream` 이었다. 그러면 요약을 만드는 쪽이 **글인지
+ * 그림인지 알 수 없어** 전부 「읽을 수 없는 형식」이 된다. mime 을 흘려 두면 그 대가를
+ * 한참 뒤에 다른 자리에서 치른다.
+ */
+function guessMime(filename: string): string {
+  const ext = filename.toLowerCase().split('.').pop() ?? ''
+  const map: Record<string, string> = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+    webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf',
+    txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
+    md: 'text/markdown; charset=utf-8', json: 'application/json',
+    csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8',
+    yaml: 'application/yaml', yml: 'application/yaml', xml: 'application/xml',
+    // 오피스 형식 — 격리 실행기의 파이썬이 글을 뽑는 대상이다(`extract.ts`).
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  }
+  return map[ext] ?? 'application/octet-stream'
 }

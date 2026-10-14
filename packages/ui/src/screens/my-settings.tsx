@@ -4,6 +4,7 @@ import { cn } from '@/lib/cn'
 import { getMe, refreshMe } from '@/lib/auth'
 import { SectionHeading } from '@/components/primitives'
 import { McpServers } from '@/screens/mcp-servers'
+import { AccessTokens } from '@/screens/access-tokens'
 import { useTheme } from '@/lib/theme'
 import { desktop } from '@waggle/contracts/desktop'
 import { API_BASE } from '@/lib/api'
@@ -91,7 +92,6 @@ export function MySettings() {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">내 설정</h1>
-        <span className="text-body-sm text-ink-secondary">나에게만 적용되는 설정입니다.</span>
       </header>
 
       {note && (
@@ -107,12 +107,11 @@ export function MySettings() {
         <section className="max-w-2xl">
           <SectionHeading>내 AI 키</SectionHeading>
           <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-            AI 기능은 <strong className="font-semibold text-foreground">이 키로</strong> 모델을 부릅니다.
-            모델을 내주는 쪽이 키로 사용량을 재기 때문에, 사람마다 키가 다릅니다.
+            AI 사용량이 이 키로 집계됩니다.
           </p>
 
           {key === null ? (
-            <p className="m-0 mt-3 text-body-sm text-ink-secondary">불러오는 중…</p>
+            <p className="m-0 mt-3 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
           ) : (
             <div className="mt-3 rounded-md border border-line bg-panel p-3">
               <div className="flex items-center gap-2">
@@ -129,7 +128,7 @@ export function MySettings() {
                 <p className="m-0 mt-2 text-body-sm text-ink-secondary">
                   로그인 아이디 <code className="font-mono text-mono-sm">{me?.user.loginId}</code> 뒤에
                   {' '}<code className="font-mono text-mono-sm">-waggle</code>을 붙인 값입니다.
-                  제공 측에서 따로 발급받은 키가 있으면 바꿔 주세요.
+                  따로 발급받은 키가 있으면 바꾸세요.
                 </p>
               )}
 
@@ -145,7 +144,7 @@ export function MySettings() {
                       if (e.key === 'Enter' && draft.trim()) void save(draft)
                       if (e.key === 'Escape') { setEditing(false); setDraft('') }
                     }}
-                    placeholder="제공 측에서 받은 키"
+                    placeholder="발급받은 키"
                     className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 font-mono text-mono-sm text-foreground"
                   />
                   <p className="m-0 mt-1 text-label text-ink-secondary">공백 없는 1~200자.</p>
@@ -192,8 +191,7 @@ export function MySettings() {
         <section className="mt-8 max-w-2xl">
           <SectionHeading>비밀번호</SectionHeading>
           <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-            바꾸면 <strong className="font-semibold text-foreground">다른 자리의 로그인이 전부 끊깁니다</strong> —
-            지금 이 창도 포함입니다. 바꾼 뒤 새 비밀번호로 다시 들어오세요.
+            바꾸면 <strong className="font-semibold text-foreground">이 창을 포함해 모든 기기에서 로그아웃됩니다.</strong>
           </p>
 
           <div className="mt-3 flex max-w-sm flex-col gap-2">
@@ -234,14 +232,33 @@ export function MySettings() {
         </section>
 
         {/*
-          **내 도구.** 팀 공용 도구는 프로젝트 설정에 있고, 여기 있는 것은 내 세션에서만
-          열린다. 내 컴퓨터에서 도는 명령(stdio)을 둘 수 있는 자리도 여기뿐이다 —
-          남이 적은 명령이 내 컴퓨터에서 도는 일은 만들지 않는다.
+          팀 공용은 프로젝트 설정에 있다. 내 컴퓨터에서 도는 명령(stdio)을 둘 수 있는
+          자리는 여기뿐이다.
+
+          이 절만 `mt-8 max-w-2xl` 없이 테두리 있는 카드로 서 있었다 — 위 절과
+          딱 붙고 혼자 창 끝까지 늘어나서, 설정 화면에서 여기만 다른 화면처럼 보였다.
         */}
-        <section className="rounded-xl border border-border bg-panel p-4">
-          <SectionHeading>내 바깥 도구 (MCP)</SectionHeading>
+        <section className="mt-8 max-w-2xl">
+          <SectionHeading>내 MCP 서버</SectionHeading>
+          <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+            팀 공용은 프로젝트 설정에서 등록합니다.
+          </p>
           <div className="mt-3">
             <McpServers scope="user" />
+          </div>
+        </section>
+
+        {/*
+          반대 방향이다 — 위는 Waggle 의 AI 가 바깥 도구를 부르는 자리, 여기는 바깥 도구가
+          Waggle 팀 문서를 부르는 자리. 둘 다 MCP 라서 나란히 둔다.
+        */}
+        <section className="mt-8 max-w-2xl">
+          <SectionHeading>외부 도구 연결</SectionHeading>
+          <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+            Claude Code · Cursor 같은 도구에서 MCP 로 팀 문서를 읽고 씁니다. 승인은 Waggle 에서만 합니다.
+          </p>
+          <div className="mt-3">
+            <AccessTokens />
           </div>
         </section>
 
@@ -289,7 +306,6 @@ function Profile({ onSaved, onFailed }: { onSaved: (t: string) => void; onFailed
     <section className="mt-8 max-w-2xl">
       <SectionHeading>프로필</SectionHeading>
       <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-        이름은 담당·보고자·기록에 <strong className="font-semibold text-foreground">그대로 뜹니다</strong>.
         로그인 아이디는 바꿀 수 없습니다.
       </p>
 
@@ -309,7 +325,7 @@ function Profile({ onSaved, onFailed }: { onSaved: (t: string) => void; onFailed
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="비워 두면 지웁니다"
+          placeholder="비워 두면 삭제합니다"
           className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
         />
 
@@ -365,7 +381,7 @@ function Preferences({ onSaved, onFailed }: { onSaved: (t: string) => void; onFa
 
   return (
     <section className="mt-8 max-w-2xl">
-      <SectionHeading>화면과 표시</SectionHeading>
+      <SectionHeading>테마와 표시</SectionHeading>
 
       <div className="mt-3 flex flex-col gap-3">
         <div>
@@ -397,9 +413,9 @@ function Preferences({ onSaved, onFailed }: { onSaved: (t: string) => void; onFa
             className="mt-0.5"
           />
           <span>
-            <span className="text-body-sm text-foreground">보고 있는 중을 남에게 알리지 않기</span>
+            <span className="text-body-sm text-foreground">내가 보고 있는 이슈를 팀에 알리지 않기</span>
             <span className="mt-0.5 block text-label text-ink-secondary">
-              켜면 내가 어느 이슈를 열어 두고 있는지 팀에 뜨지 않습니다. 내 화면에서는 남이 그대로 보입니다.
+              남이 보고 있는 것은 그대로 뜹니다.
             </span>
           </span>
         </label>
@@ -420,8 +436,12 @@ function Notifications() {
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    void api.get<{ subscriptions: Array<{ event: string; enabled: boolean; blockedByScheme: boolean }> }>('/api/me/notifications')
-      .then((r) => setSubs(r.subscriptions))
+    void api.get<{ subscriptions?: Array<{ event: string; enabled: boolean; blockedByScheme: boolean }> }>('/api/me/notifications')
+      // 이 칸이 없으면 `subs` 가 `undefined` 가 되는데, 아래 분기는 `null` 만 「아직 안 옴」
+      // 으로 본다 — 그대로 `.map` 을 타고 렌더 도중 터져서 **내 설정 화면이 통째로**
+      // 오류 화면이 됐다(경계가 잡아 주지만 키·비밀번호·MCP 까지 함께 사라진다).
+      // 서버가 안 주면 빈 목록으로 본다.
+      .then((r) => setSubs(r?.subscriptions ?? []))
       .catch(() => setFailed(true))
   }, [])
 
@@ -431,12 +451,11 @@ function Notifications() {
     <section className="mt-8 max-w-2xl">
       <SectionHeading>알림</SectionHeading>
       <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-        어떤 일이 나에게 오는지는 <strong className="font-semibold text-foreground">팀의 알림 규칙</strong>이 정합니다.
-        여기서는 지금 규칙을 확인만 합니다.
+        팀의 알림 규칙이 정합니다. 확인만 됩니다.
       </p>
 
       {subs === null
-        ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">불러오는 중…</p>
+        ? <p className="m-0 mt-3 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
         : (
           <ul className="m-0 mt-3 list-none rounded-md border border-line bg-panel">
             {subs.map((s) => (
@@ -491,7 +510,7 @@ function BuildInfo() {
   ]
 
   return (
-    <section className="mt-6">
+    <section className="mt-8 max-w-2xl">
       <SectionHeading>버전</SectionHeading>
       <dl className="m-0 mt-2 grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1">
         {rows.map(([k, v]) => (
@@ -502,7 +521,7 @@ function BuildInfo() {
         ))}
       </dl>
       <p className="m-0 mt-2 text-label text-ink-secondary">
-        문제를 알릴 때 이 세 줄을 함께 적어 주세요 — 앱과 서버의 버전이 다르면 증상이 달라집니다.
+        문제를 알릴 때 함께 적으세요.
       </p>
     </section>
   )

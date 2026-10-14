@@ -105,7 +105,7 @@ export function Releases() {
               {openId ? '이 릴리스를 불러오지 못했습니다.' : failed && !offline ? failed : '릴리스를 고르거나 새로 만드세요.'}
             </p>
             <p className="m-0 text-body-sm text-ink-secondary">
-              {openId ? '목록에서 다시 고르거나 새로 고쳐 보세요.' : '무엇을 언제 내보냈는지가 여기 남습니다.'}
+              {openId ? '목록에서 다시 고르거나 새로 고쳐 보세요.' : '무엇을 언제 내보냈는지 여기 남습니다.'}
             </p>
           </div>
         )
@@ -184,10 +184,11 @@ function ReleaseDetail({
 
   const load = useCallback(async () => {
     try {
-      const r = await api.post<{ items: IssueRow[] }>('/api/issues/query', { limit: 200 })
-      // 릴리스에 담긴 이슈 — 서버가 fixVersion 으로 잇는다
-      const inRelease = await api.get<IssueRow[]>(`/api/releases/${release.id}/issues`).catch(() => null)
-      setIssues(inRelease ?? r.items.filter(() => false))
+      // 릴리스에 담긴 이슈 — 서버가 fixVersion 으로 잇는다.
+      //
+      // 전에는 여기서 `/api/issues/query` 로 이슈 200건을 받아 놓고 `.filter(() => false)`
+      // 로 통째로 버렸다. 릴리스를 열 때마다 아무도 안 읽는 목록을 한 번씩 받아 온 셈이다.
+      setIssues(await api.get<IssueRow[]>(`/api/releases/${release.id}/issues`))
     } catch (e) {
       setErr((e as ApiError).message)
     }
@@ -202,10 +203,10 @@ function ReleaseDetail({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">{release.name}</h1>
-        <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{STATE_LABEL[release.state] ?? release.state}</span>
+        <h1 className="m-0 min-w-0 truncate text-heading text-foreground" title={release.name}>{release.name}</h1>
+        <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{STATE_LABEL[release.state] ?? release.state}</span>
         {release.dueOn && !released && (
-          <span className="font-mono text-mono-sm text-ink-secondary">예정 {day(release.dueOn)}</span>
+          <span className="flex-none whitespace-nowrap font-mono text-mono-sm text-ink-secondary">예정 {day(release.dueOn)}</span>
         )}
         <div className="flex-1" />
         {!released && (
@@ -219,7 +220,7 @@ function ReleaseDetail({
                 catch (e) { setErr((e as ApiError).message) }
               }}
               disabled={offline || issues.length === 0}
-              title={issues.length === 0 ? '담긴 이슈가 없으면 근거가 없어 초안을 만들 수 없습니다.' : undefined}
+              title={issues.length === 0 ? '담긴 이슈가 없어 초안을 만들 수 없습니다.' : undefined}
               className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
             >
               설명 초안
@@ -244,7 +245,7 @@ function ReleaseDetail({
         {open.length > 0 && !released && (
           <p className="m-0 mb-3 flex items-center gap-2 rounded-md border border-line bg-warning-surface px-3 py-2 text-body-sm text-warning">
             <Icon paths={icons.warning} size={14} className="flex-none" />
-            미완료 {open.length}건이 남아 있습니다. «릴리스»로 바꾸면 이 건들을 어디로 보낼지 묻습니다.
+            아직 끝나지 않은 이슈가 {open.length}건 담겨 있습니다.
           </p>
         )}
 
@@ -263,9 +264,6 @@ function ReleaseDetail({
               <button onClick={() => setDraft(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
             </div>
             <pre className="m-0 mt-2 whitespace-pre-wrap font-mono text-mono-sm text-foreground">{draft.draft || '담긴 완료 이슈가 없습니다.'}</pre>
-            <p className="m-0 mt-2 text-label text-ink-secondary">
-              각 줄에 어느 이슈에서 왔는지 키가 붙습니다 — 근거 없는 문장은 만들지 않습니다.
-            </p>
           </section>
         )}
 
@@ -305,7 +303,7 @@ function ReleaseDetail({
                               }}
                               className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                             >
-                              제외
+                              빼기
                             </button>
                           )}
                         </td>
@@ -351,7 +349,7 @@ function ReleaseDetail({
   )
 }
 
-/** 시안 Rel2 — 조건으로 좁혀 고른다. 이미 다른 릴리스에 담긴 것은 비고에 적는다. */
+/** 완료된 것만 보이게 좁혀 고른다. 이미 이 릴리스에 담긴 것은 목록에서 뺀다. */
 function IssuePicker({
   releaseId, already, statuses, onCancel, onDone,
 }: {

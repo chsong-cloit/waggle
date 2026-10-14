@@ -72,7 +72,7 @@ export function Admin() {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
         <p className="m-0 text-body text-foreground">조직 설정은 관리자만 볼 수 있습니다.</p>
-        <p className="m-0 text-body-sm text-ink-secondary">전원에게 배포되는 스킬을 정하는 곳입니다.</p>
+        <p className="m-0 text-body-sm text-ink-secondary">전원에게 배포할 스킬을 정하는 곳입니다.</p>
       </div>
     )
   }
@@ -89,7 +89,7 @@ export function Admin() {
   const addMember = async () => {
     const loginId = draft.loginId.trim().toLowerCase()
     if (!loginId || !draft.name.trim()) {
-      setNote({ tone: 'bad', text: '아이디와 이름을 입력해 주세요.' })
+      setNote({ tone: 'bad', text: '아이디와 이름을 입력하세요.' })
       return
     }
     setBusy(true)
@@ -142,9 +142,9 @@ export function Admin() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">조직 설정</h1>
-        <span className="text-body-sm text-ink-secondary">
-          전원이 쓸 수 있는 스킬을 배포합니다. 팀원은 실행만 하고 고치지 못합니다.
+        <h1 className="m-0 flex-none text-heading text-foreground">조직 설정</h1>
+        <span className="min-w-0 truncate text-body-sm text-ink-secondary">
+          전원이 쓸 수 있는 스킬을 배포합니다.
         </span>
         <div className="flex-1" />
         <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">관리자만</span>
@@ -252,7 +252,7 @@ export function Admin() {
             </div>
             {preview.skill.descript && <p className="m-0 mt-1 text-body-sm text-ink-secondary">{preview.skill.descript}</p>}
             {preview.steps.length === 0
-              ? <p className="m-0 mt-2 text-body-sm text-warning">단계가 없습니다. 배포해도 아무 일도 하지 않습니다.</p>
+              ? <p className="m-0 mt-2 text-body-sm text-warning">단계가 없어 배포해도 아무 일도 하지 않습니다.</p>
               : (
                 <ol className="m-0 mt-2 list-decimal pl-5 text-body-sm text-foreground">
                   {preview.steps.map((st, i) => <li key={i} className="py-0.5">{st.title || '(제목 없음)'}</li>)}
@@ -322,15 +322,21 @@ export function Admin() {
             <button
               onClick={() => void addMember()}
               disabled={busy}
-              className="rounded-md bg-accent px-3 py-1 text-body-sm font-semibold text-on-accent disabled:opacity-50"
+              className="rounded-md bg-accent px-3 py-1 text-body-sm font-semibold text-accent-fg hover:bg-accent-hover disabled:opacity-50"
             >{busy ? '추가하는 중' : '팀원 추가'}</button>
-            <span className="text-body-sm text-ink-secondary">비밀번호는 서버가 만들어 한 번 보여 줍니다.</span>
+            {/*
+              **초대 링크를 만든다.** 여기 「비밀번호는 서버가 만들어 한 번 보여 줍니다」
+              라고 적혀 있었는데, 이 화면은 비밀번호를 만들지도 보여 주지도 않는다 —
+              링크를 주고 본인이 정한다(위의 `issued` 안내가 그렇게 말한다).
+              화면이 스스로에 대해 틀린 말을 하고 있었다.
+            */}
+            <span className="text-body-sm text-ink-secondary">초대 링크가 만들어집니다. 비밀번호는 본인이 정합니다.</span>
           </div>
 
           <table className="mt-2 w-full border-collapse text-body-sm">
             <thead>
               <tr className="border-b border-line text-left">
-                {['이름', '아이디', '역할', '상태', '관리'].map((h) => (
+                {['이름', '아이디', '역할', '상태', '작업'].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                 ))}
               </tr>
@@ -350,12 +356,14 @@ export function Admin() {
                     </select>
                   </td>
                   <td className="px-2 py-1.5">
+                    {/* 상태와 버튼이 둘 다 「사용 안 함」이었다 — 한 줄에서 같은 말이
+                        하나는 사실을, 하나는 행위를 가리켰다. */}
                     {m.active
-                      ? <span className="text-ink-secondary">쓰는 중</span>
+                      ? <span className="text-ink-secondary">활성</span>
                       : (
                         <span className="inline-flex items-center gap-1 text-ink-secondary">
                           <Icon paths={icons.lock} size={10} className="flex-none" />
-                          사용 안 함
+                          정지됨
                         </span>
                       )}
                   </td>
@@ -368,7 +376,7 @@ export function Admin() {
                       <button
                         onClick={() => void patchMember(m, { active: !m.active })}
                         className="rounded-md px-2 py-0.5 text-body-sm text-ink-secondary hover:bg-inset hover:text-foreground"
-                      >{m.active ? '사용 안 함' : '다시 쓰기'}</button>
+                      >{m.active ? '정지' : '다시 사용'}</button>
                     </div>
                   </td>
                 </tr>
@@ -376,7 +384,7 @@ export function Admin() {
             </tbody>
           </table>
           <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-            지우는 기능은 없습니다. 쓰지 않는 계정도 목록에 남습니다 — 지우면 과거 이슈의 담당이 누구였는지 말할 수 없습니다.
+            계정은 삭제할 수 없습니다. 쓰지 않는 계정은 정지하세요.
           </p>
         </section>
       </div>
@@ -425,11 +433,11 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
 
   const rows: Array<[string, string]> = [
     ['주소', data.baseUrl],
-    ['키', data.hasApiKey ? '설정됨' : '없음 — 제공 측이 키를 요구하면 호출이 거절됩니다'],
+    ['키', data.hasApiKey ? '설정됨' : '없음'],
     ['코드 모델', data.modelCode],
     ['글 모델', data.modelText],
     ['출력 상한', `${data.maxTokens.toLocaleString()} 토큰`],
-    ['맥락 창', data.contextTokens === 0 ? '모델에게 물어봄' : `${data.contextTokens.toLocaleString()} 토큰`],
+    ['맥락 창', data.contextTokens === 0 ? '모델이 알려 주는 대로' : `${data.contextTokens.toLocaleString()} 토큰`],
     ['그림', data.vision === 'off' ? '보내지 않음' : data.vision === 'on' ? '보냄(고정)' : '자동 판정'],
   ]
 
@@ -456,7 +464,7 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
           disabled={busy !== null}
           className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
         >
-          {busy === 'probe' ? '부르는 중…' : '이 모델로 한 번 시험'}
+          {busy === 'probe' ? '부르는 중' : '이 모델로 한 번 시험'}
         </button>
         <button
           onClick={async () => {
@@ -468,7 +476,7 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
           disabled={busy !== null}
           className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
         >
-          {busy === 'vision' ? '보는 중…' : '그림을 읽는지 확인'}
+          {busy === 'vision' ? '확인하는 중' : '그림을 읽는지 확인'}
         </button>
       </div>
 
@@ -494,7 +502,7 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
         <p className="m-0 mt-2 rounded-md border border-line bg-panel p-2 text-body-sm text-foreground">
           {vision.supported
             ? `그림을 읽습니다 — 한 번에 ${data.visionMaxImages}장까지 싣습니다.`
-            : '그림을 읽지 못합니다 — 스크린샷을 붙여도 글자만 모델에 갑니다. 기능은 그대로 돕니다.'}
+            : '그림을 읽지 못합니다. 스크린샷을 붙여도 글자만 갑니다.'}
         </p>
       )}
 

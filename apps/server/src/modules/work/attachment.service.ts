@@ -1,23 +1,28 @@
 import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
-import { FileStoreService } from '../storage/file-store.service.js'
+import { AttachmentStoreService } from '../storage/attachment-store.service.js'
+import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
 import { isRenderableImage, type VisionImage } from '../llm/vision.js'
-import { imageSection, parseImageGroundRef, IMAGE_KIND, type Section } from '../llm/grounding.js'
+import { imageSection, parseImageGroundRef, type Section } from '../llm/grounding.js'
 
 /**
  * 첨부 서비스 — `issue` 화면(R-26).
  * 업로드(클립보드 포함) · 미리보기 · 삭제.
  *
- * **내용은 DB 가 아니라 파일 보관소에 둔다**(`FileStoreService`). DB 에는 해시만 남는다.
+ * **내용은 DB 가 아니라 파일 보관소에 둔다**(`AttachmentStoreService`). DB 에는 해시만 남는다.
  * 옛 행은 아직 `data` 에 내용을 들고 있으므로 읽기 경로가 둘 다 산다 — 옮기는 동안
  * 내려받기가 멈추지 않게 하려는 것이고, 옮기기는 `scripts/migrate-attachments.mjs` 가 한다.
+ *
+ * **요약은 여기서 만들지 않는다**(`AttachmentDigestService`). 붙는 자리는 셋이고
+ * 읽는 규칙은 하나여야 한다 — 이슈에서만 그림을 읽는 상태가 오래갔다.
  */
 @Injectable()
 export class AttachmentService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly files: FileStoreService,
+    private readonly store: AttachmentStoreService,
+    private readonly digests: AttachmentDigestService,
   ) {}
 
   /** 한 건 상한. 스크린샷·로그 조각을 담는 크기이지 저장소가 아니다. */
@@ -54,10 +59,21 @@ export class AttachmentService {
         mimeType: file.mimeType || guessMime(file.filename),
         bytes: data.length,
         // 내용은 파일로 나가고 DB 에는 해시만 남는다. `data` 는 옛 행 전용이라 여기서 안 쓴다.
-        sha256: await this.files.put(data),
+        sha256: await this.store.put(data),
         uploaderId,
+        // 「읽는 중」으로 시작한다 — 화면이 빈 칸 대신 상태를 보여 줄 수 있게.
+        summaryState: 'pending',
       },
     })
+
+    /**
+     * **붙는 순간 한 번 읽는다** — 기다리지는 않는다.
+     *
+     * 예전에는 첨부 그림을 AI 가 볼 때마다 원본을 다시 실었다. 스크린샷 넉 장이 붙은
+     * 이슈는 후보를 만들 때마다 그림 넉 장을 다시 태웠고, 그림이 아닌 첨부(로그·csv)는
+     * 아예 못 봤다. 올릴 때 한 번 읽어 두면 맥락에는 요약 한 줄만 실린다.
+     */
+    this.digests.schedule(attachment.id, uploaderId)
 
     return {
       id: attachment.id,
@@ -65,6 +81,8 @@ export class AttachmentService {
       filename: attachment.filename,
       mimeType: attachment.mimeType,
       bytes: attachment.bytes,
+      summary: attachment.summary,
+      summaryState: attachment.summaryState,
       createdAt: attachment.createdAt.toISOString(),
     }
   }
@@ -81,6 +99,11 @@ export class AttachmentService {
       filename: a.filename,
       mimeType: a.mimeType,
       bytes: a.bytes,
+      // 화면이 「AI 가 이 파일을 무엇으로 알고 있나」를 그대로 보여 준다 —
+      // 요약이 틀렸으면 사람이 그 자리에서 다시 읽힐 수 있어야 한다.
+      summary: a.summary,
+      summaryState: a.summaryState,
+      summaryBy: a.summaryBy,
       createdAt: a.createdAt.toISOString(),
     }))
   }
@@ -96,32 +119,8 @@ export class AttachmentService {
     if (!attachment) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     await this.prisma.attachment.delete({ where: { id: attachmentId } })
 
-    if (attachment.sha256) {
-      const stillUsed = await this.prisma.attachment.count({ where: { sha256: attachment.sha256 } })
-      if (stillUsed === 0 && !(await this.usedAsGround(attachment.sha256))) {
-        await this.files.remove(attachment.sha256)
-      }
-    }
-  }
-
-  /**
-   * 이 그림이 **AI 산출물의 근거**로 쓰였는가.
-   *
-   * 쓰였으면 첨부를 지워도 파일을 지우지 않는다. 근거는 「그때 이 그림을 보고 만들었다」는
-   * 기록이고, 파일을 지우면 그 기록이 가리키는 곳이 빈다 — 「근거 없는 산출물은 없다」
-   * (A-12)가 **첨부 삭제 한 번으로 깨진다.**
-   *
-   * 문서 근거가 편집 중 본문 대신 승인 스냅샷을 가리키는 것과 같은 이유다: 근거로 쓰인
-   * 순간 그 내용은 **누구의 소유도 아닌 기록**이 된다.
-   *
-   * 판정은 refId 로 한다 — `첨부id#해시` 표기라 해시가 뒤에 붙는다(`imageGroundRef`).
-   */
-  private async usedAsGround(sha256: string): Promise<boolean> {
-    const hit = await this.prisma.provenance.findFirst({
-      where: { kind: IMAGE_KIND, refId: { endsWith: `#${sha256}` } },
-      select: { id: true },
-    })
-    return hit !== null
+    // 아무도 참조하지 않고 근거로도 쓰이지 않았을 때만 파일이 지워진다 — 판정은 한 곳에 있다.
+    await this.store.releaseIfUnused(attachment.sha256)
   }
 
   /** `GET /api/attachments/:id` — 내려받기 */
@@ -140,30 +139,17 @@ export class AttachmentService {
   /**
    * 내용을 읽는다 — 새 방식(파일) 먼저, 없으면 옛 방식(DB).
    *
-   * **두 경로를 함께 두는 것이 이 변경의 핵심**이다. 한쪽으로 갈아타면서 옮기기를
-   * 강제하면, 옮기는 동안 내려받기가 멈춘다. 여기서는 멈추는 구간이 없다.
+   * 규칙은 `AttachmentStoreService` 한 곳에 있다. 이슈·문서·세션이 각자 알고 있으면
+   * **세 곳이 서로 다른 시점에 갈아탄다** — 실제로 그랬다.
    */
-  private async contentOf(attachment: { sha256: string | null; data: Uint8Array | null }): Promise<Buffer | null> {
-    if (attachment.sha256) {
-      try {
-        return await this.files.read(attachment.sha256)
-      } catch {
-        // 파일이 사라졌는데 DB 에 옛 내용이 남아 있으면 그걸로 답한다.
-        // 둘 다 없으면 아래에서 null 이 되어 「보관되어 있지 않습니다」로 나간다.
-      }
-    }
-    return attachment.data ? Buffer.from(attachment.data) : null
+  private contentOf(attachment: { sha256: string | null; data: Uint8Array | null }): Promise<Buffer | null> {
+    return this.store.read(attachment)
   }
 
-  /**
-   * 다른 모듈이 첨부 내용을 읽을 때 쓰는 입구 — 지금은 모델에 이미지를 실을 때 쓴다.
-   * 저장 방식(파일이냐 DB 냐)을 밖으로 새게 하지 않으려고 여기 하나만 연다.
-   */
+  /** 다른 모듈이 첨부 내용을 읽을 때 쓰는 입구 — 지금은 모델에 이미지를 실을 때 쓴다. */
   async contentById(attachmentId: string): Promise<{ mimeType: string; data: Buffer } | null> {
-    const attachment = await this.prisma.attachment.findUnique({ where: { id: attachmentId } })
-    if (!attachment) return null
-    const data = await this.contentOf(attachment)
-    return data ? { mimeType: attachment.mimeType, data } : null
+    const found = await this.store.readById(attachmentId)
+    return found ? { mimeType: found.mimeType, data: found.data } : null
   }
 
   /**
@@ -191,7 +177,7 @@ export class AttachmentService {
     }
     let data: Buffer
     try {
-      data = await this.files.read(sha256)
+      data = await this.store.readByHash(sha256)
     } catch {
       throw new NotFoundException({ code: 'target_gone', message: '이 근거의 그림은 보관되어 있지 않습니다.' })
     }

@@ -13,14 +13,10 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 
 /**
- * 스킬 가져오기 — **폴더를 고르면 끝이다.**
+ * 스킬 가져오기 — 폴더를 고르면 끝이다.
  *
- * 팀이 이미 쓰는 스킬은 대개 폴더로 있다 — `.claude/skills/`, BMAD 설치, 누가 보내 준 묶음.
- * 그걸 한 장씩 「새 스킬」로 옮겨 적게 하면 아무도 안 옮긴다.
- *
- * 순서는 늘 **미리 보기 → 가져오기**다. 무엇이 새로 생기고 무엇이 이름이 겹쳐 건너뛰는지
- * 먼저 보여 준다(`dryRun`). 서버가 한 번에 받는 양에 한도가 있어서, 보낼 때는 **스킬 단위로
- * 끊어** 여러 번 보낸다 — 스킬 하나가 두 요청에 쪼개지면 서버는 반쪽짜리 스킬을 본다.
+ * 순서는 늘 **미리 보기 → 가져오기**다(`dryRun`). 서버가 한 번에 받는 양에 한도가 있어
+ * 보낼 때는 **스킬 단위로 끊는다** — 하나가 두 요청에 쪼개지면 서버는 반쪽짜리를 본다.
  */
 
 /** 폴더를 통째로 고르면 따라 들어오는 것들 — 스킬 자료가 아니다. */
@@ -77,7 +73,7 @@ export function SkillImport({
     setErr(null)
     if (picked.files.length === 0) {
       setPhase({ kind: 'pick' })
-      setErr('스킬로 읽을 파일이 없습니다. SKILL.md 가 있는 폴더를 고르거나, 머리말(--- name: … ---)이 있는 .md 를 고르세요.')
+      setErr('스킬로 읽을 파일이 없습니다.')
       return
     }
     try {
@@ -99,7 +95,7 @@ export function SkillImport({
       // 앞 묶음은 이미 들어갔을 수 있다 — 목록을 다시 읽게 하고, 무엇이 실패했는지 말한다
       onImported(null)
       setPhase({ kind: 'pick' })
-      setErr(`가져오는 도중 멈췄습니다 — ${(e as ApiError).text}. 앞서 보낸 스킬은 들어갔을 수 있으니 목록을 확인하세요.`)
+      setErr(`가져오는 도중 멈췄습니다 — ${(e as ApiError).text}`)
     }
   }
 
@@ -130,8 +126,7 @@ export function SkillImport({
           {(phase.kind === 'pick' || phase.kind === 'reading') && (
             <>
               <p className="m-0 text-body-sm text-ink-secondary">
-                <code className="font-mono text-mono-sm">SKILL.md</code> 가 있는 폴더 하나가 스킬 하나입니다. 옆의 파일(단계·템플릿·체크리스트)도
-                함께 들어와 스킬이 필요할 때 읽습니다. <code className="font-mono text-mono-sm">.claude/skills</code> 처럼 스킬 폴더가 여럿 든 폴더를 골라도 됩니다.
+                <code className="font-mono text-mono-sm">SKILL.md</code> 가 있는 폴더 하나가 스킬 하나입니다.
               </p>
 
               <div className="mt-3 flex flex-wrap gap-2">
@@ -161,7 +156,7 @@ export function SkillImport({
                 />
               </div>
 
-              <label className="mt-4 block text-label text-ink-secondary">또는 SKILL.md 내용 붙여넣기</label>
+              <label className="mt-4 block text-label text-ink-secondary">붙여넣기</label>
               <textarea
                 value={paste}
                 onChange={(e) => setPaste(e.target.value)}
@@ -211,7 +206,6 @@ export function SkillImport({
                 </p>
                 <p className="m-0 mt-1 text-body-sm text-ink-secondary">
                   세션에서 <code className="font-mono text-mono-sm">/이름</code> 으로 부릅니다.
-                  {scope === 'mine' ? ' 팀 전원이 쓰게 하려면 관리자가 공통으로 배포합니다.' : ''}
                 </p>
                 <OutcomeTable skills={phase.result.skills} />
               </>

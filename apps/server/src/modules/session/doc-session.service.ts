@@ -5,16 +5,29 @@ import { RunService } from '../llm/run.service.js'
 import { expandSkillCommand } from '../skill/skill-command.js'
 import { loadConfig } from '../../config.js'
 import { SseService } from '../inbox/sse.service.js'
+import { AttachmentStoreService } from '../storage/attachment-store.service.js'
+import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
+import { DIGEST_LIST_LIMIT } from '../attachment/digest.js'
 import type { VisionImage } from '../llm/vision.js'
 import {
   CITE_RULE,
+  DOC_SUMMARY_KIND,
   dedupeSections,
-  loadDocSections,
   renderSections,
   toGrounds,
   userInstructionSection,
   type Section,
 } from '../llm/grounding.js'
+import {
+  docBudget,
+  docPicks,
+  docsInScope,
+  expandDocs,
+  pinnedDocIds,
+  selectDocContext,
+  setPinnedDocs,
+} from '../llm/doc-selector.js'
+import { reportLabel } from '../llm/doc-context.js'
 
 /** 앞 턴을 몇 개까지 기억하나. 전부 실으면 세션이 길어질수록 창이 먼저 찬다. */
 const HISTORY_TURNS = 6
@@ -31,6 +44,8 @@ export class DocSessionService {
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
     private readonly sse: SseService,
+    private readonly store: AttachmentStoreService,
+    private readonly digests: AttachmentDigestService,
   ) {}
 
   async create(ownerId: string, body: { epicId: string; title?: string }) {
@@ -104,10 +119,8 @@ export class DocSessionService {
     })
   }
 
-  /** 한 파일의 상한 — 맥락에 싣는 것은 앞부분뿐이지만, 격리 실행은 전문을 읽는다. */
+  /** 한 파일의 상한 — 맥락에 싣는 것은 요약뿐이지만, 격리 실행은 전문을 읽는다. */
   private static readonly DATA_MAX_BYTES = 5 * 1024 * 1024
-  /** 프롬프트에 실을 앞부분. 전문을 실으면 맥락이 터지고, 모델이 볼 것은 «모양» 이다. */
-  private static readonly DATA_HEAD_CHARS = 2_000
 
   /**
    * `POST /api/doc-sessions/:id/data` — **데이터 파일을 올린다** (F-08 ⑤).
@@ -130,14 +143,27 @@ export class DocSessionService {
       data: {
         id: ulid(), sessionId: id, uploaderId: userId,
         filename: file.filename, mimeType: file.mimeType ?? 'text/plain',
-        bytes: data.length, data,
+        // 내용은 파일 보관소로. 예전에는 여기만 DB 안에 바이트를 넣고 있었다 —
+        // 「첨부를 DB 밖으로」(T6)가 이슈 첨부에만 적용돼 있었다.
+        bytes: data.length, sha256: await this.store.put(data),
+        summaryState: 'pending',
       },
-      select: { id: true, filename: true, bytes: true, createdAt: true },
+      select: { id: true, filename: true, bytes: true, summary: true, summaryState: true, createdAt: true },
     })
+
+    /**
+     * **붙는 순간 한 번 읽는다** — 기다리지는 않는다.
+     *
+     * 예전에는 올린 파일을 **매 턴** `toString('utf8')` 해서 앞 2000자를 프롬프트에
+     * 실었다. png 를 올리면 깨진 글자 2000자가 맥락에 들어갔고, csv 가 커도 모델은 늘
+     * 앞 2000자만 봤다. 한 번 읽어 요약을 적어 두면 맥락에는 그 요약이 실리고,
+     * 원문은 모델이 「필요하다」고 말한 턴에서만 실린다.
+     */
+    this.digests.schedule(row.id, userId)
     return row
   }
 
-  /** `GET /api/doc-sessions/:id/data` — 올린 데이터 파일 목록 */
+  /** `GET /api/doc-sessions/:id/data` — 올린 데이터 파일 목록. 요약을 함께 준다. */
   async listData(id: string, userId: string) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session || session.ownerId !== userId) {
@@ -145,38 +171,31 @@ export class DocSessionService {
     }
     return this.prisma.attachment.findMany({
       where: { sessionId: id },
-      select: { id: true, filename: true, bytes: true, createdAt: true },
+      select: {
+        id: true, filename: true, mimeType: true, bytes: true, createdAt: true,
+        // 화면이 「AI 가 이 파일을 무엇으로 알고 있나」를 그대로 보여 준다 —
+        // 요약이 틀렸으면 사람이 그 자리에서 다시 읽힐 수 있어야 한다.
+        summary: true, summaryState: true, summaryBy: true,
+      },
       orderBy: { createdAt: 'asc' },
     })
   }
 
-  /** `DELETE /api/doc-sessions/:id/data/:fileId` — 올린 것을 뺀다 */
+  /**
+   * `DELETE /api/doc-sessions/:id/data/:fileId` — 올린 것을 뺀다.
+   *
+   * 행만 지우면 **파일이 남는다.** 내용이 DB 안에 있던 시절에는 행을 지우는 것이 곧
+   * 내용을 지우는 것이었는데, 보관소로 나간 뒤로는 아니다 — 지우는 판정은 한 곳에 있다.
+   */
   async removeData(id: string, userId: string, fileId: string) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session || session.ownerId !== userId) {
       throw new ForbiddenException({ code: 'forbidden', message: '소유자만 지울 수 있습니다.' })
     }
+    const row = await this.prisma.attachment.findFirst({ where: { id: fileId, sessionId: id }, select: { sha256: true } })
     await this.prisma.attachment.deleteMany({ where: { id: fileId, sessionId: id } })
+    if (row) await this.store.releaseIfUnused(row.sha256)
     return { id: fileId }
-  }
-
-  /**
-   * 올린 파일을 **모델이 읽을 수 있는 모양**으로 편다.
-   *
-   * 전문을 싣지 않는다 — CSV 한 장이 맥락을 통째로 먹는다. 모델이 코드를 쓰는 데
-   * 필요한 것은 «어떤 칸이 있고 값이 어떻게 생겼나» 이고, 그건 앞부분이면 충분하다.
-   * 전문은 격리 실행기가 읽는다.
-   */
-  private async dataSections(sessionId: string): Promise<string> {
-    const files = await this.prisma.attachment.findMany({
-      where: { sessionId }, select: { filename: true, bytes: true, data: true },
-      orderBy: { createdAt: 'asc' }, take: 5,
-    })
-    if (files.length === 0) return ''
-    return files.map((f) => {
-      const text = Buffer.from(f.data ?? Buffer.alloc(0)).toString('utf8').slice(0, DocSessionService.DATA_HEAD_CHARS)
-      return `### ${f.filename} (${f.bytes} bytes · 앞부분만)\n\`\`\`\n${text}\n\`\`\``
-    }).join('\n\n')
   }
 
   async createTurn(id: string, userId: string, input: string) {
@@ -228,8 +247,24 @@ export class DocSessionService {
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId } })
       if (!session) throw new Error('세션이 사라졌습니다.')
 
-      const sections = await this.buildSections(session.epicId, prompt, sessionId)
       const history = await this.recentTurns(sessionId, turnId)
+
+      /**
+       * **팀 문서는 고른다** — 범위 안의 승인본을 전부 싣지 않는다(`doc-context.ts`).
+       *
+       * 고르는 기준 글은 이번 요청 + 바로 앞 요청 둘이다. 「그거 더 자세히」 같은 이어 묻기는
+       * 그 말만으로는 무엇에 대한 것인지 알 수 없다.
+       */
+      const docs = await selectDocContext(this.prisma, {
+        epicId: session.epicId,
+        query: [prompt, ...(await this.recentInputs(sessionId, turnId))].join('\n'),
+        pinned: await pinnedDocIds(this.prisma, sessionId),
+        budgetTokens: docBudget(await this.runs.inputRoom()),
+        expandable: true,
+        expandMax: loadConfig().DOC_EXPAND_MAX,
+      })
+      await this.runs.recordStep(runId, reportLabel(docs.report), docs.report)
+      const base = await this.buildSections(session.epicId, prompt, sessionId, docs.sections)
 
       /**
        * **자기가 만든 그래프를 본다.**
@@ -241,53 +276,98 @@ export class DocSessionService {
       const images = await this.previousImages(sessionId, turnId)
 
       /**
-       * 올린 데이터 파일 — 있으면 «모양» 을 보여 주고 코드를 쓰게 한다(F-08 ⑤).
+       * 첨부 — **요약만 싣는다.**
        *
-       * 전문을 싣지 않는다. 모델이 필요한 것은 어떤 칸이 있고 값이 어떻게 생겼나이고,
-       * 전문은 격리 실행기가 읽는다. 실행은 **사람이 누른다** — 코드가 나왔다고
-       * 저절로 돌면 그건 격리의 뜻이 아니다.
+       * 이 세션에 올린 데이터 파일과, 이 줄기가 읽는 팀 문서에 붙은 첨부를 함께 본다.
+       * 둘을 한 목록으로 세는 이유: 번호(`A1`)가 두 벌 생기면 모델이 가리킨 파일과
+       * 우리가 펼치는 파일이 어긋난다.
+       *
+       * 원문은 여기 없다. 모델이 「요약만으로는 모르겠다」고 말하면 그때 싣는다(아래).
        */
-      const dataFiles = await this.dataSections(sessionId)
+      const catalog = await this.digests.catalogFor({ sessionId, epicId: session.epicId }, DIGEST_LIST_LIMIT)
+      /** 격리 실행기에 실려 가는 것은 **이 세션에 올린 파일**뿐이다 — 문서 첨부는 가지 않는다. */
+      const dataCount = await this.prisma.attachment.count({ where: { sessionId } })
 
-      const answer = await this.runs.callLlm(
+      // 문서 목록 줄(`D1`…)은 **맨 뒤**다 — 본문이 실린 절과 첨부가 앞 번호를 받는다.
+      let sections = [...base, ...catalog.sections, ...docs.catalog]
+      const rule = [docs.rule, catalog.rule].filter(Boolean).join('\n\n')
+      let answer = await this.runs.callLlm(
         userId,
-        [
-          history ? `지금까지 오간 것:\n${history}\n` : '',
-          `${CITE_RULE}\n`,
-          `요청:\n"""${prompt}"""\n`,
-          `근거 목록:\n${renderSections(sections)}`,
-          dataFiles ? `\n올라온 데이터 파일 (앞부분):\n${dataFiles}` : '',
-          '',
-          '요청에 답하는 글을 마크다운으로 쓰세요. 근거에 없는 사실은 지어내지 마세요.',
-          dataFiles
-            ? [
-                '데이터를 다뤄야 하면 **파이썬 코드 블록**(```python)을 하나 쓰세요.',
-                '사람이 «격리 실행»을 누르면 바깥과 끊긴 곳에서 그 코드가 돕니다 — 여기서 직접 돌지 않습니다.',
-                '올라온 파일은 현재 폴더에 같은 이름으로 있습니다. 그림은 `plt.savefig` 로 저장하세요.',
-                '**숫자를 지어내지 마세요** — 앞부분만 보고 결론을 내리지 말고, 계산은 코드가 하게 하세요.',
-              ].join(' ')
-            : '',
-          images.length > 0
-            ? '함께 실린 그림이 있으면 **그림에서 실제로 보이는 것만** 말하고, 고칠 곳이 있으면 짚어 주세요.'
-            : '',
-        ].filter(Boolean).join('\n'),
+        this.composePrompt({ history, sections, prompt, rule, expanded: '', dataCount, images: images.length }),
         undefined,
         images,
       )
 
+      /**
+       * **펼치기** — 요약만으로 모자랄 때만 원문을 싣고 한 번 더 부른다.
+       *
+       * 왜 두 번 부르나: 첨부를 늘 싣는 쪽은 맥락을 태우고, 안 싣는 쪽은 「파일은 있는데
+       * AI 만 못 보는」 상태다. 둘 다 피하려면 **필요 여부를 모델이 말하게** 하는 수밖에
+       * 없다. 그 말이 오는 턴에만 두 번째 호출이 붙는다 — 대부분의 턴은 한 번으로 끝난다.
+       *
+       * 두 번째 호출에는 펼치기 규칙을 주지 않는다. 다시 펼쳐 달라고 하면 끝나지 않는다.
+       */
+      let expandNote = ''
+      let failReason = 'no_output'
+      const picks = this.digests.picksFrom(answer, catalog.rows)
+      const docWant = docPicks(answer, docs, loadConfig().DOC_EXPAND_MAX)
+      if (picks.length > 0 || docWant.length > 0) {
+        const opened = picks.length > 0
+          ? await this.digests.expand(catalog.rows, picks)
+          : { images: [], text: '', note: '', sections: [] as Section[] }
+        // 펼친 첨부의 근거 절을 «원문도 봤다» 로 갈아 끼운다 — 절이 거짓말을 하지 않게.
+        sections = sections.map((sec) => opened.sections.find((o) => o.snapshotId === sec.snapshotId) ?? sec)
+        // 펼친 문서는 **본문 절**을 더한다. 목록 줄은 그대로 둔다 — 번호가 밀리면 모델이 헷갈린다.
+        const docOpened = expandDocs(docs, docWant, loadConfig().DOC_EXPAND_CHARS)
+        sections = [...sections, ...docOpened.sections]
+        if (docOpened.sections.length > 0) {
+          await this.runs.recordStep(runId, `팀 문서 펼침 — ${docOpened.note}`, { loaded: docs.report.loaded.filter((l) => l.reason === 'expand') })
+        }
+        const withOpened = [...images, ...opened.images]
+        const nothing = !opened.text && docOpened.sections.length === 0
+        answer = await this.runs.callLlm(
+          userId,
+          this.composePrompt({
+            history, sections, prompt, rule: '',
+            expanded: opened.text || (nothing ? '(요청한 원문을 싣지 못했습니다 — 요약만으로 답하세요.)' : ''),
+            dataCount, images: withOpened.length,
+          }),
+          undefined,
+          withOpened,
+        )
+        expandNote = [opened.note, docOpened.note].filter(Boolean).join(' ')
+
+        /**
+         * 두 번째 답도 «펼쳐 달라» 면 **그것은 답이 아니다.**
+         *
+         * 그대로 내보이면 사람은 화면에서 `펼치기: A2` 라는 글을 답으로 읽는다. 무슨 말인지
+         * 알 수 없고, 무엇을 잘못했는지도 알 수 없다. 여기서 답 없음으로 떨어뜨리고
+         * 이유를 남기면 적어도 「모델이 답을 안 줬다」는 것은 보인다.
+         */
+        if (this.digests.picksFrom(answer, catalog.rows).length > 0 || docPicks(answer, docs, loadConfig().DOC_EXPAND_MAX).length > 0) {
+          answer = ''
+          failReason = 'expand_again'
+        }
+      }
+
       const text = answer.trim()
       if (!text) {
         await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'failed' } })
-        await this.runs.failRun(runId, 'no_output')
+        await this.runs.failRun(runId, failReason)
       } else {
-        // 그림을 못 실었으면 **그 사실을 결과에 남긴다.** 사람이 답을 어디까지
-        // 믿을지 정하려면 모델이 무엇을 봤는지 알아야 한다.
-        const note = this.runs.lastVisionNote
+        // 그림을 못 실었으면, 첨부를 펼쳤으면 — **그 사실을 결과에 남긴다.** 사람이 답을
+        // 어디까지 믿을지 정하려면 모델이 무엇을 봤는지 알아야 한다.
+        const note = [this.runs.lastVisionNote, expandNote].filter(Boolean).join(' ')
+        /*
+          근거는 **본문을 실은 것**이다 — 문서 목록 줄(요약 한 줄)은 근거 행으로 남기지 않는다.
+          목록이 백 줄이면 근거 칩이 백 개가 되고, 그건 아무것도 가리키지 않는 것과 같다.
+          목록에 무엇이 있었는지는 실행 단계(「팀 문서 N건 중 …」)에 개수와 함께 남아 있다.
+        */
         await this.runs.createArtifact(
           runId,
           'note',
           { title: '답', text: note ? `${text}\n\n---\n\n_${note}_` : text } as any,
-          toGrounds(dedupeSections(sections)),
+          toGrounds(dedupeSections(sections.filter((x) => x.kind !== DOC_SUMMARY_KIND))),
         )
         await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'done' } })
         await this.runs.completeRun(runId)
@@ -302,12 +382,97 @@ export class DocSessionService {
     }
   }
 
-  /** 근거 목록 — 사용자가 적은 것 + 이 에픽의 팀 문서 승인본. */
-  private async buildSections(epicId: string | null, prompt: string, sessionId?: string): Promise<Section[]> {
+  /**
+   * 한 번의 호출에 실을 말을 짜 맞춘다.
+   *
+   * **두 호출이 같은 함수를 쓴다.** 펼치기 전후로 프롬프트를 따로 짜면 두 번째 호출에서만
+   * 규칙 한 줄이 빠지는 식으로 갈라지고, 그 차이는 답이 이상해진 뒤에야 보인다.
+   */
+  private composePrompt(p: {
+    history: string
+    sections: Section[]
+    prompt: string
+    /** 펼치기 규칙. 두 번째 호출에는 주지 않는다 — 다시 펼쳐 달라고 하면 끝나지 않는다. */
+    rule: string
+    /** 펼친 원문. 첫 호출에는 없다. */
+    expanded: string
+    dataCount: number
+    images: number
+  }): string {
+    return [
+      p.history ? `지금까지 오간 것:\n${p.history}\n` : '',
+      `${CITE_RULE}\n`,
+      `요청:\n"""${p.prompt}"""\n`,
+      `근거 목록:\n${renderSections(p.sections)}`,
+      p.expanded ? `\n펼친 첨부 원문:\n${p.expanded}` : '',
+      '',
+      '요청에 답하는 글을 마크다운으로 쓰세요. 근거에 없는 사실은 지어내지 마세요.',
+      /**
+       * 올린 데이터 파일이 있으면 «코드를 쓰게» 한다(F-08 ⑤).
+       *
+       * 실행은 **사람이 누른다** — 코드가 나왔다고 저절로 돌면 그건 격리의 뜻이 아니다.
+       * 요약만 보고 합계를 말하지 못하게 막는 문장이 마지막 줄이다.
+       */
+      p.dataCount > 0
+        ? [
+            '데이터를 다뤄야 하면 **파이썬 코드 블록**(```python)을 하나 쓰세요.',
+            '사람이 «격리 실행»을 누르면 바깥과 끊긴 곳에서 그 코드가 돕니다 — 여기서 직접 돌지 않습니다.',
+            '올라온 파일은 현재 폴더에 같은 이름으로 있습니다. 그림은 `plt.savefig` 로 저장하세요.',
+            '**숫자를 지어내지 마세요** — 요약만 보고 결론을 내리지 말고, 계산은 코드가 하게 하세요.',
+          ].join(' ')
+        : '',
+      p.images > 0
+        ? '함께 실린 그림이 있으면 **그림에서 실제로 보이는 것만** 말하고, 고칠 곳이 있으면 짚어 주세요.'
+        : '',
+      // 펼치기 규칙은 **맨 뒤**다 — 위의 「답을 쓰세요」를 덮어쓰는 예외라, 앞에 두면 묻힌다.
+      p.rule ? `\n${p.rule}` : '',
+    ].filter(Boolean).join('\n')
+  }
+
+  /** 근거 목록 — 사용자가 적은 것 + 고른 팀 문서 절(`selectDocContext`) + 에픽 하위 이슈. */
+  private async buildSections(epicId: string | null, prompt: string, sessionId: string, docSections: Section[]): Promise<Section[]> {
     const out: Section[] = [userInstructionSection(epicId ?? 'session', prompt)]
-    out.push(...(await loadDocSections(this.prisma, epicId)))
-    if (sessionId) out.push(...(await this.issueSections(epicId, sessionId)))
+    out.push(...docSections)
+    out.push(...(await this.issueSections(epicId, sessionId)))
     return out
+  }
+
+  /** 바로 앞 요청 둘 — 이어 묻기(「그거 더 자세히」)가 무엇에 대한 것인지 문서를 고를 때 쓴다. */
+  private async recentInputs(sessionId: string, exceptTurnId: string): Promise<string[]> {
+    const rows = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, id: { not: exceptTurnId } },
+      orderBy: { seq: 'desc' },
+      take: 2,
+      select: { input: true },
+    })
+    return rows.map((r) => r.input)
+  }
+
+  /** `GET /api/doc-sessions/:id/docs` — 고를 수 있는 팀 문서(이 에픽 + 전체 공통)와 지금 고정한 것 */
+  async refDocs(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '소유자만 볼 수 있습니다.' })
+    }
+    const [candidates, picked] = await Promise.all([
+      docsInScope(this.prisma, session.epicId),
+      pinnedDocIds(this.prisma, id),
+    ])
+    return { candidates, picked }
+  }
+
+  /**
+   * `PUT /api/doc-sessions/:id/docs` — 꼭 볼 팀 문서를 **고정**한다.
+   *
+   * 고정한 문서는 요청과 맞든 안 맞든 본문을 싣는다. 빈 목록은 «고정 없음» — 요청에 맞춰
+   * 고르는 기본으로 돌아간다. 범위 밖 문서는 받지 않는다(A-9).
+   */
+  async setRefDocs(id: string, userId: string, docIds: string[]) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '소유자만 바꿀 수 있습니다.' })
+    }
+    return { picked: await setPinnedDocs(this.prisma, id, session.epicId, docIds) }
   }
 
   /**

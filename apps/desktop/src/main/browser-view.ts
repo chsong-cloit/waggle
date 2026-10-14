@@ -71,6 +71,31 @@ const granted = new Set<string>()
 /** 스크립트까지 허용한 오리진. 넘기기를 거두면 같이 빠진다. */
 const evalAllowed = new Set<string>()
 
+/**
+ * 이 오리진을 AI 가 읽고 만질 수 있나.
+ *
+ * 루프백은 **묻지 않는다.** 처음 설계는 모든 오리진을 사람이 넘기게 했는데, 그러면
+ * 「방금 만든 화면 좀 봐 줘」 한 마디에도 사람이 창을 열고 버튼을 눌러야 한다 —
+ * AI 가 주체가 되어야 할 자리에서 사람이 주체가 된다. 자기 컴퓨터에서 도는 자기
+ * 개발 서버에는 지킬 남의 자격증명이 없으므로, 거기서는 AI 가 스스로 연다.
+ *
+ * 바깥 오리진은 그대로다. 사내 위키도 운영 콘솔도 그 사람의 로그인 뒤에 있다.
+ */
+function isGranted(origin: string): boolean {
+  return isLoopbackHost(new URL(origin).hostname) || granted.has(origin)
+}
+
+/**
+ * 값까지 볼 수 있나 — **루프백이어도 이건 따로다.**
+ *
+ * 자기 개발 서버라도 `localhost` 에는 Waggle 자신의 세션 쿠키가 앉아 있을 수 있다.
+ * 그 값이 모델의 맥락에 들어가면 대화 기록에 토큰이 남는다. 읽고 만지는 것과
+ * **자격증명을 읽는 것**은 같은 크기의 허락이 아니다.
+ */
+function isRevealAllowed(origin: string): boolean {
+  return evalAllowed.has(origin)
+}
+
 const consoleLog: BrowserConsoleLine[] = []
 const netLog: BrowserNetworkLine[] = []
 const userEvents: BrowserUserEvent[] = []
@@ -81,6 +106,45 @@ let acting = false
 function ring<T>(buf: T[], item: T): void {
   buf.push(item)
   if (buf.length > BROWSER_LOG_CAP) buf.splice(0, buf.length - BROWSER_LOG_CAP)
+}
+
+/**
+ * **자기 컴퓨터인가.**
+ *
+ * 이 판정이 경계를 가른다. 루프백은 그 사람이 지금 만들고 있는 것이지 남의 서비스가
+ * 아니다 — 남의 자격증명도, 남의 데이터도 없다. 그래서 여기서는 AI 가 **사람 손을
+ * 빌리지 않고** 열고 만진다. 바깥 오리진만 사람이 넘긴다.
+ *
+ * 127.0.0.0/8 을 통째로 본다. `127.0.0.2` 도 같은 기계이고, `127.0.0.1` 만 글자로
+ * 비교하면 그 사실이 규칙에서 빠진다.
+ */
+function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  if (h === '::1' || h === '0:0:0:0:0:0:0:1') return true
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
+}
+
+/**
+ * 사람이 친 것을 주소로.
+ *
+ * **스킴이 없으면 «어디인가» 로 정한다.** 무조건 `https` 를 붙였다가
+ * `localhost:3000` 이 `https://localhost:3000` 이 되어 `ERR_SSL_PROTOCOL_ERROR` 로
+ * 끝났다 — 개발 서버는 http 로 뜬다. 그리고 그 주소가 바로 이 기능을 제일 많이 쓸
+ * 자리다(자기가 방금 만든 화면).
+ */
+function toUrl(raw: string): string | null {
+  const s = raw.trim()
+  if (!s) return null
+  if (/^https?:\/\//i.test(s)) return originOf(s) ? s : null
+  let probe: URL
+  try {
+    probe = new URL(`http://${s}`)
+  } catch {
+    return null
+  }
+  const guess = `${isLoopbackHost(probe.hostname) ? 'http' : 'https'}://${s}`
+  return originOf(guess) ? guess : null
 }
 
 function originOf(url: string | null | undefined): string | null {
@@ -261,7 +325,22 @@ function ensureView(): WebContentsView {
 
   host.contentView.addChildView(created)
   view = created
-  hidden = false
+
+  /**
+   * **크기를 먼저 주고, 감춰 둔다.**
+   *
+   * AI 가 사람보다 먼저 브라우저를 열 수 있게 되면서 필요해졌다. 자리를 알려 주는 것은
+   * 화면 코드인데(패널이 떠 있을 때만), 패널이 없는 동안 뷰가 0×0 이면 페이지가
+   * **레이아웃을 못 한다** — 모든 요소가 「화면 밖」이 되고 클릭 좌표가 (0,0) 으로
+   * 몰린다. 증상은 「AI 가 눌렀다는데 아무 일도 안 난다」다.
+   *
+   * 그래서 창 크기만큼 깔아 두되 보이지는 않게 한다. 사람이 «브라우저» 탭을 열면
+   * 그때 진짜 자리가 오고(`setBrowserBounds`) 보이기 시작한다.
+   */
+  const content = host.getContentBounds()
+  created.setBounds({ x: 0, y: 0, width: Math.max(800, content.width), height: Math.max(600, content.height) })
+  created.setVisible(false)
+  hidden = true
   return created
 }
 
@@ -322,9 +401,10 @@ export function browserState(): BrowserPaneState {
     loading: wc?.isLoading() ?? false,
     canGoBack: wc?.navigationHistory.canGoBack() ?? false,
     canGoForward: wc?.navigationHistory.canGoForward() ?? false,
-    granted: origin != null && granted.has(origin),
+    granted: origin != null && isGranted(origin),
+    auto: origin != null && isLoopbackHost(new URL(origin).hostname),
     grantedOrigins: [...granted],
-    evalAllowed: origin != null && evalAllowed.has(origin),
+    evalAllowed: origin != null && isRevealAllowed(origin),
   }
 }
 
@@ -339,8 +419,8 @@ function pushActivity(activity: BrowserPaneActivity): void {
 /* ── 사람이 하는 일 ─────────────────────────────────────── */
 
 export async function openBrowser(url: string): Promise<BrowserPaneState> {
-  const target = originOf(url) ? url : `https://${url}`
-  if (!originOf(target)) throw new Error('http · https 주소만 열 수 있습니다.')
+  const target = toUrl(url)
+  if (!target) throw new Error('http · https 주소만 열 수 있습니다.')
   const v = ensureView()
   await v.webContents.loadURL(target)
   emitState()
@@ -394,7 +474,9 @@ export function grantBrowser(on: boolean): BrowserPaneState {
 export function allowBrowserEval(on: boolean): BrowserPaneState {
   const origin = originOf(view?.webContents.getURL())
   // 넘기지 않은 오리진에 스크립트만 켤 수는 없다 — 순서가 뒤집히면 경계가 아니다.
-  if (origin && granted.has(origin)) {
+  // **`isGranted` 로 본다.** `granted.has` 로 보던 때는 루프백에서 스위치가 조용히
+  // 아무 일도 안 했다 — 자동으로 넘어간 오리진은 그 집합에 없기 때문이다.
+  if (origin && isGranted(origin)) {
     if (on) evalAllowed.add(origin)
     else evalAllowed.delete(origin)
   }
@@ -421,11 +503,15 @@ function needs(reason: string, note: string, origin?: string): { ok: false; need
 function requireGrant(): { ok: false; needs: string; note: string; origin?: string } | null {
   const wc = view?.webContents
   if (!wc || wc.isDestroyed()) {
-    return needs('open', '브라우저가 열려 있지 않습니다. 사람이 코딩 세션의 «브라우저» 탭에서 주소를 열어야 합니다.')
+    return needs(
+      'open',
+      '브라우저가 열려 있지 않습니다. 자기 컴퓨터의 주소(localhost · 127.0.0.1)는 ' +
+      'browser_act 의 navigate 로 **직접 열 수 있습니다.** 바깥 주소는 사람이 «브라우저» 탭에서 열어야 합니다.',
+    )
   }
   const origin = originOf(wc.getURL())
   if (!origin) return needs('open', '열려 있는 페이지가 없습니다.')
-  if (!granted.has(origin)) {
+  if (!isGranted(origin)) {
     return needs(
       'cross-origin',
       `${origin} 은 아직 넘겨받지 않았습니다. 사람이 «브라우저» 탭에서 «AI에 넘기기» 를 눌러야 읽고 만질 수 있습니다.`,
@@ -579,6 +665,31 @@ export async function browserOp(raw: unknown): Promise<unknown> {
     }
   }
 
+  /**
+   * `navigate` 만 **브라우저가 닫혀 있어도 설 수 있다.**
+   *
+   * 나머지 행위는 열려 있는 페이지가 있어야 뜻이 있지만, 이동은 그 자체가 «열기»다.
+   * 자기 컴퓨터 주소면 AI 가 스스로 연다 — 「방금 만든 화면 좀 봐 줘」 한 마디에
+   * 사람이 창을 열고 버튼을 누르는 일이 없도록.
+   */
+  if (args.action === 'navigate' && !['back', 'forward', 'reload'].includes(args.url)) {
+    const full = toUrl(args.url)
+    const target = originOf(full)
+    if (!full || !target) return { error: 'http · https 주소만 열 수 있습니다.' }
+    if (!isGranted(target)) {
+      return needs(
+        'cross-origin',
+        `${target} 은 넘겨받지 않은 오리진입니다. 사람이 «브라우저» 탭에서 그 주소를 열고 ` +
+        '«AI에 넘기기» 를 눌러야 갈 수 있습니다. (자기 컴퓨터 주소는 넘기기 없이 바로 갑니다.)',
+        target,
+      )
+    }
+    const before = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : ''
+    await withActing(async () => { await openBrowser(full) })
+    pushActivity({ at: Date.now(), action: 'navigate', detail: full })
+    return { ok: true, action: 'navigate', url: view!.webContents.getURL(), navigated: before !== full }
+  }
+
   const blocked = requireGrant()
   if (blocked) return blocked
 
@@ -635,7 +746,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
     }
 
     case 'storage': {
-      if (args.reveal && !evalAllowed.has(originOf(url)!)) {
+      if (args.reveal && !isRevealAllowed(originOf(url)!)) {
         return needs(
           'reveal',
           '값까지 보려면 사람이 «브라우저» 탭에서 «값·스크립트 허용» 을 켜야 합니다. ' +
@@ -656,25 +767,12 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       }
     }
 
+    /* 절대 주소는 위에서 처리했다 — 여기 오는 것은 앞뒤·새로고침뿐이다. */
     case 'navigate': {
-      if (args.url === 'back' || args.url === 'forward' || args.url === 'reload') {
-        goBrowser(args.url)
-        const navigated = await settle(url)
-        pushActivity({ at: Date.now(), action: 'navigate', detail: args.url })
-        return { ok: true, action: 'navigate', url: wc.getURL(), navigated }
-      }
-      const target = originOf(args.url)
-      if (!target) return { error: 'http · https 주소만 열 수 있습니다.' }
-      if (!granted.has(target)) {
-        return needs(
-          'cross-origin',
-          `${target} 은 넘겨받지 않은 오리진입니다. 사람이 그 주소를 열고 «AI에 넘기기» 를 눌러야 갈 수 있습니다.`,
-          target,
-        )
-      }
-      await withActing(() => wc.loadURL(args.url))
+      goBrowser(args.url as 'back' | 'forward' | 'reload')
+      const navigated = await settle(url)
       pushActivity({ at: Date.now(), action: 'navigate', detail: args.url })
-      return { ok: true, action: 'navigate', url: wc.getURL(), navigated: true }
+      return { ok: true, action: 'navigate', url: wc.getURL(), navigated }
     }
 
     case 'click': {
@@ -739,7 +837,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
     }
 
     case 'eval': {
-      if (!evalAllowed.has(originOf(url)!)) {
+      if (!isRevealAllowed(originOf(url)!)) {
         return needs(
           'eval',
           '페이지 안에서 스크립트를 돌리려면 사람이 «브라우저» 탭에서 «값·스크립트 허용» 을 켜야 합니다. ' +

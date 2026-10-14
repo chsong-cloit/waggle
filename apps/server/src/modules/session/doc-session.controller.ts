@@ -44,6 +44,17 @@ export class DocSessionController {
     return this.sessions.setRefIssues(id, (req as any).userId as string, body.issueIds ?? [])
   }
 
+  /** 꼭 볼 팀 문서를 고정한다 — 비우면 요청에 맞춰 고르는 기본으로 돌아간다. */
+  @Get(':id/docs')
+  async refDocs(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.refDocs(id, (req as any).userId as string)
+  }
+
+  @Put(':id/docs')
+  async setRefDocs(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { docIds?: string[] }) {
+    return this.sessions.setRefDocs(id, (req as any).userId as string, body.docIds ?? [])
+  }
+
   /** 데이터 파일 — 올리기·목록·빼기 (F-08 ⑤) */
   @Post(':id/data')
   async addData(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { filename: string; mimeType?: string; contentBase64: string }) {

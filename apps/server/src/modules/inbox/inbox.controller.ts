@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Body, Param, Req, Res, Headers } from '@nestjs/common'
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import { HomeService } from './home.service.js'
-import { InboxService, type InboxRow } from './inbox.service.js'
+import { InboxService, type InboxRow, type Settle } from './inbox.service.js'
 import { DocService } from '../knowledge/doc.service.js'
 import { SseService } from './sse.service.js'
 
@@ -36,9 +36,11 @@ export class InboxController {
    * 지금 그 자리에서 처리할 수 있는 것은 팀 문서 승인 요청뿐이다 —
    * 그래서 홈도 그 종류에만 단추를 단다(`home.service` 의 `inlineApprovable`).
    */
-  private settle(userId: string, reason?: string) {
+  private settle(userId: string, reason?: string): Settle {
     return async (item: InboxRow) => {
       if (item.kind !== 'promotion' || item.refKind !== 'doc' || !item.refId) return
+      // 남이 먼저 처리했거나 문서가 지워졌다 — 승인을 다시 부르면 실패하고 줄이 영영 남는다.
+      if ((await this.docs.stateOf(item.refId)) !== 'review') return 'stale'
       const role = (await this.docs.getUserRole(userId))?.role ?? 'member'
       if (reason === undefined) await this.docs.approve(item.refId, userId, role)
       else await this.docs.reject(item.refId, userId, role, reason)

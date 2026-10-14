@@ -42,6 +42,9 @@ function Note({ note }: { note: { tone: 'ok' | 'bad'; text: string } | null }) {
 
 interface TypeDef { id: string; key: string; name: string; level: string; icon: string; active: boolean; builtin: boolean }
 
+/** 레벨 이름 — 표에 `standard` 가 그대로 찍히면 읽는 사람이 코드를 봐야 한다. */
+const LEVEL_LABEL: Record<string, string> = { epic: '에픽', standard: '이슈', subtask: '하위 이슈' }
+
 export function TypesTab({ projectId, locked }: { projectId: string; locked: boolean }) {
   const [types, setTypes] = useState<TypeDef[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
@@ -112,7 +115,7 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
               </td>
               <td className="px-2 py-1.5">
                 {t.builtin
-                  ? <span className="font-mono text-mono-sm text-ink-secondary">{t.level}</span>
+                  ? <span className="text-ink-secondary">{LEVEL_LABEL[t.level] ?? t.level}</span>
                   : (
                     <select
                       value={t.level}
@@ -121,8 +124,8 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
                       aria-label={`${t.name} 레벨`}
                       className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
                     >
-                      <option value="standard">standard</option>
-                      <option value="subtask">subtask</option>
+                      <option value="standard">{LEVEL_LABEL.standard}</option>
+                      <option value="subtask">{LEVEL_LABEL.subtask}</option>
                     </select>
                   )}
               </td>
@@ -133,7 +136,7 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
                   disabled={locked}
                   className={btnCls}
                 >
-                  {t.active ? '비활성화' : '다시 사용'}
+                  {t.active ? '끄기' : '켜기'}
                 </button>
               </td>
             </tr>
@@ -141,11 +144,9 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
         </tbody>
       </table>
 
-      <p className="m-0 text-body-sm text-ink-secondary">타입을 추가해도 계층은 3단 그대로입니다.</p>
-
       {adding
         ? (
-          <div className="flex items-end gap-2 rounded-lg border border-line p-3">
+          <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line p-3">
             <label className="flex-1">
               <span className="block text-label text-ink-secondary">키</span>
               <input value={draft.key} onChange={(e) => setDraft({ ...draft, key: e.target.value })} placeholder="spike" className={inputCls} />
@@ -157,8 +158,8 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
             <label>
               <span className="block text-label text-ink-secondary">레벨</span>
               <select value={draft.level} onChange={(e) => setDraft({ ...draft, level: e.target.value })} className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
-                <option value="standard">standard</option>
-                <option value="subtask">subtask</option>
+                <option value="standard">{LEVEL_LABEL.standard}</option>
+                <option value="subtask">{LEVEL_LABEL.subtask}</option>
               </select>
             </label>
             <button
@@ -507,8 +508,8 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
       <Note note={note} />
 
       <section>
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">기본 분류</h2>
-        <div className="mt-2 flex gap-1" role="group" aria-label="기본 분류">
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">카드를 묶는 기준</h2>
+        <div className="mt-2 flex gap-1" role="group" aria-label="카드를 묶는 기준">
           {[{ id: 'epic', label: '에픽' }, { id: 'assignee', label: '담당' }, { id: 'priority', label: '우선순위' }, { id: 'none', label: '없음' }].map((o) => (
             <button
               key={o.id}
@@ -524,7 +525,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
       </section>
 
       <section>
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">WIP 상한 (상태별)</h2>
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">상태별 동시 진행 상한</h2>
         <ul className="m-0 mt-2 list-none">
           {statuses.map((s) => (
             <li key={s.id} className="flex items-center gap-3 border-b border-line py-1.5 text-body-sm">
@@ -547,7 +548,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
             </li>
           ))}
         </ul>
-        <p className="m-0 mt-1 text-body-sm text-ink-secondary">비우면 제한 없음 · 초과해도 막지 않고 경고만 합니다.</p>
+        <p className="m-0 mt-1 text-body-sm text-ink-secondary">비우면 제한이 없습니다. 넘겨도 경고만 합니다.</p>
       </section>
 
       <section>
@@ -567,7 +568,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
             </label>
           ))}
         </div>
-        <p className="m-0 mt-1 text-body-sm text-ink-secondary">다 꺼도 제목과 키는 남습니다.</p>
+        <p className="m-0 mt-1 text-body-sm text-ink-secondary">제목과 키는 항상 보입니다.</p>
       </section>
     </div>
   )
@@ -587,8 +588,8 @@ const ACTIONS = [
   { id: 'doc.approve', label: '팀 문서 승격 승인' },
 ] as const
 
-/** 역할로 낮출 수 없는 것 — 승인 파이프라인이 항상 지나간다(A-13). */
-const ALWAYS_APPROVED = ['계획 승인', '되돌릴 수 없는 명령', '공유 상태 변경 (AI)'] as const
+/** 역할로 낮출 수 없는 것 — 언제나 사람이 눌러야 한다(A-13). */
+const ALWAYS_APPROVED = ['계획 승인', '되돌릴 수 없는 명령', 'AI 의 공유 상태 변경'] as const
 
 export function PermissionsTab({ projectId, locked }: { projectId: string; locked: boolean }) {
   const [grants, setGrants] = useState<Record<string, string[]>>({})
@@ -650,8 +651,9 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
               ))}
             </tr>
           ))}
-          {ALWAYS_APPROVED.map((label) => (
-            <tr key={label} className="border-b border-line">
+          {/* 역할로 못 낮추는 줄은 **면이 달라야** 위의 체크박스 줄과 섞이지 않는다 */}
+          {ALWAYS_APPROVED.map((label, i) => (
+            <tr key={label} className={cn('border-b border-line bg-inset', i === 0 && 'border-t-2 border-t-line-strong')}>
               <td className="px-2 py-1.5 text-foreground">{label}</td>
               {ROLES.map((r) => (
                 <td key={r.id} className="px-2 py-1.5 text-center text-label text-ink-secondary">우회 불가</td>
@@ -661,8 +663,7 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
         </tbody>
       </table>
       <p className="m-0 text-body-sm text-ink-secondary">
-        권한은 승인 파이프라인의 <strong className="font-semibold text-foreground">선행 평가자</strong>입니다.
-        아래 세 가지는 역할로 낮출 수 없습니다.
+        회색 세 줄은 역할과 상관없이 늘 사람이 눌러야 합니다.
       </p>
     </div>
   )
@@ -682,8 +683,8 @@ const NOTI_EVENTS = [
 ] as const
 
 const RECIPIENTS = [
-  { id: 'assignee', label: '담당자' }, { id: 'reporter', label: '보고자' }, { id: 'watchers', label: '워처' },
-  { id: 'mentioned', label: '멘션 대상' }, { id: 'lead', label: '팀장' },
+  { id: 'assignee', label: '담당자' }, { id: 'reporter', label: '보고자' }, { id: 'watchers', label: '지켜보는 사람' },
+  { id: 'mentioned', label: '멘션된 사람' }, { id: 'lead', label: '팀장' },
 ] as const
 
 export function NotificationsTab({ projectId, locked }: { projectId: string; locked: boolean }) {
@@ -740,7 +741,7 @@ export function NotificationsTab({ projectId, locked }: { projectId: string; loc
         </tbody>
       </table>
       <p className="m-0 text-body-sm text-ink-secondary">
-        여기서 정한 것이 「홈」의 «나를 기다리는 것»으로 갑니다. 별도 발송 채널을 만들지 않습니다.
+        여기서 정한 것이 «나를 기다리는 것»에 뜹니다.
       </p>
     </div>
   )
@@ -765,11 +766,11 @@ const TRIGGERS = [
 
 /** 지금 실제로 하는 액션. */
 const ACTION_KINDS = [
-  { id: 'set_field', label: '칸 바꾸기' },
+  { id: 'set_field', label: '필드 값 바꾸기' },
   { id: 'comment', label: '코멘트 남기기' },
 ] as const
 
-/** 규칙이 바꿔도 되는 칸 — 서버의 허용 목록과 같아야 한다. */
+/** 규칙이 바꿔도 되는 필드 — 서버의 허용 목록과 같아야 한다. */
 const RULE_FIELDS = [
   { id: 'priority', label: '우선순위' },
   { id: 'size', label: '크기' },
@@ -858,7 +859,7 @@ function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel:
 
         {kind === 'set_field' ? (
           <>
-            <label htmlFor="rule-field" className="text-label text-ink-secondary">어느 칸</label>
+            <label htmlFor="rule-field" className="text-label text-ink-secondary">어느 필드</label>
             <select id="rule-field" value={field} onChange={(e) => setField(e.target.value)}
               className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground">
               {RULE_FIELDS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
@@ -871,14 +872,14 @@ function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel:
           <>
             <label htmlFor="rule-body" className="text-label text-ink-secondary">코멘트</label>
             <textarea id="rule-body" rows={2} value={body} onChange={(e) => setBody(e.target.value)}
-              placeholder="담당자를 정해 주세요."
+              placeholder="담당자를 정하세요."
               className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
           </>
         )}
       </div>
 
       <p className="m-0 mt-2 text-label text-ink-secondary">
-        <b>꺼진 채로</b> 만들어집니다 — «시험 실행»으로 영향을 본 뒤 켜세요.
+        꺼진 채로 만들어집니다. «시험 실행»으로 영향을 본 뒤 켜세요.
       </p>
     </div>
   )
@@ -908,9 +909,8 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
         자기 규칙을 의심한다. 지금 실제로 도는 것만 고를 수 있게 한다.
       */}
       <div className="flex items-center gap-2">
-        <p className="m-0 flex-1 text-body-sm text-ink-secondary">
-          지금은 <b>이슈 생성·상태 전이</b>에 반응하고, <b>칸 바꾸기·코멘트 남기기</b>를 합니다.
-          규칙이 일으킨 변경은 활동 이력에 «자동화 규칙»으로 남습니다.
+        <p className="m-0 min-w-0 flex-1 text-body-sm text-ink-secondary">
+          이슈가 생기거나 상태가 바뀔 때 <b>필드 값을 바꾸거나 코멘트를 남깁니다.</b>
         </p>
         <button onClick={() => setAdding(true)} disabled={locked} className={btnCls}>규칙 추가</button>
       </div>
@@ -920,7 +920,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
         ? <p className="m-0 text-body-sm text-ink-secondary">아직 규칙이 없습니다.</p>
         : (
           <>
-            <span className="font-mono text-mono-sm text-ink-secondary">{rules.length}개 중 {enabledCount}개 활성</span>
+            <span className="font-mono text-mono-sm text-ink-secondary">{rules.length}개 중 {enabledCount}개 켜짐</span>
             <table className="w-full border-collapse text-body-sm">
               <thead>
                 <tr className="border-b border-line">
@@ -933,7 +933,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                     <td className="px-2 py-1.5 text-foreground">{r.name}</td>
                     <td className="px-2 py-1.5">
                       <span className={cn('rounded-sm px-1.5 py-0.5 text-label', r.enabled ? 'bg-inset text-foreground' : 'border border-dashed border-line text-ink-secondary')}>
-                        {r.enabled ? '활성' : '초안 · 비활성'}
+                        {r.enabled ? '켜짐' : '꺼짐'}
                       </span>
                     </td>
                     <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
@@ -970,7 +970,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                         disabled={locked}
                         className={btnCls}
                       >
-                        {r.enabled ? '끄기' : '활성화'}
+                        {r.enabled ? '끄기' : '켜기'}
                       </button>
                       <button
                         onClick={async () => {
@@ -1002,7 +1002,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
             <button onClick={() => setHistory(null)} className={btnCls}>닫기</button>
           </div>
           {history.rows.length === 0
-            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 돈 적이 없습니다.</p>
+            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 실행된 적이 없습니다.</p>
             : (
               <table className="mt-2 w-full border-collapse text-body-sm">
                 <thead>
@@ -1158,7 +1158,7 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
 
       {adding
         ? (
-          <div className="flex items-end gap-2 rounded-lg border border-line p-3">
+          <div className="flex flex-wrap items-end gap-2 rounded-lg border border-line p-3">
             <label className="flex-1">
               <span className="block text-label text-ink-secondary">이름</span>
               <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={inputCls} />

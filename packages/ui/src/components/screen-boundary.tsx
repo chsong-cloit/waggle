@@ -59,7 +59,7 @@ export class ScreenBoundary extends Component<Props, State> {
         <div className="mx-auto mt-10 max-w-2xl rounded-xl border border-danger bg-danger-surface p-5">
           <h1 className="m-0 text-heading text-foreground">«{this.props.label}» 화면을 그리지 못했습니다</h1>
           <p className="m-0 mt-1.5 text-body-sm text-ink-secondary">
-            이 화면만 멈췄습니다 — 레일에서 다른 화면으로 갈 수 있습니다. 아래 내용을 그대로 전달하면 고칠 수 있습니다.
+            이 화면만 멈췄습니다. 아래 내용을 그대로 전달하면 고칠 수 있습니다.
           </p>
           <pre className="mt-3 max-h-64 overflow-auto rounded-md border border-line bg-canvas p-3 font-mono text-mono-sm text-foreground">
 {error.name}: {error.message}{stack ? `\n${stack.trim()}` : ''}

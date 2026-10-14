@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { WAITING_KIND_LABEL } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
@@ -26,14 +27,6 @@ interface InboxItem {
   refKind: string
   refId: string
   createdAt: string
-}
-
-const KIND_LABEL: Record<string, string> = {
-  promotion: '승인 요청',
-  change: '결과',
-  question: '질문',
-  run_done: '실행 끝',
-  mention: '멘션',
 }
 
 /** 대기가 길어지면 그 자체가 신호다 — 승인이 멈춰 있다는 뜻이라 눈에 띄어야 한다. */
@@ -132,7 +125,7 @@ export function NotificationBell() {
                     >
                       <span className="flex items-center gap-2">
                         <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">
-                          {KIND_LABEL[it.kind] ?? it.kind}
+                          {WAITING_KIND_LABEL[it.kind] ?? it.kind}
                         </span>
                         <span
                           className={cn(

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
-import { Icon, icons } from '@/components/icon'
+import { OfflineNotice } from '@/components/primitives'
 
 /**
  * `calendar` — 캘린더(R-111 · R-78). 시안 Cal1~3.
@@ -93,14 +93,14 @@ export function Calendar() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">캘린더</h1>
-        <div className="flex items-center gap-1">
+        <h1 className="m-0 flex-none text-heading text-foreground">캘린더</h1>
+        <div className="flex flex-none items-center gap-1">
           <button onClick={() => shift(-1)} aria-label="이전" className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">←</button>
           <span className="min-w-32 text-center text-body-sm text-foreground">{title}</span>
           <button onClick={() => shift(1)} aria-label="다음" className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">→</button>
           <button onClick={() => setBase(new Date())} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">오늘</button>
         </div>
-        <div className="flex gap-1" role="group" aria-label="보기 단위">
+        <div className="flex flex-none gap-1" role="group" aria-label="보기 단위">
           {([['month', '월'], ['week', '주']] as const).map(([id, label]) => (
             <button
               key={id}
@@ -113,7 +113,22 @@ export function Calendar() {
           ))}
         </div>
         <div className="flex-1" />
-        <span className="text-label text-ink-secondary">레이어</span>
+        <button
+          onClick={() => setCreating(ymd(new Date()))}
+          disabled={offline}
+          className="flex-none rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+        >
+          새 일정
+        </button>
+      </header>
+
+      {/*
+        겹 고르기는 머리에서 내려온다. 제목·이동·보기 단위·새 일정까지 한 줄에
+        얹으니 좁은 창에서 체크박스 셋이 버튼을 밀어냈다 — 머리는 높이가 고정이라
+        밀린 것이 줄바꿈되지 않고 잘린다.
+      */}
+      <div className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-1.5">
+        <span className="text-label text-ink-secondary">표시할 겹</span>
         {(Object.keys(LAYER_LABEL) as Layer[]).map((l) => (
           <label key={l} className="flex items-center gap-1.5 text-label text-foreground">
             <input
@@ -129,21 +144,9 @@ export function Calendar() {
             {LAYER_LABEL[l]}
           </label>
         ))}
-        <button
-          onClick={() => setCreating(ymd(new Date()))}
-          disabled={offline}
-          className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-        >
-          새 일정
-        </button>
-      </header>
+      </div>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
       {failed && !offline && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{failed}</p>}
 
       <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
@@ -158,7 +161,7 @@ export function Calendar() {
             return (
               <div
                 key={ymd(d)}
-                className={cn('min-h-24 bg-canvas p-1.5', !inMonth && 'opacity-50')}
+                className={cn('group min-h-24 bg-canvas p-1.5', !inMonth && 'opacity-50')}
               >
                 <div className="flex items-center gap-1">
                   <span className={cn('font-mono text-mono-sm', isToday ? 'rounded-sm bg-accent px-1 font-semibold text-accent-fg' : 'text-ink-secondary')}>
@@ -168,7 +171,7 @@ export function Calendar() {
                   <button
                     onClick={() => setCreating(ymd(d))}
                     aria-label={`${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일에 일정 추가`}
-                    className="rounded px-1 text-label text-ink-secondary opacity-0 hover:bg-inset hover:text-foreground focus:opacity-100 group-hover:opacity-100"
+                    className="rounded px-1 text-label text-ink-secondary opacity-0 transition-opacity hover:bg-inset hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     +
                   </button>
@@ -190,8 +193,7 @@ export function Calendar() {
         </div>
 
         <p className="m-0 mt-3 text-body-sm text-ink-secondary">
-          이슈 기간은 이슈가 정한 시작·종료에서 옵니다 — 여기서 끌어 옮기지 않습니다.
-          기간을 바꾸려면 이슈에서 바꿉니다.
+          이슈 기간은 이슈에서 정합니다.
         </p>
       </div>
 
@@ -226,9 +228,12 @@ function DayItem({ item, layer, day, onEdit }: { item: CalItem; layer: Layer; da
     ? new Date(item.startsAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
     : null
 
+  // 이슈 겹은 `title` 이 이슈 키이고 제목은 `subtitle` 로 온다 — 키만 띄우면
+  // 달력에서 «WGL-142» 여덟 줄을 보고 어느 것이 무엇인지 알 수 없다.
+  const name = layer === 'issue' && item.subtitle ? `${item.title} ${item.subtitle}` : item.title
   const label = spans
-    ? isStart ? `${item.title} · 시작` : isEnd ? `${item.title} 종료` : `${item.title} (계속)`
-    : item.title
+    ? isStart ? `${name} · 시작` : isEnd ? `${name} · 종료` : `${name} · 계속`
+    : name
 
   const href = layer === 'issue' ? `#/issue?key=${item.title}` : layer === 'sprint' ? '#/board' : undefined
   const body = (
@@ -314,7 +319,7 @@ function EditEvent({ item, onCancel, onDone }: { item: CalItem; onCancel: () => 
             disabled={busy}
             className="rounded-md border border-line px-3 py-1.5 text-label text-danger hover:bg-inset disabled:opacity-60"
           >
-            지우기
+            삭제
           </button>
           <div className="flex-1" />
           <button onClick={onCancel} disabled={busy} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60">취소</button>
@@ -359,7 +364,7 @@ function NewEvent({ date, onCancel, onCreated }: { date: string; onCancel: () =>
         </div>
         <label className="mt-2 block text-label text-ink-secondary">관련 이슈 (키)</label>
         <input value={issueKey} onChange={(e) => setIssueKey(e.target.value)} placeholder="WGL-142" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
-        <p className="m-0 mt-1 text-label text-ink-secondary">건 이슈의 상세에 «관련 일정»으로 상호 표시됩니다.</p>
+        <p className="m-0 mt-1 text-label text-ink-secondary">그 이슈의 상세에도 «관련 일정»으로 함께 뜹니다.</p>
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button

@@ -1,0 +1,284 @@
+import { ulid } from 'ulid'
+import type { PrismaService } from '../../prisma.service.js'
+import { docScopeWhere, docSummarySection, type Section } from './grounding.js'
+import {
+  SECTION_CHARS,
+  catalogAbout,
+  catalogLine,
+  docExpandRule,
+  docLabel,
+  parseDocExpand,
+  parseKeywords,
+  planDocContext,
+  type DocCandidate,
+  type DocContextReport,
+} from './doc-context.js'
+
+/**
+ * 팀 문서 맥락 — **고르는 판정**(`doc-context.ts`)에 DB 를 붙인 것.
+ *
+ * 문서를 싣는 자리(문서 세션 · 에픽 AI · 이슈 AI · 코딩 세션)가 전부 이 함수 하나를 쓴다.
+ * 자리마다 따로 고르면 「문서 세션에서는 보이는데 코딩 세션에서는 안 보이는」 문서가 생기고,
+ * 그 차이는 화면에서 설명되지 않는다 — 실제로 코딩 세션만 전체 공통 문서를 못 읽고 있었다.
+ */
+
+/** 글 모델 경로에서 문서가 입력 자리에서 가져가는 몫. 나머지는 요청·이슈·첨부·지난 대화 자리다. */
+export const DOC_SHARE_TEXT = 0.4
+
+/**
+ * 코딩 세션에서 문서가 **창 전체**에서 가져가는 몫. 글 경로보다 훨씬 작다 — 에이전트 루프는
+ * 도구 결과와 대화가 창을 먹고, 문서 본문은 필요하면 `read_doc` 으로 가져올 수 있다.
+ */
+export const DOC_SHARE_CODE = 0.08
+
+/** 아무리 좁아도 이만큼은 둔다 — 절 한두 개는 실을 수 있어야 고르는 뜻이 있다. */
+const MIN_DOC_BUDGET = 1_500
+
+/** 입력 자리 → 문서 예산(토큰 어림). */
+export function docBudget(inputRoom: number, share = DOC_SHARE_TEXT): number {
+  return Math.max(MIN_DOC_BUDGET, Math.floor(inputRoom * share))
+}
+
+/** 범위 안 승인본 — 고를 후보. 본문은 **승인본**만 읽는다(편집 중 `Doc.body` 는 안 본다, A-8). */
+export async function loadDocCandidates(prisma: PrismaService, epicId: string | null): Promise<DocCandidate[]> {
+  const docs = await prisma.doc.findMany({
+    where: docScopeWhere(epicId) as never,
+    select: { id: true, title: true, epicId: true, updatedAt: true, currentSnapshotId: true },
+  })
+  const ids = docs.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
+  if (ids.length === 0) return []
+  const snaps = await prisma.docSnapshot.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true, summary: true, keywords: true,
+      sections: { orderBy: { order: 'asc' }, select: { anchor: true, heading: true, body: true, summary: true } },
+    },
+  })
+  const bySnap = new Map(snaps.map((s) => [s.id, s]))
+  const out: DocCandidate[] = []
+  for (const d of docs) {
+    const snap = d.currentSnapshotId ? bySnap.get(d.currentSnapshotId) : undefined
+    if (!snap) continue
+    out.push({
+      docId: d.id,
+      title: d.title,
+      epicId: d.epicId,
+      snapshotId: snap.id,
+      summary: snap.summary,
+      keywords: parseKeywords(snap.keywords),
+      updatedAt: d.updatedAt.getTime(),
+      sections: snap.sections,
+    })
+  }
+  return out
+}
+
+/** 한 번의 호출에 실을 팀 문서. */
+export interface DocContext {
+  /** 실린 절 — 고정·관련 문서의 절. 근거 목록에 그대로 들어간다. */
+  sections: Section[]
+  /** 목록 줄(`D1`…) — 근거 목록 **뒤**에 붙인다. 모델이 인용하면 «문서 요약» 근거가 된다. */
+  catalog: Section[]
+  /** 목록 문서 — 자리 번호가 곧 `D1·D2…` 다. 펼치기 해석에 그대로 쓴다. */
+  catalogDocs: DocCandidate[]
+  /** 펼치기 규칙. 목록이 없거나 펼치기를 받지 않는 자리면 빈 문자열. */
+  rule: string
+  report: DocContextReport
+}
+
+/** 문서 절 하나를 근거 절로. 종류를 비워 두면 `doc_section` 이다. */
+function sectionOf(doc: DocCandidate, anchor: string): Section | null {
+  const s = doc.sections.find((x) => x.anchor === anchor)
+  if (!s) return null
+  return { docId: doc.docId, docTitle: doc.title, snapshotId: doc.snapshotId, anchor: s.anchor, heading: s.heading, body: s.body }
+}
+
+/**
+ * 요청에 맞춰 팀 문서를 고른다.
+ *
+ * `query` 는 «이번에 무엇을 하려는가» 를 담은 글이다 — 사람이 친 요청에 지금 이슈의 제목·설명,
+ * 에픽의 목표 같은 것을 붙여 준다. 그 글에 문서의 핵심어·제목·절 제목이 들어 있으면 관련 문서다.
+ *
+ * `expandable` — 모델이 `펼치기: D3` 으로 본문을 달라고 할 수 있는 자리인가. 문서 세션은
+ * 그렇고(두 번 부를 수 있다), 에픽·이슈 AI 는 아니다(한 번에 JSON 을 받는다). 펼칠 수 없는
+ * 자리에서도 목록은 싣는다 — 「이런 문서가 있다」를 알면 요약을 인용할 수 있다.
+ */
+export async function selectDocContext(
+  prisma: PrismaService,
+  opts: {
+    epicId: string | null
+    query: string
+    pinned?: readonly string[]
+    budgetTokens: number
+    withCatalog?: boolean
+    expandable?: boolean
+    expandMax?: number
+  },
+): Promise<DocContext> {
+  const docs = await loadDocCandidates(prisma, opts.epicId)
+  const withCatalog = opts.withCatalog ?? true
+  const plan = planDocContext({
+    docs,
+    query: opts.query,
+    epicId: opts.epicId,
+    pinned: new Set(opts.pinned ?? []),
+    budgetTokens: opts.budgetTokens,
+    withCatalog,
+  })
+  const byId = new Map(docs.map((d) => [d.docId, d]))
+
+  const sections: Section[] = []
+  for (const l of plan.load) {
+    const doc = byId.get(l.docId)
+    if (!doc) continue
+    for (const a of l.anchors) {
+      const s = sectionOf(doc, a)
+      if (s) sections.push(s)
+    }
+  }
+
+  const catalogDocs = plan.catalog.map((id) => byId.get(id)).filter((d): d is DocCandidate => !!d)
+  const catalog = catalogDocs.map((d, i) =>
+    // 제목과 `D3` 은 절 머리(`[n] 제목 §D3 요약`)에 이미 실린다 — 본문에는 요약·핵심어만.
+    docSummarySection({ docId: d.docId, title: d.title, snapshotId: d.snapshotId, label: docLabel(i), line: catalogAbout(d) }),
+  )
+
+  return {
+    sections,
+    catalog,
+    catalogDocs,
+    rule: opts.expandable && catalogDocs.length > 0 ? docExpandRule(opts.expandMax ?? 2) : '',
+    report: {
+      scope: docs.length,
+      loaded: plan.load.map((l) => {
+        const doc = byId.get(l.docId)
+        return {
+          docId: l.docId,
+          title: doc?.title ?? l.docId,
+          reason: l.reason,
+          sections: l.anchors.map((a) => doc?.sections.find((s) => s.anchor === a)?.heading ?? a),
+          matched: l.matched,
+          cut: l.cut,
+        }
+      }),
+      listed: catalogDocs.length,
+      omitted: plan.omitted.length,
+      usedTokens: plan.usedTokens,
+      budgetTokens: plan.budgetTokens,
+    },
+  }
+}
+
+/** 모델이 펼쳐 달라고 한 목록 문서 — 0-based 자리 번호. 첫 줄만 본다. */
+export function docPicks(reply: string, ctx: DocContext, max: number): number[] {
+  return parseDocExpand(reply, ctx.catalogDocs.length, max)
+}
+
+/**
+ * 지목된 목록 문서의 **본문 절**을 싣는다.
+ *
+ * 펼친 만큼 기록(`report.loaded`)에도 «펼침» 으로 더한다 — 펼친 사실이 남지 않으면
+ * 「그 문서는 요약만 봤다」로 기록이 거짓말을 한다. 예산을 넘는 절은 싣지 않고 «잘림» 으로 적는다.
+ */
+export function expandDocs(ctx: DocContext, picks: number[], charBudget: number): { sections: Section[]; note: string } {
+  const sections: Section[] = []
+  const opened: string[] = []
+  let used = 0
+  for (const i of picks) {
+    const doc = ctx.catalogDocs[i]
+    if (!doc) continue
+    const anchors: string[] = []
+    let cut = false
+    for (const s of doc.sections) {
+      if (!s.body.trim()) continue
+      if (used + s.body.length > charBudget) { cut = true; break }
+      used += s.body.length
+      const sec = sectionOf(doc, s.anchor)
+      if (sec) { sections.push(sec); anchors.push(s.anchor) }
+    }
+    if (anchors.length === 0) continue
+    opened.push(`${docLabel(i)} ${doc.title}${cut ? '(일부)' : ''}`)
+    ctx.report.loaded.push({
+      docId: doc.docId, title: doc.title, reason: 'expand',
+      sections: anchors.map((a) => doc.sections.find((s) => s.anchor === a)?.heading ?? a),
+      matched: [], cut,
+    })
+  }
+  return {
+    sections,
+    note: opened.length > 0 ? `팀 문서 ${opened.length}건을 펼쳐 읽었습니다 — ${opened.join(' · ')}.` : '',
+  }
+}
+
+/** 고를 수 있는 문서 목록 — 화면의 「참조 문서」 고르기 칸. 본문은 싣지 않는다. */
+export async function docsInScope(prisma: PrismaService, epicId: string | null) {
+  const docs = await prisma.doc.findMany({
+    where: docScopeWhere(epicId) as never,
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true, title: true, epicId: true, currentSnapshotId: true },
+  })
+  const ids = docs.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
+  const snaps = ids.length > 0
+    ? await prisma.docSnapshot.findMany({ where: { id: { in: ids } }, select: { id: true, summary: true, keywords: true } })
+    : []
+  const bySnap = new Map(snaps.map((s) => [s.id, s]))
+  return docs.map((d) => {
+    const snap = d.currentSnapshotId ? bySnap.get(d.currentSnapshotId) : undefined
+    return { id: d.id, title: d.title, epicId: d.epicId, summary: snap?.summary ?? null, keywords: parseKeywords(snap?.keywords) }
+  })
+}
+
+/**
+ * 세션이 **고정한** 문서 — 맥락 항목 `doc`.
+ *
+ * 문서 세션과 코딩 세션이 같은 행을 쓴다(둘 다 `WorkSession`). 범위 밖으로 나간 문서
+ * (에픽을 옮겼거나 개인 문서로 돌아간 것)는 여기서 걸러진다 — 고정은 «범위 안에서 꼭 볼 것»
+ * 이지 범위를 넓히는 문이 아니다(A-9).
+ */
+export async function pinnedDocIds(prisma: PrismaService, sessionId: string): Promise<string[]> {
+  const rows = await prisma.contextItem.findMany({
+    where: { sessionId, kind: 'doc', excluded: false },
+    select: { refId: true },
+  })
+  return rows.map((r) => r.refId)
+}
+
+/** 고정 문서를 통째로 바꾼다. 범위 밖 문서 id 는 버린다. */
+export async function setPinnedDocs(prisma: PrismaService, sessionId: string, epicId: string | null, docIds: string[]): Promise<string[]> {
+  const allowed = new Set((await docsInScope(prisma, epicId)).map((d) => d.id))
+  const keep = [...new Set(docIds)].filter((id) => allowed.has(id))
+  await prisma.contextItem.deleteMany({ where: { sessionId, kind: 'doc' } })
+  if (keep.length > 0) {
+    await prisma.contextItem.createMany({
+      data: keep.map((refId) => ({ id: ulid(), sessionId, kind: 'doc', refId })),
+    })
+  }
+  return keep
+}
+
+/**
+ * 코딩 세션 시스템 프롬프트에 싣는 **팀 문서 덩어리**.
+ *
+ * 글 경로(근거 번호 `[n]`)와 달리 여기는 인용 번호가 없다 — 에이전트는 도구로 일한다.
+ * 그래서 목록 줄 끝에 «본문은 read_doc 으로» 를 붙여 두고, 뺀 것이 있으면 그 사실과
+ * «search_docs 로 찾을 수 있다» 를 적는다 — 없는 줄 알고 지어내지 않게.
+ */
+export function renderDocBlock(ctx: DocContext): string {
+  const r = ctx.report
+  if (r.scope === 0) return ''
+  const lines: string[] = [
+    `## 팀 문서 — 이 에픽과 전체 공통의 승인본 ${r.scope}건`,
+    '요청·지금 이슈와 맞는 절만 실었습니다. 나머지는 아래 목록 한 줄뿐입니다 — 본문이 필요하면 `read_doc`(목록 이름 D3 · 제목 · id)으로, 목록에 없는 말은 `search_docs` 로 찾으세요.',
+  ]
+  let at = ''
+  for (const s of ctx.sections) {
+    if (s.docId !== at) { lines.push('', `### ${s.docTitle}`); at = s.docId }
+    lines.push(`#### ${s.heading}`, s.body.slice(0, SECTION_CHARS).trim())
+  }
+  if (ctx.catalogDocs.length > 0) {
+    lines.push('', '### 목록 (요약만 — 본문은 실려 있지 않습니다)')
+    ctx.catalogDocs.forEach((d, i) => lines.push(`- ${catalogLine(docLabel(i), d)}`))
+  }
+  if (r.omitted > 0) lines.push('', `(자리가 모자라 목록에서도 뺀 문서 ${r.omitted}건 — \`search_docs\` 로 찾을 수 있습니다.)`)
+  return lines.join('\n')
+}

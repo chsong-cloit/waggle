@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { DocService } from './doc.service.js'
+import { DocDigestService } from './doc-digest.service.js'
 
 /**
  * 팀 문서 컨트롤러 — `knowledge` 화면(R-29~R-33).
@@ -8,12 +9,27 @@ import { DocService } from './doc.service.js'
  */
 @Controller('api')
 export class DocController {
-  constructor(private readonly docs: DocService) {}
+  constructor(
+    private readonly docs: DocService,
+    private readonly indexer: DocDigestService,
+  ) {}
 
-  /** `GET /api/docs?epicId=&state=` — 목록 */
+  /** `GET /api/docs?epicId=&state=&q=` — 목록. `q` 가 있으면 제목·본문·요약·핵심어로 찾는다. */
   @Get('docs')
-  async list(@Query('epicId') epicId?: string, @Query('state') state?: string, @Query('authorId') authorId?: string) {
-    return this.docs.list({ epicId, state, authorId })
+  async list(
+    @Req() req: FastifyRequest,
+    @Query('epicId') epicId?: string,
+    @Query('state') state?: string,
+    @Query('authorId') authorId?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.docs.list((req as any).userId as string, { epicId, state, authorId, q })
+  }
+
+  /** `POST /api/docs/:id/digest` — 지금 승인본의 요약·핵심어를 다시 읽는다 */
+  @Post('docs/:id/digest')
+  async digest(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.indexer.redigest(id, (req as any).userId as string)
   }
 
   /** `POST /api/docs` — 생성 */

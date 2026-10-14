@@ -16,7 +16,7 @@
  * 실행: pnpm e2e:up && pnpm test:e2e
  */
 
-import { ACCOUNTS, call, check, done, login, requireStack } from './_auth.mjs'
+import { ACCOUNTS, API, call, check, done, login, requireStack } from './_auth.mjs'
 
 await requireStack()
 
@@ -69,6 +69,16 @@ if (docId) {
   const leaked = JSON.stringify(leadSearch.body ?? {}).includes(String(stamp))
   check(!leaked, '남의 개인 문서는 검색 결과에 **안 나온다**')
 
+  // 목록도 같다 — 상세와 검색만 막고 목록이 전부를 내려주던 때가 있었다.
+  const leadList = await call(tokens.lead, 'GET', '/api/docs')
+  check(
+    leadList.status === 200 && !JSON.stringify(leadList.body ?? []).includes(String(stamp)),
+    '남의 개인 문서는 목록에도 **안 나온다**',
+    `받은 것: ${leadList.status}`,
+  )
+  const myList = await call(tokens.member, 'GET', '/api/docs')
+  check((myList.body ?? []).some?.((d) => d.id === docId), '내 개인 문서는 내 목록에 나온다')
+
   const mySearch = await call(tokens.member, 'GET', `/api/search?q=${encodeURIComponent(`E2E 개인 문서 ${stamp}`)}`)
   check(
     JSON.stringify(mySearch.body ?? {}).includes(String(stamp)),
@@ -113,6 +123,74 @@ if (docId) {
   )
 }
 
+/* ── ③-2 팀 문서는 개정·반려를 거쳐도 팀에 남는다 ──────────────────── */
+
+console.log('\n③-2 개정 · 반려 · 수신함 정리')
+
+if (docId) {
+  const inboxOf = async (who) => {
+    const r = await call(tokens[who], 'GET', '/api/inbox')
+    return Array.isArray(r.body) ? r.body : []
+  }
+
+  // 승인 요청은 팀장·관리자 **둘 다**에게 갔다. 한 사람이 처리하면 둘 다 닫혀야 한다.
+  const leadItem = (await inboxOf('lead')).find((i) => i.refId === docId)
+  const approved = await call(tokens.lead, 'POST', `/api/inbox/${leadItem?.id}/approve`)
+  check(
+    approved.status === 200 || approved.status === 201,
+    '팀장이 「나를 기다리는 것」에서 승인한다',
+    `받은 것: ${approved.status} ${approved.text?.slice(0, 120)}`,
+  )
+  check(
+    !(await inboxOf('admin')).some((i) => i.refId === docId),
+    '한 사람이 승인하면 **다른 승인자의 줄도 닫힌다**',
+  )
+
+  const countOf = async () => (await call(tokens.member, 'GET', '/api/home')).body?.teamDocs?.count
+  const countBefore = await countOf()
+
+  // 개정 — 팀 문서를 고쳐 다시 승인 요청한다
+  const cur = await call(tokens.member, 'GET', `/api/docs/${docId}`)
+  const edited = await call(tokens.member, 'PATCH', `/api/docs/${docId}`, {
+    content: `${cur.body?.body ?? ''}\n\n개정-${stamp}`,
+    version: cur.body?.version,
+  })
+  check(edited.status === 200, '팀 문서를 고친다', `받은 것: ${edited.status} ${edited.text?.slice(0, 120)}`)
+  const again = await call(tokens.member, 'POST', `/api/docs/${docId}/promote`)
+  check(again.status === 200 || again.status === 201, '개정본을 승인 요청한다', `받은 것: ${again.status}`)
+
+  const countDuring = await countOf()
+  check(
+    typeof countBefore === 'number' && countDuring === countBefore,
+    '개정을 검토하는 동안에도 승인본은 **팀 지식으로 남는다**',
+    `전 ${countBefore} → 검토 중 ${countDuring}`,
+  )
+  const searchDuring = await call(tokens.lead, 'GET', `/api/search?q=${encodeURIComponent(`E2E 개인 문서 ${stamp}`)}`)
+  check(
+    JSON.stringify(searchDuring.body ?? {}).includes(String(stamp)),
+    '검토 중인 팀 문서도 **검색에 나온다**',
+  )
+
+  const rejected = await call(tokens.lead, 'POST', `/api/docs/${docId}/reject`, { reason: 'E2E — 개정 반려' })
+  check(rejected.status === 200 || rejected.status === 201, '개정본을 반려한다', `받은 것: ${rejected.status}`)
+
+  const afterReject = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
+  check(
+    afterReject.status === 200 && afterReject.body?.state === 'team',
+    '개정본을 반려해도 **팀 문서로 남는다** (개인 문서로 떨어지지 않는다)',
+    `받은 것: ${afterReject.status} ${afterReject.body?.state}`,
+  )
+  check(
+    String(afterReject.body?.approvedBody ?? '').includes(`비밀표식-${stamp}`) &&
+      !String(afterReject.body?.approvedBody ?? '').includes(`개정-${stamp}`),
+    '승인본은 반려 전 그대로다',
+  )
+  check(
+    !(await inboxOf('admin')).some((i) => i.refId === docId),
+    '반려해도 **다른 승인자의 줄이 닫힌다**',
+  )
+}
+
 /* ── ④ 첨부 — 올린 것이 그대로 내려온다 ─────────────────────────────── */
 
 console.log('\n④ 첨부')
@@ -147,6 +225,32 @@ if (anyIssue?.id) {
   if (attachmentId) {
     const down = await call(tokens.member, 'GET', `/api/attachments/${attachmentId}`)
     check(down.status === 200, '올린 그림이 내려온다', `받은 것: ${down.status}`)
+
+    /**
+     * 요약 — **붙이면 읽기 시작한다.**
+     *
+     * 올리기 응답이 「읽는 중」이어야 화면이 빈 칸 대신 상태를 보여 준다. 요약 자체는
+     * 뒤에서 만들어지므로 여기서 내용을 단언하지 않는다 — 스텁 모델이 무엇을 답하든
+     * 상태가 네 값 중 하나로 **끝나는 것**이 이 검사의 대상이다.
+     */
+    check(up.body?.summaryState === 'pending', '첨부를 붙이면 읽기 시작한다', `받은 것: ${up.body?.summaryState}`)
+
+    const listed = await call(tokens.member, 'GET', `/api/issues/${anyIssue.id}/attachments`)
+    const mine = (listed.body ?? []).find((a) => a.id === attachmentId)
+    check(mine && 'summaryState' in mine, '첨부 목록이 요약 상태를 함께 준다', `받은 것: ${JSON.stringify(mine)?.slice(0, 120)}`)
+
+    const again = await call(tokens.member, 'POST', `/api/attachments/${attachmentId}/digest`, {})
+    const states = ['ready', 'unsupported', 'failed', 'pending']
+    check(
+      again.status === 200 || again.status === 201,
+      '다시 읽기를 누를 수 있다',
+      `받은 것: ${again.status} ${again.text?.slice(0, 120)}`,
+    )
+    check(
+      states.includes(again.body?.summaryState),
+      '다시 읽으면 상태가 정해진다 (요약이든 사유든)',
+      `받은 것: ${again.body?.summaryState}`,
+    )
   }
 
   const empty = await call(tokens.member, 'POST', `/api/issues/${anyIssue.id}/attachments`, {
@@ -295,6 +399,275 @@ console.log('\n⑦ 스킬·바깥 도구')
   const stolen = await call(tokens.lead, 'DELETE', `/api/mcp-servers/${mine.body.id}`)
   check(stolen.status === 404, '남의 개인 등록은 보이지도 않는다', `받은 것: ${stolen.status}`)
   await call(tokens.member, 'DELETE', `/api/mcp-servers/${mine.body.id}`)
+}
+
+/* ── ⑬ 첨부 펼치기 — 요약만 싣고, 모델이 말할 때만 원문을 싣는다 ─────── */
+
+console.log('\n⑬ 첨부 펼치기')
+
+{
+  const epics = await call(tokens.member, 'GET', '/api/epics')
+  let epic = (epics.body ?? [])[0]
+  // **재료를 스스로 만든다** — 남이 남긴 에픽에 기대면 깨끗한 DB 에서 처음 돌리는 사람에게만 빨갛다.
+  if (!epic?.id) epic = (await call(tokens.lead, 'POST', '/api/epics', { title: `첨부 펼치기 ${stamp}` })).body
+
+  if (!epic?.id) {
+    check(false, '문서 세션을 열 에픽을 만들지 못했습니다')
+  } else {
+    const session = await call(tokens.member, 'POST', '/api/doc-sessions', { epicId: epic.id, title: `첨부 펼치기 ${stamp}` })
+    check(session.status === 200 || session.status === 201, '문서 세션을 연다', `받은 것: ${session.status}`)
+
+    const csv = '월,매출,취소\n1,1001,3\n2,1002,1\n'
+    const data = await call(tokens.member, 'POST', `/api/doc-sessions/${session.body.id}/data`, {
+      filename: `표-${stamp}.csv`, mimeType: 'text/csv', contentBase64: Buffer.from(csv, 'utf8').toString('base64'),
+    })
+    check(data.status === 200 || data.status === 201, '데이터 파일을 올린다', `받은 것: ${data.status} ${data.text?.slice(0, 120)}`)
+    check(data.body?.summaryState === 'pending', '올리면 읽기 시작한다', `받은 것: ${data.body?.summaryState}`)
+
+    /**
+     * `[[EXPAND:A1]]` — 스텁이 **첫 호출에만** 「펼치기: A1」로 답한다(규칙이 그때만 실린다).
+     * 그러면 서버가 원문을 실어 한 번 더 부르고, 그 사실을 답 아래에 적어야 한다.
+     */
+    const turn = await call(tokens.member, 'POST', `/api/doc-sessions/${session.body.id}/turns`, {
+      input: '올린 표를 정리해 줘 [[EXPAND:A1]]',
+    })
+    check(turn.status === 200 || turn.status === 201, '턴을 만든다', `받은 것: ${turn.status} ${turn.text?.slice(0, 120)}`)
+
+    let state = 'running'
+    for (let i = 0; i < 40 && state === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 500))
+      const got = await call(tokens.member, 'GET', `/api/doc-sessions/${session.body.id}`)
+      state = (got.body?.turns ?? []).find((x) => x.id === turn.body.turnId)?.state ?? 'running'
+    }
+    check(state === 'done', '펼치기를 거친 턴이 끝난다', `받은 것: ${state}`)
+
+    const run = await call(tokens.member, 'GET', `/api/runs/${turn.body.runId}`)
+    const artifact = (run.body?.artifacts ?? [])[0]
+    const text = String(artifact?.payload?.text ?? '')
+    // 답 아래의 «주석» — 사람이 「모델이 무엇을 봤나」를 알아야 답을 어디까지 믿을지 정한다.
+    check(/펼쳐 읽었습니다/.test(text), '무엇을 펼쳐 읽었는지 답에 적는다', text.slice(-200))
+    check(text.includes(`표-${stamp}.csv`), '펼친 파일 이름을 적는다', text.slice(-200))
+
+    const grounds = (run.body?.artifacts ?? []).flatMap((a) => a.grounds ?? [])
+    const mine = grounds.find((g) => g.kind === 'attachment')
+    check(!!mine, '읽은 첨부가 근거로 남는다', JSON.stringify(grounds.map((g) => g.kind)))
+    check(/원문도 함께 실렸습니다/.test(String(mine?.quote ?? '')), '펼친 뒤에는 근거가 «원문도 봤다» 로 바뀐다', String(mine?.quote ?? '').slice(0, 160))
+  }
+}
+
+/* ── ⑭ 팀 문서 — 승인할 때 색인 · 본문으로 찾기 · 맞는 것만 싣기 ──────── */
+
+console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
+
+{
+  const tag = Math.random().toString(36).slice(2, 7)
+  const epicA = await call(tokens.lead, 'POST', '/api/epics', { title: `문서 선별 A ${tag}` })
+  const epicB = await call(tokens.lead, 'POST', '/api/epics', { title: `문서 선별 B ${tag}` })
+  check(!!epicA.body?.id && !!epicB.body?.id, '에픽 둘을 만든다', `받은 것: ${epicA.status} ${epicB.status}`)
+
+  /** 팀원이 쓰고 팀장이 승인한 팀 문서. */
+  const approved = async (title, epicId, content) => {
+    const d = await call(tokens.member, 'POST', '/api/docs', { title, epicId, content })
+    await call(tokens.member, 'POST', `/api/docs/${d.body?.id}/promote`)
+    const a = await call(tokens.lead, 'POST', `/api/docs/${d.body?.id}/approve`)
+    check(a.status === 200 || a.status === 201, `«${title}» 를 승인한다`, `받은 것: ${a.status}`)
+    return d.body?.id
+  }
+  const deployA = await approved(`배포 절차 ${tag}`, epicA.body.id, `# 개요\n스테이징 배포를 다룬다.\n\n# 롤백 기준\n오류율이 넘으면 되돌린다. 고유표식${tag}`)
+  const minutesA = await approved(`주간 회의록 ${tag}`, epicA.body.id, `# 참석자\n모두\n\n# 정한 것\n다음 주에 다시 본다.`)
+  const deployB = await approved(`다른 에픽 배포 ${tag}`, epicB.body.id, `# 개요\n다른 에픽의 문서다.`)
+
+  // ① 승인하면 뒤에서 한 번 읽어 요약·핵심어를 적는다
+  let digest = null
+  for (let i = 0; i < 30; i++) {
+    digest = (await call(tokens.member, 'GET', `/api/docs/${deployA}`)).body?.digest
+    if (digest?.state === 'ready') break
+    await new Promise((r) => setTimeout(r, 300))
+  }
+  check(digest?.state === 'ready', '승인하면 요약·핵심어가 적힌다', JSON.stringify(digest))
+  check(String(digest?.keywords ?? '').includes('롤백'), '절 제목의 말이 핵심어에 든다(모델이 빠뜨려도)', String(digest?.keywords))
+  const redo = await call(tokens.member, 'POST', `/api/docs/${deployA}/digest`, {})
+  check(redo.status === 200 || redo.status === 201, '«다시 읽기» 로 다시 적는다', `받은 것: ${redo.status} ${redo.text?.slice(0, 120)}`)
+
+  // ② 제목에 없는 말 — 본문으로 찾힌다. 대소문자도 가리지 않는다.
+  const found = await call(tokens.member, 'GET', `/api/search?q=${encodeURIComponent(`고유표식${tag.toUpperCase()}`)}`)
+  const hit = (found.body?.groups ?? []).find((g) => g.type === 'doc')?.items?.find((i) => i.id === deployA)
+  check(!!hit, '본문에만 있는 말로 팀 문서가 찾힌다 (대소문자 무시)', JSON.stringify(found.body?.groups?.find((g) => g.type === 'doc')))
+  check(
+    String(hit?.match?.text ?? '').toLowerCase().includes(`고유표식${tag}`) && !!hit?.match?.field,
+    '어디서 맞았는지 같이 온다', JSON.stringify(hit?.match),
+  )
+  const listed = await call(tokens.member, 'GET', `/api/docs?q=${encodeURIComponent(`고유표식${tag}`)}`)
+  check((listed.body ?? []).some?.((d) => d.id === deployA && d.match), '팀 문서 화면의 찾기도 같은 규칙이다')
+
+  /** 턴이 끝날 때까지 기다리고 실행 상세를 돌려준다. */
+  const runTurn = async (sessionId, input) => {
+    const t = await call(tokens.member, 'POST', `/api/doc-sessions/${sessionId}/turns`, { input })
+    let state = 'running'
+    for (let i = 0; i < 40 && state === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 500))
+      const got = await call(tokens.member, 'GET', `/api/doc-sessions/${sessionId}`)
+      state = (got.body?.turns ?? []).find((x) => x.id === t.body?.turnId)?.state ?? 'running'
+    }
+    const run = await call(tokens.member, 'GET', `/api/runs/${t.body?.runId}`)
+    const report = (run.body?.steps ?? []).find((x) => x.detail && Array.isArray(x.detail.loaded) && 'scope' in x.detail)?.detail
+    return { state, run: run.body, report }
+  }
+
+  // ③ 문서 세션 — 요청과 맞는 문서만 본문을, 나머지는 목록 한 줄로. 다른 에픽 것은 범위 밖.
+  const sess = await call(tokens.member, 'POST', '/api/doc-sessions', { epicId: epicA.body.id, title: `문서 선별 ${tag}` })
+  const scope = await call(tokens.member, 'GET', `/api/doc-sessions/${sess.body?.id}/docs`)
+  const ids = (scope.body?.candidates ?? []).map((c) => c.id)
+  check(ids.includes(deployA) && ids.includes(minutesA), '이 에픽의 승인본이 고를 거리다')
+  check(!ids.includes(deployB), '**다른 에픽의 문서는 범위 밖이다** (A-9)')
+
+  const first = await runTurn(sess.body?.id, '롤백 기준이 뭐였지')
+  check(first.state === 'done', '턴이 끝난다', `받은 것: ${first.state}`)
+  check(!!first.report, '무엇을 실었는지 실행 기록에 남는다', JSON.stringify((first.run?.steps ?? []).map((x) => x.label)))
+  const loaded = (first.report?.loaded ?? []).map((l) => l.docId)
+  check(loaded.includes(deployA), '요청과 맞는 문서는 본문이 실린다', JSON.stringify(first.report?.loaded))
+  check(!loaded.includes(minutesA), '안 맞는 문서는 본문이 실리지 않는다')
+  check((first.report?.listed ?? 0) >= 1, '안 맞는 문서는 목록 한 줄로 실린다', `목록 ${first.report?.listed}`)
+  const sectionsLoaded = (first.report?.loaded ?? []).find((l) => l.docId === deployA)?.sections ?? []
+  check(sectionsLoaded.includes('롤백 기준') && !sectionsLoaded.includes('개요'), '맞는 **절만** 싣는다', JSON.stringify(sectionsLoaded))
+  const kinds = (first.run?.artifacts ?? []).flatMap((a) => a.grounds ?? []).map((g) => g.kind)
+  check(kinds.includes('doc_section') && !kinds.includes('doc_summary'), '근거는 본문을 실은 절이다 — 목록 줄은 근거 행이 아니다', JSON.stringify(kinds))
+
+  // ④ 고정 — 요청과 안 맞아도 싣는다. 범위 밖 문서는 고정되지 않는다.
+  const pin = await call(tokens.member, 'PUT', `/api/doc-sessions/${sess.body?.id}/docs`, { docIds: [minutesA, deployB] })
+  check(JSON.stringify(pin.body?.picked) === JSON.stringify([minutesA]), '범위 밖 문서는 고정되지 않는다', JSON.stringify(pin.body))
+  const second = await runTurn(sess.body?.id, '로그인 버그 이야기')
+  check((second.report?.loaded ?? []).some((l) => l.docId === minutesA && l.reason === 'pinned'), '고정한 문서는 요청과 안 맞아도 실린다', JSON.stringify(second.report?.loaded))
+
+  // ⑤ 펼치기 — 목록에만 있던 문서를 모델이 달라고 하면 그때 본문을 싣는다
+  const third = await runTurn(sess.body?.id, '목록에 있는 것 좀 봐 줘 [[EXPAND:D1]]')
+  check(third.state === 'done', '문서 펼치기를 거친 턴이 끝난다', `받은 것: ${third.state}`)
+  check((third.run?.steps ?? []).some((x) => String(x.label).startsWith('팀 문서 펼침')), '펼친 사실이 실행 기록에 남는다', JSON.stringify((third.run?.steps ?? []).map((x) => x.label)))
+  const answer = String((third.run?.artifacts ?? [])[0]?.payload?.text ?? '')
+  check(/팀 문서 1건을 펼쳐 읽었습니다/.test(answer), '무엇을 펼쳤는지 답에 적는다', answer.slice(-200))
+
+  // ⑥ 코딩 세션 — 같은 범위 · 같은 고정
+  const cs = await call(tokens.member, 'POST', '/api/sessions', { epicId: epicA.body.id, title: `문서 선별 코딩 ${tag}` })
+  check(cs.status === 200 || cs.status === 201, '코딩 세션을 연다', `받은 것: ${cs.status} ${cs.text?.slice(0, 120)}`)
+  const csDocs = await call(tokens.member, 'GET', `/api/sessions/${cs.body?.id}/docs`)
+  const csIds = (csDocs.body?.candidates ?? []).map((c) => c.id)
+  check(csIds.includes(deployA) && !csIds.includes(deployB), '코딩 세션도 이 에픽 + 전체 공통만 본다')
+  await call(tokens.member, 'PUT', `/api/sessions/${cs.body?.id}/docs`, { docIds: [deployA] })
+  const ctx = await call(tokens.member, 'GET', `/api/sessions/${cs.body?.id}/context`)
+  check((ctx.body?.docs ?? []).length === 1 && ctx.body.docs[0].id === deployA, '고정한 문서가 맥락 패널에 뜬다', JSON.stringify(ctx.body?.docs))
+  check((ctx.body?.docScope ?? 0) >= 2, '범위 안 문서 수를 알려 준다', `받은 것: ${ctx.body?.docScope}`)
+}
+
+/* ── ⑮ 바깥 도구 — MCP 로 팀 문서를 읽고 쓴다 ─────────────────────────── */
+
+console.log('\n⑮ 바깥 도구 (MCP)')
+
+{
+  const makeToken = async (who, scope) =>
+    (await call(tokens[who], 'POST', '/api/me/access-tokens', { name: `e2e ${scope} ${stamp}`, scope })).body
+  const writeTok = await makeToken('member', 'write')
+  const readTok = await makeToken('member', 'read')
+  const leadTok = await makeToken('lead', 'read')
+  check(String(writeTok?.token ?? '').startsWith('wgl_pat_'), '토큰을 만들면 원문을 **한 번** 준다', JSON.stringify(writeTok))
+  const mineList = await call(tokens.member, 'GET', '/api/me/access-tokens')
+  check(
+    (mineList.body ?? []).some?.((t) => t.id === writeTok?.id) && !JSON.stringify(mineList.body).includes(writeTok?.token),
+    '목록에는 원문이 없다',
+  )
+  const leadList = await call(tokens.lead, 'GET', '/api/me/access-tokens')
+  check(!(leadList.body ?? []).some?.((t) => t.id === writeTok?.id), '남의 토큰은 안 보인다')
+
+  /**
+   * MCP 한 번. 2025 판(지금 대부분의 클라이언트)은 그냥 JSON-RPC 를, 2026-07-28 판은 요청마다
+   * 봉투(`_meta`)와 머리(`Mcp-Method`)를 붙인다. 응답은 JSON 이거나 SSE 한 줄이다.
+   */
+  const mcp = async (tok, method, params = {}, { modern = false } = {}) => {
+    const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+    if (tok) headers.authorization = `Bearer ${tok}`
+    const body = { jsonrpc: '2.0', id: 1, method, params }
+    if (modern) {
+      Object.assign(headers, { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}) })
+      body.params = {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientInfo': { name: 'e2e', version: '0' },
+          'io.modelcontextprotocol/clientCapabilities': {},
+        },
+      }
+    } else {
+      headers['mcp-protocol-version'] = '2025-06-18'
+    }
+    const r = await fetch(`${API}/api/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
+    const text = await r.text()
+    const line = text.split('\n').find((l) => l.startsWith('data: '))
+    let json = null
+    try { json = JSON.parse(line ? line.slice(6) : text) } catch { /* 몸통이 JSON 이 아니면 null */ }
+    return { status: r.status, json, headers: r.headers }
+  }
+  const textOf = (res) => (res.json?.result?.content ?? []).map((c) => c.text).join('\n')
+  const toolNames = (res) => (res.json?.result?.tools ?? []).map((t) => t.name)
+
+  // ① 열쇠 — 개인 토큰만 받는다
+  const anon = await mcp(null, 'tools/list')
+  check(anon.status === 401 && /Bearer/.test(anon.headers.get('www-authenticate') ?? ''), '토큰 없이는 401 + WWW-Authenticate', `받은 것: ${anon.status}`)
+  const bySession = await mcp(tokens.member, 'tools/list')
+  check(bySession.status === 401, '로그인 세션 토큰으로는 못 붙는다 — 개인 토큰만', `받은 것: ${bySession.status}`)
+
+  const init = await mcp(writeTok?.token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '0' } })
+  check(init.json?.result?.serverInfo?.name === 'waggle', '2025 판 클라이언트가 붙는다 (initialize)', JSON.stringify(init.json).slice(0, 200))
+
+  // ② 권한 — 읽기 토큰에는 쓰는 도구가 아예 안 보인다. 승인 도구는 누구에게도 없다.
+  const readTools = toolNames(await mcp(readTok?.token, 'tools/list'))
+  const writeTools = toolNames(await mcp(writeTok?.token, 'tools/list'))
+  check(['list_docs', 'search_docs', 'read_doc'].every((n) => readTools.includes(n)) && !readTools.includes('create_doc'), '읽기 토큰 — 읽는 도구만', readTools.join(' '))
+  check(['create_doc', 'update_doc', 'request_review'].every((n) => writeTools.includes(n)), '쓰기 토큰 — 쓰는 도구까지', writeTools.join(' '))
+  check(!writeTools.some((n) => /approve|reject/.test(n)), '**승인 도구는 없다** — 승인은 Waggle 화면에서 사람이')
+
+  // ③ 쓰기 — 개인 문서로 시작한다
+  const made = await mcp(writeTok?.token, 'tools/call', { name: 'create_doc', arguments: { title: `MCP 로 쓴 문서 ${stamp}`, content: `# 개요\n바깥 도구가 썼다 ${stamp}` } })
+  const newId = textOf(made).match(/id: (\w+)/)?.[1]
+  check(!!newId && !made.json?.result?.isError, '바깥 도구가 문서를 쓴다', textOf(made))
+  const mineDoc = await call(tokens.member, 'GET', `/api/docs/${newId}`)
+  check(mineDoc.status === 200 && mineDoc.body?.state === 'personal', '토큰 주인의 **개인 문서**로 생긴다', `받은 것: ${mineDoc.status} ${mineDoc.body?.state}`)
+  const leadSees = await mcp(leadTok?.token, 'tools/call', { name: 'read_doc', arguments: { doc: newId } })
+  check(leadSees.json?.result?.isError === true, '남의 개인 문서는 바깥 도구로도 못 읽는다', textOf(leadSees))
+
+  const writeByRead = await mcp(readTok?.token, 'tools/call', { name: 'create_doc', arguments: { title: 'x', content: 'y' } })
+  check(!!writeByRead.json?.error || writeByRead.json?.result?.isError === true, '읽기 토큰으로는 쓰지 못한다', JSON.stringify(writeByRead.json).slice(0, 200))
+
+  // ④ 고치기 — 남이 먼저 고쳤으면(version 이 다르면) 거절한다
+  const stale = await mcp(writeTok?.token, 'tools/call', { name: 'update_doc', arguments: { doc: newId, version: 99, content: '덮어쓰기' } })
+  check(stale.json?.result?.isError === true && /먼저 수정/.test(textOf(stale)), '낡은 version 으로는 못 고친다 — 사람 말로 이유를 준다', textOf(stale))
+  const fixed = await mcp(writeTok?.token, 'tools/call', { name: 'update_doc', arguments: { doc: newId, version: 0, content: `# 개요\n고쳤다 ${stamp}\n\n# 롤백\n되돌리는 기준` } })
+  check(!fixed.json?.result?.isError, '맞는 version 으로 고친다', textOf(fixed))
+  const draft = await mcp(writeTok?.token, 'tools/call', { name: 'read_doc', arguments: { doc: newId } })
+  check(/한 번도 승인되지 않은 문서/.test(textOf(draft)) && textOf(draft).includes(`고쳤다 ${stamp}`), '승인 전 글은 «팀의 결정이 아니다»라고 적어 준다', textOf(draft).slice(0, 200))
+
+  // ⑤ 검토 요청 → 팀장이 Waggle 에서 승인 → 바깥 도구에서 승인본으로 읽힌다
+  const review = await mcp(writeTok?.token, 'tools/call', { name: 'request_review', arguments: { doc: newId } })
+  check(!review.json?.result?.isError, '바깥 도구가 검토를 요청한다', textOf(review))
+  const leadInbox = await call(tokens.lead, 'GET', '/api/inbox')
+  check((leadInbox.body ?? []).some?.((i) => i.refId === newId && i.kind === 'promotion'), '팀장의 「나를 기다리는 것」에 올라간다')
+  await call(tokens.lead, 'POST', `/api/docs/${newId}/approve`)
+  const approved = await mcp(readTok?.token, 'tools/call', { name: 'read_doc', arguments: { doc: newId, section: '롤백' } }, { modern: true })
+  check(/\*\*승인본\*\*입니다/.test(textOf(approved)) && /## 롤백/.test(textOf(approved)), '승인 뒤에는 승인본을 절 단위로 읽는다 (2026-07-28 판)', textOf(approved).slice(0, 240))
+
+  const found = await mcp(readTok?.token, 'tools/call', { name: 'search_docs', arguments: { query: `고쳤다 ${stamp}` } })
+  check(textOf(found).includes(newId), '찾기도 된다', textOf(found).slice(0, 200))
+
+  // ⑥ 리소스 — @ 로 집어 붙이는 클라이언트
+  const resources = await mcp(readTok?.token, 'resources/list')
+  check((resources.json?.result?.resources ?? []).some((r) => r.uri === `waggle://doc/${newId}`), '문서가 리소스로도 보인다')
+  const resource = await mcp(readTok?.token, 'resources/read', { uri: `waggle://doc/${newId}` })
+  check(String(resource.json?.result?.contents?.[0]?.text ?? '').includes(`MCP 로 쓴 문서 ${stamp}`), '리소스를 읽는다')
+
+  // ⑦ 끊으면 바로 못 붙는다
+  await call(tokens.member, 'DELETE', `/api/me/access-tokens/${writeTok?.id}`)
+  const afterRevoke = await mcp(writeTok?.token, 'tools/list')
+  check(afterRevoke.status === 401, '끊은 토큰은 바로 401', `받은 것: ${afterRevoke.status}`)
+  await call(tokens.member, 'DELETE', `/api/me/access-tokens/${readTok?.id}`)
+  await call(tokens.lead, 'DELETE', `/api/me/access-tokens/${leadTok?.id}`)
 }
 
 done('v2-core')

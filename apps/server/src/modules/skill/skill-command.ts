@@ -23,7 +23,7 @@ export interface Expanded {
 }
 
 /**
- * 딸린 파일을 모델에게 어떻게 건네나.
+ * 스킬 파일을 모델에게 어떻게 건네나.
  *
  * - `tool` — 목록만 싣고 `read_skill_file` 로 **필요할 때 읽게** 한다(코딩 세션).
  *   BMAD 스킬은 단계 파일을 한 장씩 읽어 가며 진행하도록 쓰여 있다 — 한꺼번에 실으면
@@ -136,7 +136,7 @@ export async function expandSkillCommand(
 
 function fileList(name: string, listed: Array<{ path: string; bytes: number }>): string[] {
   return [
-    '## 이 스킬에 딸린 파일',
+    '## 이 스킬의 파일',
     '본문이 가리키는 파일(`steps/step-01.md` 같은 상대 경로, `{skill-root}/…`)은 **작업 폴더에 없다.** ' +
       `\`read_skill_file\` 도구로 읽는다 — \`skill: "${name}"\`, \`path\` 는 아래 경로. 본문이 시키는 때에 필요한 것만 읽는다.`,
     ...listed.map((f) => `- ${f.path} (${kb(f.bytes)})`),
@@ -153,7 +153,7 @@ function fileInline(body: string, files: Record<string, string>, listed: Array<{
   const mentioned = (p: string) => body.includes(p) || body.includes(p.slice(p.lastIndexOf('/') + 1))
   const order = [...listed].sort((a, b) => Number(mentioned(b.path)) - Number(mentioned(a.path)) || a.bytes - b.bytes)
 
-  const out = ['## 이 스킬에 딸린 파일', '이 세션은 파일을 읽을 수 없어 내용을 여기 싣는다. 본문이 가리키는 파일은 아래에서 찾는다.']
+  const out = ['## 이 스킬의 파일', '이 세션은 파일을 읽을 수 없어 내용을 여기 싣는다.']
   const left: string[] = []
   let used = 0
   for (const f of order) {

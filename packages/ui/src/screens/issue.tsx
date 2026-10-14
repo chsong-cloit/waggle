@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PRIORITY_LABEL, SIZES, TYPE_LABEL, josa } from '@waggle/contracts'
+import { PRIORITY_LABEL, RUN_KIND_LABEL, SIZES, TYPE_LABEL, josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
@@ -7,6 +7,7 @@ import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import { TypeBadge } from '@/components/primitives'
 import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
+import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 
 /**
  * `issue` — 이슈 한 장(R-22~R-28).
@@ -56,7 +57,7 @@ interface Issue {
 interface Comment { id: string; authorId: string; body: string; mentions: string[]; editedAt: string | null; createdAt: string }
 interface Activity { id: string; actorKind: string; actorId: string | null; actorLabel: string | null; field: string; before: unknown; after: unknown; createdAt: string }
 interface LinkRow { id: string; type: string; direction: 'in' | 'out'; target?: { id: string; key: string; title: string } }
-interface AttachmentRow { id: string; filename: string; mimeType: string; bytes: number; createdAt: string }
+interface AttachmentRow extends AttachmentDigestRow { mimeType: string; createdAt: string }
 interface TransitionOption { id: string; to: string; name: string }
 interface StatusRow { id: string; name: string; category: string }
 interface Member { id: string; name: string; active: boolean }
@@ -69,15 +70,6 @@ interface AiSummary {
   runs: Array<{ id: string; kind: string; state: string }>
 }
 
-/** 실행 종류를 사람 말로. 모르는 종류는 원문을 남긴다 — 지어내지 않는다. */
-const RUN_KIND_LABEL: Record<string, string> = {
-  epic_split: '이슈로 쪼개기',
-  subtask_split: '하위 이슈로 쪼개기',
-  issue_draft: '설명 채우기',
-  estimate: '크기 추정',
-  query_draft: '조건 만들기',
-}
-
 interface TransitionCheck { type: string; label: string; ok: boolean; message: string; goTo?: { kind: string; ref: string } }
 interface DenyDetail { from: string; to: string; total: number; failedCount: number; checks: TransitionCheck[] }
 
@@ -87,7 +79,7 @@ type SectionId = 'body' | 'children' | 'links' | 'attachments' | 'comments' | 'a
 const NAV_HEIGHT = 48
 
 const LINK_KIND_LABEL: Record<string, string> = {
-  blocks: '블로킹', blocked_by: '블로킹됨', relates: '관련', duplicates: '중복', duplicated_by: '중복됨',
+  blocks: '이것을 막음', blocked_by: '이것에 막힘', relates: '관련', duplicates: '중복', duplicated_by: '중복됨',
 }
 
 export function IssueDetail({ issueKey }: { issueKey: string }) {
@@ -747,14 +739,14 @@ function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<stri
         </div>
       )}
       {dod.length === 0
-        ? !corruptedText && <p className="m-0 mt-2 text-body-sm text-ink-secondary">완료 조건이 없습니다. 없으면 전이가 이 항목으로 막히지 않습니다.</p>
+        ? !corruptedText && <p className="m-0 mt-2 text-body-sm text-ink-secondary">완료 조건이 없습니다.</p>
         : (
           <ul className="m-0 mt-2 list-none">
             {dod.map((d) => (
               <li key={d.id} className="flex items-center gap-2 py-1 text-body-sm">
                 <input type="checkbox" checked={d.checked} onChange={() => toggle(d.id)} id={`dod-${d.id}`} />
                 <label htmlFor={`dod-${d.id}`} className={cn('flex-1', d.checked && 'text-ink-secondary line-through')}>{d.text}</label>
-                <button onClick={() => remove(d.id)} aria-label={`«${d.text}» 지우기`} className="rounded p-0.5 text-ink-secondary hover:text-foreground">
+                <button onClick={() => remove(d.id)} aria-label={`«${d.text}» 삭제`} className="rounded p-0.5 text-ink-secondary hover:text-foreground">
                   <Icon paths={icons.close} size={12} />
                 </button>
               </li>
@@ -1101,7 +1093,7 @@ function ChildrenSection({
                     취소
                   </button>
                   <span className="text-body-sm text-ink-secondary">
-                    타입은 고르지 않습니다 — 하위 이슈로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.
+                    하위 이슈로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.
                   </span>
                 </div>
               </div>
@@ -1123,7 +1115,7 @@ function ChildrenSection({
                   rows={2}
                   value={instruction}
                   onChange={(e) => setInstruction(e.target.value)}
-                  placeholder="예) 서버·화면·마이그레이션으로 나눠 주세요. 기존 데이터는 건드리지 않습니다."
+                  placeholder="예) 서버·화면·마이그레이션으로 나눠 주세요."
                   className="mt-1 w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
                 />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1133,7 +1125,7 @@ function ChildrenSection({
                     disabled={splitting || (needsInstruction && !instruction.trim())}
                     className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
                   >
-                    {splitting ? '후보를 만드는 중…' : '하위 이슈 후보 만들기'}
+                    {splitting ? '후보를 만드는 중' : '하위 이슈 후보 만들기'}
                   </button>
                   <button
                     type="button"
@@ -1178,7 +1170,7 @@ function ChildrenSection({
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
               {split.candidates.length === 0 && (
                 <p className="m-0 text-body-sm text-ink-secondary">
-                  근거를 댈 수 있는 후보가 없었습니다. 무엇을 하려는지 «AI에게 시킬 말»에 적고 다시 눌러 보세요.
+                  후보를 만들지 못했습니다. «AI에게 시킬 말»을 채우고 다시 눌러 보세요.
                 </p>
               )}
               {split.candidates.map((c, i) => (
@@ -1198,14 +1190,14 @@ function ChildrenSection({
             </div>
 
             <div className="flex flex-none items-center justify-end gap-2 border-t border-line px-3 py-2">
-              <span className="mr-auto text-label text-ink-secondary">고른 것만 만들어집니다 · 만든 뒤 10초 안에 되돌릴 수 있습니다.</span>
+              <span className="mr-auto text-label text-ink-secondary">고른 것만 만들어집니다. 10초 안에 되돌릴 수 있습니다.</span>
               <button
                 type="button"
                 onClick={() => void createPicked()}
                 disabled={picked.size === 0 || busy}
                 className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50"
               >
-                {busy ? '만드는 중…' : `선택한 ${picked.size}건 만들기`}
+                {busy ? '만드는 중' : `선택한 ${picked.size}건 만들기`}
               </button>
             </div>
           </div>
@@ -1300,7 +1292,7 @@ function LinksSection({ issue, links, onChanged }: { issue: Issue; links: LinkRo
                       }}
                       className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
                     >
-                      제거
+                      삭제
                     </button>
                   </td>
                 </tr>
@@ -1342,7 +1334,7 @@ function LinksSection({ issue, links, onChanged }: { issue: Issue; links: LinkRo
             ))}
           </ul>
         )}
-        <p className="m-0 mt-1 text-body-sm text-ink-secondary">자기 자신과 같은 쌍의 같은 유형은 거부됩니다.</p>
+        <p className="m-0 mt-1 text-body-sm text-ink-secondary">자기 자신이나 이미 이어 놓은 이슈는 고를 수 없습니다.</p>
       </div>
     </section>
   )
@@ -1361,7 +1353,7 @@ const FIELD_LABEL: Record<string, string> = {
 const ACTOR_STYLE: Record<string, { label: string; cls: string }> = {
   human: { label: '사람', cls: 'bg-inset text-ink-secondary' },
   ai: { label: 'AI 실행', cls: 'bg-ai-surface text-ai' },
-  system: { label: '전이 후처리', cls: 'bg-panel text-ink-secondary' },
+  system: { label: '자동 처리', cls: 'bg-panel text-ink-secondary' },
   automation: { label: '자동화', cls: 'bg-warning-surface text-warning' },
 }
 
@@ -1618,6 +1610,9 @@ function AttachmentsSection({ issue, attachments, onChanged }: { issue: Issue; a
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  // 요약은 올리기를 붙잡지 않으려고 뒤에서 만들어진다 — 다 될 때까지 한 번씩 더 묻는다.
+  usePendingDigests(attachments, onChanged)
+
   const upload = async (file: File) => {
     setBusy(true); setErr(null)
     try {
@@ -1648,15 +1643,21 @@ function AttachmentsSection({ issue, attachments, onChanged }: { issue: Issue; a
         : (
           <ul className="m-0 list-none">
             {attachments.map((a) => (
-              <li key={a.id} className="flex items-center gap-3 border-b border-line py-1.5 text-body-sm">
-                <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 text-foreground no-underline hover:underline">{a.filename}</a>
-                <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
-                <button
-                  onClick={async () => { try { await api.delete(`/api/attachments/${a.id}`); onChanged() } catch (e) { setErr((e as ApiError).text) } }}
-                  className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
-                >
-                  제거
-                </button>
+              <li key={a.id} className="border-b border-line py-1.5 text-body-sm">
+                <div className="flex items-center gap-3">
+                  <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 text-foreground no-underline hover:underline">{a.filename}</a>
+                  <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
+                  <DigestState row={a} />
+                  <button
+                    onClick={async () => { try { await api.delete(`/api/attachments/${a.id}`); onChanged() } catch (e) { setErr((e as ApiError).text) } }}
+                    className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
+                  >
+                    삭제
+                  </button>
+                </div>
+                {/* AI 가 이 파일을 무엇으로 알고 있나. 그림은 붙인 그대로 실리지만,
+                    로그·표 같은 파일은 이 요약이 AI 가 보는 전부다. */}
+                <AttachmentDigestBody row={a} onChanged={onChanged} />
               </li>
             ))}
           </ul>
@@ -1666,7 +1667,7 @@ function AttachmentsSection({ issue, attachments, onChanged }: { issue: Issue; a
       {/* `relative` — 안의 `sr-only` 파일 입력이 페이지를 기준으로 삼지 않게 한다. */}
       <label className="relative mt-3 flex cursor-pointer items-center justify-center rounded-lg border border-dashed border-drop-line bg-drop-surface px-4 py-6 text-body-sm text-ink-secondary">
         <input type="file" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f) }} />
-        {busy ? '올리는 중입니다.' : '파일을 끌어 놓거나 클립보드에서 붙여넣으세요. 눌러서 고를 수도 있습니다.'}
+        {busy ? '올리는 중입니다.' : '끌어 놓거나 붙여넣거나, 눌러서 고르세요.'}
       </label>
     </section>
   )
@@ -1741,7 +1742,7 @@ function DenyPanel({
                 <button onClick={() => setAsking(true)} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-panel">
                   이번은 예외로
                 </button>
-                <span className="text-body-sm text-ink-secondary">사유 필수 · 기록에 남습니다.</span>
+                <span className="text-body-sm text-ink-secondary">사유는 기록에 남습니다.</span>
               </div>
             )
             : (
@@ -1892,7 +1893,7 @@ function SidePanel({
             {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
           </select>
           {!epicTitle && (
-            <p className="m-0 mt-1 text-label text-ink-secondary">에픽이 없으면 AI가 볼 맥락의 경계가 없습니다.</p>
+            <p className="m-0 mt-1 text-label text-ink-secondary">에픽이 있어야 AI 가 무엇을 읽을지 정할 수 있습니다.</p>
           )}
         </Field>
       )}
@@ -2049,7 +2050,7 @@ function IssueActions({ issue }: { issue: Issue }) {
           aria-pressed={watching ?? false}
           className={cn('rounded-md border border-line px-2 py-1 text-label hover:bg-inset', watching ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary')}
         >
-          {watching ? '워치 중' : '워치'}
+          {watching ? '알림 받는 중' : '알림 받기'}
         </button>
         <button
           onClick={async () => {
@@ -2091,7 +2092,7 @@ function IssueActions({ issue }: { issue: Issue }) {
       {confirmKey !== null && (
         <div className="mt-2 rounded-md border border-danger bg-danger-surface p-2">
           <p className="m-0 text-body-sm text-foreground">
-            {issue.key}{josa(issue.key, '을/를')} 지웁니다. 확인을 위해 <code className="font-mono">DELETE</code>를 입력하세요.
+            {issue.key}{josa(issue.key, '을/를')} 삭제합니다. 확인을 위해 <code className="font-mono">DELETE</code>를 입력하세요.
           </p>
           <div className="mt-1 flex gap-2">
             <input
@@ -2111,7 +2112,7 @@ function IssueActions({ issue }: { issue: Issue }) {
               disabled={confirmKey !== 'DELETE'}
               className="rounded-md bg-danger px-2.5 py-1 text-label font-medium text-danger-fg disabled:opacity-60"
             >
-              지웁니다
+              삭제
             </button>
             <button onClick={() => setConfirmKey(null)} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-panel">
               취소

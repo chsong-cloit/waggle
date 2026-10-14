@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { josa } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -93,10 +92,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
 
   useEffect(() => { void load() }, [load])
 
-  /**
-   * **찾을 수 있어야 고를 수 있다.** 함께 실려 오는 스킬이 예순 장을 넘으면서 목록이
-   * 한 화면을 넘겼다 — 이름으로 거르고, 출처로 묶어 접어 둔다.
-   */
+  /** 함께 실려 오는 스킬이 예순 장을 넘는다 — 이름으로 거르고 출처로 묶는다. */
   const hit = (s: Skill) => {
     const t = q.trim().toLowerCase()
     return t === '' || s.name.toLowerCase().includes(t) || s.descript.toLowerCase().includes(t)
@@ -137,9 +133,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {skills.length === 0 && (
-            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">
-              아직 스킬이 없습니다. 같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정하세요.
-            </p>
+            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">아직 스킬이 없습니다.</p>
           )}
           {skills.length > 0 && found === 0 && (
             <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">«{q}» 에 맞는 스킬이 없습니다.</p>
@@ -173,7 +167,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
         ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
             <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '스킬을 고르거나 새로 만드세요.'}</p>
-            <p className="m-0 text-body-sm text-ink-secondary">같은 걸 세 번쯤 비슷하게 만들었으면 절차로 고정합니다.</p>
+            <p className="m-0 text-body-sm text-ink-secondary">스킬은 세션에서 <code className="font-mono text-mono-sm">/이름</code> 으로 부릅니다.</p>
           </div>
         )
         : <SkillDetail key={openId} skillId={openId} isAdmin={isAdmin} meId={me?.user.id ?? null} offline={offline} onChanged={() => void load()} />}
@@ -196,12 +190,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
   )
 }
 
-/**
- * 출처 한 묶음 — 접어 둔다.
- *
- * 함께 실려 오는 BMAD 만 예순 장이 넘는다. 전부 펴 두면 자기가 만든 스킬이 스크롤
- * 저 아래로 밀린다. **찾는 중에는 접지 않는다** — 걸러 놓고 또 펴게 하면 두 번 일이다.
- */
+/** 출처 한 묶음 — 접어 둔다. 찾는 중에는 접지 않는다. */
 function OriginSection({
   group, items, openId, onPick, searching,
 }: {
@@ -339,12 +328,7 @@ function VersionHistory({ skillId, versions }: { skillId: string; versions: Arra
   )
 }
 
-/**
- * 딸린 파일 — **눌러야 가져온다.**
- *
- * BMAD 스킬 한 장에 파일이 스무 장까지 딸린다(단계·템플릿·체크리스트). 상세를 열 때
- * 전부 받으면 목록을 훑는 것만으로 수 MB 가 오간다. 목록은 크기까지만, 내용은 고른 한 장만.
- */
+/** 스킬 파일 — **눌러야 가져온다.** 상세를 열 때 전부 받으면 수 MB 가 오간다. */
 function SkillFiles({ skillId, files }: { skillId: string; files: Array<{ path: string; bytes: number }> }) {
   const [open, setOpen] = useState<string | null>(null)
   const [text, setText] = useState<string | null>(null)
@@ -362,13 +346,10 @@ function SkillFiles({ skillId, files }: { skillId: string; files: Array<{ path: 
   return (
     <section className="mb-4">
       <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">딸린 파일</h2>
+        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">파일</h2>
         <span className="font-mono text-mono-sm text-ink-secondary">{files.length}</span>
         <span className="h-px flex-1 bg-line" />
       </div>
-      <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-        본문이 가리키는 자료입니다. 스킬을 돌릴 때 필요한 것만 읽습니다 — 한꺼번에 싣지 않습니다.
-      </p>
       <ul className="m-0 mt-2 list-none">
         {files.map((f) => (
           <li key={f.path} className="border-b border-line last:border-b-0">
@@ -460,10 +441,11 @@ function SkillDetail({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">{skill.name}</h1>
-        {skill.published && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">공통</span>}
+        {/* 긴 이름이 오른쪽 버튼을 창 밖으로 밀어내던 자리 — 이름이 줄어든다 */}
+        <h1 className="m-0 min-w-0 truncate text-heading text-foreground" title={skill.name}>{skill.name}</h1>
+        {skill.published && <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">공통</span>}
         {skill.origin && (
-          <span className="rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">
+          <span className="flex-none whitespace-nowrap rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">
             {origin.label}{origin.version ? ` ${origin.version}` : ''}
           </span>
         )}
@@ -489,7 +471,7 @@ function SkillDetail({
               disabled={offline}
               className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
             >
-              한 번 돌려보기
+              시험 실행
             </button>
             <button
               onClick={() => void saveVersion()}
@@ -508,7 +490,7 @@ function SkillDetail({
               try {
                 await api.post<{ id: string }>(`/api/skills/${skillId}/clone`, {})
                 onChanged()
-                setNote({ tone: 'ok', text: '내 것으로 복제했습니다. 왼쪽 «내 것»에서 고치세요.' })
+                setNote({ tone: 'ok', text: '내 것으로 복제했습니다.' })
               } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
             }}
             disabled={offline}
@@ -543,7 +525,7 @@ function SkillDetail({
       <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {!canEdit && (
           <p className="m-0 mb-3 text-body-sm text-ink-secondary">
-            공통 스킬은 관리자가 배포합니다. 고치려면 복제해서 내 것으로 가져가세요.
+            고치려면 복제해서 내 것으로 가져가세요.
           </p>
         )}
 
@@ -591,16 +573,10 @@ function SkillDetail({
                 </li>
               ))}
             </ol>
-            <p className="m-0 mt-2 text-label text-ink-secondary">
-              시험 결과는 저장되지 않고 버려집니다 — 초안 오염 금지.
-            </p>
           </div>
         )}
 
-        {/*
-          **본문이 절차인 스킬이 있다.** 밖에서 온 스킬(Claude 스킬·BMAD)은 단계 칸을 안 쓰고
-          본문에 전부 적는다. 본문을 안 그리면 그 스킬들은 화면에서 «빈 스킬» 로 보인다.
-        */}
+        {/* 밖에서 온 스킬은 단계 칸 없이 본문에 절차를 적는다 — 본문을 안 그리면 «빈 스킬» 로 보인다. */}
         {(body || canEdit) && (
           <section className="mb-4">
             <div className="flex items-center gap-2">
@@ -612,7 +588,7 @@ function SkillDetail({
                   onClick={() => setEditingBody((v) => !v)}
                   className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                 >
-                  {editingBody ? '그려 보기' : '고치기'}
+                  {editingBody ? '미리 보기' : '고치기'}
                 </button>
               )}
             </div>
@@ -628,7 +604,7 @@ function SkillDetail({
               )
               : body
                 ? <div className="mt-2 rounded-lg border border-line bg-canvas px-3 py-2"><Markdown text={body} /></div>
-                : <p className="m-0 mt-2 text-body-sm text-ink-secondary">본문이 없습니다. 절차를 글로 적으면 그대로 모델에게 갑니다.</p>}
+                : <p className="m-0 mt-2 text-body-sm text-ink-secondary">본문이 없습니다.</p>}
           </section>
         )}
 
@@ -642,9 +618,7 @@ function SkillDetail({
 
         {steps.length === 0
           ? (
-            <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-              {body ? '단계 선언 없이 본문이 절차입니다. 나눠 두고 싶으면 단계를 더하세요.' : '아직 단계가 없습니다.'}
-            </p>
+            <p className="m-0 mt-2 text-body-sm text-ink-secondary">{body ? '본문에 절차가 있습니다.' : '아직 단계가 없습니다.'}</p>
           )
           : (
             <ol className="m-0 mt-2 list-none">
@@ -665,7 +639,7 @@ function SkillDetail({
                         : <p className="m-0 text-body-sm text-foreground">{s.title}</p>}
 
                       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-label text-ink-secondary">
-                        <span>근거 — {s.grounds?.length ? s.grounds.join(' · ') : <span className="text-warning">선언 없음</span>}</span>
+                        <span>근거 — {s.grounds?.length ? s.grounds.join(' · ') : <span className="text-warning">없음</span>}</span>
                         <span>되묻기 — {s.ask || '없음'}</span>
                         <span>검사 — {s.check || <span className="text-warning">없음</span>}</span>
                       </div>
@@ -675,7 +649,7 @@ function SkillDetail({
                         {/* 순서는 드래그만으로 정하지 않는다 — 마우스 없이 완주해야 한다(R-82) */}
                         <button onClick={() => move(i, -1)} disabled={i === 0} aria-label={`${i + 1}단계 위로`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60">위로</button>
                         <button onClick={() => move(i, 1)} disabled={i === steps.length - 1} aria-label={`${i + 1}단계 아래로`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60">아래로</button>
-                        <button onClick={() => setSteps((p) => p.filter((_, j) => j !== i))} aria-label={`${i + 1}단계 지우기`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">지우기</button>
+                        <button onClick={() => setSteps((p) => p.filter((_, j) => j !== i))} aria-label={`${i + 1}단계 삭제`} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">삭제</button>
                       </div>
                     )}
                   </div>
@@ -695,7 +669,7 @@ function SkillDetail({
 
         {canEdit && (
           <p className="m-0 mt-4 text-body-sm text-ink-secondary">
-            {skill.name}{josa(skill.name, '을/를')} 저장하면 새 버전이 됩니다 — 이전 버전은 남아 있고, 그때 돌린 실행은 그때의 버전을 가리킵니다.
+            저장하면 새 버전이 됩니다.
           </p>
         )}
 

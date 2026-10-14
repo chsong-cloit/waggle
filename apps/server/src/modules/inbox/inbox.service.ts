@@ -44,21 +44,14 @@ export class InboxService {
    * 대상 처리를 먼저 하고, **성공했을 때만** 줄을 닫는다. 순서가 반대면 승인에
    * 실패한 항목이 목록에서 사라져 다시 손댈 길이 없어진다.
    */
-  async approve(userId: string, itemId: string, settle?: (item: InboxRow) => Promise<void>) {
+  async approve(userId: string, itemId: string, settle?: Settle) {
     const item = await this.prisma.inboxItem.findUnique({ where: { id: itemId } })
     if (!item) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (item.userId !== userId) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
     // 대상을 먼저 처리한다 — 던지면 줄은 닫히지 않고 목록에 남는다.
-    await settle?.(item)
-
-    const done = await this.prisma.inboxItem.update({
-      where: { id: itemId },
-      data: { resolvedAt: new Date() },
-    })
-    // 배지 숫자는 처리한 그 순간 줄어야 한다. 안 줄면 사람은 같은 것을 다시 누른다.
-    await this.sse.emit(userId, 'inbox', { id: itemId, resolved: true })
-    return done
+    const outcome = await settle?.(item)
+    return this.close(userId, itemId, outcome)
   }
 
   /**
@@ -67,7 +60,7 @@ export class InboxService {
    * 사유를 받아 놓고 버리지 않는다 — 반려된 사람이 이유를 모르면 같은 문서를
    * 그대로 다시 올린다(F-10 ⑦: 사유가 이력에 남는다).
    */
-  async reject(userId: string, itemId: string, reason: string, settle?: (item: InboxRow) => Promise<void>) {
+  async reject(userId: string, itemId: string, reason: string, settle?: Settle) {
     if (!reason || reason.trim().length === 0) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
@@ -79,15 +72,54 @@ export class InboxService {
     if (!item) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (item.userId !== userId) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    await settle?.(item)
+    const outcome = await settle?.(item)
+    return this.close(userId, itemId, outcome)
+  }
 
+  /**
+   * 줄을 닫는다. 대상이 **이미 처리돼 있었으면**(`stale`) 줄은 닫되 그렇다고 말한다.
+   *
+   * 다른 팀장이 먼저 승인·반려했거나 문서가 지워진 경우다. 줄을 남기면 영영 못 지우고,
+   * 「처리했습니다」로 답하면 내가 승인한 것처럼 보인다 — 남이 반려한 문서였을 수도 있다.
+   */
+  private async close(userId: string, itemId: string, outcome: SettleOutcome) {
     const done = await this.prisma.inboxItem.update({
       where: { id: itemId },
       data: { resolvedAt: new Date() },
     })
     // 배지 숫자는 처리한 그 순간 줄어야 한다. 안 줄면 사람은 같은 것을 다시 누른다.
     await this.sse.emit(userId, 'inbox', { id: itemId, resolved: true })
+    if (outcome === 'stale') {
+      throw new UnprocessableEntityException({
+        code: 'already_settled',
+        message: '이미 처리된 요청입니다. 목록에서 정리했습니다.',
+      })
+    }
     return done
+  }
+
+  /**
+   * 같은 대상을 가리키는 줄을 **모든 사람에게서** 닫는다.
+   *
+   * 승인 요청은 팀장·관리자 전원에게 간다(한 사람에게만 넣으면 그 사람이 없을 때 멈춘다).
+   * 그런데 한 사람이 처리해도 나머지 사람의 줄은 열린 채 남았다. 그 줄에서 승인을 누르면
+   * 「검토 대기 상태만 승인할 수 있습니다」로 실패하고, 실패하면 줄을 닫지 않으므로
+   * **영영 지울 수 없는 줄**이 된다 — 문서가 많을수록 팀장 수신함이 그런 줄로 찬다.
+   *
+   * 처리한 쪽이 부른다(`DocService.approve`·`reject`·`remove`). 배지는 그 자리에서 줄어야
+   * 하므로 닫은 사람마다 스트림을 보낸다.
+   */
+  async resolveByRef(ref: { kind: string; refKind: string; refId: string }): Promise<void> {
+    const open = await this.prisma.inboxItem.findMany({
+      where: { kind: ref.kind, refKind: ref.refKind, refId: ref.refId, resolvedAt: null },
+      select: { id: true, userId: true },
+    })
+    if (open.length === 0) return
+    await this.prisma.inboxItem.updateMany({
+      where: { id: { in: open.map((o) => o.id) } },
+      data: { resolvedAt: new Date() },
+    })
+    await Promise.all(open.map((o) => this.sse.emit(o.userId, 'inbox', { id: o.id, resolved: true })))
   }
 
   /** 항목 생성 — 다른 모듈이 호출 */
@@ -137,3 +169,7 @@ export interface InboxRow {
   refKind: string | null
   refId: string | null
 }
+
+/** `stale` — 대상이 이미 처리돼 있었다(남이 먼저 처리했거나 지워졌다). 줄만 닫는다. */
+export type SettleOutcome = void | 'stale'
+export type Settle = (item: InboxRow) => Promise<SettleOutcome>

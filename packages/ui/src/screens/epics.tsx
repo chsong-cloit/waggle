@@ -3,6 +3,7 @@ import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { OfflineNotice } from '@/components/primitives'
 import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
 
 /**
@@ -67,11 +68,11 @@ interface SplitResult {
  */
 function emptyReason(r: SplitResult): string {
   switch (r.reason) {
-    case 'llm_failed': return 'AI 호출이 실패했습니다 — 잠시 뒤 다시 시도하세요.'
-    case 'unparsable': return 'AI 응답을 후보 목록으로 읽지 못했습니다 — 다시 시도하면 대개 풀립니다.'
-    case 'no_cites': return `후보 ${r.dropped ?? 0}건이 나왔지만 근거를 대지 못해 전부 버렸습니다 — 에픽의 «AI에게 줄 근거»를 더 구체적으로 적으면 붙습니다.`
-    case 'no_sections': return '근거가 없어 후보를 만들지 않았습니다 — «AI에게 줄 근거»를 채우거나 이 에픽의 팀 문서를 먼저 승인하세요.'
-    case 'empty': return 'AI 가 후보를 하나도 내지 않았습니다 — 에픽의 목표·범위를 채우고 다시 시도하세요.'
+    case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
+    case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
+    case 'no_cites': return `후보 ${r.dropped ?? 0}건이 근거를 대지 못해 버려졌습니다. «AI에게 줄 근거»를 더 구체적으로 적어 보세요.`
+    case 'no_sections': return '근거가 없습니다. «AI에게 줄 근거»를 채우거나 팀 문서를 먼저 승인하세요.'
+    case 'empty': return '후보가 나오지 않았습니다. 목표·범위를 채우고 다시 시도하세요.'
     default: return '후보가 없습니다.'
   }
 }
@@ -85,11 +86,11 @@ const DAY = 86_400_000
  * 문서가 없는 것과 모델이 답을 못 낸 것은 고치는 방법이 다르다.
  */
 const DRAFT_REASON: Record<string, string> = {
-  no_grounds: '근거 없음 — 승인된 팀 문서에 이 내용을 뒷받침할 절이 없습니다.',
-  llm_format: 'AI가 형식을 지키지 않아 초안을 쓰지 않았습니다. 다시 시도해 보세요.',
-  llm_empty: 'AI가 답을 내지 못했습니다. 다시 시도해 보세요.',
+  no_grounds: '근거 없음 — 승인된 팀 문서에 관련 내용이 없습니다.',
+  llm_format: 'AI 답을 읽지 못했습니다. 다시 시도하세요.',
+  llm_empty: 'AI 가 답을 내지 못했습니다. 다시 시도하세요.',
   llm_error: 'AI 호출이 실패했습니다. 관리자에게 문의하세요.',
-  echo: '적어 준 말을 그대로 되풀이해서 버렸습니다 — 아래 세 칸을 나눠 적으면 칸마다 다른 답이 나옵니다.',
+  echo: '적어 준 말을 그대로 되풀이했습니다. 세 칸을 나눠 적어 보세요.',
   unknown_field: '알 수 없는 칸입니다.',
 }
 
@@ -128,16 +129,16 @@ function undatedState(e: EpicBar): { level: 'none' | 'hint' | 'warn'; text: stri
   if (half) {
     return {
       level: 'warn',
-      text: `${e.startsOn ? '종료' : '시작'}일이 비어 있습니다 — 한쪽만으로는 지연을 감지하지 못합니다.`,
+      text: `${e.startsOn ? '종료' : '시작'}일이 비어 있습니다.`,
     }
   }
   if (e.progress && e.progress.total > 0) {
     return {
       level: 'warn',
-      text: `하위 이슈 ${e.progress.total}건이 붙었는데 기간이 없습니다 — 지금 정하지 않으면 지연을 감지하지 못합니다.`,
+      text: `하위 이슈 ${e.progress.total}건이 붙었는데 기간이 없습니다.`,
     }
   }
-  return { level: 'hint', text: '기간을 정해야 시간축에 오르고 지연을 감지합니다.' }
+  return { level: 'hint', text: '기간을 정해야 시간축에 오릅니다.' }
 }
 
 /** 검색·딥링크로 들어오면 그 에픽이 이미 골라져 있어야 한다 — 목록에 떨궈 놓지 않는다. */
@@ -183,7 +184,7 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
         <div className="text-center">
           <h1 className="m-0 text-display text-foreground">첫 에픽을 세우세요.</h1>
           <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-            에픽은 AI가 볼 맥락의 단위입니다. 에픽이 없으면 AI를 켤 수 없습니다.
+            에픽이 있어야 AI 가 무엇을 읽을지 정할 수 있습니다.
           </p>
         </div>
         <button
@@ -226,12 +227,7 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
         </button>
       </header>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={15} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
       {failed && (
         <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-card px-4 py-2 text-body-sm text-ink-secondary">
           <Icon paths={icons.warning} size={14} className="flex-none text-warning" />
@@ -267,8 +263,8 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
           })}
           <span className="text-label text-ink-secondary">
             {needDates.length > 0
-              ? `· ${needDates.length}건은 하위 이슈가 이미 붙었습니다 — 기간을 정해야 지연을 감지합니다.`
-              : '· 기간을 정해야 시간축에 오르고 지연을 감지합니다.'}
+              ? `· ${needDates.length}건은 하위 이슈가 이미 붙었습니다.`
+              : '· 기간을 정해야 시간축에 오릅니다.'}
           </span>
         </div>
       )}
@@ -606,7 +602,7 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
     .join('\n')
   const aiReason = offline ? '오프라인 — 마지막으로 받은 내용입니다.'
     : !aiConnected ? 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.'
-    : needsInstruction && !said ? '이 팀에 공유된 문서가 없습니다 — 무엇을 하려는지 적어 주세요.'
+    : needsInstruction && !said ? '이 팀에 공유된 문서가 없습니다 — 무엇을 하려는지 적으세요.'
     : eligible && !eligible.ok ? '지금은 AI를 켤 수 없습니다.'
     : null
 
@@ -896,7 +892,7 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
                       <label htmlFor={`ep-dod-${d.id}`} className={cn('min-w-0 flex-1', d.checked && 'text-ink-secondary line-through')}>{d.text}</label>
                       <button
                         onClick={() => saveDod(dod.filter((x) => x.id !== d.id))} disabled={offline}
-                        aria-label={`«${d.text}» 지우기`}
+                        aria-label={`«${d.text}» 삭제`}
                         className="flex-none rounded p-0.5 text-ink-secondary hover:text-foreground disabled:opacity-50"
                       >
                         <Icon paths={icons.close} size={12} />
@@ -922,7 +918,7 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
             <p className="m-0 text-label text-ink-secondary">선행 에픽</p>
             {depErr && <p className="m-0 text-body-sm text-danger">{depErr}</p>}
             {epic.deps.length === 0
-              ? <p className="m-0 text-body-sm text-ink-secondary">없습니다 — 이 에픽은 다른 것을 기다리지 않습니다.</p>
+              ? <p className="m-0 text-body-sm text-ink-secondary">없습니다.</p>
               : (
                 <ul className="m-0 list-none">
                   {epic.deps.map((id) => {
@@ -951,7 +947,7 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
               aria-label="선행 에픽 추가"
               className={field}
             >
-              <option value="">선행 에픽 추가…</option>
+              <option value="">선행 에픽 추가</option>
               {epics
                 .filter((e) => e.id !== epic.id && !epic.deps.includes(e.id))
                 .map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
@@ -991,14 +987,14 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void runDraft()} disabled={busy || !!aiReason}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50">
-              {running === 'draft' ? 'AI가 읽는 중…' : 'AI로 채우기'}
+              {running === 'draft' ? 'AI가 읽는 중' : 'AI로 채우기'}
             </button>
             <button onClick={() => void runSplit()} disabled={busy || !!aiReason}
               className="rounded-md border border-border px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-50">
-              {running === 'split' ? '후보를 만드는 중…' : '이슈로 쪼개기'}
+              {running === 'split' ? '후보를 만드는 중' : '이슈로 쪼개기'}
             </button>
             {running && (
-              <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다 — 끝나면 창이 뜹니다. 창을 떠나도 실행은 계속됩니다.</span>
+              <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다. 다른 화면으로 가도 계속 돕니다.</span>
             )}
             {!running && aiReason && <span className="text-label text-ink-secondary">{aiReason}</span>}
           </div>
@@ -1140,7 +1136,7 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
             <div className="flex flex-none justify-end border-t border-line px-3 py-2">
               <button onClick={() => void createPicked()} disabled={picked.size === 0 || busy}
                 className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50">
-                {busy ? '만드는 중…' : `선택한 ${picked.size}건 만들기`}
+                {busy ? '만드는 중' : `선택한 ${picked.size}건 만들기`}
               </button>
             </div>
           </div>

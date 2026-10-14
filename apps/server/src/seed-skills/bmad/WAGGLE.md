@@ -4,9 +4,9 @@
 
 ### 경로
 
-- `{skill-root}/…` 와 맨 경로(`discover-inputs.md`, `steps/step-01-init.md`, `customize.toml`)는 **이 스킬에 딸린 파일**이다. 작업 폴더에는 없다.
+- `{skill-root}/…` 와 맨 경로(`discover-inputs.md`, `steps/step-01-init.md`, `customize.toml`)는 **이 스킬의 파일**이다. 작업 폴더에는 없다.
   - 도구가 있는 세션이면 `read_skill_file` 로 읽는다 — `skill` 은 이 스킬 이름, `path` 는 스킬 폴더 기준 경로.
-  - 도구가 없는 세션이면 아래 «이 스킬에 딸린 파일»에 실려 있다. 실리지 못한 파일이 필요한 대목에서는 내용을 지어내지 않고 그렇다고 말한다.
+  - 도구가 없는 세션이면 아래 «이 스킬의 파일»에 실려 있다. 실리지 못한 파일이 필요한 대목에서는 내용을 지어내지 않고 그렇다고 말한다.
 - `{skill-name}` 은 이 스킬의 이름이다.
 - `{project-root}` 는 세션의 작업 폴더다. 작업 폴더가 없는 세션이면 파일을 쓰지 않고 산출물을 **답변 본문**으로 낸다.
 - 다른 BMad 스킬의 절차가 필요하면(`bmad-help`, `skill:…`) `read_skill_file` 로 그 스킬의 `SKILL.md` 를 읽어 따른다. 도구가 없으면 사람에게 `/그-스킬-이름` 을 쳐 달라고 안내한다.

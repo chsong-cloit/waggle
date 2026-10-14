@@ -139,8 +139,15 @@ export interface BrowserPaneState {
   canGoBack: boolean
   canGoForward: boolean
   granted: boolean
+  /**
+   * 사람이 넘겨서가 아니라 **자기 컴퓨터라서** 열린 것인가.
+   *
+   * 화면이 이걸 알아야 «넘기기 거두기» 버튼을 안 그린다 — 루프백은 거둘 수 없고,
+   * 눌러도 아무 일 없는 버튼은 사람에게 「고장났다」로 읽힌다.
+   */
+  auto: boolean
   grantedOrigins: string[]
-  /** 넘긴 오리진에서 스크립트까지 허용했나. 넘기기를 거두면 같이 꺼진다. */
+  /** 값·스크립트까지 허용했나. 넘기기를 거두면 같이 꺼진다. */
   evalAllowed: boolean
 }
 

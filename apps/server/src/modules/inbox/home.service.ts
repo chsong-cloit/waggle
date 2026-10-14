@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { PrismaService } from '../../prisma.service.js'
+import { PUBLISHED_DOC_WHERE } from '../llm/grounding.js'
 
 /**
  * 홈 서비스 — `today` 화면(R-10 · R-11 · R-77~R-81 · R-85).
@@ -68,11 +69,12 @@ export class HomeService {
      * 처음 들어온 사람이 제일 먼저 물어야 하는 것은 「우리 팀 컨벤션 문서 어디 있어요?」가
      * **아니라** 「내 AI 는 이미 무엇을 아는가」다. 그 숫자를 홈에 두면 묻지 않아도 된다.
      *
-     * 승인본만 센다 — 개인 문서와 검토 중은 세션에 안 흐른다. 여기 숫자가 AI 가 읽는
-     * 것과 다르면 이 카드는 거짓말이 된다.
+     * 승인본이 있는 것만 센다 — 개인 문서와 처음 올라와 검토 중인 문서는 세션에 안 흐른다.
+     * 개정을 검토 중인 팀 문서는 **센다** — 그동안에도 승인본이 흐른다. 여기 숫자가 AI 가
+     * 읽는 것과 다르면 이 카드는 거짓말이 된다.
      */
     try {
-      teamDocs = { count: await this.prisma.doc.count({ where: { state: 'team' } }) }
+      teamDocs = { count: await this.prisma.doc.count({ where: PUBLISHED_DOC_WHERE }) }
     } catch (e) {
       errors.push({ section: 'teamDocs', code: 'unreachable', message: '팀 문서 수를 불러오지 못했습니다.' })
       this.logger.warn(`홈 teamDocs 섹션 실패: ${String(e)}`)

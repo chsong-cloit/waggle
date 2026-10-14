@@ -12,6 +12,7 @@ import { FALLBACK_CONTEXT_TOKENS } from './context.js'
 import { expandSkillCommand } from '../skill/skill-command.js'
 import { TransitionService } from '../work/transition.service.js'
 import { CommentService } from '../work/comment.service.js'
+import { docsInScope, pinnedDocIds, setPinnedDocs } from '../llm/doc-selector.js'
 
 /**
  * 코딩 세션 서비스 — `code-session` 화면(R-43~R-58).
@@ -46,7 +47,7 @@ export class CodeSessionService {
     /** 이슈 쪽 쓰기 경로. **세션이 직접 UPDATE 하지 않는다** — 전이 검증과 활동 기록이 거기 있다. */
     private readonly transitions: TransitionService,
     private readonly comments: CommentService,
-    /** 바깥 도구 — 승인된 호출을 실제로 내보내는 쪽. */
+    /** MCP — 승인된 호출을 실제로 내보내는 쪽. */
     private readonly mcp: McpClient,
     private readonly mcpServers: McpServerService,
   ) {}
@@ -949,16 +950,116 @@ export class CodeSessionService {
     return this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'cancelled' }, select: { id: true, state: true } })
   }
 
-  /** `POST /api/turns/:turnId/plan/approve` — 계획 승인 (면역) */
+  /**
+   * `POST /api/turns/:turnId/plan/approve` — **계획 승인 (면역).**
+   *
+   * 여기가 이 버튼이 값을 갖는 지점이다. 전에는 `{ approved: true }` 만 돌려주고
+   * 아무것도 쓰지 않았다 — 산출물은 그대로 «승인 대기»였고, 계획 모드도 안 풀렸고,
+   * 승인한 계획을 실행하는 턴도 열리지 않았다. **사람이 몇 번을 눌러도 화면이
+   * 한 픽셀도 안 움직였다.** 요청은 200 으로 돌아오니 오류 줄조차 안 떴다.
+   *
+   * 승인은 말이 아니라 **실행**이다. 세 가지가 한 번에 일어난다.
+   *   ① 산출물에 새긴다 — 무엇을 승인했는지가 남고, 카드의 버튼이 닫힌다
+   *   ② 계획 모드를 푼다 — 쓰기 도구가 유효 집합으로 돌아온다 (사람이 토글을 또 찾지 않게)
+   *   ③ 이어질 턴을 연다 — 승인한 단계를 그대로 싣는다
+   *
+   * ③ 은 `createTurn` 을 그대로 쓴다. 거기에 이미 「도는 중이면 새 턴 대신 끼어든다」가
+   * 있어서, 계획 턴이 아직 안 끝났어도 말이 제자리에 닿는다.
+   */
   async approvePlan(turnId: string, userId: string, steps: unknown[]) {
+    const { session, artifact } = await this.planCard(turnId, userId, '승인')
+    if (artifact.accepted) {
+      throw new UnprocessableEntityException({ code: 'already_applied', message: '이미 승인한 계획입니다.' })
+    }
+
+    /**
+     * **화면이 보내 온 단계를 그대로 믿지 않는다.** 「선택한 것만」은 계획에 있던
+     * 단계에서 **빼는** 일이지, 없던 단계를 끼워 넣는 일이 아니다. 여기서 대조하지
+     * 않으면 승인 카드가 보여 준 것과 모델이 받는 것이 갈라질 수 있고, 그러면
+     * 사람이 읽고 누른 그 계획이 승인의 내용이라는 보장이 사라진다.
+     */
+    const payload = (artifact.payload ?? {}) as Record<string, unknown>
+    const proposed = ((payload.steps ?? []) as Array<Record<string, unknown>>)
+      .map((s) => String(s?.text ?? '').trim())
+      .filter(Boolean)
+    const picked = (Array.isArray(steps) ? steps : [])
+      .map((s) => String((s as Record<string, unknown> | null)?.text ?? '').trim())
+      .filter((t) => proposed.includes(t))
+    if (picked.length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '진행할 단계가 없습니다.' })
+    }
+
+    await this.prisma.artifact.update({
+      where: { id: artifact.id },
+      data: { accepted: true, payload: { ...payload, approved: picked } as any },
+    })
+
+    if (session.planMode) {
+      await this.prisma.workSession.update({ where: { id: session.id }, data: { planMode: false } })
+    }
+
+    const verify = ((payload.verify ?? []) as unknown[]).map(String).filter(Boolean)
+    const next = await this.createTurn(session.id, userId, [
+      '승인한 계획대로 진행하세요.',
+      '',
+      ...picked.map((t, i) => `${i + 1}. ${t}`),
+      ...(picked.length < proposed.length ? ['', '나머지 단계는 사람이 뺀 것입니다 — 하지 마세요.'] : []),
+      ...(verify.length > 0 ? ['', `끝나면 검증 — ${verify.join(' · ')}`] : []),
+    ].join('\n'))
+
+    return { turnId, approved: true, steps: picked, next }
+  }
+
+  /**
+   * `POST /api/turns/:turnId/plan/reject` — **다시 계획.**
+   *
+   * 거절은 승인의 반대편이지 「중단」이 아니다. 전에 이 버튼은 병렬 탐색을 접는
+   * `probes/stop` 에 물려 있었다 — 계획과 아무 상관 없는 자리라, 눌러도 계획 카드는
+   * 그대로 남고 다시 세워 주는 사람도 없었다.
+   *
+   * **계획 모드는 그대로 둔다.** 다시 세우라고 한 것이지 쓰기를 열어 준 게 아니다.
+   */
+  async rejectPlan(turnId: string, userId: string, why: string) {
+    const { session, artifact } = await this.planCard(turnId, userId, '거절')
+    if (artifact.accepted) {
+      throw new UnprocessableEntityException({ code: 'already_applied', message: '이미 승인한 계획입니다.' })
+    }
+
+    const payload = (artifact.payload ?? {}) as Record<string, unknown>
+    const reason = String(why ?? '').trim().slice(0, 500)
+
+    // 산출물에 남긴다 — `accepted` 는 켜지 않는다. 거절은 승인이 아니다.
+    await this.prisma.artifact.update({
+      where: { id: artifact.id },
+      data: { payload: { ...payload, rejected: true, rejectedWhy: reason } as any },
+    })
+
+    const next = await this.createTurn(session.id, userId, [
+      '이 계획으로는 진행하지 않습니다. 다시 세워 주세요.',
+      ...(reason ? ['', `이유 — ${reason}`] : []),
+    ].join('\n'))
+
+    return { turnId, rejected: true, next }
+  }
+
+  /** 계획 카드의 두 버튼이 같은 것을 찾는다 — 턴 · 세션 · 그 턴이 내놓은 계획 산출물. */
+  private async planCard(turnId: string, userId: string, act: string) {
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
 
     const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
-    if (!session || session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 승인할 수 있습니다.' })
+    if (!session || session.ownerId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: `세션 소유자만 ${act}할 수 있습니다.` })
+    }
+    if (session.closedAt) throw new UnprocessableEntityException({ code: 'session_closed', message: '닫힌 세션입니다.' })
 
-    // 계획 승인 — 자동 승인 면역 (자동 승인 켜도 사람이 누름)
-    return { turnId, approved: true, steps }
+    const artifact = await this.prisma.artifact.findFirst({
+      where: { runId: turn.runId ?? '', kind: 'plan' },
+      orderBy: { createdAt: 'desc' },
+    })
+    if (!artifact) throw new NotFoundException({ code: 'target_gone', message: '계획을 찾을 수 없습니다.' })
+
+    return { turn, session, artifact }
   }
 
   /**
@@ -1240,7 +1341,7 @@ export class CodeSessionService {
   }
 
   /**
-   * `POST /api/turns/:turnId/mcp/:artifactId/approve` — 승인 대기 중인 **바깥 도구 호출**을 실제로 보낸다.
+   * `POST /api/turns/:turnId/mcp/:artifactId/approve` — 승인 대기 중인 MCP 도구 호출을 실제로 보낸다.
    *
    * 명령 승인과 같은 모양이다 — 에이전트는 제안만 만들고, 나가는 것은 사람이 누를 때다.
    */
@@ -1253,7 +1354,7 @@ export class CodeSessionService {
 
     const artifact = await this.prisma.artifact.findUnique({ where: { id: artifactId } })
     if (!artifact || artifact.kind !== 'mcp_call') {
-      throw new NotFoundException({ code: 'target_gone', message: '부를 바깥 도구를 찾을 수 없습니다.' })
+      throw new NotFoundException({ code: 'target_gone', message: '부를 MCP 도구를 찾을 수 없습니다.' })
     }
     const p = artifact.payload as { server: string; serverId: string; tool: string; args: Record<string, unknown> }
 
@@ -1307,26 +1408,84 @@ export class CodeSessionService {
     return issue?.projectId ?? null
   }
 
-  /** `POST /api/turns/:turnId/verify/stop` — 검증 루프 중단 */
+  /** `POST /api/turns/:turnId/verify/stop` — **검증을 여기서 접는다.** */
   async stopVerify(turnId: string, userId: string) {
-    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
-    if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
-
-    const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
-    if (!session || session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 중단할 수 있습니다.' })
-
-    return { turnId, verifyStopped: true }
+    return this.stopTool(turnId, userId, 'verify')
   }
 
-  /** `POST /api/turns/:turnId/probes/stop` — 병렬 탐색 중단 */
+  /** `POST /api/turns/:turnId/probes/stop` — **갈래 조사를 여기서 접는다.** */
   async stopProbes(turnId: string, userId: string) {
+    return this.stopTool(turnId, userId, 'probe')
+  }
+
+  /**
+   * 사람이 이 턴에서 **도구 하나를 접는다.**
+   *
+   * 전에는 둘 다 `{ stopped: true }` 만 돌려주고 아무것도 쓰지 않았다 — 에이전트
+   * 루프는 사람이 눌렀다는 사실을 알 길이 없어 조사도 검증도 계속 돌았다.
+   * **누르는 사람 입장에서는 버튼이 고장 난 것과 구별되지 않았다.**
+   *
+   * 「중지」는 부탁이 아니라 **유효 집합에서 빼는 일**이다 — 계획 모드와 같은 모양이다.
+   * 턴에 적어 두면 루프가 다음 도구 호출 경계에서 읽어 그 도구를 아예 안 싣는다.
+   * 부탁으로 두면 모델이 「한 번만 더」 하고 도는 것을 사람이 보고만 있어야 한다.
+   *
+   * **도는 턴에만 쓴다.** 끝난 턴에 적어 봐야 읽을 루프가 없는데, 그걸 성공으로
+   * 돌려주면 또 「눌렀는데 아무 일도 없다」가 된다.
+   */
+  private async stopTool(turnId: string, userId: string, tool: 'probe' | 'verify') {
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
 
     const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
     if (!session || session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 중단할 수 있습니다.' })
+    if (turn.state !== 'running') {
+      throw new UnprocessableEntityException({ code: 'turn_not_running', message: '이미 끝난 턴입니다. 접을 것이 없습니다.' })
+    }
 
-    return { turnId, probesStopped: true }
+    const stopped = (turn.stopped && typeof turn.stopped === 'object' && !Array.isArray(turn.stopped)
+      ? turn.stopped
+      : {}) as Record<string, string>
+    if (stopped[tool]) return { turnId, stopped: tool, at: stopped[tool], already: true }
+
+    const at = new Date().toISOString()
+    await this.prisma.sessionTurn.update({
+      where: { id: turnId },
+      data: { stopped: { ...stopped, [tool]: at } as any },
+    })
+    return { turnId, stopped: tool, at, already: false }
+  }
+
+  /**
+   * `POST /api/turns/:turnId/commands/:cmdId/decline` — **이 명령은 돌리지 않는다.**
+   *
+   * 승인 카드의 반대편 버튼이다. 전에는 「건너뛰기」가 `verify/stop` 에 물려 있었다 —
+   * 명령과 아무 상관 없는 자리인 데다 그쪽도 아무 일을 안 해서, 눌러도 카드가
+   * 그대로 승인을 기다리고 있었다.
+   *
+   * 돌리지 않는다는 것 말고는 아무 일도 하지 않는다. 모델은 이미 「사람이 누르면
+   * 나갑니다」를 듣고 턴을 끝냈으므로, 여기서 새 턴을 여는 것은 사람이 시킨 적 없는
+   * 일이다. 사람이 다음에 무엇을 시킬지는 사람이 정한다.
+   */
+  async declineCommand(turnId: string, cmdId: string, userId: string) {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
+    if (!turn) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
+
+    const session = await this.prisma.workSession.findUnique({ where: { id: turn.sessionId } })
+    if (!session || session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 거절할 수 있습니다.' })
+
+    const artifact = await this.prisma.artifact.findFirst({ where: { id: cmdId, runId: turn.runId ?? '' } })
+    if (!artifact || artifact.kind !== 'command') {
+      throw new NotFoundException({ code: 'target_gone', message: '건너뛸 명령을 찾을 수 없습니다.' })
+    }
+    if (artifact.accepted) {
+      throw new UnprocessableEntityException({ code: 'already_applied', message: '이미 실행한 명령입니다.' })
+    }
+
+    await this.prisma.artifact.update({
+      where: { id: cmdId },
+      data: { payload: { ...(artifact.payload as object), declined: true, declinedAt: new Date().toISOString() } as any },
+    })
+    return { turnId, cmdId, declined: true }
   }
 
   // ===== P2: 컨텍스트·보조·승인 (8개) =====
@@ -1350,7 +1509,8 @@ export class CodeSessionService {
      * 이제 코멘트는 **지금 이 이슈의 것**이 실린다(`AgentService.buildContext`).
      * 세는 규칙을 거기에 맞춘다 — 화면과 프롬프트가 다른 말을 하면 둘 다 못 믿는다.
      */
-    const docs = items.filter((i) => i.kind === 'doc_snapshot')
+    // 문서는 **사람이 고정한 것**(`doc`)만 행으로 있다. 나머지는 턴마다 요청에 맞춰 고른다.
+    const docs = items.filter((i) => i.kind === 'doc')
     const issues = items.filter((i) => i.kind === 'issue')
     const notes = items.filter((i) => i.kind === 'personal_doc')
     const conventions = items.filter((i) => i.kind === 'convention')
@@ -1375,10 +1535,10 @@ export class CodeSessionService {
      * 무엇이 실렸는지 모르면 사람은 결국 이슈 화면을 따로 열어 확인하고, 그 순간
      * 「붙여넣지 않는다」는 이 제품의 약속이 반쯤 무너진다.
      */
-    const [docTitles, issueRows, noteTitles] = await Promise.all([
-      this.prisma.docSnapshot.findMany({
+    const [docTitles, issueRows, noteTitles, scope] = await Promise.all([
+      this.prisma.doc.findMany({
         where: { id: { in: docs.map((d) => d.refId) } },
-        select: { id: true, docId: true, doc: { select: { title: true } } },
+        select: { id: true, title: true },
       }),
       this.prisma.issue.findMany({
         where: { id: { in: issues.map((i) => i.refId) } },
@@ -1388,6 +1548,7 @@ export class CodeSessionService {
         where: { id: { in: notes.map((n) => n.refId) } },
         select: { id: true, title: true },
       }),
+      docsInScope(this.prisma, session.epicId),
     ])
     const docBy = new Map(docTitles.map((d) => [d.id, d]))
     const issueBy = new Map(issueRows.map((i) => [i.id, i]))
@@ -1396,10 +1557,11 @@ export class CodeSessionService {
     return {
       docs: docs.map((d) => ({
         id: d.refId, kind: d.kind,
-        title: docBy.get(d.refId)?.doc.title ?? null,
-        // 원문은 문서 화면이 연다 — 스냅샷 id 가 아니라 문서 id 로 간다.
-        link: docBy.get(d.refId) ? `#/knowledge?doc=${docBy.get(d.refId)!.docId}` : null,
+        title: docBy.get(d.refId)?.title ?? null,
+        link: docBy.get(d.refId) ? `#/knowledge?doc=${d.refId}` : null,
       })),
+      /** 범위(이 에픽 + 전체 공통) 안 승인본 수 — 고정하지 않은 것은 턴마다 요청에 맞춰 고른다. */
+      docScope: scope.length,
       issues: issues.map((i) => ({
         id: i.refId,
         title: issueBy.get(i.refId)?.title ?? null,
@@ -1425,8 +1587,30 @@ export class CodeSessionService {
        * **이 사람**이다(A-14) — 그러니 서버가 답한다.
        */
       broker: { attached },
-      budget: await this.contextBudget(id, items),
+      budget: await this.contextBudget(id, items, scope.length),
     }
+  }
+
+  /** `GET /api/sessions/:id/docs` — 고를 수 있는 팀 문서(이 에픽 + 전체 공통)와 지금 고정한 것 */
+  async refDocs(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 볼 수 있습니다.' })
+    const [candidates, picked] = await Promise.all([docsInScope(this.prisma, session.epicId), pinnedDocIds(this.prisma, id)])
+    return { candidates, picked }
+  }
+
+  /**
+   * `PUT /api/sessions/:id/docs` — 꼭 볼 팀 문서를 고정한다.
+   *
+   * 고정한 문서는 요청과 맞든 안 맞든 매 턴 본문이 실린다. 빈 목록은 «고정 없음».
+   * 문서 세션과 같은 행(`doc`)·같은 규칙(`setPinnedDocs`)이다.
+   */
+  async setRefDocs(id: string, userId: string, docIds: string[]) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 바꿀 수 있습니다.' })
+    return { picked: await setPinnedDocs(this.prisma, id, session.epicId, docIds) }
   }
 
   /**
@@ -1442,23 +1626,29 @@ export class CodeSessionService {
    * 모델이 세지만, 여기서 필요한 것은 「거의 찼는가」이지 정확한 숫자가 아니다.
    * **넉넉히 잡는다**: 적게 잡으면 「들어갈 줄 알았는데 넘쳤다」가 되고 그건 지금과 같다.
    */
-  private async contextBudget(sessionId: string, items: Array<{ kind: string; refId: string }>) {
+  private async contextBudget(sessionId: string, items: Array<{ kind: string; refId: string }>, scopeDocs: number) {
     const config = loadConfig()
     const limit = config.LLM_CONTEXT_TOKENS > 0 ? config.LLM_CONTEXT_TOKENS : FALLBACK_CONTEXT_TOKENS
 
-    // 문서 절은 실제 길이를 잰다 — 이게 맥락의 대부분이다.
-    const docIds = items.filter((i) => i.kind === 'doc_snapshot').map((i) => i.refId)
-    const snapshots = docIds.length > 0
-      ? await this.prisma.docSnapshot.findMany({ where: { id: { in: docIds } }, select: { body: true } })
+    // 고정한 문서는 매 턴 본문이 실린다 — 실제 길이를 잰다(지금 승인본).
+    const docIds = items.filter((i) => i.kind === 'doc').map((i) => i.refId)
+    const pinned = docIds.length > 0
+      ? await this.prisma.doc.findMany({ where: { id: { in: docIds } }, select: { currentSnapshotId: true } })
+      : []
+    const snapIds = pinned.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
+    const snapshots = snapIds.length > 0
+      ? await this.prisma.docSnapshot.findMany({ where: { id: { in: snapIds } }, select: { body: true } })
       : []
     const docChars = snapshots.reduce((sum, s) => sum + s.body.length, 0)
+    // 고정하지 않은 문서는 목록 한 줄(어림 60토큰)로 실린다. 요청에 맞는 절은 그 위에 몇 개 더 — 예산 안에서.
+    const listed = Math.max(0, scopeDocs - docIds.length)
 
     // 이슈·코멘트·컨벤션은 건당 어림. 본문을 다 읽어 재면 이 조회 하나가 무거워진다.
     const issueCount = items.filter((i) => i.kind === 'issue').length
-    const otherCount = items.filter((i) => i.kind !== 'doc_snapshot' && i.kind !== 'issue').length
+    const otherCount = items.filter((i) => i.kind !== 'doc' && i.kind !== 'issue').length
 
     // 한글은 글자당 토큰이 영어보다 크다. 1.4 는 그 쪽에 넉넉히 잡은 값이다.
-    const used = Math.ceil(docChars * 1.4 + issueCount * 400 + otherCount * 250)
+    const used = Math.ceil(docChars * 1.4 + listed * 60 + issueCount * 400 + otherCount * 250)
 
     return {
       used,
@@ -1643,20 +1833,16 @@ export class CodeSessionService {
       return
     }
 
-    // 1. 에픽의 팀 문서 승인본
-    const docs = await this.prisma.doc.findMany({
-      where: { epicId, state: 'team' },
-      select: { id: true, currentSnapshotId: true },
-    })
-    for (const doc of docs) {
-      if (doc.currentSnapshotId) {
-        await this.prisma.contextItem.create({
-          data: { id: ulid(), sessionId, kind: 'doc_snapshot', refId: doc.currentSnapshotId },
-        })
-      }
-    }
+    /*
+      팀 문서는 **여기서 박아 두지 않는다.**
 
-    // 2. 에픽 하위 이슈
+      예전에는 세션을 여는 순간 에픽의 승인본을 전부 맥락 행으로 박았다. 문서가 늘면 매 턴
+      그만큼 실렸고(앞 2,000자씩, 잘렸다는 표시 없이), 세션을 연 뒤 승인된 문서나 개정판은
+      그 세션에 영영 안 들어왔다. 이제 턴마다 요청에 맞춰 고르고(`selectDocContext`), 사람이
+      고정한 것(`doc`)만 행으로 남는다. 나머지는 모델이 `search_docs`·`read_doc` 으로 가져간다.
+    */
+
+    // 1. 에픽 하위 이슈
     const issues = await this.prisma.issue.findMany({
       where: { epicId, archived: false },
       select: { id: true },
@@ -1667,7 +1853,7 @@ export class CodeSessionService {
       })
     }
 
-    // 3. 개인 문서
+    // 2. 개인 문서
     const personalDocs = await this.prisma.doc.findMany({
       where: { authorId: ownerId, state: 'personal' },
       select: { id: true },

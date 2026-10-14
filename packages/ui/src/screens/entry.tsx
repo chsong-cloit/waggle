@@ -37,7 +37,7 @@ function noticeOf(err: ApiError): Notice {
       return {
         tone: 'warning',
         head: '연결 실패',
-        body: '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요. 계속되면 관리자에게 문의하세요.',
+        body: '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
       }
     case 'invalid_credentials':
       return { tone: 'danger', head: '인증 오류', body: '아이디 또는 비밀번호가 올바르지 않습니다.' }
@@ -288,7 +288,7 @@ function AcceptInvite({ token }: { token: string }) {
           disabled={!ready}
           className="mt-1 rounded-md bg-accent px-3 py-2 text-body-sm font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
         >
-          {busy ? '정하는 중…' : '비밀번호 정하고 시작'}
+          {busy ? '정하는 중' : '비밀번호 정하고 시작'}
         </button>
       </form>
     </div>

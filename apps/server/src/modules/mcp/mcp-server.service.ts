@@ -29,7 +29,7 @@ type Row = {
 }
 
 /**
- * 바깥 도구 등록 — **프로젝트 공용과 개인, 두 자리.**
+ * MCP 서버 등록 — 프로젝트 공용과 개인, 두 자리.
  *
  * ## 누가 등록하나
  *
@@ -70,7 +70,7 @@ export class McpServerService {
     if (scope === 'project' && input.transport === 'stdio') {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '팀 공용으로는 stdio 서버를 둘 수 없습니다 — 그건 팀원 컴퓨터에서 남이 적은 명령을 돌리는 일입니다. 내 설정에 등록하세요.',
+        message: 'stdio 서버는 내 설정에만 등록할 수 있습니다.',
       })
     }
     const pid = scope === 'project' ? (projectId ?? (await currentProjectId(this.prisma))) : null
@@ -132,7 +132,7 @@ export class McpServerService {
   }
 
   /**
-   * `POST …/mcp-servers/:id/probe` — **붙나 눌러 본다.**
+   * `POST …/mcp-servers/:id/probe` — 연결 확인.
    *
    * 등록만 해 두고 세션에서야 「도구가 없네」로 알게 되는 것이 제일 나쁘다. 여기서
    * 실패하면 실패한 이유를 그대로 보여 준다 — 주소가 틀렸는지, 토큰이 없는지, 앱이 꺼졌는지.

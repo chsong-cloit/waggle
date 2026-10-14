@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
-import { TypeBadge, DueChip } from '@/components/primitives'
+import { DueChip, OfflineNotice, TypeBadge } from '@/components/primitives'
 
 /**
  * `backlog` — 백로그와 스프린트 계획(시안 Board6).
@@ -318,12 +318,7 @@ export function Backlog() {
         </button>
       </header>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 옮길 수 있습니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
       {note && (
         <p
           aria-live="polite"
@@ -413,7 +408,7 @@ export function Backlog() {
                         onClick={() => void removeSprint(g.sprint!)}
                         className="rounded-md border border-danger px-2 py-1 text-label font-medium text-danger hover:bg-danger-surface"
                       >
-                        지웁니다
+                        삭제
                       </button>
                       <button onClick={() => setConfirmDelete(null)} className="rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset">
                         취소
@@ -441,7 +436,7 @@ export function Backlog() {
                         disabled={offline}
                         className="rounded-md border border-line px-2 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
                       >
-                        지우기
+                        삭제
                       </button>
                     </>
                   )
@@ -451,7 +446,7 @@ export function Backlog() {
                 {!isBacklog && g.sprint!.state === 'active' && (
                   <>
                     <a href="#/board" className="rounded-md border border-line px-2.5 py-1 text-label text-foreground no-underline hover:bg-inset">
-                      판으로
+                      보드로
                     </a>
                     <a href="#/board?close=1" className="rounded-md bg-accent px-2.5 py-1 text-label font-medium text-accent-fg no-underline hover:bg-accent-hover">
                       스프린트 종료
@@ -530,15 +525,15 @@ export function Backlog() {
                   ) : (
                     /*
                       막대가 하나뿐일 때 «비교가 없는 것»과 «비교가 고장 난 것»은 화면에서
-                      똑같이 보인다. 첫 주기라 견줄 것이 없다는 사실을 적어 둔다 —
+                      똑같이 보인다. 첫 스프린트라 견줄 것이 없다는 사실을 적어 둔다 —
                       적지 않으면 이 자리를 보고 기능이 빠졌다고 읽는다.
                     */
-                    <span className="self-center text-label text-ink-secondary">끝난 주기가 아직 없어 견줄 값이 없습니다</span>
+                    <span className="self-center text-label text-ink-secondary">끝난 스프린트가 아직 없어 견줄 값이 없습니다</span>
                   )}
                   {/* 크기 없는 이슈는 0으로 들어간다 — 막대가 낮은 이유를 숨기지 않는다 */}
                   {cap.pastThroughput.some((p) => p.unsized > 0) && (
                     <span className="self-center text-label text-ink-secondary">
-                      지난 스프린트에 크기 미입력 {cap.pastThroughput.reduce((n, p) => n + p.unsized, 0)}건이 있어 그만큼 낮게 잡힙니다
+                      크기 미입력 {cap.pastThroughput.reduce((n, p) => n + p.unsized, 0)}건은 0으로 셉니다
                     </span>
                   )}
                 </div>

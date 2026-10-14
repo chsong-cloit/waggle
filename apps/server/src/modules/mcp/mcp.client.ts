@@ -5,7 +5,7 @@ import { BrokerHub } from '../broker/broker.hub.js'
 /**
  * 외부 MCP 서버 클라이언트.
  *
- * **바깥 도구를 붙이는 길.** 코딩 세션이 우리가 만든 도구만 쓸 수 있으면, 팀이
+ * **팀이 이미 쓰는 도구를 붙이는 길.** 코딩 세션이 우리가 만든 도구만 쓸 수 있으면, 팀이
  * 이미 가진 도구(사내 위키·티켓·배포 시스템)를 AI 가 영영 못 본다.
  * MCP 는 그 도구들을 표준 방식으로 얹는 규약이다.
  *
@@ -177,7 +177,7 @@ export class McpClient {
     return out
   }
 
-  /** 서버 하나의 도구 목록. 등록 화면의 «붙나 보기» 도 이걸 쓴다. */
+  /** 서버 하나의 도구 목록. 등록 화면의 «연결 확인» 도 이걸 쓴다. */
   async tools(server: McpServer): Promise<McpTool[]> {
     const listed = await this.rpc(server, 'tools/list', {})
     const tools = (listed as { tools?: unknown[] })?.tools ?? []

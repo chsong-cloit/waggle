@@ -1,5 +1,6 @@
 const { app, BrowserWindow } = require('electron')
-const { createServer } = require('node:http')
+const { createServer, get: httpGet } = require('node:http')
+const { networkInterfaces } = require('node:os')
 const bv = require('./browser-view.cjs')
 
 /**
@@ -42,6 +43,48 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>시험 페이지</titl
   </script>
 </body>`
 
+/**
+ * 넘기기 경계를 재려면 **루프백이 아닌 주소**가 필요하다.
+ *
+ * 루프백(localhost·127.0.0.0/8)은 이제 묻지 않고 넘어간다 — 자기 개발 서버에까지
+ * 사람 손을 빌리면 AI 가 주체가 되어야 할 자리에서 사람이 주체가 되기 때문이다.
+ * 그래서 경계 자체는 루프백 아닌 주소로 잰다.
+ *
+ * **후보를 재 보고 고른다.** 처음에는 «internal 이 아닌 첫 IPv4» 를 그냥 썼는데,
+ * 그게 VPN·Docker 의 가상 NIC(198.19.254.2)를 집어 시험이 연결 타임아웃으로 죽었다.
+ * 실제로 응답하는 주소만 쓴다. 하나도 없으면 그 항목을 **건너뛰었다고 말한다** —
+ * 조용히 통과시키지 않는다.
+ */
+function candidates() {
+  const out = []
+  for (const list of Object.values(networkInterfaces())) {
+    for (const n of list ?? []) {
+      if (n.family === 'IPv4' && !n.internal) out.push(n.address)
+    }
+  }
+  // 0.0.0.0 은 대개 이 기계로 연결된다 — LAN 이 없는 기계(랜선도 와이파이도 없음)의 마지막 수단.
+  out.push('0.0.0.0')
+  return out
+}
+
+function reachable(host, port) {
+  return new Promise((resolve) => {
+    const req = httpGet({ host, port, path: '/ping', timeout: 1200 }, (res) => {
+      res.resume()
+      resolve(res.statusCode === 200)
+    })
+    req.on('timeout', () => { req.destroy(); resolve(false) })
+    req.on('error', () => resolve(false))
+  })
+}
+
+async function outsideHost(port) {
+  for (const host of candidates()) {
+    if (await reachable(host, port)) return host
+  }
+  return null
+}
+
 const server = createServer((req, res) => {
   if (req.url === '/ping') {
     res.writeHead(200, { 'content-type': 'text/plain' })
@@ -60,26 +103,42 @@ function check(name, ok, extra) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function run(base) {
+async function run(port, lan) {
+  const base = `http://127.0.0.1:${port}/`
   const win = new BrowserWindow({ width: 1200, height: 800, show: true })
   bv.setBrowserHost(win)
   bv.registerBrowserIpc()
   await win.loadURL('data:text/html,<body style="margin:0">waggle 연기 시험</body>')
 
-  await bv.openBrowser(base)
+  /* ── 바깥 오리진은 사람이 넘긴다 ─────────────────────── */
+
+  if (lan) {
+    await bv.openBrowser(`http://${lan}:${port}/`)
+    bv.setBrowserBounds({ x: 0, y: 0, width: 1200, height: 700 })
+    await sleep(700)
+    const before = await bv.browserOp({ action: 'state' })
+    check('넘기기 전 state 는 주소조차 숨긴다', before.open === true && before.url === null && before.granted === false)
+    const blocked = await bv.browserOp({ action: 'snapshot' })
+    check('넘기기 전 읽기는 «대기»로 돌아온다(실패가 아니다)', blocked.ok === false && blocked.needs === 'cross-origin')
+    bv.grantBrowser(true)
+    const after = await bv.browserOp({ action: 'state' })
+    check('사람이 넘기면 보인다', after.granted === true && typeof after.url === 'string', after.url)
+    bv.grantBrowser(false)
+    bv.closeBrowser()
+    await sleep(200)
+  } else {
+    console.log('건너뜀  넘기기 경계 3항목 — 이 기계에 LAN 주소가 없습니다')
+  }
+
+  /* ── 자기 컴퓨터는 AI 가 스스로 연다 ─────────────────── */
+
+  const opened = await bv.browserOp({ action: 'navigate', url: `127.0.0.1:${port}` })
+  check('브라우저가 닫혀 있어도 AI 가 자기 컴퓨터 주소를 연다', opened.ok === true, opened.url || JSON.stringify(opened))
   bv.setBrowserBounds({ x: 0, y: 0, width: 1200, height: 700 })
   await sleep(600)
-
-  /* ── 경계: 넘기기 전에는 아무것도 못 본다 ─────────────── */
-
-  const before = await bv.browserOp({ action: 'state' })
-  check('넘기기 전 state 는 주소조차 숨긴다', before.open === true && before.url === null && before.granted === false)
-  const blocked = await bv.browserOp({ action: 'snapshot' })
-  check('넘기기 전 읽기는 «대기»로 돌아온다(실패가 아니다)', blocked.ok === false && blocked.needs === 'cross-origin')
-
-  bv.grantBrowser(true)
-  const after = await bv.browserOp({ action: 'state' })
-  check('사람이 넘기면 보인다', after.granted === true && typeof after.url === 'string', after.url)
+  const loop = await bv.browserOp({ action: 'state' })
+  check('루프백은 넘기기 없이 바로 보인다', loop.granted === true && typeof loop.url === 'string', loop.url)
+  check('스킴 없는 localhost 는 http 로 붙는다(https 면 SSL 오류로 끝난다)', String(loop.url).startsWith('http://'), loop.url)
 
   /* ── 읽기 ───────────────────────────────────────────── */
 
@@ -152,19 +211,22 @@ async function run(base) {
   const changed = ev.events.find((e) => e.kind === 'change' && typeof e.value === 'string')
   check('입력값은 마스킹되어 기록된다', !changed || !changed.value.includes('가나다'), changed && changed.value)
 
-  /* ── 거두기 ─────────────────────────────────────────── */
+  /* ── 값 스위치는 되돌릴 수 있다 ─────────────────────── */
 
-  bv.grantBrowser(false)
-  const st = bv.browserState()
-  check('거두면 스크립트 허용도 같이 꺼진다', st.granted === false && st.evalAllowed === false)
-  const afterRevoke = await bv.browserOp({ action: 'snapshot' })
-  check('거둔 뒤에는 다시 못 본다', afterRevoke.ok === false && afterRevoke.needs === 'cross-origin')
+  bv.allowBrowserEval(false)
+  check('값 스위치를 끄면 바로 닫힌다', bv.browserState().evalAllowed === false)
+  const afterOff = await bv.browserOp({ action: 'eval', script: '1' })
+  check('끈 뒤에는 스크립트가 다시 막힌다', afterOff.ok === false && afterOff.needs === 'eval')
+  const stillReadable = await bv.browserOp({ action: 'snapshot' })
+  check('값을 꺼도 읽기는 남는다 — 루프백이므로', Array.isArray(stillReadable.nodes))
 }
 
 app.whenReady().then(async () => {
-  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  // LAN 쪽에서도 받아야 «바깥 오리진» 을 흉내낼 수 있다.
+  await new Promise((r) => server.listen(0, '0.0.0.0', r))
   try {
-    await run(`http://127.0.0.1:${server.address().port}/`)
+    const port = server.address().port
+    await run(port, await outsideHost(port))
   } catch (e) {
     check('예외 없이 끝난다', false, (e && e.stack) || e)
   }

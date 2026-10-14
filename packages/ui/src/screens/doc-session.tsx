@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { RUN_STATE_LABEL, STEP_STATE_LABEL } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
@@ -7,6 +8,9 @@ import { useSlashSkills } from '@/components/slash-skills'
 import { Icon, icons } from '@/components/icon'
 import { AutoTextarea } from '@/components/primitives'
 import { Markdown } from '@/components/markdown'
+import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
+import { DocPins } from '@/components/doc-pins'
+import { DocReport } from '@/components/doc-report'
 
 /**
  * `doc-session` — 문서 세션(R-77~R-79). 시안 Gen1~4.
@@ -29,13 +33,6 @@ interface RunDetail {
   id: string; state: string; terminalReason: string | null
   steps: Array<{ id: string; seq: number; kind: string; label: string; state: string; detail: any }>
   artifacts: RunArtifact[]
-}
-
-const RUN_STATE_LABEL: Record<string, string> = {
-  queued: '기다리는 중', running: '도는 중', awaiting: '되묻는 중', done: '끝남', failed: '실패', cancelled: '취소됨',
-}
-const STEP_STATE_LABEL: Record<string, string> = {
-  queued: '대기', running: '진행 중', done: '완료', failed: '실패', skipped: '건너뜀',
 }
 
 export function DocSession() {
@@ -126,7 +123,7 @@ export function DocSession() {
               key={s.id}
               onClick={() => setOpenId(s.id)}
               aria-current={openId === s.id ? 'page' : undefined}
-              title={s.running ? '도는 중입니다' : undefined}
+              title={s.running ? '실행 중입니다' : undefined}
               /* `relative` 는 아래 `sr-only` 를 이 버튼 안에 가둬 두기 위한 것이다 —
                  없으면 절대 위치의 기준이 페이지가 되어 목록이 잘라 주지 못하고,
                  세션이 쌓인 만큼 앱 전체에 스크롤이 생긴다(code-session 과 같은 자리). */
@@ -139,7 +136,7 @@ export function DocSession() {
                   <span className="animate-w-spin size-2.5 rounded-full border-2 border-running border-t-transparent" />
                 )}
               </span>
-              {s.running && <span className="sr-only">도는 중 — </span>}
+              {s.running && <span className="sr-only">실행 중 — </span>}
               <span className="truncate">{s.title}</span>
               {s.closedAt && <span className="ml-auto flex-none text-label text-ink-secondary">닫힘</span>}
             </button>
@@ -151,7 +148,7 @@ export function DocSession() {
         ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
             <p className="m-0 text-body text-foreground">{failed && !offline ? failed : '세션을 선택하거나 새로 만드세요.'}</p>
-            <p className="m-0 text-body-sm text-ink-secondary">스킬은 세션 안에서 «/» 로 부릅니다. 여기서는 로컬 폴더를 한 번도 묻지 않습니다.</p>
+            <p className="m-0 text-body-sm text-ink-secondary">세션 안에서 <code className="font-mono text-mono-sm">/이름</code> 으로 스킬을 부릅니다.</p>
           </div>
         )
         : <SessionView key={openId} sessionId={openId} insert={insert} offline={offline} onChanged={() => void load()} />}
@@ -179,7 +176,7 @@ function NewSession({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel
           ? (
             <>
               <p className="m-0 mt-2 text-body-sm text-foreground">먼저 에픽이 있어야 합니다.</p>
-              <p className="m-0 mt-1 text-body-sm text-ink-secondary">세션의 컨텍스트 경계가 에픽입니다.</p>
+              <p className="m-0 mt-1 text-body-sm text-ink-secondary">세션은 에픽 하나를 맥락으로 씁니다.</p>
               <div className="mt-3 flex justify-end gap-2">
                 <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">닫기</button>
                 <a href="#/epics" className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg no-underline hover:bg-accent-hover">에픽으로</a>
@@ -297,6 +294,7 @@ function SessionView({
       </header>
 
       <RefIssues sessionId={sessionId} onError={setNote} />
+      <DocPins session={{ kind: 'doc', id: sessionId }} onError={setNote} className="flex-none border-b border-line px-4 py-2" />
       <DataFiles sessionId={sessionId} onError={setNote} />
 
       {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{note}</p>}
@@ -310,7 +308,7 @@ function SessionView({
         >
           <div ref={scroll.contentRef}>
             {(session.turns ?? []).length === 0
-              ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 입력하세요. 로컬 폴더 접근은 필요하지 않습니다.</p>
+              ? <p className="m-0 text-body-sm text-ink-secondary">무엇을 만들지 입력하세요.</p>
               : (
                 <ul className="m-0 flex list-none flex-col gap-4">
                   {[...session.turns].sort((a, b) => a.seq - b.seq).map((t) => (
@@ -444,6 +442,8 @@ function TurnBlock({ sessionId, turn, onChanged }: { sessionId: string; turn: Tu
                         <span className="flex-1 text-foreground">{s.label}</span>
                         <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
                       </div>
+                      {/* 팀 문서를 무엇을 실었나 — 「그 문서를 왜 안 봤지」를 여기서 본다 */}
+                      {s.kind === 'note' && <DocReport detail={s.detail} />}
                       {/* 되묻기 — 답하지 않으면 실행이 대기 상태로 남는다(홈에도 뜬다) */}
                       {s.kind === 'ask' && s.state === 'running' && (
                         <AskStep runId={run.id} step={s} onAnswered={onChanged} onError={setErr} />
@@ -502,7 +502,7 @@ function AskStep({
         </button>
       </div>
       <p className="m-0 mt-1 text-label text-ink-secondary">
-        답하지 않으면 실행이 대기 상태로 남습니다 — 「홈」에도 나타납니다.
+        답할 때까지 기다립니다. «홈»에도 뜹니다.
       </p>
     </div>
   )
@@ -511,11 +511,11 @@ function AskStep({
 /**
  * 참조할 이슈 좁히기 (F-08 ②).
  *
- * 기본은 **줄기의 이슈 전부**다. 흐름이 「줄기의 팀 지식 + 줄기 하위 작업 전부」를
+ * 기본은 **에픽의 이슈 전부**다. 흐름이 「에픽의 팀 문서 + 에픽 하위 이슈 전부」를
  * 적재한다고 했고, 안 싣고 있던 것이 버그였다 — 이슈 번호를 대고 물으면 「그게
  * 무엇인지 모르겠다」가 돌아왔다.
  *
- * 좁히는 것은 사람이 정한다. 줄기에 이슈가 서른 개면 전부 싣는 것이 오히려 맥락을
+ * 좁히는 것은 사람이 정한다. 에픽에 이슈가 서른 개면 전부 싣는 것이 오히려 맥락을
  * 흐린다. **비우면 좁히지 않음** 이다 — 「하나도 안 봄」이 아니다.
  */
 function RefIssues({ sessionId, onError }: { sessionId: string; onError: (m: string) => void }) {
@@ -523,7 +523,7 @@ function RefIssues({ sessionId, onError }: { sessionId: string; onError: (m: str
   const [open, setOpen] = useState(false)
 
   const load = useCallback(async () => {
-    try { setData(await api.get(`/api/doc-sessions/${sessionId}/issues`)) } catch { /* 줄기가 없으면 없는 대로 */ }
+    try { setData(await api.get(`/api/doc-sessions/${sessionId}/issues`)) } catch { /* 에픽이 없으면 없는 대로 */ }
   }, [sessionId])
   useEffect(() => { void load() }, [load])
 
@@ -540,7 +540,7 @@ function RefIssues({ sessionId, onError }: { sessionId: string; onError: (m: str
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">참조 이슈</span>
         <span className="text-label text-ink-secondary">
-          {data.picked.length === 0 ? `줄기 전체 ${data.candidates.length}건` : `고른 ${data.picked.length}건`}
+          {data.picked.length === 0 ? `에픽 전체 ${data.candidates.length}건` : `고른 ${data.picked.length}건`}
         </span>
         <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
           {open ? '닫기' : '좁히기'}
@@ -574,23 +574,34 @@ function RefIssues({ sessionId, onError }: { sessionId: string; onError: (m: str
   )
 }
 
+/** 올린 데이터 파일 한 줄. 요약 관련 칸은 첨부 요약 조각과 같은 모양이다. */
+interface DataFileRow extends AttachmentDigestRow { mimeType?: string; createdAt?: string }
+
 /**
  * 올린 데이터 파일 (F-08 ⑤).
  *
  * 격리 실행기도 실행 라우트도 있었는데 **올릴 자리가 없어서** 「데이터 올리고
  * 정리해 줘」가 통째로 안 됐다. 비개발 직군이 이 제품을 쓰는 이유가 그것인데.
  *
- * 앞부분만 모델에게 간다 — CSV 한 장이 맥락을 통째로 먹지 않게. 전문은 격리
- * 실행기가 읽는다.
+ * 맥락에 가는 것은 **요약**이다. 예전에는 매 턴 파일 앞 2000자를 글자로 바꿔 실었고,
+ * png 를 올리면 깨진 글자가 프롬프트에 들어갔다. 지금은 붙일 때 한 번 읽어 요약을
+ * 적어 두고, 원문은 AI 가 「요약만으로는 모르겠다」고 말한 턴에만 실린다.
+ * 전문은 그대로 격리 실행기가 읽는다.
+ *
+ * 요약을 **칩 안에 접어 둔다** — 파일 이름을 누르면 펼쳐진다. 늘 펼쳐 두면 입력 칸 위가
+ * 요약 글로 덮이고, 접어만 두면 AI 가 무엇을 읽었는지 확인할 길이 없다.
  */
 function DataFiles({ sessionId, onError }: { sessionId: string; onError: (m: string) => void }) {
-  const [files, setFiles] = useState<Array<{ id: string; filename: string; bytes: number }>>([])
+  const [files, setFiles] = useState<DataFileRow[]>([])
   const [busy, setBusy] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try { setFiles(await api.get(`/api/doc-sessions/${sessionId}/data`)) } catch { /* 없으면 없는 대로 */ }
   }, [sessionId])
   useEffect(() => { void load() }, [load])
+  // 요약은 뒤에서 만들어진다 — 다 될 때까지 화면이 한 번씩 더 묻는다.
+  usePendingDigests(files, load)
 
   const upload = async (file: File) => {
     setBusy(true)
@@ -605,36 +616,55 @@ function DataFiles({ sessionId, onError }: { sessionId: string; onError: (m: str
     } catch (e) { onError((e as ApiError).message) } finally { setBusy(false) }
   }
 
+  const opened = files.find((f) => f.id === open)
+
   return (
-    <div className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-      <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">데이터</span>
-      {files.map((f) => (
-        <span key={f.id} className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-label text-foreground">
-          {f.filename}
-          <span className="text-ink-secondary">{Math.max(1, Math.round(f.bytes / 1024))}KB</span>
-          <button
-            onClick={async () => {
-              try { await api.delete(`/api/doc-sessions/${sessionId}/data/${f.id}`); await load() }
-              catch (e) { onError((e as ApiError).message) }
-            }}
-            aria-label={`${f.filename} 빼기`}
-            className="rounded text-ink-secondary hover:text-foreground"
-          >
-            ×
-          </button>
-        </span>
-      ))}
-      <label className="cursor-pointer rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
-        {busy ? '올리는 중' : '파일 올리기'}
-        <input
-          type="file" className="hidden" disabled={busy}
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = '' }}
-        />
-      </label>
-      {files.length === 0 && (
-        <span className="text-label text-ink-secondary">
-          올리면 «정리해 줘» 로 격리된 곳에서 돌릴 수 있습니다 — 앞부분만 AI 가 봅니다.
-        </span>
+    <div className="flex-none border-b border-line px-4 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">데이터</span>
+        {files.map((f) => (
+          <span key={f.id} className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 text-label text-foreground">
+            <button
+              onClick={() => setOpen(open === f.id ? null : f.id)}
+              aria-expanded={open === f.id}
+              className="rounded text-foreground hover:underline"
+            >
+              {f.filename}
+            </button>
+            <span className="text-ink-secondary">{Math.max(1, Math.round(f.bytes / 1024))}KB</span>
+            <DigestState row={f} />
+            <button
+              onClick={async () => {
+                try { await api.delete(`/api/doc-sessions/${sessionId}/data/${f.id}`); setOpen(null); await load() }
+                catch (e) { onError((e as ApiError).message) }
+              }}
+              aria-label={`${f.filename} 빼기`}
+              className="rounded text-ink-secondary hover:text-foreground"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <label className="cursor-pointer rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+          {busy ? '올리는 중' : '파일 올리기'}
+          <input
+            type="file" className="hidden" disabled={busy}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = '' }}
+          />
+        </label>
+        {files.length === 0 && (
+          <span className="text-label text-ink-secondary">
+            올리면 «정리해 줘» 라고 시킬 수 있습니다.
+          </span>
+        )}
+      </div>
+
+      {/* AI 가 이 파일을 무엇으로 알고 있나. 틀렸으면 여기서 다시 읽힌다. */}
+      {opened && (
+        <div className="mt-1.5 rounded-md border border-line bg-inset px-2 py-1.5">
+          <p className="m-0 text-label text-foreground">{opened.filename}</p>
+          <AttachmentDigestBody row={opened} onChanged={load} />
+        </div>
       )}
     </div>
   )
@@ -727,7 +757,7 @@ function ArtifactBlock({ artifact, runId, onChanged, onError }: {
             {String(p.code)}
           </pre>
           <p className="m-0 mt-1 text-label text-ink-secondary">
-            격리된 곳에서 실행 · 바깥과 통신 차단 — 블랙박스 금지.
+            바깥과 끊긴 곳에서 실행한 코드입니다.
           </p>
         </>
       )}
@@ -754,7 +784,7 @@ function ArtifactBlock({ artifact, runId, onChanged, onError }: {
           >
             개인 문서로 저장
           </button>
-          <span className="self-center text-label text-ink-secondary">팀장 승인을 거쳐야 팀 문서가 됩니다.</span>
+          <span className="self-center text-label text-ink-secondary">팀 문서가 되려면 팀장 승인이 필요합니다.</span>
         </div>
       )}
     </section>

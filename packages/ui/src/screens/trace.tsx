@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import { GROUND_KIND_LABEL, RUN_KIND_LABEL, RUN_STATE_LABEL, STEP_STATE_LABEL } from '@waggle/contracts'
 import { api, ApiError, blobUrl } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
-import { Icon, icons } from '@/components/icon'
+import { OfflineNotice } from '@/components/primitives'
 
 /**
  * `trace` — 실행 이력(R-86~R-99). 시안 Trace1~3.
@@ -33,29 +34,25 @@ interface AuditRow {
 interface Member { id: string; name: string }
 
 /**
- * 실행 종류를 사람 말로 — **그리고 이 목록이 「행위」 거르개의 선택지다.**
+ * 「행위」 거르개의 선택지는 **실행 종류 표 그대로**다([[RUN_KIND_LABEL]]).
  *
- * 그래서 여기 없는 값이 서버에 있으면 표에 `sprint_plan` 같은 날것이 찍히고,
- * 여기에만 있는 값은 **아무것도 안 걸리는 선택지**가 된다. 전에는 둘 다 있었다 —
- * `estimate`(실제 값은 `issue_estimate`)·`retro`·`notes`·`rule` 은 그런 값을
- * 만드는 코드가 아예 없어서 골라도 늘 빈 목록이었고, `sprint_plan` 은 빠져 있었다.
- * 고르면 아무것도 안 나오는 거르개는 「기록이 없다」는 거짓말을 한다.
- *
- * 서버가 만드는 값과 **같게 둔다**(`createRun({ kind })`).
+ * 표에 없는 값이 서버에 있으면 날 enum 이 찍히고, 표에만 있는 값은 골라도 늘 빈
+ * 목록인 선택지가 된다 — 그건 「기록이 없다」는 거짓말이다. 그래서 표는 계약 한 곳에
+ * 두고 서버가 만드는 값과 같게 유지한다.
  */
-const RUN_KIND_LABEL: Record<string, string> = {
-  epic_draft: '에픽 채우기', split: '이슈로 쪼개기', subtask_split: '하위 이슈로 쪼개기',
-  issue_estimate: '크기 추정', issue_draft: '설명 채우기', sprint_plan: '주기 계획',
-  session_turn: '세션 턴', query_draft: '조건 만들기', skill_draft: '스킬 초안',
+/**
+ * 산출물 종류. **모르는 것은 원문을 남긴다** — 지어내지 않는다.
+ * 여기에 없는 값이 뜨면 서버에 새 종류가 생긴 것이고, 그건 표를 늘릴 신호다.
+ */
+const ARTIFACT_KIND_LABEL: Record<string, string> = {
+  candidate: '이슈 후보', draft_field: '초안 칸', estimate: '크기 추정', query: '조건',
+  skill_draft: '스킬 초안', sandbox_result: '격리 실행 결과', sprint_plan: '스프린트 계획',
+  note: '답', plan: '계획', code: '코드 변경', command: '명령', verify: '검사',
+  dod_check: '완료 조건 점검', mcp_call: '외부 도구 호출', todos: '할 일',
+  issue_comment: '이슈 코멘트', issue_transition: '상태 전이 제안', personal_doc: '개인 문서',
+  description: '설명', dod: '완료 조건',
 }
-/** 근거 종류를 사람 말로. 표에 `doc_section` 이 그대로 뜨면 읽는 사람이 코드를 봐야 한다. */
-const GROUND_KIND_LABEL: Record<string, string> = {
-  doc_section: '문서 절', issue: '이슈', image: '그림', user_input: '적어 준 말',
-  run: '다른 실행', symbol: '코드', calendar_event: '일정',
-}
-const RUN_STATE_LABEL: Record<string, string> = {
-  queued: '대기', running: '도는 중', awaiting: '되묻는 중', done: '완료', failed: '실패', cancelled: '취소됨',
-}
+
 const AUDIT_ACTION_LABEL: Record<string, string> = {
   'doc.rejected': '문서 반려 — 사유 있음',
   'doc.promoted': '문서 승격 승인',
@@ -110,8 +107,7 @@ export function Trace() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">실행 이력</h1>
-        <span className="text-body-sm text-ink-secondary">근거를 끝까지 따라갑니다</span>
+        <h1 className="m-0 flex-none text-heading text-foreground">실행 이력</h1>
         <div className="flex-1" />
         <select value={actor} onChange={(e) => setActor(e.target.value)} aria-label="사람" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
           <option value="">사람 전체</option>
@@ -123,7 +119,7 @@ export function Trace() {
         </select>
         {canSeeAll && (
           <div className="flex gap-1" role="group" aria-label="보기">
-            {([['runs', 'AI 실행'], ['audit', '전체 조회']] as const).map(([id, label]) => (
+            {([['runs', 'AI 실행'], ['audit', '전체 기록']] as const).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setView(id)}
@@ -137,12 +133,7 @@ export function Trace() {
         )}
       </header>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
       {failed && !offline && !auditDenied && (
         <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{failed}</p>
       )}
@@ -151,7 +142,7 @@ export function Trace() {
         ? (
           <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
             {auditDenied
-              ? <p className="m-0 text-body-sm text-ink-secondary">전체 조회는 팀장 이상만 볼 수 있습니다.</p>
+              ? <p className="m-0 text-body-sm text-ink-secondary">전체 기록은 팀장 이상만 볼 수 있습니다.</p>
               : audit.length === 0
                 ? <p className="m-0 text-body-sm text-ink-secondary">기록된 행위가 없습니다.</p>
                 : (
@@ -258,7 +249,7 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
       {/* 그때 실린 문서 스냅샷 — 지금 문서가 아니라 그때 읽은 판 */}
       <Section title="그때 실린 근거">
         {grounds.length === 0
-          ? <p className="m-0 text-body-sm text-ink-secondary">근거 없음 — 이 실행은 문서를 읽지 않았습니다.</p>
+          ? <p className="m-0 text-body-sm text-ink-secondary">이 실행은 근거를 읽지 않았습니다.</p>
           : (
             <ul className="m-0 list-none">
               {grounds.map((g) => (
@@ -272,6 +263,18 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
                     >
                       그때 본 그림
                     </button>
+                  ) : g.kind === 'attachment' ? (
+                    /* 요약 근거는 «그때 본 그림» 이 아니다 — 모델이 읽은 것은 요약이고,
+                       사람이 확인할 것은 그 요약이 나온 **파일**이다. 표기가 `첨부id#해시` 라
+                       앞자리가 첨부 id 다. 첨부를 지웠으면 열리지 않는다 — 그 사실도 정보다. */
+                    <a
+                      href={`/api/attachments/${g.refId.split('#')[0]}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-inset"
+                    >
+                      첨부 열기
+                    </a>
                   ) : (
                     <button
                       onClick={async () => {
@@ -297,13 +300,13 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
         <div className="mt-2 rounded-lg border border-line bg-panel p-3">
           <div className="flex items-center gap-2">
             <span className="text-body-sm font-semibold text-foreground">{compare.ground.quote || compare.ground.refId}</span>
-            <span className="text-label text-ink-secondary">실행이 읽은 판</span>
+            <span className="text-label text-ink-secondary">이 실행이 읽은 내용</span>
             <div className="flex-1" />
             <button onClick={() => setCompare(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-3">
             <div>
-              <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">그때 것 (실행이 읽은 것)</p>
+              <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인 당시</p>
               <pre className="m-0 mt-1 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">{compare.then || '내용이 없습니다.'}</pre>
             </div>
             <div>
@@ -340,8 +343,8 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
                 <li key={s.id} className="border-b border-line py-1.5 last:border-b-0">
                   <div className="flex items-center gap-2 text-body-sm">
                     <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
-                    <span className="flex-1 text-foreground">{s.label}</span>
-                    <span className="flex-none text-label text-ink-secondary">{s.state}</span>
+                    <span className="min-w-0 flex-1 truncate text-foreground">{s.label}</span>
+                    <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
                     {s.detail != null && (
                       <button
                         onClick={() => setOpenStep((c) => (c === s.id ? null : s.id))}
@@ -371,9 +374,11 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
               {run.artifacts.map((a) => (
                 <li key={a.id} className="border-b border-line py-1.5 last:border-b-0">
                   <div className="flex items-center gap-2 text-body-sm">
-                    <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">{a.kind}</span>
+                    <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">
+                      {ARTIFACT_KIND_LABEL[a.kind] ?? a.kind}
+                    </span>
                     <div className="flex-1" />
-                    <span className="text-label text-ink-secondary">{a.accepted ? '사람이 받아들임' : '반영 안 됨'}</span>
+                    <span className="text-label text-ink-secondary">{a.accepted ? '반영됨' : '반영 안 됨'}</span>
                   </div>
                   <pre className="m-0 mt-1 overflow-x-auto font-mono text-mono-sm text-foreground">
                     {JSON.stringify(a.payload, null, 2).slice(0, 600)}
@@ -411,14 +416,14 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  */
 function GroundImage({ groundId, label, onClose }: { groundId: string; label: string; onClose: () => void }) {
   const [src, setSrc] = useState<string | null>(null)
-  const [meta, setMeta] = useState<{ attachmentGone?: boolean; issueId?: string; attachmentId?: string } | null>(null)
+  const [meta, setMeta] = useState<{ attachmentGone?: boolean; issueKey?: string; attachmentId?: string } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
 
   useEffect(() => {
     let url: string | null = null
     let alive = true
 
-    void api.get<{ attachmentGone?: boolean; issueId?: string; attachmentId?: string }>(`/api/grounds/${groundId}`)
+    void api.get<{ attachmentGone?: boolean; issueKey?: string; attachmentId?: string }>(`/api/grounds/${groundId}`)
       .then((r) => { if (alive) setMeta(r) })
       .catch(() => undefined)
 
@@ -456,11 +461,16 @@ function GroundImage({ groundId, label, onClose }: { groundId: string; label: st
         ? <p className="m-0 mt-2 text-body-sm text-danger">{failed}</p>
         : src
           ? <img src={src} alt={label} className="mt-2 max-h-[28rem] max-w-full rounded-md border border-line object-contain" />
-          : <p className="m-0 mt-2 text-body-sm text-ink-secondary">불러오는 중…</p>}
+          : <p className="m-0 mt-2 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
 
-      {meta?.issueId && !meta.attachmentGone && (
+      {/*
+        이슈는 **키로만** 열린다(`#/issue?key=…`). 여기는 `#issue?id=…` 를 만들고
+        있었다 — 앞의 «/» 도 빠졌고 질의 이름도 달라서, 눌리기는 하는데 늘 빈
+        이슈 화면이 떴다. 키가 없으면 링크를 아예 그리지 않는다.
+      */}
+      {meta?.issueKey && !meta.attachmentGone && (
         <p className="m-0 mt-2 text-label text-ink-secondary">
-          <a href={`#issue?id=${meta.issueId}`} className="text-accent hover:underline">원본이 붙은 이슈 열기</a>
+          <a href={`#/issue?key=${meta.issueKey}`} className="text-accent-strong hover:underline">원본이 붙은 이슈 열기</a>
         </p>
       )}
     </div>

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
+import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { OfflineNotice } from '@/components/primitives'
 
 /**
  * `knowledge` — 팀 문서(R-40~R-47).
@@ -27,13 +29,28 @@ interface DocRow {
   currentSnapshotId: string | null
   lastApprovedAt: string | null
   updatedAt: string
+  /** 찾을 때만 온다 — 어디서 맞았나. */
+  match?: { field: MatchField; text: string } | null
+}
+
+type MatchField = 'title' | 'summary' | 'keywords' | 'heading' | 'body'
+const MATCH_LABEL: Record<MatchField, string> = { title: '제목', summary: '요약', keywords: '핵심어', heading: '절 제목', body: '본문' }
+
+/** 승인할 때 AI 가 적어 둔 것 — 검색과 AI 맥락 선별이 문서를 이것으로 고른다. */
+interface DocDigest {
+  summary: string | null
+  keywords: string
+  state: 'pending' | 'ready' | 'failed' | null
+  by: string | null
+  at: string | null
 }
 
 interface DocFull extends DocRow {
   body: string
   approvedBody: string | null
-  approvedSections: Array<{ anchor: string; heading: string; order: number }>
+  approvedSections: Array<{ anchor: string; heading: string; order: number; summary?: string | null }>
   approvedAt: string | null
+  digest: DocDigest | null
 }
 
 interface DiffResult {
@@ -53,7 +70,7 @@ interface HistoryRow {
   reason: string | null
 }
 
-interface AttachmentRow { id: string; filename: string; mimeType: string; bytes: number; createdAt: string }
+interface AttachmentRow extends AttachmentDigestRow { mimeType: string; createdAt: string }
 interface Member { id: string; name: string }
 interface EpicRow { id: string; title: string }
 
@@ -92,10 +109,22 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
   const me = getMe()
   const canApprove = me?.user.role === 'lead' || me?.user.role === 'admin'
 
+  /*
+    **문서가 늘면 표를 훑어 찾을 수 없다.** 찾는 말은 서버가 제목·본문·요약·핵심어에서 본다
+    (상단 검색과 같은 규칙). 에픽은 받은 목록 안에서 거른다.
+  */
+  const [q, setQ] = useState('')
+  const [term, setTerm] = useState('')
+  useEffect(() => {
+    const t = window.setTimeout(() => setTerm(q.trim()), 250)
+    return () => window.clearTimeout(t)
+  }, [q])
+  const [epicFilter, setEpicFilter] = useState<'all' | 'common' | string>('all')
+
   const load = useCallback(async () => {
     setLoading(true); setFailed(null)
     try {
-      setDocs(await api.get<DocRow[]>('/api/docs'))
+      setDocs(await api.get<DocRow[]>(term ? `/api/docs?q=${encodeURIComponent(term)}` : '/api/docs'))
       setOffline(false)
     } catch (e) {
       const err = e as ApiError
@@ -104,7 +133,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [term])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
@@ -112,13 +141,16 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
     void api.get<EpicRow[]>('/api/epics').then(setEpics).catch(() => undefined)
   }, [])
 
+  const inEpic = epicFilter === 'all' ? docs
+    : epicFilter === 'common' ? docs.filter((d) => !d.epicId)
+    : docs.filter((d) => d.epicId === epicFilter)
   const counts = {
-    team: docs.filter((d) => d.state === 'team').length,
-    personal: docs.filter((d) => d.state === 'personal').length,
-    review: docs.filter((d) => d.state === 'review').length,
+    team: inEpic.filter((d) => d.state === 'team').length,
+    personal: inEpic.filter((d) => d.state === 'personal').length,
+    review: inEpic.filter((d) => d.state === 'review').length,
   }
   const [filter, setFilter] = useState<DocState | 'all'>('all')
-  const shown = filter === 'all' ? docs : docs.filter((d) => d.state === filter)
+  const shown = filter === 'all' ? inEpic : inEpic.filter((d) => d.state === filter)
 
   if (openId) {
     return (
@@ -137,7 +169,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">팀 문서</h1>
-        <span className="text-body-sm text-ink-secondary">승인된 문서만 전원의 세션에 흐릅니다.</span>
+        <span className="min-w-0 truncate text-body-sm text-ink-secondary">승인된 문서만 전원의 AI 세션에 들어갑니다.</span>
         <div className="flex-1" />
         <button
           onClick={() => setCreating(true)}
@@ -148,16 +180,11 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
         </button>
       </header>
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
 
-      <div className="flex flex-none gap-2 border-b border-line px-4 py-2">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-4 py-2">
         {([
-          ['all', `전체 ${docs.length}`],
+          ['all', `전체 ${inEpic.length}`],
           ['team', `팀 문서 ${counts.team}`],
           ['personal', `개인 문서 ${counts.personal}`],
           ['review', `검토 중 ${counts.review}`],
@@ -174,6 +201,27 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
             {label}
           </button>
         ))}
+        <div className="flex-1" />
+        <select
+          value={epicFilter}
+          onChange={(e) => setEpicFilter(e.target.value)}
+          aria-label="소속 에픽"
+          className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground"
+        >
+          <option value="all">모든 에픽</option>
+          <option value="common">전체 공통</option>
+          {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+        </select>
+        <div className="flex w-56 items-center gap-1.5 rounded-md border border-line bg-canvas px-2 py-1">
+          <Icon paths={icons.search} size={12} className="flex-none text-ink-secondary" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="제목·본문·요약에서 찾기"
+            aria-label="팀 문서 찾기"
+            className="min-w-0 flex-1 bg-transparent text-label text-foreground outline-none placeholder:text-ink-secondary"
+          />
+        </div>
       </div>
 
       <div className="min-h-0 min-w-0 flex-1 overflow-auto">
@@ -187,11 +235,11 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
         {!loading && !failed && shown.length === 0 && (
           <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
             <p className="m-0 text-body text-foreground">
-              {docs.length === 0 ? '아직 문서가 없습니다.' : '이 상태의 문서가 없습니다.'}
+              {term ? `«${term}» 을 찾지 못했습니다.` : docs.length === 0 ? '아직 문서가 없습니다.' : '이 상태의 문서가 없습니다.'}
             </p>
-            {docs.length === 0 && (
+            {docs.length === 0 && !term && (
               <p className="m-0 text-body-sm text-ink-secondary">
-                문서를 올리고 승인하면 그 내용이 팀 전체의 AI 세션에 흐릅니다.
+                승인된 문서는 팀 전체의 AI 세션에 들어갑니다.
               </p>
             )}
           </div>
@@ -202,26 +250,34 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
             <thead>
               <tr className="border-b border-line text-left">
                 {['제목', '상태', '소속 에픽', '마지막 승인', '작성'].map((h) => (
-                  <th key={h} className="px-4 py-2 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  <th key={h} className="whitespace-nowrap px-4 py-2 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {shown.map((d) => (
                 <tr key={d.id} className="border-b border-line">
-                  <td className="px-4 py-1.5">
+                  {/* `max-w-0 w-full` — 맞은 자리 한 줄이 길어도 이 칸만 남는 폭을 쓰고 잘린다.
+                      없으면 표가 그 줄 길이로 늘어나 옆 칸들이 세로로 접힌다. */}
+                  <td className="w-full max-w-0 px-4 py-1.5">
                     <button onClick={() => setOpenId(d.id)} className="text-left text-foreground hover:underline">
                       {d.title}
                     </button>
+                    {/* 왜 이 문서가 나왔나 — 제목만 늘어놓으면 하나씩 열어 봐야 안다 */}
+                    {d.match && d.match.field !== 'title' && (
+                      <p className="m-0 truncate text-label text-ink-secondary">
+                        {MATCH_LABEL[d.match.field]} · {d.match.text}
+                      </p>
+                    )}
                   </td>
-                  <td className="px-4 py-1.5"><StateBadge state={d.state} /></td>
-                  <td className="px-4 py-1.5 text-ink-secondary">
+                  <td className="whitespace-nowrap px-4 py-1.5"><StateBadge state={d.state} /></td>
+                  <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">
                     {d.epicId ? epics.find((e) => e.id === d.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
                   </td>
-                  <td className="px-4 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                  <td className="whitespace-nowrap px-4 py-1.5 font-mono text-mono-sm text-ink-secondary">
                     {d.lastApprovedAt ? new Date(d.lastApprovedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '—'}
                   </td>
-                  <td className="px-4 py-1.5 text-ink-secondary">{members.find((m) => m.id === d.authorId)?.name ?? '—'}</td>
+                  <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">{members.find((m) => m.id === d.authorId)?.name ?? '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -256,7 +312,7 @@ function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: ()
           <option value="">전체 공통</option>
           {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
         </select>
-        <p className="m-0 mt-1 text-label text-ink-secondary">에픽에 매면 그 에픽의 세션에서만 흐릅니다.</p>
+        <p className="m-0 mt-1 text-label text-ink-secondary">에픽을 고르면 그 에픽의 세션에서만 씁니다.</p>
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
@@ -290,7 +346,7 @@ type View = 'edit' | 'diff' | 'history'
  */
 function SnapshotSections({ snapshotId, sections, onError }: {
   snapshotId: string
-  sections: Array<{ anchor: string; heading: string; order: number }>
+  sections: Array<{ anchor: string; heading: string; order: number; summary?: string | null }>
   onError: (m: string) => void
 }) {
   const [open, setOpen] = useState<{ anchor: string; heading: string; body: string } | null>(null)
@@ -312,6 +368,7 @@ function SnapshotSections({ snapshotId, sections, onError }: {
               } catch (e) { onError((e as ApiError).message) }
             }}
             aria-pressed={open?.anchor === sec.anchor}
+            title={sec.summary ?? undefined}
             className={cn('rounded-md border px-2 py-0.5 text-label',
               open?.anchor === sec.anchor ? 'border-accent bg-accent-surface text-foreground' : 'border-line text-ink-secondary hover:bg-panel')}
           >
@@ -368,6 +425,8 @@ function DocDetail({
   }, [docId])
 
   useEffect(() => { void load() }, [load])
+  // 요약은 뒤에서 만들어진다 — 다 될 때까지 화면이 한 번씩 더 묻는다.
+  usePendingDigests(attachments, load)
   useEffect(() => {
     if (view !== 'diff') return
     void api.get<DiffResult>(`/api/docs/${docId}/diff`).then(setDiff).catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message }))
@@ -405,8 +464,8 @@ function DocDetail({
         <button onClick={onBack} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
           ← 팀 문서
         </button>
-        <h1 className="m-0 text-heading text-foreground">{doc.title}</h1>
-        <StateBadge state={doc.state} />
+        <h1 className="m-0 min-w-0 truncate text-heading text-foreground" title={doc.title}>{doc.title}</h1>
+        <span className="flex-none"><StateBadge state={doc.state} /></span>
         <div className="flex-1" />
 
         {doc.state === 'personal' && (
@@ -441,7 +500,7 @@ function DocDetail({
               반려
             </button>
             <button
-              onClick={() => void act('approve', {}, '승인했습니다. 전원의 세션에 편입됩니다.')}
+              onClick={() => void act('approve', {}, '승인했습니다. 이제 전원의 AI 세션에 들어갑니다.')}
               disabled={offline}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
             >
@@ -468,15 +527,15 @@ function DocDetail({
         <div className="flex-none border-b border-line bg-panel px-4 py-2">
           <p className="m-0 text-body-sm text-ink-secondary">승인하면</p>
           <ul className="m-0 mt-1 list-none text-body-sm text-foreground">
-            <li>· 이 시점의 내용이 <strong className="font-semibold">스냅샷</strong>으로 굳습니다</li>
-            <li>· 전원의 세션에 즉시 편입됩니다</li>
+            <li>· 지금 내용이 그대로 굳습니다</li>
+            <li>· 전원의 AI 세션에 바로 들어갑니다</li>
             <li>· 작성자에게 알림이 갑니다</li>
           </ul>
         </div>
       )}
 
       <nav className="flex flex-none gap-1 border-b border-border px-4" aria-label="문서 보기">
-        {([['edit', '본문'], ['diff', '승인본과 대조'], ['history', '스냅샷 이력']] as const).map(([id, label]) => (
+        {([['edit', '본문'], ['diff', '승인본과 대조'], ['history', '승인 이력']] as const).map(([id, label]) => (
           <button
             key={id}
             onClick={() => setView(id)}
@@ -505,7 +564,7 @@ function DocDetail({
               */}
               {doc.approvedBody !== null && doc.body !== doc.approvedBody && (
                 <div className="mb-2 flex items-center gap-1">
-                  {([['draft', '고치는 중'], ['approved', '원래 것']] as const).map(([id, label]) => (
+                  {([['draft', '고치는 중'], ['approved', '승인본']] as const).map(([id, label]) => (
                     <button
                       key={id}
                       onClick={() => setSide(id)}
@@ -540,7 +599,9 @@ function DocDetail({
               )}
               {side === 'approved'
                 ? (
-                  <pre className="m-0 w-full overflow-auto rounded-md border border-line bg-inset px-3 py-2 font-mono text-mono-sm text-ink-secondary" style={{ minHeight: '28rem' }}>
+                  /* 고치는 중(textarea rows=20)과 **같은 높이**여야 한다 — 다르면 탭을
+                     오갈 때마다 아래 버튼이 위아래로 뛴다. */
+                  <pre className="m-0 h-80 w-full overflow-auto rounded-md border border-line bg-inset px-3 py-2 font-mono text-mono-sm text-ink-secondary">
                     {doc.approvedBody}
                   </pre>
                 )
@@ -548,10 +609,9 @@ function DocDetail({
               <textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                rows={20}
                 aria-label="본문"
                 disabled={offline}
-                className="w-full rounded-md border border-line bg-canvas px-3 py-2 font-mono text-mono-sm text-foreground"
+                className="h-80 w-full resize-y rounded-md border border-line bg-canvas px-3 py-2 font-mono text-mono-sm text-foreground"
               />
                 )}
               <div className="mt-2 flex items-center gap-2">
@@ -597,6 +657,8 @@ function DocDetail({
             </span>
           </Row>
 
+          {doc.currentSnapshotId && <DocDigestPanel docId={docId} digest={doc.digest} onChanged={load} />}
+
           <div className="mt-3 border-t border-line pt-3">
             <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">첨부</p>
             {attachments.length === 0
@@ -604,11 +666,16 @@ function DocDetail({
               : (
                 <ul className="m-0 mt-1 list-none">
                   {attachments.map((a) => (
-                    <li key={a.id} className="flex items-center gap-2 py-1 text-body-sm">
-                      <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 truncate text-foreground no-underline hover:underline">
-                        {a.filename}
-                      </a>
-                      <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
+                    <li key={a.id} className="border-b border-line py-1.5 text-body-sm last:border-b-0">
+                      <div className="flex items-center gap-2">
+                        <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 truncate text-foreground no-underline hover:underline">
+                          {a.filename}
+                        </a>
+                        <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
+                        <DigestState row={a} />
+                      </div>
+                      {/* AI 가 이 파일을 무엇으로 알고 있나 — 틀렸으면 여기서 다시 읽힌다. */}
+                      <AttachmentDigestBody row={a} onChanged={load} />
                     </li>
                   ))}
                 </ul>
@@ -635,7 +702,8 @@ function DocDetail({
               파일 첨부
             </label>
             <p className="m-0 mt-1 text-label text-ink-secondary">
-              본문이 아니라 내려받기·미리보기 대상입니다 — 컨텍스트에 본문으로 실리지 않습니다.
+              첨부는 본문이 아닙니다. 붙이면 AI 가 한 번 읽어 요약을 적어 두고, 답할 때
+              그 요약을 씁니다 — 원문은 AI 가 필요하다고 판단한 때만 펼쳐 봅니다.
             </p>
           </div>
         </aside>
@@ -655,7 +723,7 @@ function DocDetail({
               className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
             />
             <p className="m-0 mt-1 text-label text-ink-secondary">
-              상태가 «개인 문서»로 돌아가고 사유가 이력에 남습니다.
+              «개인 문서»로 돌아가고 사유가 이력에 남습니다.
             </p>
             <div className="mt-3 flex justify-end gap-2">
               <button onClick={() => { setRejecting(false); setReason('') }} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
@@ -689,7 +757,7 @@ function DiffView({ diff, approvedAt }: { diff: DiffResult | null; approvedAt: s
   if (!approvedAt) {
     return (
       <p className="m-0 text-body-sm text-ink-secondary">
-        아직 승인본이 없습니다. 처음 승인되면 그 시점의 내용이 스냅샷으로 굳고, 이후 이 화면이 그것과의 차이를 보여 줍니다.
+        아직 승인본이 없습니다.
       </p>
     )
   }
@@ -743,7 +811,7 @@ function HistoryView({ rows, members }: { rows: HistoryRow[]; members: Member[] 
                 {new Date(r.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
               </td>
               <td className="px-2 py-1.5 text-foreground">
-                {r.kind === 'approved' ? '승인 — 스냅샷 발행' : `반려 — 사유 ${r.reason ? '있음' : '없음'}`}
+                {r.kind === 'approved' ? '승인' : '반려'}
               </td>
               <td className="px-2 py-1.5 text-ink-secondary">{members.find((m) => m.id === r.actorId)?.name ?? '—'}</td>
               <td className="px-2 py-1.5">
@@ -769,5 +837,96 @@ function HistoryView({ rows, members }: { rows: HistoryRow[]; members: Member[] 
         </div>
       )}
     </>
+  )
+}
+
+/**
+ * **AI 가 이 문서를 무엇으로 알고 있나** — 승인할 때 적어 둔 요약·핵심어.
+ *
+ * 검색과 AI 맥락 선별이 문서를 이것으로 고른다. 그러니 틀렸으면 「AI 가 그 문서를 안 본다」로
+ * 나타난다 — 사람이 확인할 자리가 있어야 하고, 틀렸으면 그 자리에서 다시 읽힌다.
+ * 첨부 요약(`AttachmentDigestBody`)과 같은 결·같은 말을 쓴다.
+ */
+function DocDigestPanel({ docId, digest, onChanged }: { docId: string; digest: DocDigest | null; onChanged: () => void | Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [tries, setTries] = useState(0)
+  const pending = !digest || digest.state === 'pending' || digest.state === null
+
+  // 승인 직후에는 뒤에서 읽는 중이다 — 다 될 때까지 몇 번 더 묻고, 그 뒤로는 사람이 «다시 읽기» 로 깨운다.
+  useEffect(() => {
+    if (!pending) { if (tries !== 0) setTries(0); return }
+    if (tries >= 15) return
+    const t = setTimeout(() => { setTries((n) => n + 1); void onChanged() }, 4_000)
+    return () => clearTimeout(t)
+    // onChanged 는 매 렌더 새로 오므로 박자는 tries 가 정한다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, tries])
+
+  const reread = async () => {
+    setBusy(true); setErr(null)
+    try {
+      await api.post(`/api/docs/${docId}/digest`, {})
+      await onChanged()
+    } catch (e) {
+      setErr((e as ApiError).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const ready = digest?.state === 'ready'
+  const keywords = (digest?.keywords ?? '').split(',').map((k) => k.trim()).filter(Boolean)
+
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">AI 요약</p>
+      {ready
+        ? (
+          <>
+            {digest?.summary && (
+              <p className={cn('m-0 mt-1 whitespace-pre-wrap text-label text-foreground', !expanded && 'line-clamp-4')}>
+                {digest.summary}
+              </p>
+            )}
+            {keywords.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {keywords.map((k) => (
+                  <span key={k} className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">{k}</span>
+                ))}
+              </div>
+            )}
+          </>
+        )
+        : (
+          <p className="m-0 mt-1 text-label text-ink-secondary">
+            {digest?.state === 'failed' ? '읽다 실패' : pending && tries < 15 ? 'AI 가 읽는 중입니다.' : 'AI 가 아직 읽지 않았습니다.'}
+          </p>
+        )}
+      <div className="mt-1 flex items-center gap-2">
+        {ready && (digest?.summary?.length ?? 0) > 120 && (
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="rounded px-1 text-label text-ink-secondary underline-offset-2 hover:text-foreground hover:underline"
+          >
+            {expanded ? '접기' : '더 보기'}
+          </button>
+        )}
+        {ready && digest?.by && digest.by !== 'plain' && (
+          <span className="text-label text-ink-secondary">{digest.by}</span>
+        )}
+        {digest?.state !== 'pending' && (
+          <button
+            onClick={() => void reread()}
+            disabled={busy}
+            className="rounded px-1 text-label text-ink-secondary underline-offset-2 hover:text-foreground hover:underline disabled:opacity-60"
+          >
+            {busy ? '읽는 중' : '다시 읽기'}
+          </button>
+        )}
+      </div>
+      {err && <p className="m-0 mt-0.5 text-label text-danger">{err}</p>}
+    </div>
   )
 }

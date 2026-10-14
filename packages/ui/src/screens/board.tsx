@@ -5,7 +5,7 @@ import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
-import { TypeBadge, PriorityBadge, DueChip, Avatar } from '@/components/primitives'
+import { Avatar, DueChip, OfflineNotice, PriorityBadge, TypeBadge } from '@/components/primitives'
 
 /**
  * `board` — 판(R-29~R-35).
@@ -52,7 +52,7 @@ const SWIMLANE_OPTIONS = [
 const QUICK_FILTERS = [
   { id: 'mine', label: '내 것' },
   { id: 'due', label: '마감 임박' },
-  { id: 'blocked', label: '블로킹됨' },
+  { id: 'blocked', label: '막힌 것' },
 ] as const
 
 export function Board({ openClose = false }: { openClose?: boolean } = {}) {
@@ -79,7 +79,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
    * 목록에서 «스프린트 종료»로 들어온 경우 — 종료 창을 바로 연다.
    *
    * 종료는 판이 소유한 행위지만 스프린트가 늘어서 있는 곳은 목록이다. 거기서
-   * «판으로» 한 번, 다시 «스프린트 종료» 한 번을 누르게 하면 그 사이에서 길을 잃는다.
+   * «보드로» 한 번, 다시 «스프린트 종료» 한 번을 누르게 하면 그 사이에서 길을 잃는다.
    * 주소의 표식은 한 번 쓰고 지운다 — 새로고침할 때마다 창이 다시 뜨지 않게.
    */
   useEffect(() => {
@@ -188,7 +188,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
         <p className="m-0 text-body text-foreground">진행 중인 스프린트가 없습니다.</p>
-        <p className="m-0 text-body-sm text-ink-secondary">백로그에서 담을 것을 고르고 시작하면 판이 열립니다.</p>
+        <p className="m-0 text-body-sm text-ink-secondary">백로그에서 담을 것을 고르고 시작하세요.</p>
         <a href="#/backlog" className="rounded-lg bg-accent px-4 py-2 text-body-sm font-medium text-accent-fg no-underline hover:bg-accent-hover">
           백로그로
         </a>
@@ -199,11 +199,11 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
-        <h1 className="m-0 text-heading text-foreground">보드</h1>
-        {active && <span className="text-body-sm text-ink-secondary">· {active.name}</span>}
+        <h1 className="m-0 flex-none text-heading text-foreground">보드</h1>
+        {active && <span className="min-w-0 truncate text-body-sm text-ink-secondary">· {active.name}</span>}
         <div className="flex-1" />
-        <label className="flex items-center gap-1.5 text-body-sm text-ink-secondary">
-          분류
+        <label className="flex flex-none items-center gap-1.5 text-body-sm text-ink-secondary">
+          묶기
           <select
             value={swimlaneBy}
             onChange={(e) => setSwimlaneBy(e.target.value)}
@@ -212,18 +212,18 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
             {SWIMLANE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </label>
-        <a href="#/backlog" className="rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground no-underline hover:bg-inset">
+        <a href="#/backlog" className="flex-none rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground no-underline hover:bg-inset">
           백로그
         </a>
         {/* 스프린트 계획은 문서보다 말로 먼저 정해진다 — 그 말을 그대로 받아 스토리로 쪼갠다 */}
         <button
           onClick={() => setPlanning(true)}
-          className="rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset"
+          className="flex-none whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset"
         >
           AI로 스토리 짜기
         </button>
         {data?.sprint?.state === 'active' && (
-          <button onClick={() => setClosing(true)} className="rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset">
+          <button onClick={() => setClosing(true)} className="flex-none whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset">
             스프린트 종료
           </button>
         )}
@@ -236,12 +236,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
         </p>
       )}
 
-      {offline && (
-        <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
-          <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 옮길 수 있습니다.
-        </p>
-      )}
+      {offline && <OfflineNotice />}
       {failed && !offline && (
         <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{failed}</p>
       )}
@@ -464,7 +459,7 @@ function PlanSprint({
       setRunId(res.runId)
       // 이미 있는 것과 제목이 같은 후보는 꺼 둔다 — 같은 일을 두 번 만들지 않는다
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
-      if (res.candidates.length === 0) setErr('쪼갤 거리를 찾지 못했습니다. 무엇을 할지 조금 더 구체적으로 적어 보세요.')
+      if (res.candidates.length === 0) setErr('쪼갤 것을 찾지 못했습니다. 조금 더 구체적으로 적어 보세요.')
     } catch (e) {
       setErr((e as ApiError).text)
     } finally { setBusy(false) }
@@ -517,7 +512,7 @@ function PlanSprint({
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <label htmlFor="plan-ins" className="text-label text-ink-secondary">
-            이번 스프린트에 누가 무엇을 할지 적어 주세요
+            이번 스프린트에 누가 무엇을 할지 적으세요
           </label>
           <textarea
             id="plan-ins"
@@ -542,7 +537,7 @@ function PlanSprint({
               disabled={!said || busy}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
             >
-              {busy && !candidates ? 'AI가 쪼개는 중…' : candidates ? '다시 짜기' : '스토리로 쪼개기'}
+              {busy && !candidates ? 'AI가 쪼개는 중' : candidates ? '다시 짜기' : '스토리로 쪼개기'}
             </button>
             {busy && !candidates && (
               <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다.</span>
@@ -644,7 +639,7 @@ function PlanSprint({
               disabled={picked.size === 0 || busy}
               className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg disabled:opacity-50"
             >
-              {busy ? '만드는 중…' : `선택한 ${picked.size}건 만들기`}
+              {busy ? '만드는 중' : `선택한 ${picked.size}건 만들기`}
             </button>
           </div>
         )}
@@ -767,7 +762,7 @@ function BoardCard({
           {card.blocked && (
             <span className="inline-flex items-center gap-1 rounded-sm bg-danger-surface px-1.5 py-0.5 text-body-sm text-danger">
               <Icon paths={icons.blocked} size={12} className="flex-none" />
-              블로킹됨
+              막힘
             </span>
           )}
           {card.overridden && (
@@ -871,7 +866,7 @@ function OverrideDialog({ deny, onCancel, onConfirm }: { deny: Deny; onCancel: (
           className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
         />
         <p className="m-0 mt-1 text-label text-ink-secondary">
-          카드에 예외 표식이 남고 리포트에서 예외 건수로 집계됩니다.
+          카드에 예외 표식이 남습니다.
         </p>
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
@@ -977,7 +972,7 @@ function CloseSprint({
             </>
           )}
 
-        <p className="m-0 mt-2 text-body-sm text-ink-secondary">종료하면 리포트에서 이 스프린트를 볼 수 있습니다.</p>
+        <p className="m-0 mt-2 text-body-sm text-ink-secondary">종료하면 리포트에 남습니다.</p>
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
