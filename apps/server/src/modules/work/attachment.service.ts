@@ -1,10 +1,12 @@
-import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import { ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
 import { isRenderableImage, type VisionImage } from '../llm/vision.js'
 import { imageSection, parseImageGroundRef, type Section } from '../llm/grounding.js'
+// 형식 짐작은 첨부 모듈 한 곳에 있다 — 이슈·문서가 다른 표를 들면 같은 파일이 자리마다 다르게 읽힌다.
+import { guessMime } from '../attachment/mime.js'
 
 /**
  * 첨부 서비스 — `issue` 화면(R-26).
@@ -113,10 +115,22 @@ export class AttachmentService {
    *
    * 행을 지운 다음, **아무도 그 내용을 참조하지 않을 때만** 파일을 지운다.
    * 해시가 같으면 다른 첨부와 같은 파일이라, 세지 않고 지우면 남의 첨부가 사라진다.
+   *
+   * **누가 지우나.** 볼 수 없는 첨부는 없는 것이다(404). 볼 수 있어도 지우는 것은
+   * 올린 사람이나 팀장·관리자다 — 예전에는 id 만 알면 누구나 남의 세션 데이터·남의
+   * 개인 문서 첨부까지 지웠다.
    */
-  async remove(attachmentId: string) {
+  async remove(attachmentId: string, userId: string) {
     const attachment = await this.prisma.attachment.findUnique({ where: { id: attachmentId } })
     if (!attachment) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    await this.assertVisible(attachment, userId)
+    // 세션 데이터는 세션 주인 것이다(A-10) — 볼 수 있다는 것이 곧 주인이라는 뜻이다.
+    if (!attachment.sessionId && attachment.uploaderId !== userId) {
+      const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+      if (user?.role !== 'lead' && user?.role !== 'admin') {
+        throw new ForbiddenException({ code: 'forbidden', message: '올린 사람이나 팀장·관리자만 지울 수 있습니다.' })
+      }
+    }
     await this.prisma.attachment.delete({ where: { id: attachmentId } })
 
     // 아무도 참조하지 않고 근거로도 쓰이지 않았을 때만 파일이 지워진다 — 판정은 한 곳에 있다.
@@ -124,9 +138,10 @@ export class AttachmentService {
   }
 
   /** `GET /api/attachments/:id` — 내려받기 */
-  async download(attachmentId: string): Promise<{ filename: string; mimeType: string; data: Buffer }> {
+  async download(attachmentId: string, userId: string): Promise<{ filename: string; mimeType: string; data: Buffer }> {
     const attachment = await this.prisma.attachment.findUnique({ where: { id: attachmentId } })
     if (!attachment) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    await this.assertVisible(attachment, userId)
 
     const data = await this.contentOf(attachment)
     if (!data) {
@@ -134,6 +149,38 @@ export class AttachmentService {
       throw new NotFoundException({ code: 'target_gone', message: '이 첨부는 내용이 보관되어 있지 않습니다.' })
     }
     return { filename: attachment.filename, mimeType: attachment.mimeType, data }
+  }
+
+  /**
+   * 이 사람이 **이 첨부를 볼 수 있나** — 붙은 자리의 규칙을 그대로 따른다.
+   *
+   * - 문서 세션 데이터 → 세션 주인만(A-10 — 세션은 개인 소유, 타인 조회 경로 없음)
+   * - 문서 첨부 → 그 문서를 볼 수 있는 사람만(개인 문서는 작성자만)
+   * - 이슈 첨부 → 로그인한 사람 누구나(이슈는 팀의 것이다)
+   *
+   * 못 보는 것은 **없는 것처럼** 답한다(404) — 403 은 «있긴 있다»를 알려 주는 셈이다.
+   * 예전에는 이 검사가 없어서, 첨부 id 하나로 남의 세션에 올린 파일을 그대로 내려받았다.
+   */
+  private async assertVisible(
+    attachment: { issueId: string | null; docId: string | null; sessionId: string | null; uploaderId: string },
+    userId: string,
+  ): Promise<void> {
+    const gone = () => new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (!userId) throw gone()
+    if (attachment.sessionId) {
+      const session = await this.prisma.workSession.findUnique({ where: { id: attachment.sessionId }, select: { ownerId: true } })
+      if (!session || session.ownerId !== userId) throw gone()
+      return
+    }
+    if (attachment.docId) {
+      const doc = await this.prisma.doc.findUnique({ where: { id: attachment.docId }, select: { state: true, authorId: true } })
+      if (!doc) throw gone()
+      if (doc.state === 'personal' && doc.authorId !== userId) throw gone()
+      return
+    }
+    if (attachment.issueId) return
+    // 어디에도 붙지 않은 행 — 올린 사람 말고는 볼 이유가 없다.
+    if (attachment.uploaderId !== userId) throw gone()
   }
 
   /**
@@ -247,16 +294,4 @@ function sniffMime(data: Buffer): string {
     return 'image/webp'
   }
   return 'application/octet-stream'
-}
-
-/** 확장자로 짐작한다 — 브라우저가 파일을 열 수 있게 하는 최소한의 성의. */
-function guessMime(filename: string): string {
-  const ext = filename.toLowerCase().split('.').pop() ?? ''
-  const map: Record<string, string> = {
-    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
-    webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf',
-    txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
-    json: 'application/json', csv: 'text/csv; charset=utf-8',
-  }
-  return map[ext] ?? 'application/octet-stream'
 }

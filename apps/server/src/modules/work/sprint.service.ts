@@ -1,6 +1,9 @@
 import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { SseService } from '../inbox/sse.service.js'
+import { boardFilterWhere, parseDay } from './work-rules.js'
+import { rejectInvalid } from './guards.js'
 
 /**
  * 목록 한 줄 — 날짜는 **화면이 쓰는 모양(YYYY-MM-DD)** 으로 내보낸다.
@@ -39,7 +42,10 @@ const PLANNING_ROWS = {
  */
 @Injectable()
 export class SprintService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sse: SseService,
+  ) {}
 
   /** `GET /api/sprints` — 스프린트 목록 */
   async list(projectId: string) {
@@ -59,19 +65,35 @@ export class SprintService {
     }))
   }
 
-  /** `POST /api/sprints` — 스프린트 생성 */
-  async create(projectId: string, body: { name: string; startsOn: string; endsOn: string; goal?: string }) {
+  /**
+   * `POST /api/sprints` — 스프린트 생성.
+   * 날짜를 못 읽으면 `Invalid Date` 가 DB 까지 가서 500 이 됐다 — 여기서 말한다.
+   */
+  async create(projectId: string, body: { name: string; startsOn: string; endsOn: string; goal?: string }, actorId?: string) {
+    const name = typeof body?.name === 'string' ? body.name.trim() : ''
+    if (!name) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '스프린트 이름을 입력하세요.' })
+    }
+    const startsOn = parseDay(body?.startsOn)
+    const endsOn = parseDay(body?.endsOn)
+    if (!startsOn || !endsOn) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '시작일과 종료일을 YYYY-MM-DD 로 입력하세요.' })
+    }
+    if (endsOn < startsOn) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '종료일이 시작일보다 앞설 수 없습니다.' })
+    }
     const sprint = await this.prisma.sprint.create({
       data: {
         id: ulid(),
         projectId,
-        name: body.name,
+        name,
         goal: body.goal ?? '',
         state: 'planned',
-        startsOn: new Date(body.startsOn),
-        endsOn: new Date(body.endsOn),
+        startsOn,
+        endsOn,
       },
     })
+    await this.announce(sprint.id, sprint.state, actorId)
     return {
       id: sprint.id,
       name: sprint.name,
@@ -81,26 +103,50 @@ export class SprintService {
     }
   }
 
-  /** `POST /api/sprints/:id/start` — 시작 (단일 활성 강제) */
-  async start(sprintId: string) {
+  /**
+   * `POST /api/sprints/:id/start` — 시작 (단일 활성 강제).
+   *
+   * **계획 중인 것만 시작한다.** 예전에는 상태를 안 봐서 닫힌 스프린트를 다시 «진행 중»으로
+   * 되살릴 수 있었고, 리포트는 이미 닫힌 것으로 센 스프린트가 판에 다시 섰다.
+   *
+   * 「진행 중은 하나」는 **잠그고 본다.** 조회한 뒤 갱신하면, 두 사람이 서로 다른 스프린트를
+   * 동시에 시작할 때 둘 다 «활성 없음»을 보고 둘 다 시작한다. 프로젝트 행을 잠가 시작을
+   * 한 줄로 세운다.
+   */
+  async start(sprintId: string, actorId?: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    // 단일 활성 — 다른 활성 스프린트가 있으면 충돌
-    const active = await this.prisma.sprint.findFirst({
-      where: { projectId: sprint.projectId, state: 'active' },
-    })
-    if (active && active.id !== sprintId) {
-      throw new ConflictException({
-        code: 'conflict',
-        message: '이미 활성 스프린트가 있습니다. 먼저 닫아야 합니다.',
-      })
-    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM project WHERE id = ${sprint.projectId} FOR UPDATE`
 
-    await this.prisma.sprint.update({
-      where: { id: sprintId },
-      data: { state: 'active', version: { increment: 1 } },
+      const current = await tx.sprint.findUnique({ where: { id: sprintId }, select: { state: true } })
+      if (!current) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+      if (current.state !== 'planned') {
+        throw new UnprocessableEntityException({
+          code: 'validation_failed',
+          message: current.state === 'active' ? '이미 진행 중인 스프린트입니다.' : '닫힌 스프린트는 다시 시작할 수 없습니다.',
+        })
+      }
+
+      // 단일 활성 — 다른 활성 스프린트가 있으면 충돌
+      const active = await tx.sprint.findFirst({
+        where: { projectId: sprint.projectId, state: 'active' },
+        select: { id: true },
+      })
+      if (active) {
+        throw new ConflictException({
+          code: 'conflict',
+          message: '이미 활성 스프린트가 있습니다. 먼저 닫아야 합니다.',
+        })
+      }
+
+      await tx.sprint.update({
+        where: { id: sprintId },
+        data: { state: 'active', version: { increment: 1 } },
+      })
     })
+    await this.announce(sprintId, 'active', actorId)
   }
 
   /**
@@ -138,41 +184,58 @@ export class SprintService {
    *
    * **행선지를 다 정하고 나서 움직인다.** 옮기다 말고 막히면 「일부만 빠져나간 채
    * 아직 안 닫힌 스프린트」가 남는다 — 그건 사람이 손으로 되돌릴 수 없는 상태다.
+   *
+   * **진행 중인 것만 닫는다.** 닫힌 것을 다시 닫으면 닫은 시각이 바뀌어 리포트의 «지난
+   * 스프린트» 순서가 흔들리고, 계획 중인 것을 닫으면 시작도 안 한 스프린트가 실적으로 잡힌다.
    */
   async close(sprintId: string, body: {
     carryOver: 'sprint' | 'backlog'
     targetSprintId?: string
     /** 한 건씩 정한 행선지. 있으면 이쪽이 이긴다 — 사람이 개별로 고른 것을 일괄이 덮지 않는다. */
     moves?: Array<{ issueId: string; to: 'backlog' | 'sprint'; targetSprintId?: string }>
-  }) {
+  }, actorId?: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (sprint.state !== 'active') {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: sprint.state === 'closed' ? '이미 닫힌 스프린트입니다.' : '시작하지 않은 스프린트는 닫을 수 없습니다. 지우려면 삭제하세요.',
+      })
+    }
 
     const incomplete = await this.prisma.issue.findMany({
       where: await this.openWhere(sprint.projectId, sprintId),
       select: { id: true },
     })
 
-    const decided = new Map((body.moves ?? []).map((m) => [m.issueId, m]))
+    const decided = new Map((body?.moves ?? []).map((m) => [m.issueId, m]))
     const targets = new Map<string, string | null>()
     for (const issue of incomplete) {
       const m = decided.get(issue.id)
-      const toSprint = m ? m.to === 'sprint' : body.carryOver === 'sprint'
+      const toSprint = m ? m.to === 'sprint' : body?.carryOver === 'sprint'
       if (!toSprint) {
         targets.set(issue.id, null)
         continue
       }
       // 「다음 스프린트로」라고 해 놓고 그 스프린트가 없으면 **말없이 백로그로 보내지 않는다.**
-      const to = m?.targetSprintId ?? body.targetSprintId ?? null
+      const to = m?.targetSprintId ?? body?.targetSprintId ?? null
       if (!to) {
-        throw new UnprocessableEntityException({ code: 'invalid', message: '옮길 스프린트를 고르지 않았습니다.' })
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '옮길 스프린트를 고르지 않았습니다.' })
       }
       targets.set(issue.id, to)
     }
 
     // 옮길 곳이 **담을 수 있는 곳**인지 먼저 본다. 닫힌 스프린트로 보내면
     // 계획 화면에 안 나오는 자리에 두는 것이라 방금 고친 그 함정에 다시 빠진다.
+    // 닫는 스프린트 **자신**도 안 된다 — 지금은 아직 열려 있어 «담을 수 있는 곳»으로
+    // 보이지만, 이 요청이 끝나면 닫힌다. 옮긴 이슈가 그대로 닫힌 스프린트에 남는다.
     const targetIds = [...new Set([...targets.values()].filter((v): v is string => v !== null))]
+    if (targetIds.includes(sprintId)) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '닫는 스프린트로는 옮길 수 없습니다. 다른 스프린트나 백로그를 고르세요.',
+      })
+    }
     if (targetIds.length > 0) {
       const usable = await this.prisma.sprint.findMany({
         where: { id: { in: targetIds }, projectId: sprint.projectId, state: { not: 'closed' } },
@@ -180,22 +243,36 @@ export class SprintService {
       })
       if (usable.length !== targetIds.length) {
         throw new UnprocessableEntityException({
-          code: 'invalid',
+          code: 'validation_failed',
           message: '옮길 수 없는 스프린트가 섞여 있습니다. 진행 중이거나 계획 중인 스프린트로만 보낼 수 있습니다.',
         })
       }
     }
 
     // 옮기기와 닫기는 한 덩어리다 — 둘 중 하나만 남으면 어느 쪽도 사실이 아니다.
-    await this.prisma.$transaction([
-      ...[...targets].map(([issueId, to]) =>
-        this.prisma.issue.update({ where: { id: issueId }, data: { sprintId: to, version: { increment: 1 } } }),
-      ),
-      this.prisma.sprint.update({
-        where: { id: sprintId },
+    await this.prisma.$transaction(async (tx) => {
+      // 닫기는 **진행 중일 때만** 된다 — 두 사람이 동시에 닫으면 뒤 사람은 여기서 멈춘다.
+      const closed = await tx.sprint.updateMany({
+        where: { id: sprintId, state: 'active' },
         data: { state: 'closed', closedAt: new Date(), version: { increment: 1 } },
-      }),
-    ])
+      })
+      if (closed.count === 0) {
+        throw new ConflictException({ code: 'conflict', message: '다른 사람이 먼저 이 스프린트를 닫았습니다.' })
+      }
+      for (const [issueId, to] of targets) {
+        await tx.issue.update({ where: { id: issueId }, data: { sprintId: to, version: { increment: 1 } } })
+      }
+      // 이월도 이슈에 일어난 일이다 — «왜 이 이슈가 백로그에 와 있지»에 답할 수 있어야 한다.
+      if (targets.size > 0) {
+        await tx.activity.createMany({
+          data: [...targets].map(([issueId, to]) => ({
+            id: ulid(), issueId, actorKind: 'human', actorId: actorId ?? null,
+            field: 'sprintId', before: sprintId as any, after: to as any,
+          })),
+        })
+      }
+    })
+    await this.announce(sprintId, 'closed', actorId)
 
     return { carried: targets.size }
   }
@@ -228,18 +305,28 @@ export class SprintService {
    * 카드가 들고 나오는 «블로킹됨»·«예외»는 **판에서 계산하지 않는다**. 링크와 활동에
    * 이미 있는 사실을 판이 다시 판단하면 두 화면이 다른 말을 하게 된다.
    */
-  async board(projectId: string, sprintId: string, swimlane?: string, filters?: Record<string, unknown>) {
-    const [statuses, config, sprint] = await Promise.all([
+  async board(projectId: string, sprintId: string | undefined, swimlane?: string, filters?: unknown) {
+    // 조건은 **허용한 칸만** where 에 들어간다. 받은 JSON 을 그대로 펼치면 `projectId`·
+    // `sprintId`·`archived` 를 조건이 덮어써 남의 프로젝트 카드나 보관된 카드가 판에 섰다.
+    const extra = rejectInvalid(() => boardFilterWhere(filters))
+
+    const [statuses, config, found] = await Promise.all([
       this.prisma.status.findMany({ where: { projectId }, orderBy: { order: 'asc' } }),
       this.prisma.boardConfig.findUnique({ where: { projectId } }),
       sprintId ? this.prisma.sprint.findUnique({ where: { id: sprintId } }) : Promise.resolve(null),
     ])
+    const sprint = found && found.projectId === projectId ? found : null
 
-    const base = { projectId, sprintId, archived: false, level: { not: 'epic' } }
-    const [issues, total] = await Promise.all([
-      this.prisma.issue.findMany({ where: { ...base, ...(filters ?? {}) } as any, orderBy: { priority: 'asc' } }),
-      this.prisma.issue.count({ where: base as any }),
-    ])
+    /*
+      **스프린트가 없으면 빈 판이다.** 예전에는 `sprintId` 가 비면 Prisma 가 그 조건을 통째로
+      지워 프로젝트의 이슈 전부가 판에 섰다 — 백로그까지 «진행 중» 판에 올라온 것처럼 보였다.
+      화면은 진행 중인 스프린트가 없으면 판 대신 백로그로 안내한다.
+    */
+    const base = { projectId, sprintId: sprint?.id ?? '', archived: false, level: { not: 'epic' } }
+    const issues = sprint
+      ? await this.prisma.issue.findMany({ where: { ...base, ...extra } as any, orderBy: { priority: 'asc' } })
+      : []
+    const total = sprint ? await this.prisma.issue.count({ where: base as any }) : 0
     const ids = issues.map((i) => i.id)
 
     // «블로킹됨» — 나를 막는 링크가 있고 그 대상이 아직 완료가 아닌 것만.
@@ -504,12 +591,18 @@ export class SprintService {
   }
 
   /** `PATCH /api/sprints/:id` — 이름·목표·기간. */
-  async update(sprintId: string, body: { name?: string; goal?: string; startsOn?: string; endsOn?: string }) {
+  async update(sprintId: string, body: { name?: string; goal?: string; startsOn?: string; endsOn?: string }, actorId?: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
-    const startsOn = body.startsOn ? new Date(body.startsOn) : sprint.startsOn
-    const endsOn = body.endsOn ? new Date(body.endsOn) : sprint.endsOn
+    if (body.name !== undefined && !String(body.name).trim()) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '스프린트 이름은 비울 수 없습니다.' })
+    }
+    const startsOn = body.startsOn ? parseDay(body.startsOn) : sprint.startsOn
+    const endsOn = body.endsOn ? parseDay(body.endsOn) : sprint.endsOn
+    if (!startsOn || !endsOn) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '시작일과 종료일을 YYYY-MM-DD 로 입력하세요.' })
+    }
     if (endsOn < startsOn) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
@@ -517,16 +610,18 @@ export class SprintService {
         detail: '종료일이 시작일보다 앞설 수 없습니다.',
       })
     }
-    return this.prisma.sprint.update({
+    const updated = await this.prisma.sprint.update({
       where: { id: sprintId },
       data: {
-        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
         ...(body.goal !== undefined ? { goal: body.goal } : {}),
         startsOn, endsOn,
         version: { increment: 1 },
       },
       select: { id: true, name: true, goal: true, state: true, version: true },
     })
+    await this.announce(sprintId, updated.state, actorId)
+    return updated
   }
 
   /**
@@ -536,19 +631,46 @@ export class SprintService {
    * 그 안의 일이 없어지는 것은 아니다. 진행 중인 스프린트는 지울 수 없다 —
    * 지금 굴러가는 판을 소리 없이 없애지 않는다.
    */
-  async remove(sprintId: string) {
+  async remove(sprintId: string, actorId?: string) {
     const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
     if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-    if (sprint.state === 'active') {
-      throw new UnprocessableEntityException({
-        code: 'validation_failed',
-        message: '진행 중인 스프린트는 지울 수 없습니다. 먼저 닫으세요.',
-        detail: '진행 중인 스프린트는 지울 수 없습니다. 먼저 닫으세요.',
-      })
-    }
-    const moved = await this.prisma.issue.updateMany({ where: { sprintId }, data: { sprintId: null } })
-    await this.prisma.sprint.delete({ where: { id: sprintId } })
-    return { id: sprintId, movedToBacklog: moved.count }
+    const activeError = () => new UnprocessableEntityException({
+      code: 'validation_failed',
+      message: '진행 중인 스프린트는 지울 수 없습니다. 먼저 닫으세요.',
+      detail: '진행 중인 스프린트는 지울 수 없습니다. 먼저 닫으세요.',
+    })
+    if (sprint.state === 'active') throw activeError()
+
+    // 돌려보내기와 지우기는 한 덩어리다. 예전에는 따로 써서, 지우기가 실패하면 이슈만
+    // 백로그로 빠지고 빈 스프린트가 남았다. 그 사이에 누가 시작했으면 지우지 않는다.
+    const moved = await this.prisma.$transaction(async (tx) => {
+      const inside = await tx.issue.findMany({ where: { sprintId }, select: { id: true, archived: true } })
+      await tx.issue.updateMany({ where: { sprintId }, data: { sprintId: null, version: { increment: 1 } } })
+      const gone = await tx.sprint.deleteMany({ where: { id: sprintId, state: { not: 'active' } } })
+      if (gone.count === 0) throw activeError()
+      const live = inside.filter((i) => !i.archived)
+      if (live.length > 0) {
+        await tx.activity.createMany({
+          data: live.map((i) => ({
+            id: ulid(), issueId: i.id, actorKind: 'human', actorId: actorId ?? null,
+            field: 'sprintId', before: sprintId as any, after: null as any,
+          })),
+        })
+      }
+      return inside.length
+    })
+    await this.announce(sprintId, 'deleted', actorId)
+    return { id: sprintId, movedToBacklog: moved }
+  }
+
+  /**
+   * 스프린트가 바뀌었다고 **팀의 화면에 알린다.** 판과 백로그가 `sprint` 를 구독하고
+   * 있는데 보내는 곳이 없어서, 남이 스프린트를 시작해도 내 판은 «진행 중인 스프린트가
+   * 없습니다»에 머물렀다. 바꾼 본인은 자기 화면에서 이미 결과를 보고 있으므로 뺀다.
+   * 알림 실패는 이미 끝난 변경을 되돌리지 않는다(`broadcast` 가 삼킨다).
+   */
+  private async announce(id: string, state: string, actorId?: string): Promise<void> {
+    await this.sse.broadcast('sprint', { id, state }, actorId)
   }
 
 }

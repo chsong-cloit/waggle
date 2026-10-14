@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { DEFAULT_PERMISSION_GRANTS, PROJECT_KEY_RE } from '@waggle/contracts'
 
 /**
  * 프로젝트 서비스 — `project-settings` 화면 일반 탭.
@@ -36,15 +37,27 @@ export class ProjectService {
         message: '다른 사람이 먼저 수정했습니다. 최신 내용을 불러옵니다.',
       })
     }
+    if (body.name !== undefined && !String(body.name).trim()) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '프로젝트 이름은 비울 수 없습니다.' })
+    }
 
-    const updated = await this.prisma.project.update({
-      where: { id },
+    // 버전을 **쓰는 조건에** 건다. 읽고 비교한 뒤 id 로만 쓰면, 그 사이에 먼저 저장한
+    // 사람의 변경을 뒤 사람이 말없이 덮는다.
+    const written = await this.prisma.project.updateMany({
+      where: { id, version: body.version },
       data: {
-        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
         ...(body.description !== undefined ? { descript: body.description } : {}),
         version: { increment: 1 },
       },
     })
+    if (written.count === 0) {
+      throw new ConflictException({
+        code: 'conflict',
+        message: '다른 사람이 먼저 수정했습니다. 최신 내용을 불러옵니다.',
+      })
+    }
+    const updated = await this.prisma.project.findUniqueOrThrow({ where: { id } })
 
     return {
       id: updated.id,
@@ -57,100 +70,121 @@ export class ProjectService {
 
   // ===== P3: 프로젝트 설정 추가 라우트 =====
 
-  /** `POST /api/projects` — 새 프로젝트 (기본 상태 3개 자동 생성) */
+  /**
+   * `POST /api/projects` — 새 프로젝트 (기본 상태 3개 자동 생성).
+   *
+   * **한 덩어리로 만든다.** 프로젝트 행 하나에 상태·전이·타입·카운터·보드·스킴이 딸려
+   * 열 번 남짓 쓰는데, 예전에는 하나씩 따로 썼다. 중간에 하나가 실패하면 프로젝트 행만
+   * 남고 — 키는 이미 쓰인 것이 되어 같은 키로 다시 만들면 영원히 409, 남은 반쪽은
+   * 상태가 없어 이슈를 한 건도 못 만든다. 사람이 손으로 되돌릴 길이 없다.
+   *
+   * 같은 키로 **동시에** 두 번 만들면 앞의 확인을 둘 다 통과한다. 그때 DB 의 유일 제약이
+   * 막는 것(P2002)을 500 으로 흘리지 않고 같은 409 로 돌려준다.
+   */
   async create(body: { name: string; key: string }) {
-    // 키 중복 확인
-    const existing = await this.prisma.project.findUnique({ where: { key: body.key.toUpperCase() } })
+    const name = typeof body?.name === 'string' ? body.name.trim() : ''
+    const key = typeof body?.key === 'string' ? body.key.trim().toUpperCase() : ''
+    if (!name) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '프로젝트 이름을 입력하세요.' })
+    }
+    // 이슈 키 규칙과 **같은 정규식**이다(contracts). 여기만 느슨하면 만든 뒤 나오는 이슈가
+    // 전부 이슈 키 규칙에 걸린다.
+    if (!PROJECT_KEY_RE.test(key)) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '키는 영문 대문자로 시작하는 2~10자(영문 대문자·숫자)여야 합니다.',
+      })
+    }
+
+    // 키 중복 확인 — 흔한 경우를 먼저 친절하게. 동시 요청은 아래 P2002 가 받는다.
+    const existing = await this.prisma.project.findUnique({ where: { key } })
     if (existing) throw new ConflictException({ code: 'conflict', message: '키가 이미 사용 중입니다.' })
 
     const projectId = ulid()
-    const project = await this.prisma.project.create({
-      data: {
-        id: projectId,
-        key: body.key.toUpperCase(),
-        name: body.name,
-        descript: '',
-      },
-    })
+    try {
+      const project = await this.prisma.$transaction(async (tx) => {
+        const project = await tx.project.create({
+          data: { id: projectId, key, name, descript: '' },
+        })
 
-    // 기본 상태 3개 자동 생성
-    const states = [
-      { id: ulid(), projectId, name: '할 일', category: 'todo', order: 0 },
-      { id: ulid(), projectId, name: '진행 중', category: 'doing', order: 1 },
-      { id: ulid(), projectId, name: '완료', category: 'done', order: 2 },
-    ]
-    for (const s of states) {
-      await this.prisma.status.create({ data: s })
+        // 기본 상태 3개 자동 생성
+        const states = [
+          { id: ulid(), projectId, name: '할 일', category: 'todo', order: 0 },
+          { id: ulid(), projectId, name: '진행 중', category: 'doing', order: 1 },
+          { id: ulid(), projectId, name: '완료', category: 'done', order: 2 },
+        ]
+        await tx.status.createMany({ data: states })
+
+        /**
+         * **전이를 같이 만든다.**
+         *
+         * 상태만 만들고 끝내면 보드에서 카드를 **한 칸도 못 옮긴다** — 전이 정의가 없는
+         * 이동은 「정의되지 않은 전이」로 걸려 매번 사유를 요구한다. 시드가 같은 실수를
+         * 한 적이 있고 그 주석이 아직 거기 남아 있다. 프로젝트를 화면에서 만들 수 있게
+         * 되는 순간 같은 함정이 다시 열리므로, 시드와 **같은 것**을 만든다.
+         *
+         * 완료로 가는 선에는 완료 조건 검증을 건다 — 그래야 보드가 약속한
+         * 「완료 이동 시 완료 조건 자동 대조」가 새 프로젝트에서도 지켜진다.
+         */
+        const doneId = states[2].id
+        await tx.transition.createMany({
+          data: states.flatMap((from) =>
+            states
+              .filter((to) => to.id !== from.id)
+              .map((to) => ({
+                id: ulid(), projectId, fromStatusId: from.id, toStatusId: to.id, name: to.name,
+                validators: to.id === doneId
+                  ? [{ type: 'dod_checked', message: '완료 조건을 다 채워야 완료로 옮길 수 있습니다.' }]
+                  : [],
+              })),
+          ) as never,
+        })
+
+        // 타입이 없으면 이슈를 **한 건도 못 만든다.** 계층은 3단 그대로다.
+        await tx.issueTypeDef.createMany({
+          data: [
+            { id: ulid(), projectId, key: 'story', name: '스토리', level: 'standard', builtin: true },
+            { id: ulid(), projectId, key: 'task', name: '태스크', level: 'standard', builtin: true },
+            { id: ulid(), projectId, key: 'bug', name: '버그', level: 'standard', builtin: true },
+            { id: ulid(), projectId, key: 'subtask', name: '하위 이슈', level: 'subtask', builtin: true },
+          ],
+        })
+
+        // 키 카운터 초기화
+        await tx.issueCounter.create({ data: { projectId, next: 1 } })
+
+        await tx.boardConfig.create({ data: { id: ulid(), projectId, swimlaneBy: 'epic' } })
+
+        // 스킴이 없으면 설정 화면이 빈 표를 그리고, 저장할 곳이 없어 켜고 끌 수도 없다.
+        // 기본값은 contracts 한 곳에 있다 — 스킴을 읽는 쪽과 만드는 쪽이 다른 표를 들면 안 된다.
+        await tx.permissionScheme.create({
+          data: {
+            id: ulid(), projectId,
+            grants: Object.fromEntries(
+              Object.entries(DEFAULT_PERMISSION_GRANTS).map(([action, roles]) => [action, [...roles]]),
+            ),
+          },
+        })
+        await tx.notificationScheme.create({
+          data: {
+            id: ulid(), projectId,
+            routes: {
+              mentioned: ['assignee'],
+              assigned: ['assignee'],
+              transitioned: ['watchers'],
+              comment_added: ['watchers', 'assignee'],
+            },
+          },
+        })
+        return project
+      })
+      return { id: project.id, key: project.key, name: project.name }
+    } catch (e: any) {
+      if (e?.code === 'P2002') {
+        throw new ConflictException({ code: 'conflict', message: '키가 이미 사용 중입니다.' })
+      }
+      throw e
     }
-
-    /**
-     * **전이를 같이 만든다.**
-     *
-     * 상태만 만들고 끝내면 보드에서 카드를 **한 칸도 못 옮긴다** — 전이 정의가 없는
-     * 이동은 「정의되지 않은 전이」로 걸려 매번 사유를 요구한다. 시드가 같은 실수를
-     * 한 적이 있고 그 주석이 아직 거기 남아 있다. 프로젝트를 화면에서 만들 수 있게
-     * 되는 순간 같은 함정이 다시 열리므로, 시드와 **같은 것**을 만든다.
-     *
-     * 완료로 가는 선에는 완료 조건 검증을 건다 — 그래야 보드가 약속한
-     * 「완료 이동 시 완료 조건 자동 대조」가 새 프로젝트에서도 지켜진다.
-     */
-    const doneId = states[2].id
-    await this.prisma.transition.createMany({
-      data: states.flatMap((from) =>
-        states
-          .filter((to) => to.id !== from.id)
-          .map((to) => ({
-            id: ulid(), projectId, fromStatusId: from.id, toStatusId: to.id, name: to.name,
-            validators: to.id === doneId
-              ? [{ type: 'dod_checked', message: '완료 조건을 다 채워야 완료로 옮길 수 있습니다.' }]
-              : [],
-          })),
-      ) as never,
-    })
-
-    // 타입이 없으면 이슈를 **한 건도 못 만든다.** 계층은 3단 그대로다.
-    await this.prisma.issueTypeDef.createMany({
-      data: [
-        { id: ulid(), projectId, key: 'story', name: '스토리', level: 'standard', builtin: true },
-        { id: ulid(), projectId, key: 'task', name: '태스크', level: 'standard', builtin: true },
-        { id: ulid(), projectId, key: 'bug', name: '버그', level: 'standard', builtin: true },
-        { id: ulid(), projectId, key: 'subtask', name: '하위 이슈', level: 'subtask', builtin: true },
-      ],
-    })
-
-    // 키 카운터 초기화
-    await this.prisma.issueCounter.create({ data: { projectId, next: 1 } })
-
-    await this.prisma.boardConfig.create({ data: { id: ulid(), projectId, swimlaneBy: 'epic' } })
-
-    // 스킴이 없으면 설정 화면이 빈 표를 그리고, 저장할 곳이 없어 켜고 끌 수도 없다.
-    await this.prisma.permissionScheme.create({
-      data: {
-        id: ulid(), projectId,
-        grants: {
-          issue_create: ['admin', 'lead', 'member'],
-          issue_edit: ['admin', 'lead', 'member'],
-          issue_delete: ['admin', 'lead', 'member'],
-          issue_transition: ['admin', 'lead', 'member'],
-          sprint_manage: ['admin', 'lead'],
-          workflow_edit: ['admin', 'lead'],
-          board_config: ['admin', 'lead'],
-        },
-      },
-    })
-    await this.prisma.notificationScheme.create({
-      data: {
-        id: ulid(), projectId,
-        routes: {
-          mentioned: ['assignee'],
-          assigned: ['assignee'],
-          transitioned: ['watchers'],
-          comment_added: ['watchers', 'assignee'],
-        },
-      },
-    })
-
-    return { id: project.id, key: project.key, name: project.name }
   }
 
   /** `GET /api/projects/:id/issue-types` — 이슈 타입 목록 */

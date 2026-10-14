@@ -20,8 +20,10 @@ import { McpServers } from '@/screens/mcp-servers'
  * 설정 화면은 **fail-closed** 다. 서버가 끊기면 편집을 잠근다.
  * 잘못 저장된 정책이 조용히 적용되는 것보다 못 바꾸는 편이 안전하다.
  *
+ * 상태 삭제 시 «이동 대상»은 저장 페이로드의 `moveTo`(지우는 상태 → 남는 상태)로 보낸다.
+ * 이슈가 남은 상태를 옮길 곳 없이 지우는 저장은 서버도 거절한다.
+ *
  * 그리지 않는 것 (서버가 주지 않는다 — DESIGN-BACKEND-XREF):
- *   · 상태 삭제 시 «이동 대상» 드롭다운 — 저장 페이로드에 `moveTo` 가 없다. 경고까지만 한다
  *   · 키 접두사 편집 — `PATCH /projects/:id` 가 `key` 를 받지 않는다. 생성 시에만 정해진다
  */
 
@@ -311,7 +313,14 @@ function NewProject() {
 function StatusesTab({ projectId }: { projectId: string }) {
   const [saved, setSaved] = useState<StatusRow[] | null>(null)
   const [rows, setRows] = useState<StatusRow[]>([])
-  const [version, setVersion] = useState(0)
+  /**
+   * 저장의 낙관적 잠금 기준 — **서버가 준 프로젝트 판**이다.
+   * 예전에는 0 에서 시작해 저장할 때마다 1씩 셌다. 일반 탭에서 이름을 한 번 고치면
+   * 프로젝트 판이 앞서 나가 이 탭의 저장은 늘 «다른 사람이 먼저 수정했습니다»로 튕겼다.
+   */
+  const [version, setVersion] = useState<number | null>(null)
+  /** 지우는 상태 → 그 상태의 이슈를 옮겨 갈 남는 상태 */
+  const [moveTo, setMoveTo] = useState<Record<string, string>>({})
   const [impact, setImpact] = useState<Impact | null>(null)
   const [offline, setOffline] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -319,11 +328,17 @@ function StatusesTab({ projectId }: { projectId: string }) {
   const [saving, setSaving] = useState(false)
   const [drag, setDrag] = useState<number | null>(null)
 
-  useEffect(() => {
-    api.get<StatusRow[]>(`/api/projects/${projectId}/statuses`)
-      .then((s) => { setRows(s); setSaved(s) })
-      .catch((e) => setOffline((e as ApiError).isOffline))
-  }, [projectId])
+  /** 상태 목록과 프로젝트 판을 **함께** 읽는다 — 둘이 다른 시점이면 저장이 엇갈린다. */
+  const reload = useCallback(() =>
+    Promise.all([
+      api.get<StatusRow[]>(`/api/projects/${projectId}/statuses`),
+      api.get<ProjectInfo>(`/api/projects/${projectId}`),
+    ])
+      .then(([s, p]) => { setRows(s); setSaved(s); setVersion(p.version); setMoveTo({}); setOffline(false) })
+      .catch((e) => setOffline((e as ApiError).isOffline)),
+  [projectId])
+
+  useEffect(() => { void reload() }, [reload])
 
   const dirty = saved !== null && JSON.stringify(rows) !== JSON.stringify(saved)
   const noDone = rows.length > 0 && !rows.some((r) => r.category === 'done')
@@ -337,6 +352,21 @@ function StatusesTab({ projectId }: { projectId: string }) {
       .catch(() => { if (!cancelled) setImpact(null) })
     return () => { cancelled = true }
   }, [rows, dirty, offline, projectId])
+
+  /*
+    **지우는 상태**는 목록에서 빠진 저장본 줄이다. 이슈 수는 영향 요약이 그 상태들을 세어 준다.
+    예전에는 남는 줄에 대해서만 세서 늘 0 이었다 — 경고가 한 번도 뜨지 않았고, 저장하면
+    갈 곳 없는 이슈가 생겼다.
+  */
+  const keptIds = new Set(rows.map((r) => r.id).filter((x): x is string => !!x))
+  const removedSaved = (saved ?? []).filter((s) => s.id && !keptIds.has(s.id))
+  const strandedOf = (id: string) => impact?.strandedIssues.filter((s) => s.statusId === id).length ?? 0
+  /** 옮겨 갈 곳이 아직 **남는 상태**일 때만 고른 것으로 친다 — 고른 뒤 그 상태도 지웠을 수 있다. */
+  const targetOf = (id: string) => (moveTo[id] && keptIds.has(moveTo[id]) ? moveTo[id] : '')
+  const unresolved = removedSaved.filter((s) => strandedOf(s.id!) > 0 && !targetOf(s.id!))
+  const unresolvedIssues = unresolved.reduce((n, s) => n + strandedOf(s.id!), 0)
+  // 이슈 수를 모르면 지우지 않는다(기획서 §6 «삭제 시 이동 대상 판단 불가 → 삭제 잠금»)
+  const countsUnknown = removedSaved.length > 0 && impact === null
 
   const move = useCallback((from: number, to: number) => {
     if (to < 0 || to >= rows.length) return
@@ -358,15 +388,24 @@ function StatusesTab({ projectId }: { projectId: string }) {
   }
 
   const save = async () => {
-    if (noDone || saving) return
+    if (noDone || saving || version === null || unresolved.length > 0 || countsUnknown) return
     setSaving(true); setFailed(false); setOk(false)
+    // 지우는 상태에 대해 고른 것만 보낸다
+    const chosen = Object.fromEntries(
+      removedSaved.map((s) => [s.id!, targetOf(s.id!)] as const).filter(([, to]) => !!to),
+    )
     try {
-      const next = await api.put<StatusRow[]>(`/api/projects/${projectId}/statuses`, { statuses: rows, version })
-      setRows(next); setSaved(next); setVersion((v) => v + 1); setImpact(null); setOk(true)
+      const next = await api.put<StatusRow[]>(`/api/projects/${projectId}/statuses`, { statuses: rows, version, moveTo: chosen })
+      // 서버는 저장 한 번에 판을 하나 올린다 — 내가 올린 판을 그대로 따라간다
+      setRows(next); setSaved(next); setVersion((v) => (v === null ? v : v + 1)); setMoveTo({}); setImpact(null); setOk(true)
     } catch (e) {
       const err = e as ApiError
-      if (saved) setRows(saved)
-      if (err.isOffline) setOffline(true); else setFailed(true)
+      if (err.isOffline) { if (saved) setRows(saved); setOffline(true) }
+      else {
+        // 값을 되돌리고 **지금 서버의 것**을 다시 읽는다 — 남이 먼저 저장했으면 그 버전으로 맞춘다
+        setFailed(true)
+        void reload()
+      }
     } finally { setSaving(false) }
   }
 
@@ -374,82 +413,92 @@ function StatusesTab({ projectId }: { projectId: string }) {
     return offline ? <OfflineBanner /> : <div className="h-40 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />
   }
 
-  const strandedFor = (id?: string) =>
-    id ? impact?.strandedIssues.filter((s) => s.statusId === id).length ?? 0 : 0
-
   return (
     <div className="flex flex-col gap-4">
       {offline && <OfflineBanner />}
       {failed && <SaveError />}
 
       <div className="overflow-hidden rounded-lg border border-border bg-card">
-        {rows.map((r, i) => {
-          const stranded = strandedFor(r.id)
-          return (
-            <div
-              key={r.id ?? `new-${i}`}
-              draggable={!offline}
-              onDragStart={() => setDrag(i)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => { if (drag !== null && drag !== i) move(drag, i); setDrag(null) }}
-              className={cn(
-                'flex items-center gap-2 border-b border-line px-3 py-2 last:border-b-0',
-                drag === i && 'opacity-50',
-              )}
+        {rows.map((r, i) => (
+          <div
+            key={r.id ?? `new-${i}`}
+            draggable={!offline}
+            onDragStart={() => setDrag(i)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={() => { if (drag !== null && drag !== i) move(drag, i); setDrag(null) }}
+            className={cn(
+              'flex items-center gap-2 border-b border-line px-3 py-2 last:border-b-0',
+              drag === i && 'opacity-50',
+            )}
+          >
+            <span className="cursor-grab select-none px-1 text-ink-secondary" aria-hidden="true">⠿</span>
+
+            <input
+              value={r.name}
+              onChange={(e) => patch(i, { name: e.target.value })}
+              disabled={offline}
+              aria-label={`상태 ${i + 1} 이름`}
+              className="min-w-0 flex-1 rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50"
+            />
+
+            <select
+              value={r.category}
+              onChange={(e) => patch(i, { category: e.target.value as StatusCategory })}
+              disabled={offline}
+              aria-label={`상태 ${i + 1} 범주`}
+              className="flex-none rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50"
             >
-              <span className="cursor-grab select-none px-1 text-ink-secondary" aria-hidden="true">⠿</span>
+              {CATEGORY.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
 
-              <input
-                value={r.name}
-                onChange={(e) => patch(i, { name: e.target.value })}
-                disabled={offline}
-                aria-label={`상태 ${i + 1} 이름`}
-                className="min-w-0 flex-1 rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50"
-              />
+            {/* 드래그에는 반드시 메뉴 대체 경로가 붙는다 (포스트모템 G-6) */}
+            <button
+              onClick={() => move(i, i - 1)} disabled={i === 0 || offline}
+              aria-label={`${r.name} 위로`}
+              className="flex-none rounded-md px-1.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-30"
+            >위로</button>
+            <button
+              onClick={() => move(i, i + 1)} disabled={i === rows.length - 1 || offline}
+              aria-label={`${r.name} 아래로`}
+              className="flex-none rounded-md px-1.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-30"
+            >아래로</button>
 
-              <select
-                value={r.category}
-                onChange={(e) => patch(i, { category: e.target.value as StatusCategory })}
-                disabled={offline}
-                aria-label={`상태 ${i + 1} 범주`}
-                className="flex-none rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50"
-              >
-                {CATEGORY.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-              </select>
-
-              {/* 드래그에는 반드시 메뉴 대체 경로가 붙는다 (포스트모템 G-6) */}
-              <button
-                onClick={() => move(i, i - 1)} disabled={i === 0 || offline}
-                aria-label={`${r.name} 위로`}
-                className="flex-none rounded-md px-1.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-30"
-              >위로</button>
-              <button
-                onClick={() => move(i, i + 1)} disabled={i === rows.length - 1 || offline}
-                aria-label={`${r.name} 아래로`}
-                className="flex-none rounded-md px-1.5 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-30"
-              >아래로</button>
-
-              {stranded > 0 ? (
-                /*
-                  이동 대상 드롭다운은 그리지 않는다 — 저장 페이로드에 `moveTo` 가 없다.
-                  그래서 문구도 «어디로 옮길지 먼저 고르세요» 라고 하면 안 된다.
-                  여기에 고를 자리가 없으니, 그건 있지도 않은 컨트롤을 찾게 만드는 말이다.
-                  좁은 줄에서 밀려나지 않게 `flex-none` 도 뗀다.
-                */
-                <span className="flex min-w-0 items-start gap-1 text-label text-warning">
-                  <Icon paths={icons.warning} size={13} className="mt-0.5 flex-none" />
-                  <span>이슈 {stranded}건이 여기 있어 지울 수 없습니다. 보드에서 먼저 옮기세요.</span>
-                </span>
-              ) : (
-                <button
-                  onClick={() => remove(i)} disabled={offline}
-                  className="flex-none rounded-md px-1.5 py-1 text-label text-danger hover:bg-danger-surface disabled:opacity-30"
-                >삭제</button>
-              )}
-            </div>
-          )
-        })}
+            <button
+              onClick={() => remove(i)} disabled={offline}
+              className="flex-none rounded-md px-1.5 py-1 text-label text-danger hover:bg-danger-surface disabled:opacity-30"
+            >삭제</button>
+          </div>
+        ))}
       </div>
+
+      {/*
+        **지운 상태에 이슈가 남아 있으면 옮길 곳부터 고른다**(R-7 · 기획서 §6 판정 · §7 «삭제 확인»).
+        고르지 않으면 저장이 잠긴다 — 갈 곳 없는 이슈를 만들어 놓고 저장됐다고 하지 않는다.
+        옮길 곳은 **남는 상태**만이다(새로 만드는 상태는 아직 id 가 없어 서버가 받지 않는다).
+      */}
+      {removedSaved.filter((s) => strandedOf(s.id!) > 0).map((s) => {
+        const n = strandedOf(s.id!)
+        const labelId = `move-to-${s.id}`
+        return (
+          <div key={s.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2">
+            <Icon paths={icons.warning} size={14} className="flex-none text-warning" />
+            <span className="font-medium text-body-sm text-foreground line-through">{s.name}</span>
+            <span id={labelId} className="min-w-0 flex-1 text-body-sm text-warning">
+              이 상태에 이슈 {n}건이 있습니다. 어디로 옮길지 먼저 고르세요.
+            </span>
+            <select
+              value={targetOf(s.id!)}
+              onChange={(e) => { setMoveTo((m) => ({ ...m, [s.id!]: e.target.value })); setOk(false) }}
+              disabled={offline}
+              aria-labelledby={labelId}
+              className="flex-none rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50"
+            >
+              <option value="" disabled>—</option>
+              {rows.filter((r) => r.id).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+          </div>
+        )
+      })}
 
       <div>
         <button
@@ -475,10 +524,11 @@ function StatusesTab({ projectId }: { projectId: string }) {
           <p className="m-0 text-body-sm text-foreground">
             저장하면 보드의 열이 {impact.columnsBefore} → {impact.columnsAfter}개가 됩니다.
           </p>
-          {impact.strandedIssues.length > 0 && (
+          {/* 옮길 곳을 고른 이슈는 갈 곳이 생긴 것이다 — 아직 못 고른 것만 센다 */}
+          {unresolvedIssues > 0 && (
             <p className="m-0 mt-1 flex items-center gap-1 text-body-sm text-danger">
               <Icon paths={icons.warning} size={14} className="flex-none" />
-              이슈 {impact.strandedIssues.length}건이 갈 곳이 없어집니다.
+              이슈 {unresolvedIssues}건이 갈 곳이 없어집니다.
             </p>
           )}
         </div>
@@ -487,7 +537,7 @@ function StatusesTab({ projectId }: { projectId: string }) {
       <div className="flex items-center gap-3">
         <button
           onClick={() => void save()}
-          disabled={saving || offline || noDone || !dirty}
+          disabled={saving || offline || noDone || !dirty || version === null || unresolved.length > 0 || countsUnknown}
           className="rounded-md bg-accent px-4 py-2 text-body font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
         >
           {saving ? '저장 중' : '저장'}

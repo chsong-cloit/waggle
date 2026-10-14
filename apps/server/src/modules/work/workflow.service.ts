@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { checkTransitionRules } from './work-rules.js'
+import { rejectInvalid } from './guards.js'
 
 /**
  * 워크플로 서비스 — `project-settings` 워크플로 탭(R-22~R-25).
@@ -53,7 +55,19 @@ export class WorkflowService {
     }
   }
 
-  /** `PUT /api/projects/:id/workflow` — 전체 워크플로 저장 */
+  /**
+   * `PUT /api/projects/:id/workflow` — 전체 워크플로 저장.
+   *
+   * **한 덩어리로 바꾼다.** 예전에는 전이를 다 지운 뒤 하나씩 만들었는데 트랜잭션이 없어서,
+   * 중간에 한 줄이 실패하면 지운 것만 남았다 — 보드에서 카드를 한 칸도 못 옮기는 프로젝트가
+   * 「저장 실패」 한 줄과 함께 생겼다.
+   *
+   * 들어온 줄은 먼저 다 본다:
+   * - 시작·도착이 **이 프로젝트의 상태**인가 — 남의 상태 id 로 만든 전이는 이 보드 어디서도
+   *   탈 수 없고, 예전 중복 검사는 프로젝트를 안 봐서 남의 전이를 «이미 있음»으로 셌다
+   * - 조건·검사·후처리가 **실행기가 아는 종류**인가(`work-rules.ts` 의 목록) — 모르는 것을
+   *   저장해 두면 실행 때 조용히 통과하거나 아무 일도 안 했다
+   */
   async put(projectId: string, body: {
     transitions: Array<{
       id?: string
@@ -65,29 +79,52 @@ export class WorkflowService {
       postFunctions?: Array<{ type: string; field?: string; value?: unknown }>
     }>
   }) {
-    // 기존 전이 삭제 후 재생성 — 단순하지만 확실한 방식
-    await this.prisma.transition.deleteMany({ where: { projectId } })
-
-    for (const t of body.transitions) {
-      // 중복 전이 검사 — 같은 from→to 조합
-      const existing = await this.prisma.transition.findFirst({
-        where: { fromStatusId: t.fromStatusId, toStatusId: t.toStatusId },
-      })
-      if (existing) continue
-
-      await this.prisma.transition.create({
-        data: {
-          id: ulid(),
-          projectId,
-          fromStatusId: t.fromStatusId,
-          toStatusId: t.toStatusId,
-          name: t.name,
-          conditions: t.conditions ?? [],
-          validators: t.validators ?? [],
-          postFunctions: (t.postFunctions ?? []) as any,
-        },
-      })
+    if (!Array.isArray(body?.transitions)) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '전이 목록이 없습니다.' })
     }
+
+    const statuses = await this.prisma.status.findMany({ where: { projectId }, select: { id: true, name: true } })
+    const statusIds = new Set(statuses.map((s) => s.id))
+
+    const rows: Array<{
+      fromStatusId: string; toStatusId: string; name: string
+      conditions: unknown[]; validators: unknown[]; postFunctions: unknown[]
+    }> = []
+    // 같은 시작→도착은 한 줄뿐이다(DB 유일 제약도 프로젝트 단위). 먼저 온 줄을 쓴다.
+    const seen = new Set<string>()
+    for (const t of body.transitions) {
+      if (!statusIds.has(t?.fromStatusId) || !statusIds.has(t?.toStatusId)) {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '이 프로젝트에 없는 상태를 잇는 전이가 있습니다.' })
+      }
+      const name = typeof t.name === 'string' ? t.name.trim() : ''
+      if (!name) {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '이름이 빈 전이가 있습니다.' })
+      }
+      const { conditions, validators, postFunctions } = rejectInvalid(() => checkTransitionRules(name, t))
+
+      const pair = `${t.fromStatusId}>${t.toStatusId}`
+      if (seen.has(pair)) continue
+      seen.add(pair)
+      rows.push({ fromStatusId: t.fromStatusId, toStatusId: t.toStatusId, name, conditions, validators, postFunctions })
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.transition.deleteMany({ where: { projectId } })
+      if (rows.length > 0) {
+        await tx.transition.createMany({
+          data: rows.map((r) => ({
+            id: ulid(),
+            projectId,
+            fromStatusId: r.fromStatusId,
+            toStatusId: r.toStatusId,
+            name: r.name,
+            conditions: r.conditions as any,
+            validators: r.validators as any,
+            postFunctions: r.postFunctions as any,
+          })),
+        })
+      }
+    })
 
     return this.get(projectId)
   }
@@ -129,50 +166,5 @@ export class WorkflowService {
           ? `이슈 ${totalAffected}건의 상태가 바뀝니다.`
           : '영향을 받는 이슈가 없습니다.',
     }
-  }
-
-  /** 조건 평가 — 역할/담당 본인/보고자 본인 (AND 결합) */
-  evaluateConditions(conditions: Array<{ type: string; role?: string }>, context: { userRole: string; isAssignee: boolean; isReporter: boolean }): boolean {
-    for (const c of conditions) {
-      if (c.type === 'role' && c.role) {
-        if (context.userRole !== c.role) return false
-      }
-      if (c.type === 'assignee_self' && !context.isAssignee) return false
-      if (c.type === 'reporter_self' && !context.isReporter) return false
-    }
-    return true
-  }
-
-  /** 검증 실행 — 필수 필드/하위 완료/완료 조건 대조 */
-  evaluateValidators(validators: Array<{ type: string; field?: string; message?: string }>, issue: any): Array<{ validator: string; message: string; goTo?: { kind: string; ref: string } }> {
-    const failures: Array<{ validator: string; message: string; goTo?: { kind: string; ref: string } }> = []
-
-    for (const v of validators) {
-      if (v.type === 'field_required' && v.field) {
-        const value = (issue as any)[v.field]
-        if (value === null || value === undefined || value === '') {
-          failures.push({
-            validator: v.type,
-            message: v.message ?? `${v.field}이(가) 필요합니다.`,
-            goTo: { kind: 'field', ref: v.field },
-          })
-        }
-      }
-      if (v.type === 'subtasks_done') {
-        // 하위 이슈가 모두 완료 상태인지 — 3순위에서는 간단히 통과
-      }
-      if (v.type === 'dod_checked') {
-        const dod = (issue.dod as any[]) ?? []
-        if (dod.length > 0 && !dod.every((d) => d.checked)) {
-          failures.push({
-            validator: v.type,
-            message: v.message ?? '완료 조건이 모두 체크되지 않았습니다.',
-            goTo: { kind: 'field', ref: 'dod' },
-          })
-        }
-      }
-    }
-
-    return failures
   }
 }

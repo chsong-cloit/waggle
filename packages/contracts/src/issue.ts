@@ -51,11 +51,22 @@ export const SIZES = [1, 2, 3, 5, 8, 13, 21] as const
 export const Priority = z.enum(['highest', 'high', 'normal', 'low', 'lowest'])
 export type Priority = z.infer<typeof Priority>
 
+/**
+ * 프로젝트 키 — 이슈 키(`WGL-142`)의 **앞부분**이다.
+ *
+ * 두 규칙을 한 줄에서 만든다. 프로젝트를 만들 때 받은 키가 이슈 키 규칙에 안 맞으면
+ * 그 프로젝트에서 나온 이슈가 전부 `Issue` 파싱에 실패한다 — 만들 때는 통과하고
+ * 쓸 때마다 깨지는 키가 생긴다.
+ */
+const PROJECT_KEY_BODY = '[A-Z][A-Z0-9]{1,9}'
+export const PROJECT_KEY_RE = new RegExp(`^${PROJECT_KEY_BODY}$`)
+export const ISSUE_KEY_RE = new RegExp(`^${PROJECT_KEY_BODY}-\\d+$`)
+
 export const Issue = z
   .object({
     id: Ulid,
     /** 대화·커밋에서 이슈를 지목하는 짧은 이름. **재사용하지 않는다.** */
-    key: z.string().regex(/^[A-Z][A-Z0-9]{1,9}-\d+$/),
+    key: z.string().regex(ISSUE_KEY_RE),
     type: IssueType,
     level: IssueLevel,
     title: z.string().min(1).max(200),

@@ -422,6 +422,18 @@ interface PlanCandidate {
 }
 
 /**
+ * 후보가 비었을 때의 한 줄. **AI 호출이 깨진 것과 낼 게 없었던 것은 다르다** —
+ * 서버가 `reason` 으로 갈래를 준다. 문구는 에픽·이슈 쪼개기의 같은 사유와 같다.
+ */
+function planEmptyReason(reason?: string): string {
+  switch (reason) {
+    case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
+    case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
+    default: return '쪼갤 것을 찾지 못했습니다. 조금 더 구체적으로 적어 보세요.'
+  }
+}
+
+/**
  * 스프린트 스토리 짜기 — **말한 대로 쪼개고, 사람이 승인한 것만 만든다.**
  *
  * 계획은 회의에서 말로 정해진다. 그걸 옮겨 적는 사람이 여기 앉아 있으므로 «누가 뭘
@@ -452,14 +464,14 @@ function PlanSprint({
     if (!said || busy) return
     setBusy(true); setErr(null)
     try {
-      const res = await api.post<{ runId: string; candidates: PlanCandidate[] }>(
+      const res = await api.post<{ runId: string; candidates: PlanCandidate[]; reason?: string }>(
         `/api/sprints/${sprintId}/plan`, { instruction: said },
       )
       setCandidates(res.candidates)
       setRunId(res.runId)
       // 이미 있는 것과 제목이 같은 후보는 꺼 둔다 — 같은 일을 두 번 만들지 않는다
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
-      if (res.candidates.length === 0) setErr('쪼갤 것을 찾지 못했습니다. 조금 더 구체적으로 적어 보세요.')
+      if (res.candidates.length === 0) setErr(planEmptyReason(res.reason))
     } catch (e) {
       setErr((e as ApiError).text)
     } finally { setBusy(false) }

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { RuleRunnerService } from '../automation/rule-runner.service.js'
 
 /**
  * 에픽 서비스 — `epics` 화면(R-12 · R-13 · R-14).
@@ -11,7 +12,10 @@ import { PrismaService } from '../../prisma.service.js'
  */
 @Injectable()
 export class EpicService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly rules: RuleRunnerService,
+  ) {}
 
   /** `GET /api/epics?from=&to=` — 시간축 로드 */
   async list(projectId: string, from?: string, to?: string) {
@@ -73,6 +77,16 @@ export class EpicService {
     const project = await this.prisma.project.findUnique({ where: { id: projectId } })
     if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
+    // 고칠 때 막는 것을 만들 때도 막는다 — 제목 없는 에픽은 타임라인에 이름 없는 막대가 된다.
+    const cleanTitle = typeof title === 'string' ? title.trim() : ''
+    if (!cleanTitle) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '에픽 제목은 비울 수 없습니다.',
+        detail: '에픽 제목은 비울 수 없습니다.',
+      })
+    }
+
     const key = await this.nextKey(projectId, project.key)
     const id = ulid()
 
@@ -83,12 +97,26 @@ export class EpicService {
         key,
         typeKey: 'epic',
         level: 'epic',
-        title,
+        title: cleanTitle,
         descript: description?.trim() ? description.trim() : '',
         reporterId: actorId,
         dod: [],
       },
     })
+
+    // 에픽도 이슈 한 건이다 — 이슈 생성과 **같이** 활동에 남기고 «이슈가 생기면» 규칙을 물린다.
+    // 예전에는 이 길만 둘 다 빠져, 에픽의 활동 이력은 «만들어짐» 없이 시작했다.
+    await this.prisma.activity.create({
+      data: {
+        id: ulid(),
+        issueId: id,
+        actorKind: 'human',
+        actorId,
+        field: 'created',
+        after: { key: epic.key, title: epic.title },
+      },
+    })
+    this.rules.fire({ kind: 'issue.created', issueId: id, projectId })
 
     return { id: epic.id, key: epic.key, title: epic.title }
   }

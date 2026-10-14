@@ -1,7 +1,10 @@
-import { Controller, Get, Patch, Put, Post, Delete, Body, Param } from '@nestjs/common'
+import { Controller, Get, Patch, Put, Post, Delete, Body, Param, Req } from '@nestjs/common'
+import type { FastifyRequest } from 'fastify'
+import { PrismaService } from '../../prisma.service.js'
 import { ProjectService } from './project.service.js'
 import { StatusService } from './status.service.js'
 import { WorkflowService } from './workflow.service.js'
+import { assertLeadOrAdmin } from './guards.js'
 import type { StatusCategory } from '@waggle/contracts'
 
 /**
@@ -15,11 +18,18 @@ export class ProjectController {
     private readonly projectSvc: ProjectService,
     private readonly statusSvc: StatusService,
     private readonly workflowSvc: WorkflowService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** 이 프로젝트가 «어떻게 굴러가는지»를 바꾸는 쓰기 — 팀장·관리자만. */
+  private leadOnly(req: FastifyRequest): Promise<void> {
+    return assertLeadOrAdmin(this.prisma, (req as any).userId as string, '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.')
+  }
 
   /** `POST /api/projects` — 새 프로젝트 (기본 상태 3개 자동) */
   @Post('projects')
-  async createProject(@Body() body: { name: string; key: string }) {
+  async createProject(@Req() req: FastifyRequest, @Body() body: { name: string; key: string }) {
+    await this.leadOnly(req)
     return this.projectSvc.create(body)
   }
 
@@ -31,7 +41,8 @@ export class ProjectController {
 
   /** `PATCH /api/projects/:id` — 일반 편집 */
   @Patch('projects/:id')
-  async patch(@Param('id') id: string, @Body() body: { name?: string; description?: string; version: number }) {
+  async patch(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { name?: string; description?: string; version: number }) {
+    await this.leadOnly(req)
     return this.projectSvc.patch(id, body)
   }
 
@@ -41,16 +52,22 @@ export class ProjectController {
     return this.statusSvc.list(id)
   }
 
-  /** `PUT /api/projects/:id/statuses` — 상태 일괄 저장 */
+  /**
+   * `PUT /api/projects/:id/statuses` — 상태 일괄 저장.
+   * 이슈가 남은 상태를 지우려면 `moveTo`(지우는 상태 id → 옮겨 갈 상태 id)를 함께 보낸다.
+   */
   @Put('projects/:id/statuses')
   async putStatuses(
+    @Req() req: FastifyRequest,
     @Param('id') id: string,
     @Body() body: {
       statuses: Array<{ id?: string; name: string; category: StatusCategory; order: number }>
       version: number
+      moveTo?: Record<string, string>
     },
   ) {
-    return this.statusSvc.replace(id, body)
+    await this.leadOnly(req)
+    return this.statusSvc.replace(id, body, (req as any).userId as string)
   }
 
   /** `POST /api/projects/:id/statuses/impact` — 저장 전 영향 요약 */
@@ -72,7 +89,8 @@ export class ProjectController {
 
   /** `PUT /api/projects/:id/workflow` — 워크플로 저장 */
   @Put('projects/:id/workflow')
-  async putWorkflow(@Param('id') id: string, @Body() body: any) {
+  async putWorkflow(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    await this.leadOnly(req)
     return this.workflowSvc.put(id, body)
   }
 

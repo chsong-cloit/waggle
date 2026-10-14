@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req, Res } from '@nestjs/common'
+import { Controller, Get, Post, Patch, Delete, HttpCode, Body, Param, Query, Req, Res, UnprocessableEntityException } from '@nestjs/common'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type { QueryNode } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
@@ -11,6 +11,9 @@ import { QueryService } from './query.service.js'
 import { SavedFilterService } from './saved-filter.service.js'
 import { SprintService } from './sprint.service.js'
 import { currentProjectId } from '../../current-project.js'
+import { assertLeadOrAdmin } from './guards.js'
+import { downloadDisposition } from './work-rules.js'
+
 
 /**
  * 이슈 컨트롤러 — `issues` · `issue` · `board` 화면.
@@ -36,6 +39,11 @@ export class IssueController {
 
   private actorId(req: FastifyRequest): string {
     return (req as any).userId as string
+  }
+
+  /** 스프린트를 만들고·시작하고·닫고·고치고·지우는 것은 팀장·관리자만. */
+  private sprintManager(req: FastifyRequest): Promise<void> {
+    return assertLeadOrAdmin(this.prisma, this.actorId(req), '스프린트는 팀장·관리자만 관리할 수 있습니다.')
   }
 
   // ===== 이슈 CRUD =====
@@ -106,7 +114,7 @@ export class IssueController {
 
   @Delete('issues/:id')
   async remove(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { subtaskAction: 'detach' | 'delete'; confirmKey: string }) {
-    await this.issues.remove(id, body.subtaskAction, body.confirmKey, this.actorId(req))
+    await this.issues.remove(id, body?.subtaskAction, body?.confirmKey, this.actorId(req))
     return { ok: true }
   }
 
@@ -191,18 +199,21 @@ export class IssueController {
   }
 
   @Delete('attachments/:id')
-  async removeAttachment(@Param('id') id: string) {
-    await this.attachments.remove(id)
+  async removeAttachment(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.attachments.remove(id, this.actorId(req))
     return { ok: true }
   }
 
   /** 파일을 **파일로** 내려준다 — JSON 으로 감싸면 브라우저가 열 수 없다. */
   @Get('attachments/:id')
-  async downloadAttachment(@Param('id') id: string, @Res() reply: FastifyReply) {
-    const file = await this.attachments.download(id)
+  async downloadAttachment(@Req() req: FastifyRequest, @Param('id') id: string, @Res() reply: FastifyReply) {
+    const file = await this.attachments.download(id, this.actorId(req))
+    // 올린 사람이 적은 형식을 그대로 inline 으로 내주지 않는다 — 판정은 `downloadDisposition` 한 곳.
+    const { contentType, inline } = downloadDisposition(file.mimeType)
     void reply
-      .header('content-type', file.mimeType)
-      .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
+      .header('content-type', contentType)
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
       .send(file.data)
   }
 
@@ -309,28 +320,39 @@ export class IssueController {
   }
 
   @Post('sprints')
-  async createSprint(@Body() body: any) {
-    return this.sprints.create(await this.projectId(), body)
+  async createSprint(@Req() req: FastifyRequest, @Body() body: any) {
+    await this.sprintManager(req)
+    return this.sprints.create(await this.projectId(), body, this.actorId(req))
   }
 
   @HttpCode(200)
   @Post('sprints/:id/start')
-  async startSprint(@Param('id') id: string) {
-    await this.sprints.start(id)
+  async startSprint(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.sprintManager(req)
+    await this.sprints.start(id, this.actorId(req))
     return { ok: true }
   }
 
   @HttpCode(200)
   @Post('sprints/:id/close')
-  async closeSprint(@Param('id') id: string, @Body() body: any) {
-    await this.sprints.close(id, body)
+  async closeSprint(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    await this.sprintManager(req)
+    await this.sprints.close(id, body, this.actorId(req))
     return { ok: true }
   }
 
   @Get('board')
-  async board(@Query('sprintId') sprintId: string, @Query('swimlane') swimlane?: string, @Query('filters') filtersStr?: string) {
-    const filters = filtersStr ? JSON.parse(filtersStr) : undefined
-    return this.sprints.board(await this.projectId(), sprintId, swimlane, filters)
+  async board(@Query('sprintId') sprintId?: string, @Query('swimlane') swimlane?: string, @Query('filters') filtersStr?: string) {
+    // 못 읽는 조건은 500 이 아니라 «입력을 확인해 주세요»다.
+    let filters: unknown
+    if (filtersStr) {
+      try {
+        filters = JSON.parse(filtersStr)
+      } catch {
+        throw new UnprocessableEntityException({ code: 'validation_failed', message: '보드 조건을 읽을 수 없습니다.' })
+      }
+    }
+    return this.sprints.board(await this.projectId(), sprintId || undefined, swimlane, filters)
   }
 
   // ===== P5: 이슈 AI·질의 =====
@@ -370,13 +392,15 @@ export class IssueController {
   }
 
   @Patch('sprints/:id')
-  async patchSprint(@Param('id') id: string, @Body() body: { name?: string; goal?: string; startsOn?: string; endsOn?: string }) {
-    return this.sprints.update(id, body)
+  async patchSprint(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { name?: string; goal?: string; startsOn?: string; endsOn?: string }) {
+    await this.sprintManager(req)
+    return this.sprints.update(id, body, this.actorId(req))
   }
 
   @Delete('sprints/:id')
-  async removeSprint(@Param('id') id: string) {
-    return this.sprints.remove(id)
+  async removeSprint(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.sprintManager(req)
+    return this.sprints.remove(id, this.actorId(req))
   }
 
   @Get('sprints/:id/incomplete')

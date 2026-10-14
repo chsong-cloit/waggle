@@ -307,7 +307,11 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
                     value={c.type}
                     onChange={(e) => {
                       const next = [...selected.conditions]
-                      next[i] = { ...c, type: e.target.value }
+                      // 역할 칸은 고르기 전에도 «관리자»를 보여 준다 — 보이는 값을 실제로 담는다.
+                      // 안 담으면 저장이 «역할이 없다»로 거절된다.
+                      next[i] = e.target.value === 'role'
+                        ? { ...c, type: e.target.value, role: c.role ?? 'admin' }
+                        : { ...c, type: e.target.value }
                       updateTransition(selectedIdx, { conditions: next })
                     }}
                     aria-label={`조건 ${i + 1}`}
@@ -363,7 +367,10 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
                     value={v.type}
                     onChange={(e) => {
                       const next = [...selected.validators]
-                      next[i] = { ...v, type: e.target.value }
+                      // 칸 선택은 고르기 전에도 «담당»을 보여 준다 — 보이는 값을 실제로 담는다.
+                      next[i] = e.target.value === 'field_required'
+                        ? { ...v, type: e.target.value, field: v.field ?? 'assigneeId' }
+                        : { ...v, type: e.target.value }
                       updateTransition(selectedIdx, { validators: next })
                     }}
                     aria-label={`검사 ${i + 1}`}
