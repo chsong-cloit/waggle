@@ -703,9 +703,11 @@ function DetailPanel({ epic, epics, aiConnected, offline, onChanged, onClose }: 
       **쓴 것은 썼다고 남긴다.** 반영은 에픽 PATCH 로 하므로 서버는 그 초안이
       쓰였는지 모른다 — 남기지 않으면 되짚기가 영영 «반영 안 됨»이라고 적는다.
       실패해도 반영을 되돌리지 않는다: 기록이 안 남은 것이 반영을 취소할 이유는 아니다.
+      다만 **숨기지는 않는다** — 조용히 삼키면 되짚기의 «반영 안 됨»이 거짓인 줄 아무도 모른다.
     */
     if (draft && d.artifactId) {
-      void api.post(`/api/runs/${draft.runId}/artifacts/${d.artifactId}/accept`, {}).catch(() => undefined)
+      void api.post(`/api/runs/${draft.runId}/artifacts/${d.artifactId}/accept`, {})
+        .catch((e) => setSaveError((e as ApiError).text))
     }
     dismissDraft(d.field)
   }

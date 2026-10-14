@@ -25,6 +25,9 @@ import { normalizeSplitItem, splitItemRule, type SplitItem } from './split-promp
 import { docBudget, selectDocContext } from '../llm/doc-selector.js'
 import { reportLabel, type DocContextReport } from '../llm/doc-context.js'
 
+/** 쪼개기로 만든 것을 되돌릴 수 있는 시간 — 화면의 «되돌리기» 토스트와 같은 10초. */
+const UNDO_TTL_MS = 10_000
+
 /**
  * 이슈 AI 서비스 — «AI로 하위 이슈 쪼개기».
  *
@@ -66,6 +69,10 @@ export class IssueAiService {
       grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
       duplicateOf?: string
     }>
+    /** 후보가 비었을 때 **왜** 비었는가 — 에픽 쪼개기와 같은 갈래(`no_sections`·`llm_failed`·`unparsable`·`no_cites`·`empty`). */
+    reason?: string
+    /** 후보는 나왔는데 근거를 못 대 버린 건수. `reason === 'no_cites'` 일 때만 뜻이 있다. */
+    dropped?: number
   }> {
     const issue = await this.mustBeSplittable(issueId)
 
@@ -90,19 +97,20 @@ export class IssueAiService {
       actorId,
       input: { issueTitle: issue.title, instruction: instruction ?? null } as any,
     })
-    // 팀 문서를 무엇을 싣고 무엇을 목록으로만 뒀는지 — 「왜 그 문서를 안 봤나」의 답이다.
-    await this.runs.recordStep(runId, reportLabel(report), report)
+    return this.closing(runId, async () => {
+      // 팀 문서를 무엇을 싣고 무엇을 목록으로만 뒀는지 — 「왜 그 문서를 안 봤나」의 답이다.
+      await this.runs.recordStep(runId, reportLabel(report), report)
 
-    // 근거가 없으면 후보도 만들지 않는다(R-87). 여기서 LLM 을 부르면 그 결과는
-    // 이 이슈가 아니라 모델의 사전학습 지식이고, 화면에서는 구분되지 않는다.
-    if (sections.length === 0) {
-      await this.runs.completeRun(runId)
-      return { runId, candidates: [] }
-    }
+      // 근거가 없으면 후보도 만들지 않는다(R-87). 여기서 LLM 을 부르면 그 결과는
+      // 이 이슈가 아니라 모델의 사전학습 지식이고, 화면에서는 구분되지 않는다.
+      if (sections.length === 0) {
+        await this.runs.completeRun(runId)
+        return { runId, candidates: [], reason: 'no_sections' }
+      }
 
-    const said = instruction?.trim()
-    const dod = Array.isArray(issue.dod) ? (issue.dod as Array<{ text?: string }>) : []
-    const prompt = `다음 이슈를 하위 이슈로 쪼개세요. 하위 이슈는 **한 사람이 하루이틀 안에 끝낼 수 있는 실행 단위**입니다. 3~6건이면 충분합니다.
+      const said = instruction?.trim()
+      const dod = Array.isArray(issue.dod) ? (issue.dod as Array<{ text?: string }>) : []
+      const prompt = `다음 이슈를 하위 이슈로 쪼개세요. 하위 이슈는 **한 사람이 하루이틀 안에 끝낼 수 있는 실행 단위**입니다. 3~6건이면 충분합니다.
 
 ${CITE_RULE}
 ${said ? `\n사용자가 이 이슈에 대해 이렇게 적었습니다. **이 뜻을 그대로 살려 쪼개세요.**\n"""${said}"""\n` : ''}
@@ -123,61 +131,72 @@ ${existing.map((c) => `- ${c.key}: ${c.title}`).join('\n') || '(없음)'}
 JSON 만 출력하세요.
 형식: {"subtasks":[{"title":"...","description":"...","dod":["...","..."],"size":2,"cites":[1,2]}]}`
 
-    let raw: unknown[] = []
-    try {
-      // 붙어 있는 스크린샷을 **모델도 본다.** 「이 화면 이상해요」가 가장 흔한 버그 신고
-      // 방식인데, 지금까지 그 그림은 사람만 봤다.
-      const answer = await this.runs.callLlm(actorId, prompt, undefined, await this.images(issueId))
-      const parsed = extractJson(answer)
-      const list = Array.isArray(parsed)
-        ? parsed
-        : (parsed as { subtasks?: unknown; issues?: unknown } | null)?.subtasks
-          ?? (parsed as { issues?: unknown } | null)?.issues
-      if (Array.isArray(list)) raw = list
-    } catch {
-      // 호출·파싱 실패 → 빈 후보. 지어낸 후보를 채우지 않는다.
-    }
-
-    // 근거를 못 댄 후보는 버린다 — 목록에 남으면 사용자가 «근거 없음»인 줄 모르고 그대로 만든다.
-    const cited = raw
-      .map((c: any) => ({ item: normalizeSplitItem(c), cites: resolveCites(c?.cites, sections) }))
-      .filter(({ item, cites }) => item.title !== '' && cites.length > 0)
-
-    if (cited.length === 0) {
-      await this.runs.completeRun(runId)
-      return { runId, candidates: [] }
-    }
-
-    const saved = await this.runs.createArtifact(
-      runId,
-      'candidate',
-      { candidates: cited.map((c) => c.item) } as any,
-      toGrounds(dedupeSections(cited.flatMap((c) => c.cites))),
-    )
-    /*
-      후보별 칩은 방금 저장한 근거 행을 가리켜야 한다 — 별도 id 를 지어내면 칩을 눌러도
-      원문이 열리지 않는다. 되찾는 키는 **저장할 때 쓴 그 변환**(`toGrounds`)으로 만든다:
-      refId 만으로 키를 잡으면 사용자 입력 절과 이 이슈 절이 같은 이슈 id 를 써서 서로를 덮는다.
-    */
-    const keyOf = (g: { kind: string; refId: string }) => `${g.kind}:${g.refId}`
-    const byRef = new Map(saved.grounds.map((g) => [keyOf(g), g]))
-
-    const candidates = cited.map(({ item, cites }) => {
-      const dup = existing.find((e) => e.title === item.title)
-      return {
-        ...item,
-        grounds: cites
-          .map((sec) => {
-            const g = byRef.get(keyOf(toGrounds([sec])[0]!))
-            return g ? { ...g, label: groundLabel(sec) } : undefined
-          })
-          .filter((g): g is NonNullable<typeof g> => g !== undefined),
-        ...(dup ? { duplicateOf: dup.key } : {}),
+      /*
+        **호출·형식 실패는 빈 후보가 아니다.** 예전에는 둘 다 «후보 0건»으로 삼키고 실행을
+        «완료»로 닫았다 — 사람은 「낼 게 없었나」로 읽고 같은 요청을 고쳐 쓰며 다시 기다렸다.
+        에픽 쪼개기와 같은 갈래로 나눠 돌려주고, 깨진 호출은 실행을 «실패»로 닫는다.
+      */
+      let raw: unknown[] = []
+      let failure: 'llm_failed' | 'unparsable' | null = null
+      try {
+        // 붙어 있는 스크린샷을 **모델도 본다.** 「이 화면 이상해요」가 가장 흔한 버그 신고
+        // 방식인데, 지금까지 그 그림은 사람만 봤다.
+        const answer = await this.runs.callLlm(actorId, prompt, undefined, await this.images(issueId))
+        const parsed = extractJson(answer)
+        const list = Array.isArray(parsed)
+          ? parsed
+          : (parsed as { subtasks?: unknown; issues?: unknown } | null)?.subtasks
+            ?? (parsed as { issues?: unknown } | null)?.issues
+        if (Array.isArray(list)) raw = list
+        else failure = 'unparsable'
+      } catch {
+        failure = 'llm_failed'
       }
-    })
 
-    await this.runs.completeRun(runId)
-    return { runId, candidates }
+      // 근거를 못 댄 후보는 버린다 — 목록에 남으면 사용자가 «근거 없음»인 줄 모르고 그대로 만든다.
+      const cited = raw
+        .map((c: any) => ({ item: normalizeSplitItem(c), cites: resolveCites(c?.cites, sections) }))
+        .filter(({ item, cites }) => item.title !== '' && cites.length > 0)
+
+      if (cited.length === 0) {
+        const dropped = raw.length
+        const reason = failure ?? (dropped > 0 ? 'no_cites' : 'empty')
+        if (failure) await this.runs.failRun(runId, failure)
+        else await this.runs.completeRun(runId)
+        return { runId, candidates: [], reason, dropped }
+      }
+
+      const saved = await this.runs.createArtifact(
+        runId,
+        'candidate',
+        { candidates: cited.map((c) => c.item) } as any,
+        toGrounds(dedupeSections(cited.flatMap((c) => c.cites))),
+      )
+      /*
+        후보별 칩은 방금 저장한 근거 행을 가리켜야 한다 — 별도 id 를 지어내면 칩을 눌러도
+        원문이 열리지 않는다. 되찾는 키는 **저장할 때 쓴 그 변환**(`toGrounds`)으로 만든다:
+        refId 만으로 키를 잡으면 사용자 입력 절과 이 이슈 절이 같은 이슈 id 를 써서 서로를 덮는다.
+      */
+      const keyOf = (g: { kind: string; refId: string }) => `${g.kind}:${g.refId}`
+      const byRef = new Map(saved.grounds.map((g) => [keyOf(g), g]))
+
+      const candidates = cited.map(({ item, cites }) => {
+        const dup = existing.find((e) => e.title === item.title)
+        return {
+          ...item,
+          grounds: cites
+            .map((sec) => {
+              const g = byRef.get(keyOf(toGrounds([sec])[0]!))
+              return g ? { ...g, label: groundLabel(sec) } : undefined
+            })
+            .filter((g): g is NonNullable<typeof g> => g !== undefined),
+          ...(dup ? { duplicateOf: dup.key } : {}),
+        }
+      })
+
+      await this.runs.completeRun(runId)
+      return { runId, candidates }
+    })
   }
 
   /** `POST /api/issues/:id/split/create` — 고른 N건을 하위 이슈로 만든다(원자적). */
@@ -190,25 +209,48 @@ JSON 만 출력하세요.
 
     // 후보를 실제로 썼다는 사실을 실행에 남긴다 — 되짚기가 「반영 안 됨」이라고
     // 적으면, 나중에 「이 초안을 진짜 썼나」에 기록이 아니라고 답한다.
-    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'candidate')
+    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'candidate', actorId)
 
+    // **만든 사람만** 되돌린다 — 토큰만 있으면 남이 방금 만든 하위 이슈를 보관할 수 있었다.
+    this.sweepUndo()
     const undoToken = ulid()
-    this.undoStore.set(undoToken, { items: created.map((c) => c.id), createdAt: Date.now() })
+    this.undoStore.set(undoToken, { ownerId: actorId, items: created.map((c) => c.id), createdAt: Date.now() })
     return { items: created, undoToken }
   }
 
-  /** `POST /api/issues/split/undo` — 10초 되돌리기. 에픽 쪼개기와 같은 기한이다. */
-  async undo(undoToken: string): Promise<void> {
+  /** `POST /api/issues/split/undo` — 10초 되돌리기. 에픽 쪼개기와 같은 기한·같은 주인 규칙이다. */
+  async undo(undoToken: string, actorId: string): Promise<void> {
+    this.sweepUndo()
     const entry = this.undoStore.get(undoToken)
-    if (!entry || Date.now() - entry.createdAt > 10_000) {
-      this.undoStore.delete(undoToken)
+    if (!entry || entry.ownerId !== actorId) {
       throw new NotFoundException({ code: 'target_gone', message: '되돌리기 기한이 지났습니다.' })
     }
     await this.prisma.issue.updateMany({ where: { id: { in: entry.items } }, data: { archived: true } })
     this.undoStore.delete(undoToken)
   }
 
-  private undoStore = new Map<string, { items: string[]; createdAt: number }>()
+  private readonly undoStore = new Map<string, { ownerId: string; items: string[]; createdAt: number }>()
+
+  /** 기한이 지난 토큰을 치운다 — 아무도 안 누른 토큰이 프로세스가 살아 있는 내내 쌓이지 않게. */
+  private sweepUndo(): void {
+    const now = Date.now()
+    for (const [token, entry] of this.undoStore) {
+      if (now - entry.createdAt > UNDO_TTL_MS) this.undoStore.delete(token)
+    }
+  }
+
+  /**
+   * 실행을 연 뒤의 일 — 도중에 던지면 실행을 **실패로 닫고** 그대로 던진다.
+   * 안 닫으면 산출물을 적다 죽은 실행이 실행 이력에 «진행 중»으로 영영 남는다.
+   */
+  private async closing<T>(runId: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work()
+    } catch (e) {
+      await this.runs.failRun(runId, e instanceof Error ? e.message : String(e)).catch(() => undefined)
+      throw e
+    }
+  }
 
   /** 쪼갤 수 있는 이슈인가 — 에픽은 에픽 화면이, 하위 이슈는 아무도 쪼개지 않는다(R-38). */
   private async mustBeSplittable(issueId: string) {

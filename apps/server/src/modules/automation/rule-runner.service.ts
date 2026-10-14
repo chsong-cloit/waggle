@@ -1,6 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ulid } from 'ulid'
+import type { Issue, Prisma } from '../../../node_modules/.prisma/client/index.js'
+import {
+  StoredRule,
+  canBeChildOf,
+  describeRuleIssues,
+  ruleConditionsHold,
+  type IssueType,
+  type RuleSetField,
+  type StoredRuleAction,
+} from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 
 /** 규칙이 반응하는 순간. 지금 실제로 발화하는 두 곳만 받는다. */
@@ -8,11 +18,8 @@ export type RuleEvent =
   | { kind: 'issue.created'; issueId: string; projectId: string }
   | { kind: 'issue.transitioned'; issueId: string; projectId: string; from: string | null; to: string }
 
-/** 조건 한 줄 — 이슈의 어떤 칸이 어떤 값인가. */
-interface Cond { field: string; op?: 'eq' | 'ne'; value: unknown }
-
-/** 액션 한 줄. */
-interface Action { kind: string; [k: string]: unknown }
+/** 액션이 그 이슈에 적용될 수 없다 — 사유가 실행 이력에 그대로 남는다. */
+class RuleActionError extends Error {}
 
 /**
  * 자동화 규칙을 **실제로 돌린다** (R-24).
@@ -22,18 +29,24 @@ interface Action { kind: string; [k: string]: unknown }
  * 쓰는 코드가 읽기 말고는 하나도 없었던 것이 그 증거다. 사람은 규칙을 켜 두고
  * 며칠 뒤에야 「왜 안 돌지」를 발견하고, 그때 제품이 아니라 자기 규칙을 의심한다.
  *
- * ## 세 가지를 지킨다
+ * ## 네 가지를 지킨다
  *
  * **① 루프는 끊는다.** 규칙의 액션이 다시 트리거를 발화시키면 무한히 돈다.
  * 자기 액션으로 생긴 이벤트인지는 «지금 자동화 안에서 도는 중인가» 하나로 안다 —
  * `AsyncLocalStorage` 가 그 한 겹을 들고 다닌다. 끊을 때는 조용히 넘기지 않고
- * `loop_blocked` 로 남긴다(R-24 수용 기준).
+ * `loop_blocked` 로 남긴다(R-24 수용 기준). 지금 액션은 발화하는 서비스를 거치지 않아
+ * 이 자리에 오지 않는다 — 액션이 그런 서비스를 부르게 되는 날을 위한 울타리다.
  *
  * **② 주체를 속이지 않는다.** 규칙이 바꾼 것은 활동 이력에 `automation` 으로,
  * 규칙 이름과 함께 남는다. 사람이 한 것처럼 남으면 나중에 「내가 왜 이걸 바꿨지」가 된다.
  *
- * **③ 한 규칙이 실패해도 나머지는 돈다.** 그리고 **부르는 쪽을 실패시키지 않는다** —
+ * **③ 한 규칙의 액션은 전부 되거나 전부 안 된다.** 둘째 액션이 실패했는데 첫째가
+ * 남으면, 이력에는 「실패」로 적혔는데 이슈는 반쯤 바뀌어 있다. 한 트랜잭션으로 돈다.
+ * 못 하는 액션·틀린 값은 **«정상 · 건너뜀»이 아니라 «실패»** 다.
+ *
+ * **④ 한 규칙이 실패해도 나머지는 돈다.** 그리고 **부르는 쪽을 실패시키지 않는다** —
  * 자동화가 깨졌다고 이슈 생성이 롤백되면, 사람은 이슈가 안 만들어진 이유를 영영 모른다.
+ * 이력 한 줄을 못 적었다고 남은 규칙을 버리지도 않는다.
  */
 @Injectable()
 export class RuleRunnerService {
@@ -78,108 +91,185 @@ export class RuleRunnerService {
         const issue = await this.prisma.issue.findUnique({ where: { id: event.issueId } })
         if (!issue || issue.archived) continue
 
-        if (!this.matches(rule.condition as unknown as Cond[], issue)) {
+        // 저장 검사가 생기기 전에 들어간 규칙도 있다 — 못 읽는 규칙은 돌리지 않고 실패로 남긴다.
+        const shape = StoredRule.safeParse({ trigger: rule.trigger, condition: rule.condition, actions: rule.actions })
+        if (!shape.success) {
+          await this.record(rule.id, event, 'failed', Date.now() - began, {
+            error: `규칙을 읽을 수 없어 돌리지 않았습니다 — ${describeRuleIssues(shape.error)}`,
+          })
+          continue
+        }
+
+        // 시험 실행(dry-run)과 **같은 판정**이다.
+        if (!ruleConditionsHold(shape.data.condition, issue as unknown as Record<string, unknown>)) {
           await this.record(rule.id, event, 'ok', Date.now() - began, { skipped: '조건 불일치' })
           continue
         }
 
         const applied = await RuleRunnerService.inside.run({ ruleId: rule.id }, () =>
-          this.apply(rule.id, rule.name, (rule.actions ?? []) as unknown as Action[], event.issueId),
+          this.apply(rule.id, rule.name, shape.data.actions, event.issueId),
         )
         await this.record(rule.id, event, 'ok', Date.now() - began, { applied })
       } catch (e) {
-        await this.record(rule.id, event, 'failed', Date.now() - began, { error: String(e) })
-        this.logger.warn(`규칙 «${rule.name}» 실패: ${String(e)}`)
+        const error = e instanceof RuleActionError ? e.message : String(e)
+        await this.record(rule.id, event, 'failed', Date.now() - began, { error })
+        this.logger.warn(`규칙 «${rule.name}» 실패: ${error}`)
       }
     }
   }
 
-  /** 조건 전부를 만족해야 돈다. 조건이 없으면 늘 돈다 — 트리거만으로 거는 규칙이 있다. */
-  private matches(conds: Cond[], issue: Record<string, unknown>): boolean {
-    if (!Array.isArray(conds) || conds.length === 0) return true
-    return conds.every((c) => {
-      if (!c || typeof c.field !== 'string') return true
-      const actual = issue[c.field] ?? null
-      const want = c.value ?? null
-      return (c.op ?? 'eq') === 'ne' ? actual !== want : actual === want
-    })
-  }
-
   /**
-   * 액션을 수행한다.
+   * 액션을 수행한다 — **한 트랜잭션으로.** 하나라도 못 하면 아무것도 안 바뀐다.
    *
    * **이슈의 칸을 바꾸는 것과 코멘트를 다는 것까지만** 한다. 상태 전이는 전이 검증·
    * 후처리를 지나야 하는데 그건 `transition.service` 의 일이고, 여기서 흉내 내면
    * 검증을 건너뛴 이동이 생긴다 — 그런 이동은 보드를 못 믿게 만든다. 전이 액션은
-   * 실행기가 생길 때까지 «아직 못 함» 으로 남긴다.
+   * 실행기가 생길 때까지 저장 단계에서 받지 않는다(`RuleAction`).
    */
-  private async apply(ruleId: string, ruleName: string, actions: Action[], issueId: string): Promise<string[]> {
-    const done: string[] = []
+  private apply(ruleId: string, ruleName: string, actions: StoredRuleAction[], issueId: string): Promise<string[]> {
     const label = `자동화 규칙 «${ruleName}»`
 
-    for (const a of actions) {
-      if (!a || typeof a.kind !== 'string') continue
+    return this.prisma.$transaction(async (tx) => {
+      const done: string[] = []
+      for (const a of actions) {
+        // 앞 액션이 바꾼 값을 뒤 액션이 보게 매번 다시 읽는다.
+        const issue = await tx.issue.findUnique({ where: { id: issueId } })
+        if (!issue || issue.archived) throw new RuleActionError('대상 이슈가 사라졌습니다.')
 
-      if (a.kind === 'set_field') {
-        const field = String(a.field ?? '')
-        if (!ALLOWED_FIELDS.has(field)) { done.push(`건너뜀 — 못 바꾸는 칸: ${field}`); continue }
-        const before = await this.prisma.issue.findUnique({ where: { id: issueId } })
-        await this.prisma.issue.update({
-          where: { id: issueId },
-          data: { [field]: a.value ?? null, version: { increment: 1 } } as never,
-        })
-        await this.prisma.activity.create({
-          data: {
-            id: ulid(), issueId, actorKind: 'automation', actorLabel: label,
-            field, before: (before as never)?.[field] ?? null, after: (a.value ?? null) as never,
-            refRuleId: ruleId,
-          },
-        })
-        done.push(`${field} 를 바꿨습니다`)
-        continue
-      }
+        if (a.kind === 'set_field') {
+          const value = await this.checkSetField(tx, issue, a.field, a.value)
+          const before = issue[a.field]
+          if (sameValue(before, value)) continue
 
-      if (a.kind === 'comment') {
-        const body = String(a.body ?? '').trim()
-        if (!body) { done.push('건너뜀 — 코멘트 본문이 비었습니다'); continue }
-        const c = await this.prisma.comment.create({
-          data: { id: ulid(), issueId, authorId: SYSTEM_AUTHOR, body: `${body}\n\n— ${label}` },
+          await tx.issue.update({
+            where: { id: issueId },
+            data: { [a.field]: value, version: { increment: 1 } } as never,
+          })
+          // 에픽은 parent 체인에서 유도한 값이다 — 하위 이슈가 옛 에픽에 남으면 맥락 경계가 갈린다(A-9).
+          if (a.field === 'epicId') {
+            await tx.issue.updateMany({ where: { parentId: issueId }, data: { epicId: value as string | null } })
+          }
+          await tx.activity.create({
+            data: {
+              id: ulid(), issueId, actorKind: 'automation', actorLabel: label,
+              field: a.field, before: shown(before) as never, after: a.value as never,
+              refRuleId: ruleId,
+            },
+          })
+          done.push(`${a.field} 를 바꿨습니다`)
+          continue
+        }
+
+        // a.kind === 'comment'
+        const c = await tx.comment.create({
+          data: { id: ulid(), issueId, authorId: a.authorId ?? LEGACY_AUTHOR, body: `${a.body}\n\n— ${label}` },
         })
-        await this.prisma.activity.create({
+        await tx.activity.create({
           data: {
             id: ulid(), issueId, actorKind: 'automation', actorLabel: label,
             field: 'comment', after: { commentId: c.id } as never, refRuleId: ruleId,
           },
         })
         done.push('코멘트를 남겼습니다')
-        continue
       }
-
-      done.push(`건너뜀 — 아직 못 하는 액션: ${a.kind}`)
-    }
-    return done
+      return done
+    })
   }
 
+  /**
+   * `set_field` 값을 **실행하는 지금의 DB** 에 대어 본다. 모양은 저장할 때 이미 봤다
+   * (`setFieldValueProblem`) — 여기서는 «그 에픽이 아직 있는가» 처럼 날마다 달라지는 것.
+   * 쓸 값(날짜는 `Date`)을 돌려준다.
+   */
+  private async checkSetField(
+    tx: Prisma.TransactionClient,
+    issue: Issue,
+    field: RuleSetField,
+    value: string | number | null,
+  ): Promise<string | number | Date | null> {
+    switch (field) {
+      case 'epicId': {
+        // 계층 검증은 `canBeChildOf` 하나를 경유한다. 하위 이슈의 에픽은 부모가 정한다 —
+        // 이미 같은 값이면 바꿀 것이 없으니 막지 않는다.
+        if (value === issue.epicId) return value
+        if (issue.level === 'subtask') throw new RuleActionError('하위 이슈의 에픽은 부모 이슈를 따릅니다.')
+        if (value === null) return null
+        if (!canBeChildOf(issue.typeKey as IssueType, 'epic')) {
+          throw new RuleActionError('이 타입은 에픽 하위에 둘 수 없습니다.')
+        }
+        const epic = await tx.issue.findUnique({
+          where: { id: String(value) },
+          select: { level: true, projectId: true, archived: true },
+        })
+        if (!epic || epic.level !== 'epic' || epic.projectId !== issue.projectId || epic.archived) {
+          throw new RuleActionError('에픽을 찾을 수 없습니다 — 없거나 보관됐거나 다른 프로젝트의 것입니다.')
+        }
+        return value
+      }
+      case 'sprintId': {
+        if (value === null) return null
+        const sprint = await tx.sprint.findUnique({
+          where: { id: String(value) },
+          select: { projectId: true, state: true },
+        })
+        if (!sprint || sprint.projectId !== issue.projectId) throw new RuleActionError('스프린트를 찾을 수 없습니다.')
+        if (sprint.state === 'closed') throw new RuleActionError('닫힌 스프린트에는 이슈를 담을 수 없습니다.')
+        return value
+      }
+      case 'assigneeId': {
+        if (value === null) return null
+        const user = await tx.user.findUnique({ where: { id: String(value) }, select: { active: true } })
+        if (!user?.active) throw new RuleActionError('담당자로 둘 수 없는 사람입니다.')
+        return value
+      }
+      case 'dueOn': {
+        if (value === null) return null
+        const due = new Date(String(value))
+        if (issue.startsOn && due < issue.startsOn) {
+          throw new RuleActionError('종료 예정일이 시작 예정일보다 앞설 수 없습니다.')
+        }
+        return due
+      }
+      case 'priority':
+      case 'size':
+        return value
+    }
+  }
+
+  /** 이력 한 줄. **못 적어도 던지지 않는다** — 남은 규칙까지 멈추면 한 줄 대신 전부를 잃는다. */
   private async record(
     ruleId: string, event: RuleEvent, result: string, durationMs: number, detail: unknown,
   ): Promise<void> {
-    await this.prisma.ruleExecution.create({
-      data: {
-        id: ulid(), ruleId, triggerIssueId: event.issueId, result, durationMs,
-        detail: detail as never,
-      },
-    })
+    try {
+      await this.prisma.ruleExecution.create({
+        data: {
+          id: ulid(), ruleId, triggerIssueId: event.issueId, result, durationMs,
+          detail: detail as never,
+        },
+      })
+    } catch (e) {
+      this.logger.warn(`규칙 실행 이력을 적지 못했습니다(${ruleId} · ${result}): ${String(e)}`)
+    }
   }
 }
 
-/** 규칙이 바꿔도 되는 칸. 목록에 없는 것은 안 바꾼다 — `id`·`key`·`version` 을 여는 순간 끝난다. */
-const ALLOWED_FIELDS = new Set(['assigneeId', 'priority', 'size', 'epicId', 'sprintId', 'dueOn'])
+/** 날짜는 날짜끼리(일 단위), 나머지는 그대로 비교한다. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a instanceof Date || b instanceof Date) return shown(a) === shown(b)
+  return (a ?? null) === (b ?? null)
+}
+
+/** 이력에 남길 모양 — 날짜는 `YYYY-MM-DD`. */
+function shown(v: unknown): unknown {
+  return v instanceof Date ? v.toISOString().slice(0, 10) : (v ?? null)
+}
 
 /**
- * 규칙이 단 코멘트의 작성자.
+ * 작성자 없이 저장된 옛 코멘트 액션이 단 코멘트의 작성자.
  *
- * 사람 계정으로 달면 그 사람이 쓴 글이 된다. 규칙에는 계정이 없으므로 빈 문자열을
- * 쓰고, **본문 끝의 «자동화 규칙 «이름»» 한 줄이 출처를 진다** — 활동 이력에도
- * `automation` 으로 따로 남는다.
+ * 이제 코멘트 액션에는 그 문장을 적어 저장한 사람이 붙는다(`operation.service`).
+ * 그 전에 저장된 규칙은 누가 적었는지 기록이 없어 빈 값으로 남는다 — 누군가 그 규칙을
+ * 한 번 만지면(켜기·끄기 포함) 그 사람이 작성자로 채워진다. 출처는 본문 끝의
+ * «자동화 규칙 «이름»» 한 줄과 활동 이력의 `automation` 이 진다.
  */
-const SYSTEM_AUTHOR = ''
+const LEGACY_AUTHOR = ''

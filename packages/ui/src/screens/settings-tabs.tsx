@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { TYPE_LABEL } from '@waggle/contracts'
+import { TYPE_LABEL, type PermissionAction, type RuleSetField, type RuleTriggerKind } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
@@ -578,15 +578,19 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
 
 const ROLES = [{ id: 'admin', label: '관리자' }, { id: 'lead', label: '팀장' }, { id: 'member', label: '팀원' }] as const
 
-const ACTIONS = [
-  { id: 'issue.create', label: '이슈 생성 · 편집' },
-  { id: 'issue.delete', label: '이슈 삭제' },
-  { id: 'issue.transition', label: '상태 전이' },
-  { id: 'comment.create', label: '코멘트' },
-  { id: 'sprint.manage', label: '스프린트 생성 · 닫기' },
-  { id: 'workflow.edit', label: '프로젝트 설정 변경' },
-  { id: 'doc.approve', label: '팀 문서 승격 승인' },
-] as const
+/**
+ * 표의 한 줄 = 스킴의 행위 하나 이상. 스킴은 **행위 → 역할** 모양이다(`@waggle/contracts` permission).
+ * 예전에는 이 화면만 역할 → 행위(점형)로 저장해서, 한 번 저장하면 `/me` 가 읽는 표가 통째로 어긋났다.
+ */
+const ACTIONS: ReadonlyArray<{ keys: readonly PermissionAction[]; label: string }> = [
+  { keys: ['issue_create', 'issue_edit'], label: '이슈 생성 · 편집' },
+  { keys: ['issue_delete'], label: '이슈 삭제' },
+  { keys: ['issue_transition'], label: '상태 전이' },
+  { keys: ['comment_create'], label: '코멘트' },
+  { keys: ['sprint_manage'], label: '스프린트 생성 · 닫기' },
+  { keys: ['workflow_edit'], label: '프로젝트 설정 변경' },
+  { keys: ['doc_approve'], label: '팀 문서 승격 승인' },
+]
 
 /** 역할로 낮출 수 없는 것 — 언제나 사람이 눌러야 한다(A-13). */
 const ALWAYS_APPROVED = ['계획 승인', '되돌릴 수 없는 명령', 'AI 의 공유 상태 변경'] as const
@@ -600,22 +604,26 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
     setGrants(r.grants ?? {})
   }, [projectId])
 
-  useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message })) }, [load])
+  useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).text })) }, [load])
 
-  const has = (role: string, action: string) => (grants[role] ?? []).includes('*') || (grants[role] ?? []).includes(action)
-  /** 전 권한(`*`)을 가진 역할은 체크박스로 낮추지 않는다 — 관리자에게서 권한을 뺏는 화면이 아니다. */
-  const hasAll = (role: string) => (grants[role] ?? []).includes('*')
+  const has = (role: string, keys: readonly string[]) => keys.every((k) => (grants[k] ?? []).includes(role))
+  /** 관리자는 체크박스로 낮추지 않는다 — 관리자에게서 권한을 뺏는 화면이 아니다(서버도 늘 채운다). */
+  const hasAll = (role: string) => role === 'admin'
 
-  const toggle = async (role: string, action: string) => {
-    const cur = grants[role] ?? []
-    const next = cur.includes(action) ? cur.filter((a) => a !== action) : [...cur, action]
-    const merged = { ...grants, [role]: next }
+  const toggle = async (role: string, keys: readonly string[]) => {
+    const on = !has(role, keys)
+    const changed = Object.fromEntries(keys.map((k) => {
+      const cur = (grants[k] ?? []).filter((r) => r !== role)
+      return [k, on ? [...cur, role] : cur]
+    }))
+    const merged = { ...grants, ...changed }
     setGrants(merged)
     try {
-      await api.post(`/api/projects/${projectId}/permission-scheme`, { rules: merged })
+      // 바꾼 행위만 보낸다 — 안 보낸 행위는 서버가 그대로 둔다.
+      await api.post(`/api/projects/${projectId}/permission-scheme`, { rules: changed })
       setNote(null)
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: (e as ApiError).text })
       await load()
     }
   }
@@ -632,7 +640,7 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
         </thead>
         <tbody>
           {ACTIONS.map((a) => (
-            <tr key={a.id} className="border-b border-line">
+            <tr key={a.label} className="border-b border-line">
               <td className="px-2 py-1.5 text-foreground">{a.label}</td>
               {ROLES.map((r) => (
                 <td key={r.id} className="px-2 py-1.5 text-center">
@@ -641,9 +649,9 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
                     : (
                       <input
                         type="checkbox"
-                        checked={has(r.id, a.id)}
+                        checked={has(r.id, a.keys)}
                         disabled={locked}
-                        onChange={() => void toggle(r.id, a.id)}
+                        onChange={() => void toggle(r.id, a.keys)}
                         aria-label={`${r.label} — ${a.label}`}
                       />
                     )}
@@ -762,7 +770,7 @@ interface RuleRun { id: string; result: string; durationMs: number; detail: unkn
 const TRIGGERS = [
   { id: 'issue.created', label: '이슈가 생겼을 때' },
   { id: 'issue.transitioned', label: '상태가 바뀌었을 때' },
-] as const
+] as const satisfies ReadonlyArray<{ id: RuleTriggerKind; label: string }>
 
 /** 지금 실제로 하는 액션. */
 const ACTION_KINDS = [
@@ -770,7 +778,7 @@ const ACTION_KINDS = [
   { id: 'comment', label: '코멘트 남기기' },
 ] as const
 
-/** 규칙이 바꿔도 되는 필드 — 서버의 허용 목록과 같아야 한다. */
+/** 규칙이 바꿔도 되는 필드 — 서버의 허용 목록(`RULE_SET_FIELDS`) 밖은 컴파일에서 걸린다. */
 const RULE_FIELDS = [
   { id: 'priority', label: '우선순위' },
   { id: 'size', label: '크기' },
@@ -778,7 +786,7 @@ const RULE_FIELDS = [
   { id: 'epicId', label: '에픽' },
   { id: 'sprintId', label: '스프린트' },
   { id: 'dueOn', label: '마감' },
-] as const
+] as const satisfies ReadonlyArray<{ id: RuleSetField; label: string }>
 
 const RESULT_LABEL: Record<string, string> = {
   ok: '정상', failed: '실패', loop_blocked: '루프 차단', dry_run: '시험',
@@ -825,7 +833,7 @@ function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel:
         name: name.trim(), trigger: { kind: trigger }, condition: [], actions: [action], enabled: false,
       })
       onDone()
-    } catch (e) { setErr((e as ApiError).message); setBusy(false) }
+    } catch (e) { setErr((e as ApiError).text); setBusy(false) }
   }
 
   return (
@@ -896,7 +904,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
     setRules(await api.get<Rule[]>(`/api/projects/${projectId}/rules`))
   }, [projectId])
 
-  useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message })) }, [load])
+  useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).text })) }, [load])
 
   const enabledCount = rules.filter((r) => r.enabled).length
 
@@ -943,7 +951,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                           <button
                             onClick={async () => {
                               try { setHistory({ rule: r, rows: await api.get<RuleRun[]>(`/api/rules/${r.id}/executions`) }) }
-                              catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                              catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                             }}
                             className="text-ink-secondary underline-offset-2 hover:text-foreground hover:underline"
                           >
@@ -956,7 +964,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                       <button
                         onClick={async () => {
                           try { setDry({ rule: r, result: await api.post<DryRun>(`/api/rules/${r.id}/dry-run`) }) }
-                          catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                          catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                         }}
                         className={btnCls}
                       >
@@ -965,7 +973,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                       <button
                         onClick={async () => {
                           try { await api.patch(`/api/projects/${projectId}/rules/${r.id}`, { enabled: !r.enabled }); await load() }
-                          catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                          catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                         }}
                         disabled={locked}
                         className={btnCls}
@@ -975,7 +983,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                       <button
                         onClick={async () => {
                           try { await api.delete(`/api/projects/${projectId}/rules/${r.id}`); await load() }
-                          catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                          catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                         }}
                         disabled={locked}
                         className={btnCls}

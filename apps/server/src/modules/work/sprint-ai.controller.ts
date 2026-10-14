@@ -37,7 +37,9 @@ export class SprintAiController {
   /** `POST /api/sprints/plan/undo` — 10초 되돌리기 */
   @HttpCode(204)
   @Post('sprints/plan/undo')
-  async undo(@Body() body: { undoToken: string }) {
-    await this.sprintAi.undo(body.undoToken)
+  async undo(@Req() req: FastifyRequest, @Body() body: { undoToken: string }) {
+    // 되돌리기는 **만든 사람만** — 토큰만 알면 남이 방금 만든 것을 지우게 두지 않는다.
+    const actorId = (req as any).userId as string
+    await this.sprintAi.undo(body.undoToken, actorId)
   }
 }

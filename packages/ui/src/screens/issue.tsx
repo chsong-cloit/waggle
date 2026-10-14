@@ -547,10 +547,14 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
     }
   }
 
-  /** 저장한 글이 초안 그대로면 되짚기에 «반영됨»을 남긴다. 실패해도 저장은 되돌리지 않는다. */
+  /**
+   * 저장한 글이 초안 그대로면 되짚기에 «반영됨»을 남긴다. 실패해도 저장은 되돌리지 않는다 —
+   * 다만 **숨기지는 않는다.** 조용히 삼키면 되짚기의 «반영 안 됨»이 거짓인 줄 아무도 모른다.
+   */
   const markUsed = (saved: string) => {
     if (!aiDraft || saved !== aiDraft.text) return
-    void api.post(`/api/runs/${aiDraft.runId}/artifacts/${aiDraft.artifactId}/accept`, {}).catch(() => undefined)
+    void api.post(`/api/runs/${aiDraft.runId}/artifacts/${aiDraft.artifactId}/accept`, {})
+      .catch((e) => setAiNote((e as ApiError).text))
     setAiDraft(null)
   }
 
@@ -782,7 +786,25 @@ interface ChildDraft {
 const EMPTY_CHILD: ChildDraft = { title: '', assigneeId: '', priority: 'normal', size: '', dueOn: '', description: '' }
 
 /** AI 가 낸 하위 이슈 후보 — **아직 만들어지지 않았다.** 사람이 고른 것만 만들어진다(R-87). */
-interface SplitResult { runId: string; candidates: SplitCandidate[] }
+interface SplitResult {
+  runId: string
+  candidates: SplitCandidate[]
+  /** 비었을 때 **왜** 비었는가 — 에픽 쪼개기와 같은 갈래를 서버가 준다. */
+  reason?: string
+}
+
+/**
+ * 후보가 비었을 때의 한 줄. **AI 호출이 깨진 것과 낼 게 없었던 것은 다르다** —
+ * 예전에는 둘 다 «시킬 말을 채우라»로 떠서, 사람은 멀쩡한 요청을 고쳐 쓰며 다시 기다렸다.
+ * 문구는 에픽 화면의 같은 사유와 같다.
+ */
+function splitEmptyReason(reason?: string): string {
+  switch (reason) {
+    case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
+    case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
+    default: return '후보를 만들지 못했습니다. «AI에게 시킬 말»을 채우고 다시 눌러 보세요.'
+  }
+}
 
 /**
  * 하위 이슈 — **이슈 한 건이다.**
@@ -1169,9 +1191,7 @@ function ChildrenSection({
 
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
               {split.candidates.length === 0 && (
-                <p className="m-0 text-body-sm text-ink-secondary">
-                  후보를 만들지 못했습니다. «AI에게 시킬 말»을 채우고 다시 눌러 보세요.
-                </p>
+                <p className="m-0 text-body-sm text-ink-secondary">{splitEmptyReason(split.reason)}</p>
               )}
               {split.candidates.map((c, i) => (
                 <CandidateCard

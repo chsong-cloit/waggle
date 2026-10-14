@@ -39,10 +39,10 @@ export class IssueAiController {
     return this.issueAi.createPicked(id, body.items ?? [], (req as any).userId as string, body.runId)
   }
 
-  /** `POST /api/issues/split/undo` — 10초 되돌리기 */
+  /** `POST /api/issues/split/undo` — 10초 되돌리기. 만든 사람만. */
   @Post('issues/split/undo')
   @HttpCode(204)
-  async undo(@Body() body: { undoToken: string }) {
-    await this.issueAi.undo(body.undoToken)
+  async undo(@Req() req: FastifyRequest, @Body() body: { undoToken: string }) {
+    await this.issueAi.undo(String(body?.undoToken ?? ''), (req as any).userId as string)
   }
 }

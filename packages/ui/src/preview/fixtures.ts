@@ -1126,9 +1126,16 @@ export const mcpServers = [
 /** `GET /api/projects/:id/permission-scheme` — `OperationService.getPermissionScheme` */
 export const permissionScheme = {
   grants: {
-    admin: ['*'],
-    lead: ['issue.create', 'issue.transition', 'issue.delete', 'comment.create', 'sprint.manage', 'workflow.edit', 'doc.approve'],
-    member: ['issue.create', 'issue.transition', 'comment.create'],
+    issue_create: ['admin', 'lead', 'member'],
+    issue_edit: ['admin', 'lead', 'member'],
+    issue_delete: ['admin', 'lead'],
+    issue_transition: ['admin', 'lead', 'member'],
+    comment_create: ['admin', 'lead', 'member'],
+    sprint_manage: ['admin', 'lead'],
+    workflow_edit: ['admin', 'lead'],
+    board_config: ['admin', 'lead'],
+    doc_approve: ['admin', 'lead'],
+    release_manage: ['admin', 'lead'],
   },
 }
 

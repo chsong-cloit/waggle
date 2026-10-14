@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
+import { Injectable, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { RuleRunnerService } from '../automation/rule-runner.service.js'
 import { loadConfig } from '../../config.js'
 import { AttachmentService } from './attachment.service.js'
 import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
@@ -32,6 +33,9 @@ import {
 } from './draft-prompt.js'
 import { echoesInstruction, tooSimilar } from './echo-guard.js'
 
+/** 쪼개기로 만든 것을 되돌릴 수 있는 시간 — 화면의 «되돌리기» 토스트와 같은 10초. */
+const UNDO_TTL_MS = 10_000
+
 /**
  * 에픽 AI 서비스 — «AI로 채우기» · «이슈로 쪼개기» · 근거 조회.
  *
@@ -47,6 +51,7 @@ export class EpicAiService {
     private readonly runs: RunService,
     private readonly attachments: AttachmentService,
     private readonly digests: AttachmentDigestService,
+    private readonly rules: RuleRunnerService,
   ) {}
 
   /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
@@ -145,94 +150,99 @@ export class EpicAiService {
       actorId,
       input: { fields, epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
-    // 팀 문서를 무엇을 싣고 무엇을 목록으로만 뒀는지 — 「왜 그 문서를 안 봤나」의 답이다.
-    await this.runs.recordStep(runId, reportLabel(report), report)
+    return this.closing(runId, async () => {
+      // 팀 문서를 무엇을 싣고 무엇을 목록으로만 뒀는지 — 「왜 그 문서를 안 봤나」의 답이다.
+      await this.runs.recordStep(runId, reportLabel(report), report)
 
-    // 호출은 한 번이다. 그래서 «형식을 어겼다»·«호출이 죽었다»도 한 번 판정하고
-    // 모든 칸이 같은 사유를 받는다 — 칸마다 다른 이유를 지어내지 않는다.
-    let parsed: Record<string, unknown> | null = null
-    let failure: 'llm_format' | 'llm_error' | null = null
-    try {
-      const raw = await this.runs.callLlm(
-        actorId,
-        draftPrompt({ fields: known, epicTitle: epic.title, context, citeRule: CITE_RULE, instruction }),
-        undefined,
-        // 에픽에 붙인 사진 — 화이트보드를 찍어 올린 것이 여기로 들어온다.
-        await this.images(epicId),
-      )
-      const json = extractJson(raw)
-      if (json && typeof json === 'object' && !Array.isArray(json)) parsed = json as Record<string, unknown>
-      else failure = 'llm_format'
-    } catch {
-      failure = 'llm_error'
-    }
-
-    const drafts: Array<{
-      field: string
-      text: string | null
-      items?: Array<{ id: string; text: string; checked: boolean }>
-      reason?: string
-      /** 화면이 «넣기» 를 누르면 이 id 로 «반영됨»을 남긴다. */
-      artifactId?: string
-      grounds: any[]
-    }> = []
-
-    /** 이미 통과한 칸의 문장 — **뒤 칸이 앞 칸을 베끼는 것도 되뱉기다.** */
-    const taken: string[] = []
-
-    for (const field of known) {
-      if (failure) {
-        drafts.push({ field: field.key, text: null, reason: failure, grounds: [] })
-        continue
+      // 호출은 한 번이다. 그래서 «형식을 어겼다»·«호출이 죽었다»도 한 번 판정하고
+      // 모든 칸이 같은 사유를 받는다 — 칸마다 다른 이유를 지어내지 않는다.
+      let parsed: Record<string, unknown> | null = null
+      let failure: 'llm_format' | 'llm_error' | null = null
+      try {
+        const raw = await this.runs.callLlm(
+          actorId,
+          draftPrompt({ fields: known, epicTitle: epic.title, context, citeRule: CITE_RULE, instruction }),
+          undefined,
+          // 에픽에 붙인 사진 — 화이트보드를 찍어 올린 것이 여기로 들어온다.
+          await this.images(epicId),
+        )
+        const json = extractJson(raw)
+        if (json && typeof json === 'object' && !Array.isArray(json)) parsed = json as Record<string, unknown>
+        else failure = 'llm_format'
+      } catch {
+        failure = 'llm_error'
       }
 
-      const node = parsed?.[field.key]
-      // 칸이 배열로 오면 그 안에 cites 를 담을 자리가 없다 — 최상위 것으로 받친다.
-      const cites = resolveCites(readFieldCites(node) ?? parsed?.cites, sections)
-      const items = field.list ? normalizeDod(readFieldItems(node)) : []
-      // 되뱉기 판정은 문장으로 한다 — 완료 조건은 항목을 이어 붙인 것이 그 칸의 말이다.
-      const text = field.list ? items.map((d) => d.text).join('\n') : readFieldText(node)
+      const drafts: Array<{
+        field: string
+        text: string | null
+        items?: Array<{ id: string; text: string; checked: boolean }>
+        reason?: string
+        /** 화면이 «넣기» 를 누르면 이 id 로 «반영됨»을 남긴다. */
+        artifactId?: string
+        grounds: any[]
+      }> = []
 
-      // 근거를 못 댔으면 만들지 않는다(R-87). 다만 **왜 못 댔는지는 구분한다** —
-      // 「문서에 근거가 없다」·「AI가 답을 안 냈다」·「내 문장을 되뱉었다」는
-      // 고치는 방법이 서로 다르다. 하나로 뭉개면 사용자는 무엇을 해야 할지 모른다.
-      if (!text) {
-        drafts.push({ field: field.key, text: null, reason: 'llm_empty', grounds: [] })
-        continue
+      /** 이미 통과한 칸의 문장 — **뒤 칸이 앞 칸을 베끼는 것도 되뱉기다.** */
+      const taken: string[] = []
+
+      for (const field of known) {
+        if (failure) {
+          drafts.push({ field: field.key, text: null, reason: failure, grounds: [] })
+          continue
+        }
+
+        const node = parsed?.[field.key]
+        // 칸이 배열로 오면 그 안에 cites 를 담을 자리가 없다 — 최상위 것으로 받친다.
+        const cites = resolveCites(readFieldCites(node) ?? parsed?.cites, sections)
+        const items = field.list ? normalizeDod(readFieldItems(node)) : []
+        // 되뱉기 판정은 문장으로 한다 — 완료 조건은 항목을 이어 붙인 것이 그 칸의 말이다.
+        const text = field.list ? items.map((d) => d.text).join('\n') : readFieldText(node)
+
+        // 근거를 못 댔으면 만들지 않는다(R-87). 다만 **왜 못 댔는지는 구분한다** —
+        // 「문서에 근거가 없다」·「AI가 답을 안 냈다」·「내 문장을 되뱉었다」는
+        // 고치는 방법이 서로 다르다. 하나로 뭉개면 사용자는 무엇을 해야 할지 모른다.
+        if (!text) {
+          drafts.push({ field: field.key, text: null, reason: 'llm_empty', grounds: [] })
+          continue
+        }
+        if (cites.length === 0) {
+          drafts.push({ field: field.key, text: null, reason: 'no_grounds', grounds: [] })
+          continue
+        }
+        if (echoesInstruction(text, said) || taken.some((t) => tooSimilar(text, t))) {
+          drafts.push({ field: field.key, text: null, reason: 'echo', grounds: [] })
+          continue
+        }
+
+        const saved = await this.runs.createArtifact(
+          runId,
+          'draft_field',
+          (field.list ? { field: field.key, items } : { field: field.key, text }) as any,
+          toGrounds(cites),
+        )
+
+        taken.push(text)
+        // 칩에 ULID 가 아니라 문서 이름이 찍히게 이름을 실어 보낸다.
+        const shown = withLabels(saved.grounds, cites)
+        drafts.push(
+          field.list
+            ? { field: field.key, text: null, items, artifactId: saved.artifactId, grounds: shown }
+            : { field: field.key, text, artifactId: saved.artifactId, grounds: shown },
+        )
       }
-      if (cites.length === 0) {
-        drafts.push({ field: field.key, text: null, reason: 'no_grounds', grounds: [] })
-        continue
-      }
-      if (echoesInstruction(text, said) || taken.some((t) => tooSimilar(text, t))) {
-        drafts.push({ field: field.key, text: null, reason: 'echo', grounds: [] })
-        continue
+
+      for (const f of unknown) {
+        drafts.push({ field: f, text: null, reason: 'unknown_field', grounds: [] })
       }
 
-      const saved = await this.runs.createArtifact(
-        runId,
-        'draft_field',
-        (field.list ? { field: field.key, items } : { field: field.key, text }) as any,
-        toGrounds(cites),
-      )
+      // 호출이 죽었거나 형식을 어긴 것은 **실패로 닫는다** — 칸마다 사유는 위에서 받았지만,
+      // 실행 이력에서 «완료»로 보이면 나중에 되짚을 때 아무 일도 없었던 것이 된다.
+      if (failure) await this.runs.failRun(runId, failure)
+      else await this.runs.completeRun(runId)
 
-      taken.push(text)
-      // 칩에 ULID 가 아니라 문서 이름이 찍히게 이름을 실어 보낸다.
-      const shown = withLabels(saved.grounds, cites)
-      drafts.push(
-        field.list
-          ? { field: field.key, text: null, items, artifactId: saved.artifactId, grounds: shown }
-          : { field: field.key, text, artifactId: saved.artifactId, grounds: shown },
-      )
-    }
-
-    for (const f of unknown) {
-      drafts.push({ field: f, text: null, reason: 'unknown_field', grounds: [] })
-    }
-
-    await this.runs.completeRun(runId)
-
-    return { runId, drafts }
+      return { runId, drafts }
+    })
   }
 
   /** `POST /api/epics/:id/split` — 이슈로 쪼개기 (생성 안 함). `instruction` 은 draft 와 같다. */
@@ -317,92 +327,94 @@ JSON 만 출력하세요.
       actorId,
       input: { epicTitle: epic.title, instruction: instruction ?? null } as any,
     })
-    await this.runs.recordStep(runId, reportLabel(report), report)
+    return this.closing(runId, async () => {
+      await this.runs.recordStep(runId, reportLabel(report), report)
 
-    let candidates: any[] = []
-    /**
-     * **왜 비었는지를 들고 나온다.**
-     *
-     * 예전에는 세 갈래가 전부 «빈 후보»로 무너졌다 — 모델이 JSON 을 안 냈을 때,
-     * 후보는 냈는데 근거를 못 댔을 때, 진짜로 낼 게 없을 때. 화면에는 셋 다
-     * 「후보 0건 — 아직 만들어지지 않았습니다」로 떴다. **«아직»이 아니라 끝난 것이고**,
-     * 사람은 2분을 기다린 뒤 그 문장을 보고 또 기다린다.
-     *
-     * 산출물도 단계도 안 남아 실행 이력으로도 못 따라갔다. 조용한 실패다.
-     */
-    let failure: 'llm_failed' | 'unparsable' | null = null
-    try {
-      const raw = await this.runs.callLlm(actorId, prompt, undefined, await this.images(epicId))
-      const parsed = extractJson(raw)
-      const list = Array.isArray(parsed) ? parsed : (parsed as { issues?: unknown } | null)?.issues
-      if (Array.isArray(list)) candidates = list as any[]
-      else failure = 'unparsable'
-    } catch {
-      failure = 'llm_failed'
-    }
-
-    // 근거 해석 + 중복 판정. 근거를 못 댄 후보는 버린다 — 후보 목록에 남으면
-    // 사용자가 «근거 없음»인 줄 모르고 그대로 만들 수 있다.
-    const cited = candidates
-      .map((c: any) => ({ c, cites: resolveCites(c?.cites, sections) }))
-      .filter(({ c, cites }) => typeof c?.title === 'string' && c.title.trim() !== '' && cites.length > 0)
-
-    if (cited.length === 0) {
-      // 무엇 때문에 비었는지 **셋을 구분해서** 남긴다. 화면이 그대로 읽어 준다.
-      const dropped = candidates.length
-      const reason = failure ?? (dropped > 0 ? 'no_cites' : 'empty')
-      // 호출 자체가 깨진 것은 **실패로 남긴다** — 실행 이력에서 «완료»로 보이면
-      // 나중에 되짚을 때 아무 일도 없었던 것이 된다. 산출물로는 못 남긴다(A-12:
-      // 근거 없는 산출물은 저장하지 않는다). `terminalReason` 이 그 자리다.
-      if (reason === 'llm_failed' || reason === 'unparsable') await this.runs.failRun(runId, reason)
-      else await this.runs.completeRun(runId)
-      return { runId, candidates: [], reason, dropped }
-    }
-
-    // 모델 응답을 그대로 저장하지 않고 정규화한다 — 산출물에 남는 후보와 화면에 뜬
-    // 후보가 같아야 «그때 것 보기»가 성립한다.
-    const normalized = cited.map(({ c, cites }) => {
-      const item = normalizeSplitItem(c)
-      const dup = existingChildren.find((e) => e.title === item.title)
-      return {
-        candidate: {
-          ...item,
-          type: typeof c.type === 'string' ? c.type : 'story',
-          ...(dup ? { duplicateOf: dup.id } : {}),
-        },
-        cites,
+      let candidates: any[] = []
+      /**
+       * **왜 비었는지를 들고 나온다.**
+       *
+       * 예전에는 세 갈래가 전부 «빈 후보»로 무너졌다 — 모델이 JSON 을 안 냈을 때,
+       * 후보는 냈는데 근거를 못 댔을 때, 진짜로 낼 게 없을 때. 화면에는 셋 다
+       * 「후보 0건 — 아직 만들어지지 않았습니다」로 떴다. **«아직»이 아니라 끝난 것이고**,
+       * 사람은 2분을 기다린 뒤 그 문장을 보고 또 기다린다.
+       *
+       * 산출물도 단계도 안 남아 실행 이력으로도 못 따라갔다. 조용한 실패다.
+       */
+      let failure: 'llm_failed' | 'unparsable' | null = null
+      try {
+        const raw = await this.runs.callLlm(actorId, prompt, undefined, await this.images(epicId))
+        const parsed = extractJson(raw)
+        const list = Array.isArray(parsed) ? parsed : (parsed as { issues?: unknown } | null)?.issues
+        if (Array.isArray(list)) candidates = list as any[]
+        else failure = 'unparsable'
+      } catch {
+        failure = 'llm_failed'
       }
+
+      // 근거 해석 + 중복 판정. 근거를 못 댄 후보는 버린다 — 후보 목록에 남으면
+      // 사용자가 «근거 없음»인 줄 모르고 그대로 만들 수 있다.
+      const cited = candidates
+        .map((c: any) => ({ c, cites: resolveCites(c?.cites, sections) }))
+        .filter(({ c, cites }) => typeof c?.title === 'string' && c.title.trim() !== '' && cites.length > 0)
+
+      if (cited.length === 0) {
+        // 무엇 때문에 비었는지 **셋을 구분해서** 남긴다. 화면이 그대로 읽어 준다.
+        const dropped = candidates.length
+        const reason = failure ?? (dropped > 0 ? 'no_cites' : 'empty')
+        // 호출 자체가 깨진 것은 **실패로 남긴다** — 실행 이력에서 «완료»로 보이면
+        // 나중에 되짚을 때 아무 일도 없었던 것이 된다. 산출물로는 못 남긴다(A-12:
+        // 근거 없는 산출물은 저장하지 않는다). `terminalReason` 이 그 자리다.
+        if (reason === 'llm_failed' || reason === 'unparsable') await this.runs.failRun(runId, reason)
+        else await this.runs.completeRun(runId)
+        return { runId, candidates: [], reason, dropped }
+      }
+
+      // 모델 응답을 그대로 저장하지 않고 정규화한다 — 산출물에 남는 후보와 화면에 뜬
+      // 후보가 같아야 «그때 것 보기»가 성립한다.
+      const normalized = cited.map(({ c, cites }) => {
+        const item = normalizeSplitItem(c)
+        const dup = existingChildren.find((e) => e.title === item.title)
+        return {
+          candidate: {
+            ...item,
+            type: typeof c.type === 'string' ? c.type : 'story',
+            ...(dup ? { duplicateOf: dup.id } : {}),
+          },
+          cites,
+        }
+      })
+
+      // 후보 전체가 인용한 절의 합집합을 산출물의 근거로 단다. 후보별 칩은 이 행들을
+      // 가리킨다 — 별도 id 를 지어내면 칩을 눌러도 원문이 열리지 않는다.
+      const saved = await this.runs.createArtifact(
+        runId,
+        'candidate',
+        { candidates: normalized.map((n) => n.candidate) } as any,
+        toGrounds(dedupeSections(normalized.flatMap((n) => n.cites))),
+      )
+      /*
+        되찾는 키는 **저장할 때 쓴 그 변환**(`toGrounds`)으로 만든다. 문서 절 표기로만
+        찾던 때에는 «내가 적은 내용»을 인용한 후보가 근거 칩을 통째로 잃었다 —
+        사용자 입력 절의 refId 는 `스냅샷#앵커` 가 아니라 에픽 id 이기 때문이다.
+      */
+      const keyOf = (g: { kind: string; refId: string }) => `${g.kind}:${g.refId}`
+      const byRef = new Map(saved.grounds.map((g) => [keyOf(g), g]))
+
+      const result = normalized.map(({ candidate, cites }) => ({
+        ...candidate,
+        grounds: cites
+          .map((sec) => {
+            const g = byRef.get(keyOf(toGrounds([sec])[0]!))
+            return g ? { ...g, label: groundLabel(sec) } : undefined
+          })
+          .filter((g): g is NonNullable<typeof g> => g !== undefined),
+      }))
+
+      await this.runs.completeRun(runId)
+
+      return { runId, candidates: result }
     })
-
-    // 후보 전체가 인용한 절의 합집합을 산출물의 근거로 단다. 후보별 칩은 이 행들을
-    // 가리킨다 — 별도 id 를 지어내면 칩을 눌러도 원문이 열리지 않는다.
-    const saved = await this.runs.createArtifact(
-      runId,
-      'candidate',
-      { candidates: normalized.map((n) => n.candidate) } as any,
-      toGrounds(dedupeSections(normalized.flatMap((n) => n.cites))),
-    )
-    /*
-      되찾는 키는 **저장할 때 쓴 그 변환**(`toGrounds`)으로 만든다. 문서 절 표기로만
-      찾던 때에는 «내가 적은 내용»을 인용한 후보가 근거 칩을 통째로 잃었다 —
-      사용자 입력 절의 refId 는 `스냅샷#앵커` 가 아니라 에픽 id 이기 때문이다.
-    */
-    const keyOf = (g: { kind: string; refId: string }) => `${g.kind}:${g.refId}`
-    const byRef = new Map(saved.grounds.map((g) => [keyOf(g), g]))
-
-    const result = normalized.map(({ candidate, cites }) => ({
-      ...candidate,
-      grounds: cites
-        .map((sec) => {
-          const g = byRef.get(keyOf(toGrounds([sec])[0]!))
-          return g ? { ...g, label: groundLabel(sec) } : undefined
-        })
-        .filter((g): g is NonNullable<typeof g> => g !== undefined),
-    }))
-
-    await this.runs.completeRun(runId)
-
-    return { runId, candidates: result }
   }
 
   /** `POST /api/epics/:id/split/dedupe` — 후보 중복 재판정 */
@@ -425,7 +437,15 @@ JSON 만 출력하세요.
     }
   }
 
-  /** `POST /api/issues/bulk` — 선택한 N건 만들기 (원자적) */
+  /**
+   * `POST /api/issues/bulk` — 선택한 N건 만들기 (원자적).
+   *
+   * 직접 생성(`POST /api/issues`)과 **같은 것을 남긴다** — 생성 활동 한 줄과 `issue.created`
+   * 발화. 예전에는 둘 다 없어서, 쪼개기로 만든 이슈는 활동 이력이 빈 채로 시작했고
+   * «이슈가 생기면» 규칙이 이 길로 생긴 이슈에서만 돌지 않았다.
+   *
+   * 새 이슈는 **에픽의 프로젝트**에 선다 — 프로젝트를 따로 받지 않으므로 갈라질 수 없다.
+   */
   async bulkCreate(epicId: string, items: Array<{
     title: string
     description?: string
@@ -437,7 +457,19 @@ JSON 만 출력하세요.
     undoToken: string
   }> {
     const epic = await this.prisma.issue.findUnique({ where: { id: epicId } })
-    if (!epic) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (!epic || epic.archived) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    // 에픽이 아닌 이슈 밑에 «에픽 하위»로 세우면 맥락 경계(A-9)가 엉뚱한 이슈에 걸린다.
+    if (epic.level !== 'epic') {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '에픽을 찾을 수 없습니다.' })
+    }
+
+    // 고른 N건이 정확히 N건 만들어져야 한다 — 제목 빈 후보를 조용히 빼면 몇 건이 빠졌는지 아무도 모른다.
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '만들 이슈가 없습니다.' })
+    }
+    if (items.some((i) => typeof i?.title !== 'string' || i.title.trim() === '')) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '제목이 빈 후보가 있습니다.' })
+    }
 
     const project = await this.prisma.project.findUnique({ where: { id: epic.projectId } })
     if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
@@ -460,6 +492,7 @@ JSON 만 출력하세요.
         })
         const key = `${project.key}-${counter.next - 1}`
         const id = ulid()
+        const title = item.title.trim()
         await tx.issue.create({
           data: {
             id,
@@ -468,7 +501,7 @@ JSON 만 출력하세요.
             // 모델이 엉뚱한 타입(subtask·epic 등)을 내도 standard 셋 밖은 받지 않는다
             typeKey: ['story', 'task', 'bug'].includes(item.type) ? item.type : 'story',
             level: 'standard',
-            title: item.title,
+            title,
             // 설명까지 함께 넣는다 — 안 넣으면 만들어진 이슈는 제목만 남고,
             // 후보 화면에서 읽고 고른 그 문장이 어디에도 안 남는다.
             descript: item.description?.trim() ? item.description.trim() : '',
@@ -476,34 +509,38 @@ JSON 만 출력하세요.
             epicId,
             statusId: firstStatus?.id ?? null,
             dod: (Array.isArray(item.dod) ? item.dod : []) as any,
-            size: item.size,
+            size: Number.isInteger(item.size) && (item.size as number) >= 0 ? item.size : null,
           },
         })
-        results.push({ id, key, title: item.title })
+        await tx.activity.create({
+          data: { id: ulid(), issueId: id, actorKind: 'human', actorId, field: 'created', after: { key, title } },
+        })
+        results.push({ id, key, title })
       }
       return results
     })
 
+    // 다 들어간 **뒤에** 규칙을 물린다 — 트랜잭션 안에서 부르면 아직 없는 이슈를 규칙이 찾는다.
+    for (const c of created) this.rules.fire({ kind: 'issue.created', issueId: c.id, projectId: project.id })
+
     // 이 후보를 **실제로 썼다**는 사실을 실행에 남긴다 — 되짚기가 「반영 안 됨」으로
     // 읽으면 나중에 「이 AI 초안을 진짜 썼나」에 기록이 아니라고 답한다.
-    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'candidate')
+    if (runId) await this.runs.acceptArtifactsOfKind(runId, 'candidate', actorId)
 
-    // 되돌리기 토큰 — 10초 내 되돌리기 가능
+    // 되돌리기 토큰 — 10초 내 되돌리기 가능. 메모리에 둔다(단일 api 프로세스).
+    // **만든 사람만** 되돌린다 — 토큰만 있으면 남이 방금 만든 이슈를 보관할 수 있었다.
+    this.sweepUndo()
     const undoToken = ulid()
-    // 메모리에 저장 (10초 TTL) — 실제 구현에서는 Redis 등 사용
-    this.undoStore.set(undoToken, { epicId, items: created.map((c) => c.id), createdAt: Date.now() })
+    this.undoStore.set(undoToken, { epicId, ownerId: actorId, items: created.map((c) => c.id), createdAt: Date.now() })
 
     return { items: created, undoToken }
   }
 
-  /** 되돌리기 */
-  async undo(undoToken: string): Promise<void> {
+  /** 되돌리기 — 만든 사람이 10초 안에. 남의 토큰은 «없는 것»으로 답한다(있다는 사실도 안 알린다). */
+  async undo(undoToken: string, actorId: string): Promise<void> {
+    this.sweepUndo()
     const entry = this.undoStore.get(undoToken)
-    if (!entry) {
-      throw new NotFoundException({ code: 'target_gone', message: '되돌리기 기한이 지났습니다.' })
-    }
-    if (Date.now() - entry.createdAt > 10_000) {
-      this.undoStore.delete(undoToken)
+    if (!entry || entry.ownerId !== actorId) {
       throw new NotFoundException({ code: 'target_gone', message: '되돌리기 기한이 지났습니다.' })
     }
 
@@ -514,7 +551,28 @@ JSON 만 출력하세요.
     this.undoStore.delete(undoToken)
   }
 
-  private undoStore = new Map<string, { epicId: string; items: string[]; createdAt: number }>()
+  private readonly undoStore = new Map<string, { epicId: string; ownerId: string; items: string[]; createdAt: number }>()
+
+  /** 기한이 지난 토큰을 치운다 — 안 치우면 아무도 안 누른 토큰이 프로세스가 살아 있는 내내 쌓인다. */
+  private sweepUndo(): void {
+    const now = Date.now()
+    for (const [token, entry] of this.undoStore) {
+      if (now - entry.createdAt > UNDO_TTL_MS) this.undoStore.delete(token)
+    }
+  }
+
+  /**
+   * 실행을 연 뒤의 일 — 도중에 던지면 실행을 **실패로 닫고** 그대로 던진다.
+   * 안 닫으면 산출물을 적다 죽은 실행이 실행 이력에 «진행 중»으로 영영 남는다.
+   */
+  private async closing<T>(runId: string, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work()
+    } catch (e) {
+      await this.runs.failRun(runId, e instanceof Error ? e.message : String(e)).catch(() => undefined)
+      throw e
+    }
+  }
 
 
   /**
