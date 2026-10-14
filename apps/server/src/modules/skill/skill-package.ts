@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parse as parseYaml } from 'yaml'
-import { isSkillEntry, skillRootOf, skillRoots, type SkillImportFile } from '@waggle/contracts'
+import { SKILL_NAME_PATTERN, isSkillEntry, skillRootOf, skillRoots, type SkillImportFile } from '@waggle/contracts'
 
 /**
  * 스킬 묶음 읽기 — **시드와 가져오기가 같은 것을 쓴다.**
@@ -41,8 +41,8 @@ export interface ParseProblem {
   message: string
 }
 
-/** 이름 규칙 — `/이름` 으로 부르므로 줄바꿈·빗금이 있으면 부를 수 없다. */
-const NAME = /^[^\s/][^\n/]{0,63}$/
+/** 이름 규칙 — `/이름` 으로 부르므로 줄바꿈·빗금이 있으면 부를 수 없다. 화면에서 만드는 이름과 한 벌이다. */
+const NAME = SKILL_NAME_PATTERN
 
 /**
  * `---` 로 감싼 머리말과 본문을 가른다. 머리말이 없으면 `null`.
@@ -121,6 +121,28 @@ export function readSkillPackages(files: SkillImportFile[]): { skills: ParsedSki
   }
 
   return { skills, problems }
+}
+
+/**
+ * 함께 실려 오는 스킬의 출처 — `waggle`(·`waggle/…`)과 시드 팩(`bmad/…`, 각 `PACK.yaml` 의 `origin`).
+ *
+ * 화면은 출처로 묶는다(«Waggle» · «BMAD · Method» …). 이 이름은 **제품이 실어 온 것**이라는 뜻이다.
+ */
+const RESERVED_ORIGIN = /^(waggle|bmad)(\/|@|$)/i
+
+/**
+ * 가져온 스킬의 출처를 정한다.
+ *
+ * 머리말의 `origin` 은 **올린 사람이 적은 말**이다. 예전에는 그것이 가져온 자리보다 앞서서,
+ * `origin: waggle` 한 줄이면 남이 만든 스킬이 목록의 «Waggle» 묶음에 함께 실려 온 것처럼
+ * 섞였다. 제품의 출처를 주장하면 받지 않고 **가져온 자리**(`가져오기: …`)로 적는다.
+ * 그 밖의 출처(`anthropic/skills` 같은 것)는 그대로 둔다 — 어디서 왔는지 알려 주는 말이다.
+ */
+export function importOrigin(claimed: string | undefined, source: string | undefined): string {
+  const fallback = source ? `가져오기: ${source}` : '가져오기'
+  const said = claimed?.trim()
+  if (!said || RESERVED_ORIGIN.test(said)) return fallback
+  return said
 }
 
 /**

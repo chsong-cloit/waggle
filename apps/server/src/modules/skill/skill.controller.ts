@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
-import { SkillImportRequest } from '@waggle/contracts'
+import { SkillCreateRequest, SkillDraftRequest, SkillImportRequest, SkillUpdateRequest, SkillVersionRequest } from '@waggle/contracts'
 import { ZodPipe } from '../../zod.pipe.js'
 import { SkillService } from './skill.service.js'
 
@@ -14,8 +14,13 @@ export class SkillController {
     return this.skills.list((req as any).userId as string)
   }
 
+  /*
+   * 만들기·고치기·새 판은 **계약으로 받는다.** 예전에는 아무 모양이나 받아서, `steps` 에
+   * 객체를 보내면 저장은 되고 그 판을 «검사»하는 순간 500 이 났다. 이름도 줄바꿈·빗금이
+   * 들어가 `/이름` 으로 부를 수 없는 스킬이 만들어졌다.
+   */
   @Post()
-  async create(@Req() req: FastifyRequest, @Body() body: { name: string; descript?: string }) {
+  async create(@Req() req: FastifyRequest, @Body(new ZodPipe(SkillCreateRequest)) body: SkillCreateRequest) {
     return this.skills.create((req as any).userId as string, body)
   }
 
@@ -45,13 +50,13 @@ export class SkillController {
   }
 
   @Patch(':id')
-  async update(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+  async update(@Req() req: FastifyRequest, @Param('id') id: string, @Body(new ZodPipe(SkillUpdateRequest)) body: SkillUpdateRequest) {
     return this.skills.update(id, (req as any).userId as string, body)
   }
 
   @Post(':id/versions')
-  async addVersion(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
-    return this.skills.addVersion(id, (req as any).userId as string, body.steps ?? [], typeof body.body === 'string' ? body.body : undefined)
+  async addVersion(@Req() req: FastifyRequest, @Param('id') id: string, @Body(new ZodPipe(SkillVersionRequest)) body: SkillVersionRequest) {
+    return this.skills.addVersion(id, (req as any).userId as string, body.steps, body.body)
   }
 
   @Post(':id/test')
@@ -98,7 +103,7 @@ export class SkillController {
   }
 
   @Post('draft-from-artifacts')
-  async draftFromArtifacts(@Req() req: FastifyRequest, @Body() body: { artifactIds: string[] }) {
+  async draftFromArtifacts(@Req() req: FastifyRequest, @Body(new ZodPipe(SkillDraftRequest)) body: SkillDraftRequest) {
     return this.skills.draftFromArtifacts(body.artifactIds, (req as any).userId as string)
   }
 

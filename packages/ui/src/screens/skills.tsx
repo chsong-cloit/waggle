@@ -256,7 +256,7 @@ function NewSkill({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
               try {
                 const s = await api.post<{ id: string }>('/api/skills', { name: name.trim(), descript })
                 onCreated(s.id)
-              } catch (e) { setErr((e as ApiError).message) }
+              } catch (e) { setErr((e as ApiError).text) }
             }}
             disabled={!name.trim()}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
@@ -434,7 +434,7 @@ function SkillDetail({
       setNote({ tone: 'ok', text: '새 버전으로 저장했습니다.' })
       await load(); onChanged()
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: (e as ApiError).text })
     }
   }
 
@@ -491,7 +491,7 @@ function SkillDetail({
                 await api.post<{ id: string }>(`/api/skills/${skillId}/clone`, {})
                 onChanged()
                 setNote({ tone: 'ok', text: '내 것으로 복제했습니다.' })
-              } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+              } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
             }}
             disabled={offline}
             className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"

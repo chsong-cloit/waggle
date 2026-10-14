@@ -1,10 +1,18 @@
 import { Controller, Get, Post, Body, Param, Req, Res, HttpCode, NotFoundException } from '@nestjs/common'
 import type { FastifyRequest, FastifyReply } from 'fastify'
+import { RunAnswerRequest, RunSandboxRequest } from '@waggle/contracts'
+import { ZodPipe } from '../../zod.pipe.js'
 import { EpicAiService } from './epic-ai.service.js'
 import { AttachmentService } from './attachment.service.js'
 import { RunService } from '../llm/run.service.js'
 import { PrismaService } from '../../prisma.service.js'
 import { resolveGround, IMAGE_KIND } from '../llm/grounding.js'
+
+/**
+ * 없는 것과 **볼 수 없는 것**은 같은 404 다 — 남의 실행이 있다는 사실도 새지 않게
+ * (스킬의 «남의 개인 스킬은 없는 것이다»와 같은 규칙).
+ */
+const GONE = { code: 'target_gone', message: '대상이 사라졌습니다.' } as const
 
 /**
  * 에픽 AI 컨트롤러 — «AI로 채우기» · «이슈로 쪼개기» · 근거 조회 · 실행 이력.
@@ -69,25 +77,41 @@ export class EpicAiController {
     return this.epicAi.bulkCreate(body.epicId, body.items, body.runId, actorId)
   }
 
-  /** `POST /api/issues/bulk/undo` — 10초 되돌리기 */
+  /** `POST /api/issues/bulk/undo` — 10초 되돌리기. 만든 사람만 되돌린다(토큰만 알아서는 안 된다). */
   @Post('issues/bulk/undo')
   @HttpCode(204)
-  async undo(@Body() body: { undoToken: string }) {
-    await this.epicAi.undo(body.undoToken)
+  async undo(@Req() req: FastifyRequest, @Body() body: { undoToken: string }) {
+    await this.epicAi.undo(body.undoToken, (req as any).userId as string)
   }
 
-  /** `GET /api/grounds/:id` — 근거 → 인용 문단 */
-  @Get('grounds/:id')
-  async grounds(@Param('id') id: string) {
-    const provenance = await this.prisma.provenance.findUnique({ where: { id } })
-    if (!provenance) {
-      return { code: 'target_gone', message: '대상이 사라졌습니다.' }
-    }
+  /**
+   * 근거 한 줄이 이 사람에게 열리는가 — 근거는 **그 근거를 단 실행**의 규칙을 따른다.
+   *
+   * 예전에는 판정이 없어서 근거 id 만 알면 남의 세션이 실은 문서 절·첨부 요약·그림이 열렸다.
+   */
+  private async visibleGround(id: string, userId: string) {
+    const provenance = await this.prisma.provenance.findUnique({
+      where: { id },
+      include: { artifact: { select: { runId: true } } },
+    })
+    if (!provenance || !(await this.runs.runFor(provenance.artifact.runId, userId, 'see'))) return null
+    return provenance
+  }
 
-    const resolved = await resolveGround(this.prisma, provenance)
-    if (resolved.gone) {
-      return { code: 'target_gone', message: '대상이 사라졌습니다.' }
-    }
+  /**
+   * `GET /api/grounds/:id` — 근거 → 인용 문단.
+   *
+   * 근거가 없거나 가리키던 것(스냅샷·이슈)이 사라졌으면 **404** 다. 예전에는 200 에
+   * `{ code: 'target_gone' }` 을 실어 보냈다 — 화면은 그것을 근거로 읽고 빈 칸을 그렸다.
+   */
+  @Get('grounds/:id')
+  async grounds(@Req() req: FastifyRequest, @Param('id') id: string) {
+    const provenance = await this.visibleGround(id, (req as any).userId as string)
+    if (!provenance) throw new NotFoundException(GONE)
+
+    const { kind, refId, quote } = provenance
+    const resolved = await resolveGround(this.prisma, { id, kind, refId, quote })
+    if (resolved.gone) throw new NotFoundException(GONE)
     return resolved
   }
 
@@ -99,11 +123,9 @@ export class EpicAiController {
    * 쓰인 해시를 건너뛰기 때문이다(`AttachmentService.usedAsGround`).
    */
   @Get('grounds/:id/image')
-  async groundImage(@Param('id') id: string, @Res() reply: FastifyReply) {
-    const provenance = await this.prisma.provenance.findUnique({ where: { id } })
-    if (!provenance || provenance.kind !== IMAGE_KIND) {
-      throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-    }
+  async groundImage(@Req() req: FastifyRequest, @Param('id') id: string, @Res() reply: FastifyReply) {
+    const provenance = await this.visibleGround(id, (req as any).userId as string)
+    if (!provenance || provenance.kind !== IMAGE_KIND) throw new NotFoundException(GONE)
     const file = await this.attachments.groundImage(provenance.refId)
     void reply
       .header('content-type', file.mimeType)
@@ -111,13 +133,18 @@ export class EpicAiController {
       .send(file.data)
   }
 
-  /** `GET /api/runs/:runId` — 실행 이력 */
+  /**
+   * `GET /api/runs/:runId` — 실행 상세.
+   *
+   * 만든 사람·그 세션의 주인, 그리고 팀 일의 실행이면 팀장·관리자가 본다(`run-access.ts`).
+   * 없거나 볼 수 없으면 404 — 예전에는 200 `{ code: 'target_gone' }` 이라 실행 이력 화면이
+   * 그것을 실행으로 읽다가 `artifacts` 가 없어 통째로 죽었다.
+   */
   @Get('runs/:runId')
-  async run(@Param('runId') runId: string) {
+  async run(@Req() req: FastifyRequest, @Param('runId') runId: string) {
+    if (!(await this.runs.runFor(runId, (req as any).userId as string, 'see'))) throw new NotFoundException(GONE)
     const run = await this.runs.getRun(runId)
-    if (!run) {
-      return { code: 'target_gone', message: '대상이 사라졌습니다.' }
-    }
+    if (!run) throw new NotFoundException(GONE)
     return run
   }
 
@@ -127,23 +154,27 @@ export class EpicAiController {
    * 초안을 «넣기» 로 반영하는 것은 화면이 자기 API(에픽 PATCH 등)로 한다 — 서버는
    * 그 초안이 쓰였는지 모른다. 그래서 되짚기가 늘 «반영 안 됨»이었다. 반영한 화면이
    * 여기를 한 번 두드려 사실을 남긴다.
+   *
+   * 실행의 주인만, 그 실행의 산출물만 — 아니면 404.
    */
   @Post('runs/:runId/artifacts/:artifactId/accept')
   @HttpCode(204)
-  async acceptArtifact(@Param('runId') runId: string, @Param('artifactId') artifactId: string) {
-    await this.runs.acceptArtifact(runId, artifactId)
+  async acceptArtifact(@Req() req: FastifyRequest, @Param('runId') runId: string, @Param('artifactId') artifactId: string) {
+    const ok = await this.runs.acceptArtifact(runId, artifactId, (req as any).userId as string)
+    if (!ok) throw new NotFoundException(GONE)
   }
 
   // ===== P6: 런 추가 =====
 
+  /** 되묻기에 답한다 — 그 실행의 주인만. */
   @Post('runs/:id/answer')
-  async runAnswer(@Param('id') id: string, @Body() body: { stepId: string; value: unknown }) {
-    return this.runs.answer(id, body.stepId, body.value)
+  async runAnswer(@Req() req: FastifyRequest, @Param('id') id: string, @Body(new ZodPipe(RunAnswerRequest)) body: RunAnswerRequest) {
+    return this.runs.answer(id, (req as any).userId as string, body.stepId, body.value)
   }
 
+  /** 격리 실행 — 그 실행의 주인만. 그 세션에 올라온 파일이 함께 실려 간다. */
   @Post('runs/:id/sandbox')
-  async runSandbox(@Param('id') id: string, @Body() body: { code: string }) {
-    return this.runs.sandbox(id, body.code)
+  async runSandbox(@Req() req: FastifyRequest, @Param('id') id: string, @Body(new ZodPipe(RunSandboxRequest)) body: RunSandboxRequest) {
+    return this.runs.sandbox(id, (req as any).userId as string, body.code)
   }
-
 }

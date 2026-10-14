@@ -1,5 +1,6 @@
 import type { PrismaService } from '../../prisma.service.js'
 import { fileIndex } from './skill-package.js'
+import { stepList } from './skill-steps.js'
 
 /**
  * `/스킬이름 뒤에 하고 싶은 말` — **사람이 치는 것과 모델이 받는 것을 가른다.**
@@ -20,6 +21,11 @@ export interface Expanded {
   /** 무엇으로 풀렸는지 — 감사·디버깅용. 스킬이 아니면 `null`. */
   skillId: string | null
   skillName: string | null
+  /**
+   * **펼친 판.** 스킬은 계속 바뀌므로 실행 이력은 «그때 v3» 을 가리켜야 한다
+   * (`Run.skillVersionId`). 판이 하나도 없는 스킬이면 `null`.
+   */
+  skillVersionId: string | null
 }
 
 /**
@@ -54,7 +60,7 @@ export async function expandSkillCommand(
   input: string,
   mode: SkillFileMode = 'inline',
 ): Promise<Expanded> {
-  const plain: Expanded = { prompt: input, skillId: null, skillName: null }
+  const plain: Expanded = { prompt: input, skillId: null, skillName: null, skillVersionId: null }
   if (!input.startsWith('/')) return plain
 
   const head = input.slice(1)
@@ -81,11 +87,12 @@ export async function expandSkillCommand(
   const version = await prisma.skillVersion.findFirst({
     where: { skillId: hit.id },
     orderBy: { seq: 'desc' },
-    select: { steps: true, body: true, files: true },
+    select: { id: true, steps: true, body: true, files: true },
   })
 
   const rest = head.slice(hit.name.length).trim()
-  const steps = (version?.steps ?? []) as Array<Record<string, unknown>>
+  // 옛 편집기는 `steps` 에 아무 모양이나 받았다 — 목록이 아니면 단계가 없는 것으로 읽는다(`skill-steps.ts`).
+  const steps = stepList(version?.steps)
   const body = version?.body?.trim() ?? ''
   const files = (version?.files ?? {}) as Record<string, string>
 
@@ -131,7 +138,7 @@ export async function expandSkillCommand(
 
   lines.push('', '## 요청', rest || '(덧붙인 말 없음 — 스킬을 그대로 수행한다)')
 
-  return { prompt: lines.join('\n'), skillId: hit.id, skillName: hit.name }
+  return { prompt: lines.join('\n'), skillId: hit.id, skillName: hit.name, skillVersionId: version?.id ?? null }
 }
 
 function fileList(name: string, listed: Array<{ path: string; bytes: number }>): string[] {

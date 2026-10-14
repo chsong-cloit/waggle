@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common'
+import { Injectable, Logger, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
@@ -8,6 +8,7 @@ import { SseService } from '../inbox/sse.service.js'
 import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
 import { DIGEST_LIST_LIMIT } from '../attachment/digest.js'
+import { guessMime } from '../attachment/mime.js'
 import type { VisionImage } from '../llm/vision.js'
 import {
   CITE_RULE,
@@ -33,6 +34,16 @@ import { reportLabel } from '../llm/doc-context.js'
 const HISTORY_TURNS = 6
 /** 앞 턴 답 하나를 몇 글자까지 싣나. */
 const HISTORY_BUDGET = 800
+/**
+ * 앞 턴에서 펼친 스킬을 다음 턴에 몇 글자까지 다시 싣나.
+ *
+ * 스킬은 그 턴의 모델 입력에만 펼쳐진다(화면에 남는 것은 `/이름` 한 줄). 그래서 다음 턴에
+ * 「다음 단계 해 줘」라고 하면 모델은 절차를 이미 잊었다. 본문·단계가 앞에 오고 딸린 파일이
+ * 뒤에 오므로(`expandSkillCommand`), 머리부터 이만큼이면 절차는 남는다.
+ */
+const SKILL_CARRY_BUDGET = 8_000
+/** 같은 세션에서 턴을 만드는 일을 한 줄로 세우는 자문 잠금의 이름 칸. 다른 곳에서 같은 수를 쓰지 않는다. */
+const TURN_LOCK = 72_840_119
 
 /**
  * 문서 세션 서비스 — T-71~T-72(R-59).
@@ -40,6 +51,8 @@ const HISTORY_BUDGET = 800
  */
 @Injectable()
 export class DocSessionService {
+  private readonly logger = new Logger('doc-session')
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
@@ -108,15 +121,21 @@ export class DocSessionService {
 
     const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId } })
     if (!turn || turn.sessionId !== id) throw new NotFoundException({ code: 'target_gone', message: '턴을 찾을 수 없습니다.' })
-    if (turn.state !== 'running') {
+
+    /*
+      **턴을 먼저, 조건을 걸어** 멈춘다. 읽고 나서 쓰면 그 사이에 끝난 턴(`done`)을
+      `cancelled` 로 덮는다. 턴이 멈춰진 뒤에는 도는 쪽(`runTurn`)이 턴도 실행도 끝내지
+      않는다 — 실행의 끝은 여기서 `cancelled` 로 적는다.
+    */
+    const moved = await this.prisma.sessionTurn.updateMany({
+      where: { id: turnId, sessionId: id, state: 'running' }, data: { state: 'cancelled' },
+    })
+    if (moved.count === 0) {
       throw new UnprocessableEntityException({ code: 'turn_not_running', message: '실행 중인 턴만 중단할 수 있습니다.' })
     }
-
     if (turn.runId) await this.runs.failRun(turn.runId, 'cancelled')
 
-    return this.prisma.sessionTurn.update({
-      where: { id: turnId }, data: { state: 'cancelled' }, select: { id: true, state: true },
-    })
+    return { id: turnId, state: 'cancelled' }
   }
 
   /** 한 파일의 상한 — 맥락에 싣는 것은 요약뿐이지만, 격리 실행은 전문을 읽는다. */
@@ -142,7 +161,9 @@ export class DocSessionService {
     const row = await this.prisma.attachment.create({
       data: {
         id: ulid(), sessionId: id, uploaderId: userId,
-        filename: file.filename, mimeType: file.mimeType ?? 'text/plain',
+        // 형식은 **이름으로 짐작한다.** 예전 기본값 `text/plain` 은 xlsx 를 글로 읽게 했다 —
+        // 첨부 요약이 글로 읽으려다 실패하고, 열면 글이 나오는 파일을 「읽을 수 없음」으로 남겼다.
+        filename: file.filename, mimeType: pickMime(file.mimeType, file.filename),
         // 내용은 파일 보관소로. 예전에는 여기만 DB 안에 바이트를 넣고 있었다 —
         // 「첨부를 DB 밖으로」(T6)가 이슈 첨부에만 적용돼 있었다.
         bytes: data.length, sha256: await this.store.put(data),
@@ -203,23 +224,53 @@ export class DocSessionService {
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 입력할 수 있습니다.' })
     if (session.closedAt) throw new UnprocessableEntityException({ code: 'session_closed', message: '닫힌 세션입니다.' })
+    if (typeof input !== 'string' || !input.trim()) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '입력을 확인해 주세요.' })
+    }
 
     // `/스킬이름 …` 이면 모델이 받을 말만 부풀린다. 화면에 남는 `input` 은 친 그대로다.
-    const { prompt, skillId } = await expandSkillCommand(this.prisma, userId, input)
+    const { prompt, skillId, skillName, skillVersionId } = await expandSkillCommand(this.prisma, userId, input)
 
-    const seq = (await this.prisma.sessionTurn.count({ where: { sessionId: id } })) + 1
-    const turn = await this.prisma.sessionTurn.create({
-      data: { id: ulid(), sessionId: id, seq, input },
-    })
-
-    const runId = await this.runs.createRun({
-      kind: 'session_turn',
-      originKind: 'session_turn',
-      originId: turn.id,
-      actorId: userId,
-      input: { prompt, skillId, kind: 'doc' },
-    })
-    await this.prisma.sessionTurn.update({ where: { id: turn.id }, data: { runId } })
+    /**
+     * **턴과 실행은 한 트랜잭션으로, 세션마다 한 줄로 선다.**
+     *
+     * - 번호(`seq`)를 «센 수 + 1» 로 정하던 시절에는 두 요청이 같은 번호를 집어
+     *   `(sessionId, seq)` 유일 제약에 걸려 500 이 났다.
+     * - 도는 턴이 있는데 또 보내면 두 턴이 같은 앞 대화를 읽고 따로 답한다 — 서로를 모른다.
+     *   그래서 도는 턴이 있으면 받지 않는다(멈춤은 그 턴의 «멈춤» 으로).
+     * - 턴을 만든 뒤 실행 행에서 실패하면, 실행 없는 턴이 «도는 중» 으로 영영 남아
+     *   위 규칙 때문에 세션 전체가 막힌다. 둘을 함께 만들고 함께 버린다.
+     */
+    let created: { turnId: string; seq: number; runId: string }
+    try {
+      created = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${TURN_LOCK}::int4, hashtext(${id}))`
+        const running = await tx.sessionTurn.findFirst({ where: { sessionId: id, state: 'running' }, select: { id: true } })
+        if (running) {
+          throw new ConflictException({ code: 'conflict', message: '도는 턴이 끝나거나 멈춘 뒤에 보낼 수 있습니다.' })
+        }
+        const last = await tx.sessionTurn.findFirst({ where: { sessionId: id }, orderBy: { seq: 'desc' }, select: { seq: true } })
+        const seq = (last?.seq ?? 0) + 1
+        const turnId = ulid()
+        const runId = await this.runs.createRun({
+          kind: 'session_turn',
+          originKind: 'session_turn',
+          originId: turnId,
+          actorId: userId,
+          // 스킬 이름까지 적어 둔다 — 다음 턴이 「앞에서 쓰던 스킬」을 다시 실을 때 쓴다(`carriedSkill`).
+          input: { prompt, skillId, skillName, kind: 'doc' },
+          skillVersionId,
+        }, tx)
+        await tx.sessionTurn.create({ data: { id: turnId, sessionId: id, seq, input, runId } })
+        return { turnId, seq, runId }
+      })
+    } catch (e) {
+      // 잠금을 지나 온 뒤에도 유일 제약에 걸리는 길(다른 경로가 같은 세션에 턴을 쓴 경우)은 409 로.
+      if ((e as { code?: string })?.code === 'P2002') {
+        throw new ConflictException({ code: 'conflict', message: '도는 턴이 끝나거나 멈춘 뒤에 보낼 수 있습니다.' })
+      }
+      throw e
+    }
 
     /**
      * **턴을 실제로 돌린다.**
@@ -229,11 +280,14 @@ export class DocSessionService {
      * 물었고 답은 오지 않았다.
      *
      * 코딩 세션과 같이 **기다리지 않고 띄운다** — 사람이 입력하자마자 화면이 돌아가고,
-     * 결과는 스트림으로 따라온다.
+     * 결과는 스트림으로 따라온다. 끝내 실패하면 로그에라도 남긴다 — 조용히 삼키면
+     * 「도는 중」으로 남은 턴의 이유를 아무도 모른다.
      */
-    void this.runTurn(turn.id, runId, id, userId, prompt).catch(() => undefined)
+    void this.runTurn(created.turnId, created.runId, id, userId, prompt, !!skillId).catch((e) => {
+      this.logger.error(`턴 ${created.turnId} 을 끝내지 못했습니다: ${String(e instanceof Error ? e.stack ?? e.message : e)}`)
+    })
 
-    return { turnId: turn.id, seq, runId }
+    return created
   }
 
   /**
@@ -242,12 +296,17 @@ export class DocSessionService {
    * 코딩 세션과 다른 점은 **도구가 없다는 것** 하나다. 여기서는 파일을 고치지 않고
    * 글을 만든다. 그래서 루프도 승인도 없고, 한 번 부르고 끝난다.
    */
-  private async runTurn(turnId: string, runId: string, sessionId: string, userId: string, prompt: string): Promise<void> {
+  private async runTurn(
+    turnId: string, runId: string, sessionId: string, userId: string, prompt: string,
+    /** 이번 요청이 스킬로 풀렸나 — 그러면 앞에서 쓰던 스킬은 다시 싣지 않는다. */
+    isSkill: boolean,
+  ): Promise<void> {
     try {
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId } })
       if (!session) throw new Error('세션이 사라졌습니다.')
 
       const history = await this.recentTurns(sessionId, turnId)
+      const skill = isSkill ? '' : await this.carriedSkill(sessionId, turnId)
 
       /**
        * **팀 문서는 고른다** — 범위 안의 승인본을 전부 싣지 않는다(`doc-context.ts`).
@@ -291,9 +350,11 @@ export class DocSessionService {
       // 문서 목록 줄(`D1`…)은 **맨 뒤**다 — 본문이 실린 절과 첨부가 앞 번호를 받는다.
       let sections = [...base, ...catalog.sections, ...docs.catalog]
       const rule = [docs.rule, catalog.rule].filter(Boolean).join('\n\n')
-      let answer = await this.runs.callLlm(
+      // 그림에 무슨 일이 있었는지는 **이 호출의 답과 함께** 받는다. 서비스에 남겨 두면
+      // 겹친 남의 턴 주석이 내 답 아래 붙는다.
+      let { text: answer, visionNote } = await this.runs.callLlmWithNote(
         userId,
-        this.composePrompt({ history, sections, prompt, rule, expanded: '', dataCount, images: images.length }),
+        this.composePrompt({ history, skill, sections, prompt, rule, expanded: '', dataCount, images: images.length }),
         undefined,
         images,
       )
@@ -325,16 +386,16 @@ export class DocSessionService {
         }
         const withOpened = [...images, ...opened.images]
         const nothing = !opened.text && docOpened.sections.length === 0
-        answer = await this.runs.callLlm(
+        ;({ text: answer, visionNote } = await this.runs.callLlmWithNote(
           userId,
           this.composePrompt({
-            history, sections, prompt, rule: '',
+            history, skill, sections, prompt, rule: '',
             expanded: opened.text || (nothing ? '(요청한 원문을 싣지 못했습니다 — 요약만으로 답하세요.)' : ''),
             dataCount, images: withOpened.length,
           }),
           undefined,
           withOpened,
-        )
+        ))
         expandNote = [opened.note, docOpened.note].filter(Boolean).join(' ')
 
         /**
@@ -352,12 +413,14 @@ export class DocSessionService {
 
       const text = answer.trim()
       if (!text) {
-        await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'failed' } })
-        await this.runs.failRun(runId, failReason)
+        if (await this.finishTurn(turnId, 'failed')) await this.runs.failRun(runId, failReason)
       } else {
+        // 그 사이 사람이 «멈춤»을 눌렀으면 **답을 붙이지 않는다** — 멈춘 턴 아래 답이 뜨면
+        // 멈춤이 아무 일도 안 한 것으로 보인다.
+        if (!(await this.stillRunning(turnId))) return
         // 그림을 못 실었으면, 첨부를 펼쳤으면 — **그 사실을 결과에 남긴다.** 사람이 답을
         // 어디까지 믿을지 정하려면 모델이 무엇을 봤는지 알아야 한다.
-        const note = [this.runs.lastVisionNote, expandNote].filter(Boolean).join(' ')
+        const note = [visionNote, expandNote].filter(Boolean).join(' ')
         /*
           근거는 **본문을 실은 것**이다 — 문서 목록 줄(요약 한 줄)은 근거 행으로 남기지 않는다.
           목록이 백 줄이면 근거 칩이 백 개가 되고, 그건 아무것도 가리키지 않는 것과 같다.
@@ -369,17 +432,38 @@ export class DocSessionService {
           { title: '답', text: note ? `${text}\n\n---\n\n_${note}_` : text } as any,
           toGrounds(dedupeSections(sections.filter((x) => x.kind !== DOC_SUMMARY_KIND))),
         )
-        await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'done' } })
-        await this.runs.completeRun(runId)
+        // 턴이 먼저, 실행은 턴을 끝냈을 때만 — 멈춘 턴의 실행을 `done` 으로 덮지 않는다.
+        if (await this.finishTurn(turnId, 'done')) await this.runs.completeRun(runId)
       }
     } catch (err) {
       // **세션을 닫지 않는다.** 만들어내는 턴만 실패로 두고 나머지는 그대로 산다(NFR-4).
-      await this.prisma.sessionTurn.update({ where: { id: turnId }, data: { state: 'failed' } }).catch(() => undefined)
-      await this.runs.failRun(runId, String(err instanceof Error ? err.message : err)).catch(() => undefined)
+      const reason = String(err instanceof Error ? err.message : err)
+      this.logger.warn(`턴 ${turnId} 실패: ${reason}`)
+      // 기록 쓰기마저 실패하면(DB 가 내려갔다) 턴은 «도는 중»으로 남는다 — 적어도 로그에는 남긴다.
+      try {
+        if (await this.finishTurn(turnId, 'failed')) await this.runs.failRun(runId, reason)
+      } catch (e) {
+        this.logger.error(`턴 ${turnId} 의 실패를 기록하지 못했습니다: ${String(e)}`)
+      }
     } finally {
       // 화면이 4초 폴링을 기다리지 않고 바로 따라오게.
       await this.sse.emit(userId, 'session', { sessionId, turnId }).catch(() => undefined)
     }
+  }
+
+  /**
+   * 도는 턴을 끝낸다 — **아직 `running` 일 때만.** 바꿨으면 `true`.
+   *
+   * 멈춘 턴(`cancelled`)을 뒤늦게 돌아온 답이 `done`·`failed` 로 덮지 않게 한다.
+   */
+  private async finishTurn(turnId: string, state: 'done' | 'failed'): Promise<boolean> {
+    const r = await this.prisma.sessionTurn.updateMany({ where: { id: turnId, state: 'running' }, data: { state } })
+    return r.count > 0
+  }
+
+  private async stillRunning(turnId: string): Promise<boolean> {
+    const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId }, select: { state: true } })
+    return turn?.state === 'running'
   }
 
   /**
@@ -390,6 +474,8 @@ export class DocSessionService {
    */
   private composePrompt(p: {
     history: string
+    /** 앞 턴에서 펼친 스킬(`carriedSkill`). 이번 요청이 스킬이면 비어 있다. */
+    skill: string
     sections: Section[]
     prompt: string
     /** 펼치기 규칙. 두 번째 호출에는 주지 않는다 — 다시 펼쳐 달라고 하면 끝나지 않는다. */
@@ -401,6 +487,7 @@ export class DocSessionService {
   }): string {
     return [
       p.history ? `지금까지 오간 것:\n${p.history}\n` : '',
+      p.skill ? `앞에서 쓰던 스킬 — 이어지는 요청이면 이 절차를 따른다:\n"""${p.skill}"""\n` : '',
       `${CITE_RULE}\n`,
       `요청:\n"""${p.prompt}"""\n`,
       `근거 목록:\n${renderSections(p.sections)}`,
@@ -491,10 +578,10 @@ export class DocSessionService {
       where: { sessionId, kind: 'issue', excluded: false },
       select: { refId: true },
     })
+    // 고른 것도 **이 에픽 안에서만** 싣는다 — 고른 뒤에 다른 에픽으로 옮겨 간 이슈는 범위 밖이다(A-9).
+    const inScope = { epicId, archived: false, level: { not: 'epic' } }
     const issues = await this.prisma.issue.findMany({
-      where: picked.length > 0
-        ? { id: { in: picked.map((p) => p.refId) }, archived: false }
-        : { epicId, archived: false, level: { not: 'epic' } },
+      where: picked.length > 0 ? { id: { in: picked.map((p) => p.refId) }, ...inScope } : inScope,
       select: { id: true, key: true, title: true, descript: true, dod: true },
       orderBy: { key: 'asc' },
       take: 30,
@@ -537,19 +624,31 @@ export class DocSessionService {
    *
    * 빈 목록은 «좁히지 않음» 이다 — 줄기의 이슈 전부가 실린다. 「하나도 안 봄」이
    * 아니다. 아무것도 안 보고 싶으면 줄기 없는 세션을 열면 된다.
+   *
+   * **범위 밖 이슈는 받지 않는다**(A-9) — 고를 수 있는 후보(`refIssues`)와 같은 집합만.
+   * 예전에는 받은 id 를 그대로 적어서, 다른 에픽의 이슈(다른 팀 일)를 내 세션에 실을 수 있었다.
+   * 팀 문서 고정(`setPinnedDocs`)과 같은 규칙이다 — 받은 것 중 범위 안의 것만 돌려준다.
    */
   async setRefIssues(id: string, userId: string, issueIds: string[]) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session || session.ownerId !== userId) {
       throw new ForbiddenException({ code: 'forbidden', message: '소유자만 바꿀 수 있습니다.' })
     }
-    await this.prisma.contextItem.deleteMany({ where: { sessionId: id, kind: 'issue' } })
-    if (issueIds.length > 0) {
-      await this.prisma.contextItem.createMany({
-        data: issueIds.map((refId) => ({ id: ulid(), sessionId: id, kind: 'issue', refId })),
-      })
-    }
-    return { picked: issueIds }
+    const wanted = [...new Set((Array.isArray(issueIds) ? issueIds : []).filter((x): x is string => typeof x === 'string'))]
+    const allowed = session.epicId && wanted.length > 0
+      ? (await this.prisma.issue.findMany({
+          where: { id: { in: wanted }, epicId: session.epicId, archived: false, level: { not: 'epic' } },
+          select: { id: true },
+        })).map((i) => i.id)
+      : []
+    const picked = wanted.filter((x) => allowed.includes(x))
+    await this.prisma.$transaction([
+      this.prisma.contextItem.deleteMany({ where: { sessionId: id, kind: 'issue' } }),
+      this.prisma.contextItem.createMany({
+        data: picked.map((refId) => ({ id: ulid(), sessionId: id, kind: 'issue', refId })),
+      }),
+    ])
+    return { picked }
   }
 
   /**
@@ -583,6 +682,36 @@ export class DocSessionService {
       .join('\n\n')
   }
 
+  /**
+   * 앞 턴에서 **펼친 스킬** — 이번 요청이 스킬이 아니면 다시 싣는다.
+   *
+   * 스킬 본문은 그 턴의 모델 입력(`Run.input.prompt`)에만 있고 화면·앞 대화에는 `/이름` 한 줄만
+   * 남는다. 그래서 「/주간 보고 정리해 줘」 다음 턴의 「표로 바꿔 줘」에서 모델은 절차를 잊었다.
+   * 앞 대화가 기억하는 창(`HISTORY_TURNS`) 안에서 **가장 최근의 스킬 하나**만, 분량 안에서 싣는다.
+   */
+  private async carriedSkill(sessionId: string, exceptTurnId: string): Promise<string> {
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, id: { not: exceptTurnId }, state: 'done', NOT: { runId: null } },
+      orderBy: { seq: 'desc' },
+      take: HISTORY_TURNS,
+      select: { runId: true },
+    })
+    if (turns.length === 0) return ''
+    const runs = await this.prisma.run.findMany({
+      where: { id: { in: turns.map((t) => t.runId as string) } },
+      select: { id: true, input: true },
+    })
+    const inputOf = new Map(runs.map((r) => [r.id, (r.input ?? {}) as { prompt?: unknown; skillId?: unknown }]))
+    for (const t of turns) {
+      const input = inputOf.get(t.runId as string)
+      if (!input?.skillId || typeof input.prompt !== 'string') continue
+      return input.prompt.length > SKILL_CARRY_BUDGET
+        ? `${input.prompt.slice(0, SKILL_CARRY_BUDGET)}\n…(분량 때문에 스킬의 뒷부분은 싣지 않았습니다 — 그 대목이 필요하면 지어내지 말고 그렇다고 말한다.)`
+        : input.prompt
+    }
+    return ''
+  }
+
   /** 앞 턴이 만든 그래프. 최근 것 하나만 본다 — 여러 장이면 창이 먼저 찬다. */
   private async previousImages(sessionId: string, exceptTurnId: string): Promise<VisionImage[]> {
     const prev = await this.prisma.sessionTurn.findFirst({
@@ -600,4 +729,20 @@ export class DocSessionService {
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 닫을 수 있습니다.' })
     return this.prisma.workSession.update({ where: { id }, data: { closedAt: new Date() }, select: { id: true, closedAt: true } })
   }
+}
+
+/**
+ * 올린 파일의 형식 — 화면이 준 것이 쓸모없으면 **이름으로 짐작한다**(`attachment/mime.ts`).
+ *
+ * 화면은 브라우저가 모르는 형식을 `text/plain` 으로 채워 보냈다(지금은 비워 보낸다). 그대로
+ * 믿으면 xlsx·docx·pdf 가 글로 분류돼(`digestKind`) 요약이 「읽을 수 없음」으로 끝난다.
+ * 그래서 비었거나 `octet-stream` 이면 짐작하고, `text/plain` 인데 이름이 글이 아닌 형식을
+ * 말하면 이름을 믿는다 — 옛 화면이 아직 기본값을 채워 보내도 같은 결과가 나오게.
+ */
+function pickMime(declared: string | undefined, filename: string): string {
+  const given = (declared ?? '').trim()
+  const guessed = guessMime(filename)
+  if (!given || given === 'application/octet-stream') return guessed
+  if (/^text\/plain\b/i.test(given) && guessed !== 'application/octet-stream' && !guessed.startsWith('text/')) return guessed
+  return given
 }

@@ -273,6 +273,11 @@ function SessionView({
   if (!session) return <div className="flex min-h-0 flex-1 items-center justify-center text-body-sm text-ink-secondary">불러오는 중입니다.</div>
 
   const closed = !!session.closedAt
+  /**
+   * 도는 턴이 있으면 **보내지 않는다** — 서버도 받지 않는다(409). 두 턴이 같은 앞 대화를
+   * 읽고 따로 답하면 서로를 모른다. 멈추려면 그 턴의 «멈춤»을 누른다.
+   */
+  const running = (session.turns ?? []).some((t) => t.state === 'running')
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -338,7 +343,7 @@ function SessionView({
             onKeyDown={(e) => {
               if (slash.onKeyDown(e)) return
               // 엔터로 보낸다. 줄바꿈은 Shift+Enter.
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!running) void send() }
             }}
             disabled={closed || offline}
             placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 입력하세요 · / 로 스킬'}
@@ -350,7 +355,7 @@ function SessionView({
           />
           <button
             onClick={() => void send()}
-            disabled={closed || offline || busy || !input.trim()}
+            disabled={closed || offline || busy || running || !input.trim()}
             className="self-end rounded-md bg-accent px-3 py-2 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
             {busy ? '보내는 중' : '보내기'}
@@ -371,7 +376,9 @@ function SessionView({
       onChanged() // 목록의 «도는 중» 표식도 바로 켜지게
       scroll.toBottom()
     } catch (e) {
-      setNote((e as ApiError).message)
+      // 서버가 적은 사정(`detail`)이 있으면 그쪽을 — 「도는 턴이 끝나거나 멈춘 뒤에 …」가
+      // 카탈로그 문구(「다른 사람이 먼저 수정했습니다」)보다 맞는 말이다.
+      setNote((e as ApiError).text)
     } finally {
       setBusy(false)
     }
@@ -609,8 +616,10 @@ function DataFiles({ sessionId, onError }: { sessionId: string; onError: (m: str
       const buf = new Uint8Array(await file.arrayBuffer())
       let bin = ''
       for (const b of buf) bin += String.fromCharCode(b)
+      // 브라우저가 형식을 모르면 **비워 보낸다** — 서버가 이름으로 짐작한다. 예전 기본값
+      // `text/plain` 은 xlsx 를 글로 분류하게 만들었다.
       await api.post(`/api/doc-sessions/${sessionId}/data`, {
-        filename: file.name, mimeType: file.type || 'text/plain', contentBase64: btoa(bin),
+        filename: file.name, ...(file.type ? { mimeType: file.type } : {}), contentBase64: btoa(bin),
       })
       await load()
     } catch (e) { onError((e as ApiError).message) } finally { setBusy(false) }

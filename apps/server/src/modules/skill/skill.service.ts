@@ -1,12 +1,52 @@
-import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common'
+import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException } from '@nestjs/common'
 import { ulid } from 'ulid'
-import type { SkillImportOutcome, SkillImportRequest, SkillImportResult } from '@waggle/contracts'
+import type { SkillImportOutcome, SkillImportRequest, SkillImportResult, SkillStepInput } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
 import { canSee } from './skill-access.js'
-import { contentDigest, fileIndex, readSkillPackages } from './skill-package.js'
+import { contentDigest, fileIndex, importOrigin, readSkillPackages, type ParsedSkill } from './skill-package.js'
+import { stepList } from './skill-steps.js'
 
 type ImportRequest = Required<Pick<SkillImportRequest, 'files' | 'scope' | 'onConflict' | 'dryRun'>> & { source?: string }
+
+/** 스킬 행을 읽고 쓰는 자리 — 바깥 트랜잭션 안에서도 같은 함수를 쓴다. */
+type SkillDb = Pick<PrismaService, 'skill' | 'skillVersion' | '$executeRaw'>
+
+/** 이름을 정하는 쓰기를 한 줄로 세우는 자문 잠금의 이름 칸. 다른 곳에서 같은 수를 쓰지 않는다. */
+const NAME_LOCK = 72_840_118
+
+/** 공통 스킬로 가져오는 쓰기의 열쇠 — 주인이 아니라 «공통» 자리 하나다. */
+const COMMON_SCOPE = 'common'
+
+/**
+ * 가져오기 한 요청의 시간 상한. 묶음 하나는 700KB 안이지만(`SKILL_IMPORT_CHUNK_BYTES`)
+ * 스킬이 수십 장이면 쓰기가 수백 번이다 — Prisma 기본 5초로는 BMAD 한 모듈이 넘친다.
+ */
+const IMPORT_TX = { maxWait: 15_000, timeout: 60_000 }
+
+/**
+ * 이름을 정하는 쓰기는 **자리마다 한 줄로 선다** — 「있나 보고 없으면 만든다」 사이에
+ * 같은 이름이 끼어들지 못하게. 자문 잠금은 트랜잭션이 끝나면 저절로 풀린다.
+ * 열쇠를 여럿 잡을 때는 늘 같은 순서로 넘긴다(교착을 막는다).
+ */
+async function lockNames(db: SkillDb, ...scopes: string[]): Promise<void> {
+  for (const scope of scopes) await db.$executeRaw`SELECT pg_advisory_xact_lock(${NAME_LOCK}::int4, hashtext(${scope}))`
+}
+
+/**
+ * **같은 주인의 스킬 이름은 하나뿐이다.**
+ *
+ * 둘이면 `/이름` 이 어느 쪽을 부를지 정할 수 없다(`expandSkillCommand` 는 이름 길이와
+ * 주인만 본다) — 같은 이름의 내 스킬 둘 중 아무거나 불렸다. 공통 스킬과 같은 이름의 개인
+ * 스킬은 된다 — 그때는 내 것이 불린다고 가져오기가 미리 말한다.
+ */
+async function assertNameFree(db: SkillDb, ownerId: string, name: string, exceptId?: string): Promise<void> {
+  const there = await db.skill.findFirst({
+    where: { ownerId, name, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { id: true },
+  })
+  if (there) throw new ConflictException({ code: 'conflict', message: `같은 이름의 스킬이 이미 있습니다 — ${name}` })
+}
 
 /**
  * 스킬 서비스 — T-73~T-74(R-59~R-62).
@@ -31,17 +71,21 @@ export class SkillService {
     return skills
   }
 
-  /** `POST /api/skills` — 생성 */
+  /** `POST /api/skills` — 생성. 같은 이름의 내 스킬이 있으면 409. */
   async create(userId: string, body: { name: string; descript?: string }) {
-    const skill = await this.prisma.skill.create({
-      data: {
-        id: ulid(),
-        ownerId: userId,
-        name: body.name,
-        descript: body.descript ?? '',
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await lockNames(tx, userId)
+      await assertNameFree(tx, userId, body.name)
+      const skill = await tx.skill.create({
+        data: {
+          id: ulid(),
+          ownerId: userId,
+          name: body.name,
+          descript: body.descript ?? '',
+        },
+      })
+      return { id: skill.id, name: skill.name, descript: skill.descript }
     })
-    return { id: skill.id, name: skill.name, descript: skill.descript }
   }
 
   /**
@@ -74,7 +118,8 @@ export class SkillService {
     return {
       ...skill,
       versions,
-      currentSteps: latest?.steps ?? [],
+      // 목록이 아닌 옛 판을 그대로 내주면 화면의 `steps.map` 이 터져 창이 통째로 빈다(`stepList`).
+      currentSteps: stepList(latest?.steps),
       currentBody: latest?.body ?? '',
       files: fileIndex(latest?.files),
       currentVersionId: versions[0]?.id ?? null,
@@ -118,7 +163,15 @@ export class SkillService {
     const data: any = {}
     if (body.name !== undefined) data.name = body.name
     if (body.descript !== undefined) data.descript = body.descript
-    return this.prisma.skill.update({ where: { id }, data, select: { id: true, name: true, descript: true } })
+    // 이름을 바꾸면 같은 규칙을 지난다 — 만들 때만 막으면 고쳐서 겹친다.
+    if (body.name === undefined || body.name === skill.name) {
+      return this.prisma.skill.update({ where: { id }, data, select: { id: true, name: true, descript: true } })
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await lockNames(tx, userId)
+      await assertNameFree(tx, userId, body.name as string, id)
+      return tx.skill.update({ where: { id }, data, select: { id: true, name: true, descript: true } })
+    })
   }
 
   /**
@@ -127,29 +180,32 @@ export class SkillService {
    * **본문과 딸린 파일은 이어받는다.** 화면의 단계 편집기는 단계만 보낸다 — 그대로
    * 새 판을 만들면, 가져온 스킬의 단계 제목 하나만 고쳐도 본문과 파일이 통째로 사라진다.
    */
-  async addVersion(
-    id: string,
-    userId: string,
-    steps: Array<{ title: string; inputs: unknown; grounds: unknown; ask: string; check: string }>,
-    body?: string,
-  ) {
+  async addVersion(id: string, userId: string, steps: SkillStepInput[], body?: string) {
     const skill = await this.prisma.skill.findUnique({ where: { id } })
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
     if (skill.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 버전을 등록할 수 있습니다.' })
 
-    const prev = await this.prisma.skillVersion.findFirst({
-      where: { skillId: id }, orderBy: { seq: 'desc' }, select: { seq: true, body: true, files: true },
+    /*
+      판 번호를 정하고, 판을 쓰고, «지금 판»을 옮기는 것은 **한 덩어리**다. 따로 하면
+      두 번 누른 저장이 같은 번호를 집어 `(skillId, seq)` 에 걸려 500 이 나거나, 판만 쓰이고
+      «지금 판»은 옛 것을 가리킨다. 열쇠는 이름과 같은 주인 열쇠다 — 가져오기의 «새 판으로
+      얹기»도 같은 판 번호를 다툰다.
+    */
+    const version = await this.prisma.$transaction(async (tx) => {
+      await lockNames(tx, userId)
+      const prev = await tx.skillVersion.findFirst({
+        where: { skillId: id }, orderBy: { seq: 'desc' }, select: { seq: true, body: true, files: true },
+      })
+      const created = await tx.skillVersion.create({
+        data: {
+          id: ulid(), skillId: id, seq: (prev?.seq ?? 0) + 1, steps: steps as any,
+          body: typeof body === 'string' ? body : (prev?.body ?? ''),
+          files: (prev?.files ?? {}) as any,
+        },
+      })
+      await tx.skill.update({ where: { id }, data: { currentVersionId: created.id } })
+      return created
     })
-    const seq = (prev?.seq ?? 0) + 1
-    const version = await this.prisma.skillVersion.create({
-      data: {
-        id: ulid(), skillId: id, seq, steps: steps as any,
-        body: typeof body === 'string' ? body : (prev?.body ?? ''),
-        files: (prev?.files ?? {}) as any,
-      },
-    })
-
-    await this.prisma.skill.update({ where: { id }, data: { currentVersionId: version.id } })
     return { id: version.id, seq: version.seq }
   }
 
@@ -162,8 +218,8 @@ export class SkillService {
     })
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
 
-    // 시험은 저장 안 함 — 단순 검증만
-    const steps = (skill.versions[0]?.steps as any[]) ?? []
+    // 시험은 저장 안 함 — 단순 검증만. 목록이 아닌 옛 판도 읽는다(`stepList`).
+    const steps = stepList(skill.versions[0]?.steps) as any[]
     return {
       dryRun: true,
       stepCount: steps.length,
@@ -230,9 +286,13 @@ export class SkillService {
     const latest = await this.prisma.skillVersion.findFirst({
       where: { skillId: id }, orderBy: { seq: 'desc' }, select: { steps: true, body: true, files: true },
     })
+    const name = `${src.name} (내 것)`
     return this.prisma.$transaction(async (tx) => {
+      // 두 번 복제하면 같은 이름의 내 스킬이 둘이 된다 — 만들기와 같은 규칙을 지난다.
+      await lockNames(tx, userId)
+      await assertNameFree(tx, userId, name)
       const skill = await tx.skill.create({
-        data: { id: ulid(), ownerId: userId, name: `${src.name} (내 것)`, descript: src.descript, origin: src.origin },
+        data: { id: ulid(), ownerId: userId, name, descript: src.descript, origin: src.origin },
       })
       const version = await tx.skillVersion.create({
         data: {
@@ -265,7 +325,36 @@ export class SkillService {
     }
 
     const { skills, problems } = readSkillPackages(req.files)
-    const origin = req.source ? `가져오기: ${req.source}` : '가져오기'
+    if (req.dryRun) {
+      return { dryRun: true, skills: await this.applyImport(this.prisma, userId, req, skills, false), problems }
+    }
+
+    /*
+      **한 요청은 전부 들어가거나 하나도 안 들어간다.** 예전에는 스킬마다 따로 트랜잭션이라
+      열 장 중 일곱째에서 실패하면 여섯 장만 남았다 — 화면은 「가져오는 도중 멈췄습니다」만
+      말하고, 다시 누르면 앞 여섯 장은 «이미 있습니다» 로 건너뛰어 무엇이 들어갔는지 헷갈렸다.
+
+      그리고 **자리마다 한 줄로 선다**(`lockNames`). 같은 묶음을 두 번 빨리 누르면 둘 다
+      「없다」를 보고 같은 이름을 두 장 만들었다.
+    */
+    const out = await this.prisma.$transaction(async (tx) => {
+      await lockNames(tx, ...(req.scope === 'common' ? [userId, COMMON_SCOPE] : [userId]))
+      return this.applyImport(tx, userId, req, skills, true)
+    }, IMPORT_TX)
+    return { dryRun: false, skills: out, problems }
+  }
+
+  /**
+   * 가져오기 한 벌 — 미리 보기(`write: false`)와 실제 가져오기가 **같은 판정**을 지난다.
+   * 둘을 따로 적으면 미리 보기가 말한 것과 실제로 일어나는 것이 갈라진다.
+   */
+  private async applyImport(
+    db: SkillDb,
+    userId: string,
+    req: ImportRequest,
+    skills: ParsedSkill[],
+    write: boolean,
+  ): Promise<SkillImportOutcome[]> {
     const out: SkillImportOutcome[] = []
     const seen = new Set<string>()
 
@@ -277,7 +366,7 @@ export class SkillService {
       }
       seen.add(s.name)
 
-      const there = await this.prisma.skill.findFirst({
+      const there = await db.skill.findFirst({
         where: req.scope === 'common' ? { name: s.name, published: true } : { name: s.name, ownerId: userId },
         include: { versions: { orderBy: { seq: 'desc' }, take: 1 } },
       })
@@ -303,41 +392,39 @@ export class SkillService {
           action = 'update'; note = `v${(cur?.seq ?? 0) + 1} 로 얹습니다 — 지난 판은 남습니다.`
         }
       } else if (req.scope === 'mine') {
-        const common = await this.prisma.skill.count({ where: { name: s.name, published: true } })
+        const common = await db.skill.count({ where: { name: s.name, published: true } })
         if (common > 0) note = `공통 스킬에 같은 이름이 있습니다 — /${s.name} 으로 부르면 내 것이 불립니다.`
       }
 
-      if (req.dryRun || action === 'skip') {
+      if (!write || action === 'skip') {
         out.push({ ...base, action, ...(note ? { note } : {}), ...(there ? { id: there.id } : {}) })
         continue
       }
 
-      const id = await this.prisma.$transaction(async (tx) => {
-        const skillId = there?.id ?? ulid()
-        if (!there) {
-          await tx.skill.create({
-            data: {
-              id: skillId, ownerId: userId, name: s.name, descript: s.descript, origin: s.origin ?? origin,
-              ...(req.scope === 'common' ? { published: true, publishedBy: userId } : {}),
-            },
-          })
-        }
-        const version = await tx.skillVersion.create({
+      const skillId = there?.id ?? ulid()
+      if (!there) {
+        await db.skill.create({
           data: {
-            id: ulid(), skillId, seq: (there?.versions[0]?.seq ?? 0) + 1,
-            steps: s.steps as any, body: s.body, files: s.files,
+            // 출처는 **가져온 자리**다. 머리말이 `waggle`·`bmad/…` 를 주장해도 받지 않는다(`importOrigin`).
+            id: skillId, ownerId: userId, name: s.name, descript: s.descript, origin: importOrigin(s.origin, req.source),
+            ...(req.scope === 'common' ? { published: true, publishedBy: userId } : {}),
           },
         })
-        await tx.skill.update({
-          where: { id: skillId },
-          data: { currentVersionId: version.id, descript: s.descript },
-        })
-        return skillId
+      }
+      const version = await db.skillVersion.create({
+        data: {
+          id: ulid(), skillId, seq: (there?.versions[0]?.seq ?? 0) + 1,
+          steps: s.steps as any, body: s.body, files: s.files,
+        },
       })
-      out.push({ ...base, action, id, ...(note ? { note } : {}) })
+      await db.skill.update({
+        where: { id: skillId },
+        data: { currentVersionId: version.id, descript: s.descript },
+      })
+      out.push({ ...base, action, id: skillId, ...(note ? { note } : {}) })
     }
 
-    return { dryRun: req.dryRun, skills: out, problems }
+    return out
   }
 
   // ===== P6: 스킬 추가 라우트 =====
@@ -354,7 +441,8 @@ export class SkillService {
     // **«형식이 올바르지 않습니다»로 끝내지 않는다** — 어느 줄이 왜 틀렸는지,
     // 그대로 두면 무엇이 벌어지는지까지 말한다(시안 Skill3). 그래야 고칠 수 있다.
     const errors: Array<{ line: number; message: string; why: string }> = []
-    const steps = skill.versions[0].steps as any[]
+    // 목록이 아닌 옛 판은 «단계 없음»으로 읽는다 — 예전에는 여기서 `forEach` 가 터져 500 이었다.
+    const steps = stepList(skill.versions[0].steps)
     steps.forEach((step, i) => {
       const line = i + 1
       if (!step.title) {
@@ -390,23 +478,31 @@ export class SkillService {
       where: { skillId: id, seq: v },
     })
     if (!version) throw new NotFoundException({ code: 'target_gone', message: '버전을 찾을 수 없습니다.' })
-    return version
+    return { ...version, steps: stepList(version.steps) }
   }
 
-  /** `POST /api/skills/draft-from-artifacts` — 산출물 → 공통 구조 추출 → 단계 초안 */
+  /**
+   * `POST /api/skills/draft-from-artifacts` — 산출물 → 공통 구조 추출 → 단계 초안
+   *
+   * **내가 만든 실행의 산출물만** 읽는다. 예전에는 id 만 알면 남의 산출물(세션 답·초안)이
+   * 그대로 모델 입력으로 들어가고, 초안 산출물의 근거로 남았다 — 남의 대화를 읽는 길이었다(A-10).
+   * 남의 것은 없는 것으로 친다(세지 않는다).
+   */
   async draftFromArtifacts(artifactIds: string[], userId: string) {
     const artifacts = await this.prisma.artifact.findMany({
-      where: { id: { in: artifactIds } },
+      where: { id: { in: artifactIds }, run: { actorId: userId } },
       select: { id: true, kind: true, payload: true, grounds: true },
     })
 
     if (artifacts.length === 0) return { draft: { steps: [] }, artifactCount: 0 }
 
+    const used = artifacts.map((a) => a.id)
     const runs = new RunService(this.prisma)
-    const runId = await runs.createRun({ kind: 'skill_draft', originKind: 'skill', originId: artifactIds.join(','), actorId: userId, input: { artifactIds } as any })
+    const runId = await runs.createRun({ kind: 'skill_draft', originKind: 'skill', originId: used.join(','), actorId: userId, input: { artifactIds: used } as any })
 
-    // 산출물 요약을 LLM에 제공 → 단계 구조 추출
-    const artifactSummary = artifacts.map((a, i) => `산출물 ${i+1} (${a.kind}): ${JSON.stringify(a.payload).slice(0, 200)}`).join('\\n')
+    // 산출물 요약을 LLM에 제공 → 단계 구조 추출. 줄바꿈은 **진짜 줄바꿈**이다 —
+    // 예전에는 `'\\n'`(역슬래시+n 두 글자)으로 이어 붙여 산출물들이 한 줄로 뭉쳐 갔다.
+    const artifactSummary = artifacts.map((a, i) => `산출물 ${i+1} (${a.kind}): ${JSON.stringify(a.payload).slice(0, 200)}`).join('\n')
     const grounds = artifacts.map((a) => ({ kind: 'artifact', refId: a.id, quote: a.kind }))
 
     try {

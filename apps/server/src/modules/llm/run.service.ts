@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
+import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
@@ -7,6 +7,24 @@ import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { FileStoreService } from '../storage/file-store.service.js'
 import { SandboxClient } from '../sandbox/sandbox.client.js'
 import { isRenderableImage, toContentParts, visionAvailable, type VisionImage } from './vision.js'
+import { canActOnRun, canSeeRun, isPersonalRun } from './run-access.js'
+
+/**
+ * 아직 끝나지 않은 실행 상태. 끝내는 쓰기(`completeRun`·`failRun`)는 **이 상태에서만** 먹는다.
+ *
+ * 예전에는 `where: { id }` 만 보고 덮어썼다. 그래서 사람이 «멈춤»을 눌러 `failed(cancelled)` 가
+ * 된 실행을, 뒤늦게 끝난 모델 호출이 `done` 으로 되돌려 놓았다 — 기록이 «취소했다»를 잃는다.
+ */
+const OPEN_RUN_STATES = ['queued', 'running', 'awaiting']
+
+/** 아직 답을 기다리는 단계 상태 — 되묻기(`ask`)는 `running` 으로 선다(화면 `AskStep` 이 그것을 본다). */
+const OPEN_STEP_STATES = ['queued', 'running']
+
+/** 실행 행을 쓰는 자리 — 바깥 트랜잭션 안에서 만들 때도 같은 함수를 쓴다. */
+type RunWriter = Pick<PrismaService, 'run'>
+
+/** 같은 실행에 단계를 동시에 적으면 `(runId, seq)` 가 겹친다 — 몇 번까지 다시 셀지. */
+const STEP_SEQ_RETRIES = 3
 
 /**
  * AI 실행 렀 — Run → RunStep → Artifact + Provenance(근거 필수).
@@ -50,21 +68,31 @@ export class RunService {
     }
   }
 
-  /** Run 생성 */
+  /**
+   * Run 생성.
+   *
+   * `skillVersionId` — `/스킬` 로 풀린 실행이면 **그때 펼친 판**. 실행 이력의 «그때의 스킬»이
+   * 이걸 읽는다. 아무도 안 적어서 그 칸은 늘 「스킬을 거치지 않은 실행입니다」였다.
+   *
+   * `db` — 턴과 실행을 한 트랜잭션으로 만들 때 그 트랜잭션을 넘긴다. 둘 사이에서 실패하면
+   * 실행 없는 턴이 «도는 중»으로 영영 남는다.
+   */
   async createRun(params: {
     kind: string
     originKind: string
     originId: string
     actorId: string
     input?: Record<string, unknown>
-  }): Promise<string> {
-    const run = await this.prisma.run.create({
+    skillVersionId?: string | null
+  }, db: RunWriter = this.prisma): Promise<string> {
+    const run = await db.run.create({
       data: {
         id: ulid(),
         kind: params.kind,
         originKind: params.originKind,
         originId: params.originId,
         actorId: params.actorId,
+        skillVersionId: params.skillVersionId ?? null,
         state: 'running',
         input: (params.input ?? null) as any,
         startedAt: new Date(),
@@ -73,20 +101,59 @@ export class RunService {
     return run.id
   }
 
-  /** Run 완료 */
-  async completeRun(runId: string): Promise<void> {
-    await this.prisma.run.update({
-      where: { id: runId },
+  /**
+   * Run 완료 — **아직 끝나지 않은 실행만.** 바꿨으면 `true`.
+   *
+   * 이미 끝난 실행(취소·실패)을 `done` 으로 덮지 않는다. 취소는 진행 중인 모델 호출을
+   * 멈추지 못한다 — 그 호출이 나중에 돌아와 여기를 부른다.
+   */
+  async completeRun(runId: string): Promise<boolean> {
+    const r = await this.prisma.run.updateMany({
+      where: { id: runId, state: { in: OPEN_RUN_STATES } },
       data: { state: 'done', endedAt: new Date() },
     })
+    return r.count > 0
   }
 
-  /** Run 실패 */
-  async failRun(runId: string, reason: string): Promise<void> {
-    await this.prisma.run.update({
-      where: { id: runId },
+  /** Run 실패 — 완료와 같은 규칙. 먼저 적힌 끝(예: `cancelled`)이 이긴다. */
+  async failRun(runId: string, reason: string): Promise<boolean> {
+    const r = await this.prisma.run.updateMany({
+      where: { id: runId, state: { in: OPEN_RUN_STATES } },
       data: { state: 'failed', terminalReason: reason, endedAt: new Date() },
     })
+    return r.count > 0
+  }
+
+  /**
+   * 이 사람에게 이 실행이 열리는가 — 열리면 주인 정보를, 아니면 `null`.
+   *
+   * - `see` — 실행 상세·근거·그때 것 보기. 팀장·관리자는 팀 일의 실행을 본다.
+   * - `act` — 되묻기 답·격리 실행·«반영됨». 만든 사람과 그 세션의 주인뿐이다.
+   *
+   * 판정은 `run-access.ts` 한 벌이다. 여기는 판정에 필요한 것(세션 주인·역할)을 DB 에서
+   * 모아 넘길 뿐이다. 역할은 **매 요청 DB 에서** 읽는다 — 내려간 팀장이 계속 보지 않게.
+   */
+  async runFor(runId: string, userId: string, need: 'see' | 'act') {
+    const run = await this.prisma.run.findUnique({
+      where: { id: runId },
+      select: { id: true, actorId: true, originKind: true, originId: true },
+    })
+    if (!run) return null
+    const sessionOwnerId = await this.sessionOwnerOf(run)
+    if (canActOnRun(run, userId, sessionOwnerId)) return run
+    if (need === 'act' || isPersonalRun(run)) return null
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+    return canSeeRun(run, { id: userId, role: user?.role }, sessionOwnerId) ? run : null
+  }
+
+  /** 세션 턴에서 난 실행이면 그 세션의 주인. 아니면 `null`. */
+  private async sessionOwnerOf(run: { originKind: string; originId: string }): Promise<string | null> {
+    if (run.originKind !== 'session_turn') return null
+    const turn = await this.prisma.sessionTurn.findUnique({
+      where: { id: run.originId },
+      select: { session: { select: { ownerId: true } } },
+    })
+    return turn?.session.ownerId ?? null
   }
 
   /**
@@ -97,14 +164,23 @@ export class RunService {
    * 아무도 답하지 못한다(A-9 — 조용히 자르지 않는다). 화면은 실행 단계 목록으로 보여 준다.
    */
   async recordStep(runId: string, label: string, detail?: unknown): Promise<void> {
-    const seq = (await this.prisma.runStep.count({ where: { runId } })) + 1
-    const now = new Date()
-    await this.prisma.runStep.create({
-      data: {
-        id: ulid(), runId, seq, kind: 'note', label, state: 'done',
-        detail: (detail ?? null) as any, startedAt: now, endedAt: now,
-      },
-    })
+    // 번호는 «지금까지 센 수 + 1» 이다. 같은 실행에 두 군데서 동시에 적으면 같은 번호를 집어
+    // `(runId, seq)` 유일 제약에 걸린다 — 그때는 다시 센다. 기록을 잃는 것보다 한 번 더 세는 편이 싸다.
+    for (let attempt = 1; ; attempt++) {
+      const last = await this.prisma.runStep.findFirst({ where: { runId }, orderBy: { seq: 'desc' }, select: { seq: true } })
+      const now = new Date()
+      try {
+        await this.prisma.runStep.create({
+          data: {
+            id: ulid(), runId, seq: (last?.seq ?? 0) + 1, kind: 'note', label, state: 'done',
+            detail: (detail ?? null) as any, startedAt: now, endedAt: now,
+          },
+        })
+        return
+      } catch (e) {
+        if ((e as { code?: string })?.code !== 'P2002' || attempt >= STEP_SEQ_RETRIES) throw e
+      }
+    }
   }
 
   /**
@@ -226,14 +302,27 @@ export class RunService {
    * 안 쓴 것과 쓴 것을 구분하지 못하면 되짚기는 있으나 마나다.
    *
    * 이미 켜진 것을 다시 켜도 문제없다(멱등).
+   *
+   * **주인만, 그 실행의 산출물만.** 예전에는 화면이 보낸 `runId`·`artifactId` 를 그대로 믿고
+   * 204 를 돌려줬다 — 남의 실행에도 «반영됨»이 켜졌고, 짝이 안 맞아 아무것도 안 바뀌어도
+   * 성공으로 보였다. 열리지 않거나 짝이 안 맞으면 `false`(라우트는 404).
    */
-  async acceptArtifact(runId: string, artifactId: string): Promise<void> {
-    await this.prisma.artifact.updateMany({ where: { id: artifactId, runId }, data: { accepted: true } })
+  async acceptArtifact(runId: string, artifactId: string, userId: string): Promise<boolean> {
+    if (!(await this.runFor(runId, userId, 'act'))) return false
+    const r = await this.prisma.artifact.updateMany({ where: { id: artifactId, runId }, data: { accepted: true } })
+    return r.count > 0
   }
 
-  /** 같은 실행에서 그 종류의 산출물을 전부 «반영됨»으로. 후보 한 벌이 한 행인 경우에 쓴다. */
-  async acceptArtifactsOfKind(runId: string, kind: string): Promise<void> {
-    await this.prisma.artifact.updateMany({ where: { runId, kind }, data: { accepted: true } })
+  /**
+   * 같은 실행에서 그 종류의 산출물을 전부 «반영됨»으로. 후보 한 벌이 한 행인 경우에 쓴다.
+   *
+   * `actorId` 를 주면 **그 사람이 만든 실행일 때만** 켠다 — `runId` 가 화면에서 올 때 쓴다.
+   */
+  async acceptArtifactsOfKind(runId: string, kind: string, actorId?: string): Promise<void> {
+    await this.prisma.artifact.updateMany({
+      where: { runId, kind, ...(actorId ? { run: { actorId } } : {}) },
+      data: { accepted: true },
+    })
   }
 
   /**
@@ -242,20 +331,37 @@ export class RunService {
    * `userId` 가 **맨 앞의 필수 인자**인 이유: 제공 측이 키로 사용량을 재므로 «누구
    * 이름으로 부르는가»가 프롬프트만큼 중요하다. 뒤에 선택 인자로 달아 두면 빠뜨린
    * 자리가 조용히 공용 키로 나간다.
+   *
+   * 그림에 무슨 일이 있었는지까지 알아야 하면 `callLlmWithNote` 를 쓴다.
    */
   async callLlm(
     userId: string,
     prompt: string,
     systemPrompt?: string,
-    /**
-     * 함께 볼 그림. **모델이 못 읽으면 조용히 빠진다** — 대신 뺐다는 사실을
-     * `lastVisionNote` 로 남겨, 부르는 쪽이 사람에게 말할 수 있게 한다.
-     */
+    /** 함께 볼 그림. **모델이 못 읽으면 조용히 빠진다** — 뺀 사실은 `callLlmWithNote` 가 돌려준다. */
     images?: VisionImage[],
   ): Promise<string> {
+    return (await this.callLlmWithNote(userId, prompt, systemPrompt, images)).text
+  }
+
+  /**
+   * LLM 호출 — 답과 함께 **그림에 무슨 일이 있었는지**(`visionNote`)를 돌려준다.
+   *
+   * 사람에게 말할 거리다. 그림을 붙였는데 모델이 못 봤으면 그 사실을 알아야 답을 어디까지
+   * 믿을지 정할 수 있다 — 조용히 빼면 사람은 봤다고 믿는다.
+   *
+   * 예전에는 이것을 서비스의 필드(`lastVisionNote`)에 남겼다. 서비스는 하나뿐이라 두 사람의
+   * 턴이 겹치면 **남의 턴 주석**이 내 답 아래 붙었다. 호출마다 돌려주면 섞일 자리가 없다.
+   */
+  async callLlmWithNote(
+    userId: string,
+    prompt: string,
+    systemPrompt?: string,
+    images?: VisionImage[],
+  ): Promise<{ text: string; visionNote: string | null }> {
     const config = loadConfig()
     const apiKey = await this.keys.keyFor(userId)
-    const content = await this.buildUserContent(prompt, images ?? [], apiKey)
+    const { content, note } = await this.buildUserContent(prompt, images ?? [], apiKey)
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -289,41 +395,30 @@ export class RunService {
     if (!text && choice?.finish_reason === 'length') {
       throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 잘렸습니다. LLM_MAX_TOKENS 를 올리세요.`)
     }
-    return text
+    return { text, visionNote: note }
   }
 
   /**
-   * 마지막 호출에서 **그림에 무슨 일이 있었는지.**
-   *
-   * 사람에게 말할 거리다. 그림을 붙였는데 모델이 못 봤으면 그 사실을 알아야
-   * 답을 어디까지 믿을지 정할 수 있다 — 조용히 빼면 사람은 봤다고 믿는다.
-   */
-  lastVisionNote: string | null = null
-
-  /**
-   * 사용자 메시지 본문을 만든다 — 글만이거나, 글 + 그림이거나.
+   * 사용자 메시지 본문을 만든다 — 글만이거나, 글 + 그림이거나. 그림에 무슨 일이 있었는지(`note`)도.
    *
    * 세 가지를 여기서 막는다.
    *  ① 모델이 못 읽는 형식(SVG·PDF)은 애초에 안 싣는다 — 「보냈는데 못 봤다」가 제일 나쁘다
    *  ② 모델이 이미지를 아예 못 받으면 글자만 보낸다 — 기능을 끄지 않고 낮춘다
    *  ③ 장수 상한을 넘으면 **조용히 자르지 않고** 자른 사실을 남긴다
    */
-  private async buildUserContent(prompt: string, images: VisionImage[], apiKey: string): Promise<unknown> {
-    this.lastVisionNote = null
-    if (images.length === 0) return prompt
+  private async buildUserContent(prompt: string, images: VisionImage[], apiKey: string): Promise<{ content: unknown; note: string | null }> {
+    if (images.length === 0) return { content: prompt, note: null }
 
     const config = loadConfig()
     const usable = images.filter((i) => isRenderableImage(i.mimeType))
     const dropped = images.length - usable.length
 
     if (usable.length === 0) {
-      this.lastVisionNote = `그림 ${images.length}장은 모델이 읽는 형식이 아니라 싣지 않았습니다.`
-      return prompt
+      return { content: prompt, note: `그림 ${images.length}장은 모델이 읽는 형식이 아니라 싣지 않았습니다.` }
     }
 
     if (!(await visionAvailable(apiKey))) {
-      this.lastVisionNote = `이 모델은 그림을 읽지 못해 글자만 보냈습니다 (그림 ${usable.length}장).`
-      return prompt
+      return { content: prompt, note: `이 모델은 그림을 읽지 못해 글자만 보냈습니다 (그림 ${usable.length}장).` }
     }
 
     const capped = usable.slice(0, config.LLM_VISION_MAX_IMAGES)
@@ -332,35 +427,52 @@ export class RunService {
     if (usable.length > capped.length) {
       notes.push(`상한 ${config.LLM_VISION_MAX_IMAGES}장을 넘어 ${usable.length - capped.length}장 제외`)
     }
-    if (notes.length > 0) this.lastVisionNote = `그림 ${capped.length}장을 실었습니다 — ${notes.join(' · ')}.`
-
-    return toContentParts(prompt, capped)
+    return {
+      content: toContentParts(prompt, capped),
+      note: notes.length > 0 ? `그림 ${capped.length}장을 실었습니다 — ${notes.join(' · ')}.` : null,
+    }
   }
 
   // ===== P6: 런 추가 =====
 
-  /** `POST /api/runs/:id/answer` — 되묻기 응답 */
-  async answer(id: string, stepId: string, value: unknown) {
-    const run = await this.prisma.run.findUnique({ where: { id }, include: { steps: true } })
-    if (!run) throw new NotFoundException({ code: 'target_gone', message: '실행을 찾을 수 없습니다.' })
-    
-    const step = run.steps.find((s) => s.id === stepId)
-    if (!step) throw new NotFoundException({ code: 'target_gone', message: '스텝을 찾을 수 없습니다.' })
-    if (step.state !== 'queued') throw new Error('이미 응답한 스텝입니다.')
-
-    // 스텝 응답 기록 + 상태 업데이트
-    await this.prisma.runStep.update({
-      where: { id: stepId },
-      data: { state: 'done', detail: { answer: value } as any },
-    })
-
-    // 모든 스텝이 done이면 run 완료
-    const remaining = await this.prisma.runStep.count({ where: { runId: id, state: 'queued' } })
-    if (remaining === 0) {
-      await this.completeRun(id)
+  /**
+   * `POST /api/runs/:id/answer` — 되묻기 응답.
+   *
+   * **되묻기 단계는 `running` 으로 선다** — 단계를 세우는 쪽(코딩 세션 `step()`)이 그렇게
+   * 만들고, 화면(`AskStep`)도 `kind: 'ask'` + `running` 인 단계에만 답 칸을 그린다.
+   * 예전에는 여기가 `queued` 만 받아서, 화면에 뜬 답 칸을 누르면 늘 「이미 응답한 스텝입니다」
+   * (게다가 500)였다 — 답할 수 있는 되묻기가 하나도 없었다.
+   *
+   * ⚠ 지금 되묻기 단계를 **세운 채 기다리는** 실행은 없다(코딩 세션의 계획 승인 단계는 곧바로
+   * 끝난다). 답을 받은 실행을 이어 돌리는 길도 없다 — 그래서 실행을 끝내는 것은 **답을 기다리던
+   * 실행(`awaiting`)** 일 때뿐이다. 도는 중인 실행을 답 하나로 `done` 으로 만들면, 그 뒤에
+   * 일어나는 실패가 기록에 남을 자리가 없다.
+   */
+  async answer(id: string, userId: string, stepId: string, value: unknown) {
+    if (!(await this.runFor(id, userId, 'act'))) {
+      throw new NotFoundException({ code: 'target_gone', message: '실행을 찾을 수 없습니다.' })
     }
 
-    return { runId: id, stepId, answered: true, runCompleted: remaining === 0 }
+    const step = await this.prisma.runStep.findFirst({ where: { id: stepId, runId: id } })
+    if (!step || step.kind !== 'ask') throw new NotFoundException({ code: 'target_gone', message: '스텝을 찾을 수 없습니다.' })
+
+    // 물은 것(질문·선택지)은 남기고 답을 더한다 — 실행 이력이 「무엇을 물어 무엇을 들었나」를 보여 준다.
+    const asked = step.detail && typeof step.detail === 'object' && !Array.isArray(step.detail) ? step.detail : {}
+    // 답은 한 번만 — 두 번 눌리면 뒤의 것이 앞의 답을 덮는다. 상태를 조건으로 건다.
+    const moved = await this.prisma.runStep.updateMany({
+      where: { id: stepId, state: { in: OPEN_STEP_STATES } },
+      data: { state: 'done', endedAt: new Date(), detail: { ...asked, answer: value } as any },
+    })
+    if (moved.count === 0) throw new ConflictException({ code: 'conflict', message: '이미 응답한 스텝입니다.' })
+
+    const remaining = await this.prisma.runStep.count({ where: { runId: id, state: { in: OPEN_STEP_STATES } } })
+    const runCompleted = remaining === 0
+      && (await this.prisma.run.updateMany({
+        where: { id, state: 'awaiting' },
+        data: { state: 'done', endedAt: new Date() },
+      })).count > 0
+
+    return { runId: id, stepId, answered: true, runCompleted }
   }
 
   /** `POST /api/runs/:id/sandbox` — 격리 실행 (네트워크 차단) */
@@ -412,8 +524,12 @@ export class RunService {
     return out
   }
 
-  async sandbox(id: string, code: string) {
-    const run = await this.prisma.run.findUnique({ where: { id } })
+  /**
+   * **그 실행의 주인만 돌린다.** 예전에는 실행 id 만 알면 누구나 눌렀다 — 남의 세션 실행에
+   * 누르면 그 세션에 올라온 데이터 파일이 내 코드와 함께 실려 가고, 결과는 그 사람 실행에 붙었다.
+   */
+  async sandbox(id: string, userId: string, code: string) {
+    const run = await this.runFor(id, userId, 'act')
     if (!run) throw new NotFoundException({ code: 'target_gone', message: '실행을 찾을 수 없습니다.' })
 
     /**

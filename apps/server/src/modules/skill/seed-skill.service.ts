@@ -78,7 +78,11 @@ export class SeedSkillService implements OnModuleInit {
     const dir = this.dir()
     if (!dir) return
 
-    const files = await walk(dir)
+    const tooBig: string[] = []
+    const files = await walk(dir, dir, [], tooBig)
+    // 상한을 넘는 파일은 싣지 않는다 — **조용히 빼지 않는다.** 그 파일을 가리키는 스킬은
+    // 「없는 파일」을 만나고, 이유를 아는 곳은 여기뿐이다.
+    for (const path of tooBig) this.logger.warn(`${path} — ${SKILL_FILE_BYTES}자를 넘어 싣지 않았습니다.`)
     const packs = await this.packs(dir, files)
     const { skills, problems } = readSkillPackages(seedCandidates(files))
     for (const p of problems) this.logger.warn(`${p.path} — ${p.message}`)
@@ -86,16 +90,24 @@ export class SeedSkillService implements OnModuleInit {
 
     let added = 0
     let updated = 0
+    let failed = 0
     for (const s of skills) {
       const pack = packOf(packs, s.root)
       const seeded = pack
         ? { ...s, origin: s.origin ?? pack.origin, body: pack.preamble ? `${pack.preamble}\n\n${s.body}`.trim() : s.body }
         : { ...s, origin: s.origin ?? 'waggle' }
-      const r = await this.put(seeded)
-      if (r === 'created') added += 1
-      if (r === 'updated') updated += 1
+      // **한 장이 실패해도 나머지는 싣는다.** 예전에는 루프 전체가 한 try 안이라, 한 장이
+      // (예: 이름 충돌·DB 제약) 터지면 그 뒤의 수십 장이 통째로 안 실렸다.
+      try {
+        const r = await this.put(seeded)
+        if (r === 'created') added += 1
+        if (r === 'updated') updated += 1
+      } catch (e) {
+        failed += 1
+        this.logger.warn(`${s.root || s.name} — 싣지 못했습니다: ${String(e)}`)
+      }
     }
-    this.logger.log(`시드 스킬 ${skills.length}장 — 새로 ${added}장 · 갱신 ${updated}장`)
+    this.logger.log(`시드 스킬 ${skills.length}장 — 새로 ${added}장 · 갱신 ${updated}장${failed > 0 ? ` · 실패 ${failed}장` : ''}`)
   }
 
   /** 폴더마다의 `PACK.yaml`. 서문 파일은 여기서 읽어 둔다. */
@@ -196,17 +208,22 @@ function packOf(packs: Map<string, Pack>, root: string): Pack | null {
   }
 }
 
-async function walk(root: string, dir = root, acc: SkillImportFile[] = []): Promise<SkillImportFile[]> {
+/** 시드 폴더를 훑는다. 상한을 넘는 파일은 싣지 않고 `tooBig` 에 경로를 적는다. */
+async function walk(root: string, dir = root, acc: SkillImportFile[] = [], tooBig: string[] = []): Promise<SkillImportFile[]> {
   for (const e of await readdir(dir, { withFileTypes: true })) {
     if (e.name.startsWith('.')) continue
     const abs = join(dir, e.name)
     if (e.isDirectory()) {
-      await walk(root, abs, acc)
+      await walk(root, abs, acc, tooBig)
       continue
     }
     const content = await readFile(abs, 'utf8')
-    if (content.length > SKILL_FILE_BYTES) continue
-    acc.push({ path: relative(root, abs).split(sep).join('/'), content })
+    const path = relative(root, abs).split(sep).join('/')
+    if (content.length > SKILL_FILE_BYTES) {
+      tooBig.push(path)
+      continue
+    }
+    acc.push({ path, content })
   }
   return acc
 }

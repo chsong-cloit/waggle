@@ -27,10 +27,14 @@ export class ExecutionHistoryService {
     return { artifactId: artifact.id, kind: artifact.kind, grounds: resolved }
   }
 
-  /** `GET /api/runs?actorId=&kind=&from=&to=` — 전체 조회 (팀장) */
-  async list(params: { actorId?: string; kind?: string; from?: string; to?: string }) {
-    const where: any = {}
-    if (params.actorId) where.actorId = params.actorId
+  /**
+   * `GET /api/runs?actorId=&kind=&from=&to=` — 목록.
+   *
+   * 누구의 실행까지 보이는지(`scope`)는 부르는 쪽이 `runListScope` 로 정해 넘긴다 —
+   * 여기서 따로 정하면 판정이 두 벌이 된다.
+   */
+  async list(scope: Record<string, unknown>, params: { kind?: string; from?: string; to?: string }) {
+    const where: any = { ...scope }
     if (params.kind) where.kind = params.kind
     if (params.from || params.to) {
       where.startedAt = {}

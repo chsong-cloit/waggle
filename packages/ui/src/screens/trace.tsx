@@ -109,10 +109,13 @@ export function Trace() {
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 flex-none text-heading text-foreground">실행 이력</h1>
         <div className="flex-1" />
-        <select value={actor} onChange={(e) => setActor(e.target.value)} aria-label="사람" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
-          <option value="">사람 전체</option>
-          {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-        </select>
+        {/* 사람으로 거르는 것은 **전체 조회**다 — 팀장·관리자만. 팀원의 목록은 서버가 제 실행만 준다. */}
+        {canSeeAll && (
+          <select value={actor} onChange={(e) => setActor(e.target.value)} aria-label="사람" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
+            <option value="">사람 전체</option>
+            {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+        )}
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="행위" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
           <option value="">행위 전체</option>
           {Object.entries(RUN_KIND_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}

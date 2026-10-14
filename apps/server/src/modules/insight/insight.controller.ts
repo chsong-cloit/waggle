@@ -1,8 +1,10 @@
-import { Controller, Get, Post, Delete, Patch, Body, Param, Query, Req } from '@nestjs/common'
+import { Controller, Get, Post, Delete, Patch, Body, Param, Query, Req, ForbiddenException, NotFoundException } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { ExecutionHistoryService } from './execution-history.service.js'
 import { ReportReleaseService } from './report-release.service.js'
 import { PrismaService } from '../../prisma.service.js'
+import { RunService } from '../llm/run.service.js'
+import { runListScope } from '../llm/run-access.js'
 
 /** 리포트·릴리스·실행이력 컨트롤러 — T-91~T-A5 */
 @Controller('api')
@@ -11,19 +13,34 @@ export class InsightController {
     private readonly history: ExecutionHistoryService,
     private readonly reports: ReportReleaseService,
     private readonly prisma: PrismaService,
+    private readonly runs: RunService,
   ) {}
 
   // ===== 실행 이력 (T-91~T-93) =====
   // GET /api/runs/:runId 는 epic-ai.controller.ts에서 이미 선언 — 중복 방지
 
+  /** 그때 것 보기 — 실행 상세와 같은 규칙으로 열린다. 볼 수 없으면 없는 것과 같다(404). */
   @Get('runs/:id/grounds/:artifactId')
-  async getGrounds(@Param('id') id: string, @Param('artifactId') artifactId: string) {
+  async getGrounds(@Req() req: FastifyRequest, @Param('id') id: string, @Param('artifactId') artifactId: string) {
+    if (!(await this.runs.runFor(id, (req as any).userId as string, 'see'))) {
+      throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    }
     return this.history.getArtifactGrounds(id, artifactId)
   }
 
+  /**
+   * 실행 이력 목록.
+   *
+   * **전체 조회는 팀장·관리자다**(SURFACES `trace`). 팀원은 제 실행만 받는다 — 예전에는 누구나
+   * `actorId` 만 바꿔 남의 실행 목록을 받았다. 역할은 매 요청 DB 에서 읽는다.
+   */
   @Get('runs')
-  async listRuns(@Query('actorId') actorId?: string, @Query('kind') kind?: string, @Query('from') from?: string, @Query('to') to?: string) {
-    return this.history.list({ actorId, kind, from, to })
+  async listRuns(@Req() req: FastifyRequest, @Query('actorId') actorId?: string, @Query('kind') kind?: string, @Query('from') from?: string, @Query('to') to?: string) {
+    const userId = (req as any).userId as string
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+    const scope = runListScope({ id: userId, role: user?.role }, actorId)
+    if (!scope) throw new ForbiddenException({ code: 'forbidden', message: '다른 사람의 실행 이력은 팀장 이상만 볼 수 있습니다.' })
+    return this.history.list(scope, { kind, from, to })
   }
 
   /*
