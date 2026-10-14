@@ -21,7 +21,14 @@ const schema = z.object({
   BCRYPT_ROUNDS: z.coerce.number().int().positive().default(12),
 
   /**
-   * 세션 토큰 서명 비밀키. 서버 설정값 — 앱이 아닌 서버가 세션을 발급한다.
+   * **저장하는 비밀을 잠그는 열쇠의 재료** — 서명 키가 아니다.
+   *
+   * 세션 토큰은 무작위 32바이트이고 DB 에는 해시만 둔다(`auth.service.ts`) — 이 값과 상관없다.
+   * 이 값은 `secret-box.ts` 가 용도별 AES 열쇠를 파생하는 데 쓴다: 사람이 넣은 개인 AI 키,
+   * MCP 서버의 헤더·환경값.
+   *
+   * ⚠ **운영 중에 바꾸면 이미 저장된 그 비밀들을 다시 못 연다.** 개인 AI 키와 MCP 인증 값을
+   * 전부 다시 넣어야 한다. 「유출이 의심돼 돌린다」면 그 재입력까지가 한 작업이다.
    */
   SESSION_SECRET: z.string().min(32),
   SESSION_TTL_HOURS: z.coerce.number().int().positive().default(72),

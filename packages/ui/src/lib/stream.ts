@@ -1,4 +1,4 @@
-import { API_BASE, getAccessToken } from '@/lib/api'
+import { API_BASE, ApiError, getAccessToken, reportSessionExpired, type ApiErrorResponse } from '@/lib/api'
 
 /**
  * 서버 이벤트 스트림 — `GET /api/stream` (A-16: 사용자당 하나).
@@ -14,7 +14,12 @@ import { API_BASE, getAccessToken } from '@/lib/api'
  *
  * **끊겨도 버리지 않는다**
  * 끊기면 마지막으로 받은 `id` 를 들고 다시 붙는다. 서버가 그 뒤부터 다시 보내 준다 —
- * 끊긴 동안 일어난 일이 사라지지 않는다.
+ * 끊긴 동안 일어난 일이 사라지지 않는다. 처음 붙을 때는 서버가 «지금부터»의 `id` 를
+ * 여는 줄에 실어 준다(이벤트 없이 `id:` 만) — 첫 이벤트 전에 끊겨도 그 자리부터 잇는다.
+ *
+ * **세션이 끝났으면 두드리지 않는다**
+ * `401 session_expired` 는 다시 붙어도 같은 답이다. 재시도를 멈추고 로그인 화면으로
+ * 보내는 길(`reportSessionExpired`)에 넘긴다. 서버는 열린 연결도 세션이 끝나면 닫는다.
  */
 
 export interface StreamEvent {
@@ -49,8 +54,13 @@ export function streamStatus(): StreamStatus {
   return status
 }
 
-/** SSE 본문 한 덩어리(`\n\n` 로 끝나는 것)를 이벤트로 읽는다. */
-function parseChunk(raw: string): StreamEvent | null {
+/**
+ * SSE 본문 한 덩어리(`\n\n` 로 끝나는 것)를 읽는다.
+ *
+ * `id` 와 이벤트를 따로 돌려준다. SSE 규칙대로 `data` 가 없는 덩어리는 이벤트가 아니지만,
+ * 그 안의 `id:` 는 커서로 받는다 — 서버가 여는 줄에 «지금부터»를 그렇게 싣는다.
+ */
+function parseChunk(raw: string): { id: string | null; event: StreamEvent | null } {
   let id: string | null = null
   let type = 'message'
   const dataLines: string[] = []
@@ -64,14 +74,14 @@ function parseChunk(raw: string): StreamEvent | null {
     else if (field === 'event') type = value
     else if (field === 'data') dataLines.push(value)
   }
-  if (dataLines.length === 0) return null
+  if (dataLines.length === 0) return { id, event: null }
   let data: unknown = dataLines.join('\n')
   try {
     data = JSON.parse(data as string)
   } catch {
     // 문자열 그대로 둔다 — 못 읽는 payload 때문에 스트림을 끊지 않는다
   }
-  return { id: id ?? '', type, data }
+  return { id, event: { id: id ?? '', type, data } }
 }
 
 async function connect(): Promise<void> {
@@ -91,6 +101,18 @@ async function connect(): Promise<void> {
       },
       signal: mine.signal,
     })
+    if (res.status === 401) {
+      const body = (await res.json().catch(() => null)) as ApiErrorResponse | null
+      // 서버가 «세션 만료» 라고 말한 것만 믿는다. 본문 없는 401(앞단 프록시 등)은 평소처럼 다시 붙는다.
+      const err = new ApiError(401, body ?? { code: 'unreachable', message: '' })
+      // 붙는 사이 다른 세션으로 바뀌었으면 끝난 것은 앞 토큰이다 — 새 토큰으로 다시 붙는다.
+      if (err.code === 'session_expired' && getAccessToken() === token) {
+        controller = null
+        setStatus('idle')
+        reportSessionExpired(token, err)
+        return
+      }
+    }
     if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
 
     setStatus('open')
@@ -108,9 +130,9 @@ async function connect(): Promise<void> {
       while (boundary >= 0) {
         const chunk = buffer.slice(0, boundary)
         buffer = buffer.slice(boundary + 2)
-        const event = parseChunk(chunk)
+        const { id, event } = parseChunk(chunk)
+        if (id) lastEventId = id
         if (event) {
-          if (event.id) lastEventId = event.id
           for (const l of listeners) {
             try { l(event) } catch { /* 한 화면의 실수로 스트림을 끊지 않는다 */ }
           }

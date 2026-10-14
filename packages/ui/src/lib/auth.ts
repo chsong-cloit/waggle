@@ -1,5 +1,5 @@
 import { useSyncExternalStore, useCallback } from 'react'
-import { api, setAccessTokenGetter, type ApiError } from '@/lib/api'
+import { api, setAccessTokenGetter, setSessionExpiredHandler, type ApiError } from '@/lib/api'
 import { resetStream } from '@/lib/stream'
 import { setTheme } from '@/lib/theme'
 import type { User, Landing } from '@waggle/contracts'
@@ -40,6 +40,28 @@ function emit(next: AuthState): void {
 }
 
 setAccessTokenGetter(() => state.token)
+
+/**
+ * 어느 화면에서든 **세션이 끝났다**는 401 을 받으면 로그인 화면으로 보낸다(entry §2).
+ *
+ * 로그아웃과 같이 이 기기의 세션을 지우되 서버에는 묻지 않는다 — 이미 끝난 세션이다.
+ * 오류를 `session_expired` 로 남겨 로그인 화면이 「세션 만료」 안내를 띄우게 한다(§7, 정보 톤).
+ *
+ * **보던 화면은 그대로 둔다.** 셸은 주소(해시)와 표면 상태를 들고 있으므로, 다시 로그인하면
+ * 홈으로 튕기지 않고 그 자리로 돌아간다(§9-9 「세션 만료 후 재로그인 → 원래 화면으로 복귀」).
+ *
+ * 요청이 실어 보낸 토큰이 지금 토큰이 아니면 아무것도 안 한다 — 앞 세션의 늦은 응답이
+ * 방금 연 세션을 끊으면 안 된다.
+ */
+function expireSession(usedToken: string, err: ApiError): void {
+  if (state.token !== usedToken) return
+  sessionStorage.removeItem('waggle-token')
+  // 스트림 커서도 버린다 — 다음에 붙는 세션이 이 세션의 이벤트를 이어받지 않게.
+  resetStream()
+  meData = null
+  emit({ user: null, token: null, loading: false, error: err })
+}
+setSessionExpiredHandler(expireSession)
 
 /** 부팅 시 세션 확인 — 유효하면 로그인 화면을 렌더하지 않는다(R-1). */
 export async function bootstrap(): Promise<void> {

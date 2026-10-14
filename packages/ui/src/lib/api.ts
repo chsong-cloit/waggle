@@ -19,6 +19,27 @@ export function setAccessTokenGetter(getter: () => string | null): void {
 
 export const getAccessToken = (): string | null => accessTokenGetter()
 
+/**
+ * **세션이 끝났다**는 응답(`401 session_expired`)을 받았을 때 부를 곳 — auth 가 꽂는다.
+ *
+ * 예전에는 401 을 받은 화면이 각자 자기 오류로만 다뤘고, 로그인 화면으로 가는 길이
+ * 부팅 때 한 번뿐이었다. 쓰다가 만료된 사람은 화면마다 실패만 보고 다시 로그인하라는 말을
+ * 못 들었다(entry §2 「임의 화면에서 세션 만료 → 401 응답 → 자동」). 여기서 한 번에 받는다.
+ *
+ * 받은 요청이 실어 보낸 **토큰을 같이 넘긴다.** 그 사이 다른 계정으로 다시 로그인했으면
+ * 앞 세션의 늦은 401 이 새 세션을 끊지 않게, 받는 쪽이 지금 토큰과 견준다.
+ */
+let sessionExpiredHandler: (token: string, err: ApiError) => void = () => {}
+
+export function setSessionExpiredHandler(handler: (token: string, err: ApiError) => void): void {
+  sessionExpiredHandler = handler
+}
+
+/** 이 토큰으로 보낸 요청이 `session_expired` 를 받았다. 스트림(`stream.ts`)도 이 길로 알린다. */
+export function reportSessionExpired(token: string | null, err: ApiError): void {
+  if (token && err.status === 401 && err.code === 'session_expired') sessionExpiredHandler(token, err)
+}
+
 export interface ApiErrorResponse {
   code: string
   message: string
@@ -74,8 +95,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const parsed = text ? (JSON.parse(text) as unknown) : null
 
   if (!res.ok) {
-    const err = parsed as ApiErrorResponse | null
-    throw new ApiError(res.status, err ?? { code: 'unreachable', message: `요청이 실패했습니다 (${res.status})` })
+    const body = parsed as ApiErrorResponse | null
+    const err = new ApiError(res.status, body ?? { code: 'unreachable', message: `요청이 실패했습니다 (${res.status})` })
+    // 부른 화면에는 그대로 던진다 — 로그인 화면으로 넘어가는 것과 별개로 자기 진행을 멈춰야 한다.
+    reportSessionExpired(token, err)
+    throw err
   }
   return parsed as T
 }
@@ -101,6 +125,10 @@ export async function blobUrl(path: string): Promise<string> {
     throw new ApiError(0, { code: 'unreachable', message: '서버에 연결할 수 없습니다' })
   }
   if (!res.ok) {
+    if (res.status === 401) {
+      const body = (await res.json().catch(() => null)) as ApiErrorResponse | null
+      if (body?.code) reportSessionExpired(token, new ApiError(401, body))
+    }
     throw new ApiError(res.status, { code: 'target_gone', message: '파일을 가져오지 못했습니다.' })
   }
   return URL.createObjectURL(await res.blob())

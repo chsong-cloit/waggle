@@ -4,6 +4,7 @@ import { InboxService } from './inbox.service.js'
 import { SseService } from './sse.service.js'
 import { InboxController } from './inbox.controller.js'
 import { KnowledgeModule } from '../knowledge/knowledge.module.js'
+import { AuthModule } from '../auth/auth.module.js'
 
 /**
  * v2 inbox 모듈 — 홈·수신함·SSE.
@@ -14,7 +15,8 @@ import { KnowledgeModule } from '../knowledge/knowledge.module.js'
 @Module({
   // «나를 기다리는 것» 의 인라인 승인이 실제 문서 승인을 부른다(컨트롤러에서).
   // 팀 문서 쪽도 승인 요청을 여기 넣으므로 모듈끼리는 서로를 쓴다 — forwardRef.
-  imports: [forwardRef(() => KnowledgeModule)],
+  // 스트림이 열려 있는 동안 세션을 다시 볼 때 가드와 같은 판정(`AuthService.verifySession`)을 쓴다.
+  imports: [forwardRef(() => KnowledgeModule), AuthModule],
   controllers: [InboxController],
   providers: [HomeService, InboxService, SseService],
   exports: [InboxService, SseService],

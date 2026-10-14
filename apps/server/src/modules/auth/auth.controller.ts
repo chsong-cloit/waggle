@@ -1,9 +1,10 @@
-import { Controller, Post, Get, Patch, Put, Param, HttpCode, Body, Req, UnauthorizedException } from '@nestjs/common'
-import type { FastifyRequest } from 'fastify'
-import { AuthService } from './auth.service.js'
+import { Controller, Post, Get, Patch, Put, Param, HttpCode, Body, Req, Res, UnauthorizedException } from '@nestjs/common'
+import type { FastifyRequest, FastifyReply } from 'fastify'
+import { AuthService, LoginThrottledException } from './auth.service.js'
 import { ZodPipe } from '../../zod.pipe.js'
 import { LoginRequest, CreateMemberRequest, UpdateMemberRequest, ChangePasswordRequest } from '@waggle/contracts'
 import { Public } from './public.decorator.js'
+import { extractToken } from './auth.guard.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
 
 /**
@@ -16,11 +17,26 @@ import { LlmKeyService } from '../llm/llm-key.service.js'
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  /**
+   * 시도 제한(`login-throttle.ts`)에 걸리면 `429` 와 함께 **언제 다시 되는지**를
+   * `Retry-After` 로 붙인다. 예외 필터는 응답에 앉아 있던 헤더를 그대로 내보낸다.
+   *
+   * 주소는 `req.ip` 다 — `trustProxy` 가 켜져 있어 프록시가 적은 `X-Forwarded-For` 를 따른다.
+   */
   @Public()
   @Post('login')
   @HttpCode(200)
-  async login(@Body(new ZodPipe(LoginRequest)) body: { loginId: string; password: string }) {
-    return this.auth.login(body.loginId, body.password)
+  async login(
+    @Body(new ZodPipe(LoginRequest)) body: { loginId: string; password: string },
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    try {
+      return await this.auth.login(body.loginId, body.password, req.ip)
+    } catch (err) {
+      if (err instanceof LoginThrottledException) reply.header('retry-after', String(err.retryAfterSec))
+      throw err
+    }
   }
 
   @Post('logout')
@@ -153,12 +169,6 @@ export class MeController {
   async members() {
     return this.auth.members()
   }
-}
-
-function extractToken(req: FastifyRequest): string | null {
-  const auth = req.headers.authorization
-  if (!auth?.startsWith('Bearer ')) return null
-  return auth.slice(7)
 }
 
 /** 가드가 세션에서 실어 둔 값 — 계정 관리의 게이트는 이 역할로 건다. */

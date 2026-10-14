@@ -4,6 +4,8 @@ import { HomeService } from './home.service.js'
 import { InboxService, type InboxRow, type Settle } from './inbox.service.js'
 import { DocService } from '../knowledge/doc.service.js'
 import { SseService } from './sse.service.js'
+import { AuthService } from '../auth/auth.service.js'
+import { extractToken } from '../auth/auth.guard.js'
 
 /**
  * 홈·수신함·SSE 컨트롤러.
@@ -28,6 +30,8 @@ export class InboxController {
       컨트롤러는 아무도 import 하지 않으므로 여기서 잇는 것은 고리를 만들지 않는다.
     */
     private readonly docs: DocService,
+    /** 스트림이 열려 있는 동안 세션을 다시 본다 — 가드와 **같은 판정**을 쓴다. */
+    private readonly auth: AuthService,
   ) {}
 
   /**
@@ -86,6 +90,10 @@ export class InboxController {
    * 붙는 쪽에는 「other side closed」로만 보여서 원인을 짚기 어려웠다.
    *
    * `@Res()` 만 쓰면 응답의 주인이 핸들러가 되고, Nest 는 손대지 않는다.
+   *
+   * 가드는 **붙는 순간에만** 세션을 본다. 연결은 몇 시간씩 열려 있으므로, 그 사이
+   * 로그아웃·비밀번호 변경·비활성화·만료가 일어나도 계속 받게 두지 않는다 —
+   * 같은 토큰을 주기적으로 다시 검증하고, 안 되면 닫는다(`SubscribeOptions.stillValid`).
    */
   @Get('stream')
   async stream(
@@ -94,6 +102,13 @@ export class InboxController {
     @Headers('last-event-id') lastEventId?: string,
   ) {
     const userId = (req as any).userId as string
-    await this.sseSvc.subscribe(userId, reply, lastEventId)
+    const token = extractToken(req)
+    await this.sseSvc.subscribe(userId, reply, lastEventId, {
+      stillValid: async () => {
+        if (!token) return false
+        const session = await this.auth.verifySession(token)
+        return session?.userId === userId
+      },
+    })
   }
 }

@@ -1,11 +1,35 @@
-import { Injectable, UnauthorizedException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import {
+  Injectable, Logger, HttpException, HttpStatus,
+  UnauthorizedException, ForbiddenException, NotFoundException, UnprocessableEntityException,
+} from '@nestjs/common'
 import { createHash, randomBytes } from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import type { User, Landing } from '@waggle/contracts'
+import { normalizePermissionGrants } from '@waggle/contracts'
 import { currentProjectId } from '../../current-project.js'
+import { LoginThrottle } from './login-throttle.js'
+
+/**
+ * 로그인 시도가 너무 많아 잠시 막혔다 — `429`.
+ *
+ * 코드는 `validation_failed` 다. 계약의 `LoginError` 가 인정하는 셋 중 하나이고,
+ * 「너무 많다」를 따로 말하는 코드와 문구는 아직 계약(`ERROR_MESSAGE`)·기획서에 없다.
+ * 사정은 `detail` 로 보내고, 기다릴 시간은 컨트롤러가 `Retry-After` 로 붙인다.
+ */
+export class LoginThrottledException extends HttpException {
+  constructor(readonly retryAfterSec: number) {
+    super(
+      {
+        code: 'validation_failed',
+        detail: `로그인 시도가 너무 많습니다. ${Math.max(1, Math.ceil(retryAfterSec / 60))}분 뒤에 다시 시도하세요.`,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    )
+  }
+}
 
 /**
  * v2 인증 — 서버 발급 계정 + 세션 토큰.
@@ -45,22 +69,59 @@ function normalizeHomeLayout(raw: unknown): string[] {
   return [PINNED_SECTION, ...new Set([...known, ...rest])]
 }
 
+/**
+ * 없는 아이디에도 **같은 시간을 쓰게 하는** 비교 대상.
+ *
+ * 없는 아이디에서 bcrypt 를 건너뛰면 응답이 수백 ms 빨라진다 — 문구를 똑같이 맞춰도
+ * 시간이 «그런 계정은 없다»를 말해 준다. 처음 필요할 때 한 번만 만든다.
+ */
+let dummyHash: Promise<string> | null = null
+function absentUserHash(): Promise<string> {
+  // 만들다 실패하면 실패를 붙잡아 두지 않는다 — 다음 시도가 다시 만든다.
+  dummyHash ??= bcrypt.hash(randomBytes(16).toString('hex'), loadConfig().BCRYPT_ROUNDS).catch((err: unknown) => {
+    dummyHash = null
+    throw err
+  })
+  return dummyHash
+}
+
+type UserRow = { id: string; loginId: string; name: string; email: string | null; role: string; active: boolean }
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name)
+  /** 로그인 시도 제한 — 이 서비스는 프로세스에 하나라 숫자도 하나다. */
+  private readonly throttle = new LoginThrottle()
+
   constructor(private readonly prisma: PrismaService) {}
 
-  /** 로그인 — 아이디·비밀번호 검증 후 세션 토큰 발급 */
-  async login(loginId: string, password: string): Promise<{
+  /**
+   * 로그인 — 아이디·비밀번호 검증 후 세션 토큰 발급.
+   *
+   * **비밀번호를 먼저 본다.** 예전에는 비활성 계정을 비밀번호 확인 전에 403 으로 돌려보냈다 —
+   * 아무 비밀번호나 넣어도 「이 계정은 사용할 수 없습니다」가 나오니, 그 아이디가 **있고**
+   * **꺼져 있다**는 것을 누구나 알 수 있었다. 이제 비활성이라는 사실은 비밀번호를 아는
+   * 사람에게만 보인다. 없는 아이디도 같은 문구·같은 시간으로 돌려준다.
+   *
+   * `ip` 는 시도 제한에만 쓴다(없으면 아이디로만 센다).
+   */
+  async login(loginId: string, password: string, ip?: string): Promise<{
     token: string
     expiresAt: string
     user: User
     landing: Landing
   }> {
+    const who = { loginId, ip }
+    const waitMs = this.throttle.take(who)
+    if (waitMs > 0) throw new LoginThrottledException(Math.ceil(waitMs / 1000))
+
     const user = await this.prisma.user.findUnique({
       where: { loginId },
     })
 
-    if (!user) {
+    const ok = await bcrypt.compare(password, user?.passwordHash ?? (await absentUserHash()))
+    this.throttle.settle(who, !!user && ok)
+    if (!user || !ok) {
       throw new UnauthorizedException({
         code: 'invalid_credentials',
         message: '아이디 또는 비밀번호가 올바르지 않습니다.',
@@ -74,18 +135,35 @@ export class AuthService {
       })
     }
 
-    const ok = await bcrypt.compare(password, user.passwordHash)
-    if (!ok) {
-      throw new UnauthorizedException({
-        code: 'invalid_credentials',
-        message: '아이디 또는 비밀번호가 올바르지 않습니다.',
-      })
-    }
+    return this.startSession(user)
+  }
 
+  /**
+   * 세션을 연다 — 자격 확인을 **끝낸 뒤에만** 부른다(`login` · `acceptInvite`).
+   *
+   * 초대 수락이 `login` 을 다시 부르지 않는 이유: 방금 비밀번호를 정한 사람이
+   * 남이 그 아이디로 쌓아 둔 시도 제한에 걸려 「너무 많습니다」를 받으면 안 된다.
+   */
+  private async startSession(user: UserRow): Promise<{
+    token: string
+    expiresAt: string
+    user: User
+    landing: Landing
+  }> {
     const config = loadConfig()
     const token = randomBytes(32).toString('base64url')
     const tokenHash = this.hashToken(token)
     const expiresAt = new Date(Date.now() + config.SESSION_TTL_HOURS * 3600_000)
+
+    /**
+     * **이 사람의 만료된 세션을 치운다.** 지우는 곳이 없어서 로그인할 때마다 한 줄씩
+     * 쌓이기만 했다. 따로 도는 청소 작업을 두지 않고 여기서 한다 — 들어오는 사람은
+     * 자기 몫을 치우고, 안 들어오는 사람의 줄은 몇 개 안 된다.
+     * 청소가 실패했다고 로그인을 막지는 않는다.
+     */
+    await this.prisma.authSession
+      .deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } })
+      .catch((err: unknown) => this.logger.warn(`만료 세션 정리 실패: ${String(err)}`))
 
     await this.prisma.authSession.create({
       data: {
@@ -124,7 +202,13 @@ export class AuthService {
     })
 
     if (!session) return null
-    if (session.expiresAt < new Date()) return null
+    if (session.expiresAt < new Date()) {
+      // 만료된 토큰이 다시 들어왔다 — 이 줄은 더 쓸 데가 없다. 지우지 못해도 판정은 같다.
+      await this.prisma.authSession
+        .deleteMany({ where: { id: session.id } })
+        .catch((err: unknown) => this.logger.warn(`만료 세션 정리 실패: ${String(err)}`))
+      return null
+    }
     if (!session.user.active) return null
 
     return {
@@ -200,7 +284,9 @@ export class AuthService {
 
   /** 권한 스킴에서 역할에 따른 허용 행위 목록 */
   private async resolvePermissions(_userId: string, role: string): Promise<string[]> {
-    const scheme = await this.prisma.permissionScheme.findFirst()
+    // 「현재 프로젝트」의 표를 읽는다 — 조건 없는 findFirst 는 아무 프로젝트의 표나 집었다.
+    const projectId = await currentProjectId(this.prisma)
+    const scheme = projectId ? await this.prisma.permissionScheme.findUnique({ where: { projectId } }) : null
     if (!scheme) {
       // 스킴이 없으면 역할 기본값
       if (role === 'admin') return ['*']
@@ -208,10 +294,12 @@ export class AuthService {
       return ['issue_create', 'issue_edit', 'issue_transition']
     }
 
-    const grants = scheme.grants as Record<string, string[]>
+    // 옛 모양(역할 → 점형 행위)으로 저장된 표도 있다 — 권한 탭이 고쳐 쓰기 전까지는
+    // 그대로 읽으면 팀원 행위가 0개로 투영된다. 저장할 때와 같은 함수로 접어서 읽는다.
+    const grants = normalizePermissionGrants(scheme.grants)
     const perms: string[] = []
     for (const [action, roles] of Object.entries(grants)) {
-      if (roles.includes(role)) perms.push(action)
+      if ((roles as string[]).includes(role)) perms.push(action)
     }
     return perms
   }
@@ -400,7 +488,7 @@ export class AuthService {
       })
     }
 
-    await this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id: user.id },
       data: {
         passwordHash: await bcrypt.hash(password, loadConfig().BCRYPT_ROUNDS),
@@ -410,7 +498,8 @@ export class AuthService {
       },
     })
 
-    return this.login(user.loginId, password)
+    // 자격은 방금 초대 토큰으로 확인했다 — 비밀번호를 다시 대조하지 않고 세션을 연다.
+    return this.startSession(updated)
   }
 
   /** `PATCH /api/members/:id` — 이름·역할·사용 여부. */

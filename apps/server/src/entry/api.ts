@@ -4,6 +4,21 @@ import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify
 import { AppModule } from '../app.module.js'
 import { loadConfig } from '../config.js'
 import { ProblemFilter } from '../problem-filter.js'
+import { AttachmentService } from '../modules/work/attachment.service.js'
+
+/**
+ * 요청 본문 상한 — **첨부 한 건이 들어올 수 있을 만큼.**
+ *
+ * Fastify 기본값은 1 MiB(`bodyLimit: 1048576`)이고, Nest 의 JSON 파서도 그 값을 그대로 쓴다
+ * (`registerJsonContentParser` 가 `initialConfig.bodyLimit` 을 읽는다). 그런데 첨부는 원본을
+ * base64 로 JSON 에 실어 받는다 — 서비스의 상한(10 MiB, `AttachmentService.MAX_BYTES`)에
+ * 닿기 훨씬 전에 1 MiB 를 넘는 그림 한 장이 「413」으로 끝났고, 서비스가 준비한
+ * 「첨부는 한 건에 10MB 까지입니다」는 한 번도 나간 적이 없었다.
+ *
+ * base64 는 3바이트를 4글자로 쓰므로 10 MiB → 약 13.4 MiB. 파일 이름 등 JSON 의 나머지
+ * 칸에 1 MiB 를 더 둔다. 상한을 서비스 상수에서 계산하므로 한쪽만 바뀌는 일이 없다.
+ */
+const BODY_LIMIT = Math.ceil(AttachmentService.MAX_BYTES / 3) * 4 + 1024 * 1024
 
 /**
  * `api` 진입점 — REST + SSE.
@@ -22,6 +37,7 @@ async function bootstrap(): Promise<void> {
         redact: ['req.headers.authorization', 'req.headers.cookie'],
       },
       trustProxy: true,
+      bodyLimit: BODY_LIMIT,
     }),
   )
 

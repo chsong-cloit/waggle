@@ -49,7 +49,8 @@ export class AuthGuard implements CanActivate {
   }
 }
 
-function extractToken(req: FastifyRequest): string | null {
+/** `Authorization: Bearer …` 의 토큰. 가드와 같은 규칙으로 읽어야 하는 곳(스트림 재검증)이 쓴다. */
+export function extractToken(req: FastifyRequest): string | null {
   const auth = req.headers.authorization
   if (!auth?.startsWith('Bearer ')) return null
   return auth.slice(7)

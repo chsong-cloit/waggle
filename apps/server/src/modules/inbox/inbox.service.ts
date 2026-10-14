@@ -150,6 +150,10 @@ export class InboxService {
      *
      * 없으면 받는 사람은 화면을 새로 고쳐야 알고, 새로 고칠 이유를 모르니 안 고친다.
      * 승인 요청이 그렇게 며칠 멈춘다 — 팀 문서 유통망의 입구가 여기다.
+     *
+     * 알림 적재가 실패해도 여기서 던지지 않는다(`emit` 이 기록하고 삼킨다). 줄은 이미
+     * 생겼다 — 예전에는 그 뒤 알림 실패가 요청을 500 으로 만들어, 승인 요청이 들어갔는데
+     * 올린 사람은 실패한 줄 알았다. 줄 자체를 못 쓴 것은 위에서 그대로 올라간다.
      */
     await this.sse.emit(data.userId, data.kind, { id: item.id, kind: data.kind, title: data.title })
     return item
