@@ -11,7 +11,7 @@ pnpm build                    # UI 빌드
 pnpm build:desktop            # 데스크톱 빌드
 pnpm e2e:up                   # E2E 전용 스택 기동 (스텁 LLM, 포트 53000/58080)
 pnpm test:e2e                 # v2 스모크 (test/v2-core.e2e.mjs) — 위 스택을 향해 실행
-pnpm test:unit                # 스택 없이 도는 단위 시험 12개
+pnpm test:unit                # 스택 없이 도는 단위 시험 (apps/server/test/*.unit.ts)
 pnpm check                    # 타입 + 배선 + 화면 도달성 + 용어 (스택 불필요)
 pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
@@ -47,7 +47,8 @@ apps/
 ### @waggle/server (`apps/server/`)
 - NestJS 모듈러 모놀리스 + 헥사고날. 단일 이미지, 진입점 2개.
 - `src/entry/api.ts` — HTTP API 서버
-- `src/entry/worker.ts` — 잡 워커 (pg-boss)
+- `src/entry/worker.ts` — 잡 워커 자리. **지금은 잡 큐가 없다**(pg-boss 는 의존성에만 있음) — 같은 `AppModule` 을
+  올려 부팅 훅(시드 스킬·문서 요약 백필)만 돌고 대기한다. AI 실행은 전부 api 프로세스에서 돈다.
 - 모듈 목록 (`src/modules/`):
 
 | 모듈 | 역할 | 상태 |
@@ -132,11 +133,12 @@ apps/
 ## 워크 그래프
 
 - **레벨은 3단 고정, 타입만 는다** — `epic` / `standard`(story·task·bug) / `subtask`.
-  타입 추가는 `contracts/src/issue.ts` 의 `WorkItemKind` 와 `KIND_LEVEL` **두 곳만** 고친다.
+  타입 추가는 `contracts/src/issue.ts` 의 `IssueType` 과 `TYPE_LEVEL` **두 곳만** 고친다(에픽은 `TYPE_LEVEL` 에
+  없고 `EpicService` 로만 생긴다).
   계층 검증은 `canBeChildOf` 하나를 경유하므로 타입별 분기를 새로 만들지 않는다.
 - **상태는 폐쇄 enum 이 아니다** — 프로젝트가 `WorkflowConfig.states` 로 소유한다.
   보드 열·상태 드롭다운·리포트 축은 전부 이 집합에서 온다. **상태 리터럴을 새로 하드코딩하지 말 것.**
-  완료 판정은 상태 이름이 아니라 `StatusCategory`(todo/in_progress/done)로 한다.
+  완료 판정은 상태 이름이 아니라 `StatusCategory`(todo/doing/done)로 한다.
 - **에픽 스코프** — `Issue.epicId` 는 parent 체인에서 유도한 역정규화 값이고 쓰기 주체는
   `IssueService` 단독이다. 문서·코딩 세션·팀 대화가 이 축으로 묶인다.
 - **세션 스코프** — `WorkSession.ownerId` 필수. 개인 소유 강제. 타인 조회 경로 없음.
@@ -173,8 +175,12 @@ pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
 
 ## 알려진 결함
 
-- **중복 프로젝트 키가 500 으로 샌다** — `POST /api/projects` 에서 Prisma `P2002`(unique violation)가
-  잡히지 않고 `unhandled exception` 으로 올라간다. 409 여야 한다. (`work/project.service.ts`)
+- **검토 요청을 철회할 길이 없다** — 검토 중(`review`)인 문서는 본문·첨부·수정본 버리기가 잠기므로,
+  작성자는 팀장의 승인·반려를 기다려야 한다. 기획서에 「철회」 동작·문구가 없어 만들지 않았다.
+- **같은 사용자의 데스크톱 앱 두 대** — `BrokerHub` 연결이 사용자 id 하나에 묶여, 두 앱이 한 큐를 나눠
+  가져가고 `hello` 가 서로의 폴더 목록을 덮는다. 앱마다 연결 id 를 두는 구조 변경이 필요하다.
+- **재시작 복구가 없다** — api 가 죽으면 `running` 턴·`pending` 요약이 그대로 남는다(사람이 취소·다시 읽기).
+  취소는 홉 경계에서 멈춘다 — 이미 도는 도구 하나는 끊지 못한다.
 
 ## 문서 체인
 
@@ -223,8 +229,12 @@ docs-v2/
 - `http` 는 서버가 부르고, `stdio` 는 **데스크탑 브로커**가 그 사람 컴퓨터에서 띄운다
   (`apps/desktop/src/main/mcp-stdio.ts`, 브로커 op `mcp`). 등록 하나에 프로세스 하나, 놀면 정리한다.
 - **읽기 전용이라고 밝히지 않은 도구는 사람이 누른다.** 세션에 `mcp_call` 산출물이 서고
-  `POST /api/turns/:turnId/mcp/:artifactId/approve` 로 나간다(A-6·A-11). 조회만 하는 서버는
-  등록할 때 `autoApprove` 를 켠다.
+  `POST /api/turns/:turnId/mcp/:artifactId/approve` 로 나간다(A-6·A-11). 건너뛰기는 `…/decline`.
+  사람이 승인·건너뛴 결과는 다음 판단 때 모델에게 한 번 실린다. 조회만 하는 서버는 등록할 때 `autoApprove` 를 켠다.
+- 권한 규칙 별칭은 `Mcp(서버 도구)` — deny 는 막고 ask 는 승인 카드로 보낸다. **allow 는 승인을 풀지 않는다**
+  (풀어 주는 자리는 등록의 `autoApprove` 하나). MCP 도구도 PreToolUse 훅을 지난다.
+- 개인 등록 주소가 링크 로컬·클라우드 메타데이터면 거절한다(사내망은 허용). 주소의 오리진이 바뀌면
+  저장된 헤더·환경값은 버린다 — 새 값은 같은 요청에 함께 준다.
 - 헤더·환경값은 `src/secret-box.ts` 로 봉투에 넣는다. **화면에는 이름만 내려간다.**
 
 **반대 방향 — 바깥 도구가 Waggle 을 부른다** (`modules/mcp-host/`, `POST /api/mcp`)
@@ -237,7 +247,8 @@ docs-v2/
   `read` 토큰에는 쓰기 도구가 **목록에서 빠진다.** 문서는 `waggle://doc/{id}` 리소스로도 나간다.
 - **승인 도구는 없다**(A-6 면역 · A-8 · A-11). 바깥 AI 가 쓴 것은 개인 문서로 시작하고, 팀 문서가
   되는 것은 Waggle 화면에서 팀장이 승인할 때뿐이다. 모든 도구가 `DocService` 를 **토큰 주인 id 로** 부른다 —
-  볼 수 있는 범위 규칙을 두 벌 두지 않는다. 쓰기는 `audit_event`(`actorKind: 'ai'`, `detail.via: 'mcp'`)에 남는다.
+  볼 수 있는 범위 규칙은 `visibleDocWhere`·`canSeeDoc`(`llm/grounding.ts`) 한 벌이다. 쓰기는 **같은 트랜잭션**으로
+  `audit_event`(`actorKind: 'ai'`, `detail.via: 'mcp'`)에 남는다 — 기록이 실패하면 쓰기도 없던 일이 된다.
 - 돌려주는 글은 머리에 **이 글이 승인본인지 수정본인지** 적는다(`mcp-host/doc-render.ts`) — 바깥 AI 는
   Waggle 의 승인 규칙을 모른다.
 
@@ -266,7 +277,12 @@ docs-v2/
   카드를 세우면 열 번 누를 일에 열 번 묻게 되고, 그건 읽지 않고 누르는 승인이 된다.
   대신 모든 행위가 세션 스텝으로 남고, 패널 하단에 실시간으로 뜬다.
 - 권한 규칙 별칭은 `Browser` — `deny: ["Browser(eval *)"]` · `ask: ["Browser(navigate *admin*)"]`.
-  주소가 주어라서 `/` 를 경계로 보지 않는다(명령과 같은 무늬 해석).
+  주소가 주어라서 `/` 를 경계로 보지 않는다(명령과 같은 무늬 해석). 주소는 앱과 같은 규칙으로 스킴을
+  붙인 뒤 잰다 — 스킴 없이 쳐서 deny 를 비켜 가지 못하게. ask 면 앱에 보내지 않고 needs 로 돌아온다.
+- **AI 가 손대는 동안 넘기지 않은 오리진으로는 나가지 않는다** — 링크·리다이렉트·`window.open`·뒤로 가기 모두.
+  바깥 → 루프백 이동은 그 창이 이미 띄운 적 있는 루프백 오리진으로만 따라간다(로그인 콜백은 되고, 바깥
+  페이지가 처음 보는 로컬 포트로 데려가는 것은 막힌다). 콘솔·네트워크·사람 조작 기록은 오리진을 달고,
+  조회는 넘긴 오리진의 줄만 내준다. 「AI에 넘기기」는 화면이 보여 주던 오리진을 함께 넘겨 대조한다.
 - **CDP(`webContents.debugger`)를 쓰지 않는다.** 붙이면 사람이 개발자 도구를 못 연다.
   콘솔·네트워크·쿠키는 Electron 제 API 로 잡는다. 대신 **응답 본문은 못 본다** —
   필요해지면 그때만 붙이는 스위치를 따로 만든다(`browser-view.ts` 머리말).
@@ -279,11 +295,13 @@ docs-v2/
 - **AI 에 팀 문서를 통째로 싣지 않는다.** 문서를 싣는 자리(문서 세션 · 에픽 AI · 이슈 AI · 코딩 세션)는
   전부 `llm/doc-selector.ts` 의 `selectDocContext` 하나를 쓴다. 고르는 판정은 `llm/doc-context.ts`
   (DB·모델 없음, 단위 시험 `doc-context.unit.ts`).
-  - **고정**(사람이 고른 것, `context_item.kind = 'doc'`) → 절 전부
+  - **고정**(사람이 고른 것, `context_item.kind = 'doc'`) → 절 전부(긴 절은 앞 1,200자 + 잘림 표시 — 보고에 «일부»로 남는다)
   - **관련**(요청 글에 문서의 핵심어·제목·절 제목이 들어 있음) → **맞는 절만**
   - **나머지** → `[D3] 제목 — 요약 (핵심어)` 한 줄 · 예산을 넘으면 «뺌» 으로 센다
   - 무엇을 실었는지는 실행 단계(`kind: 'note'`, 「팀 문서 N건 중 실린 …」)로 남는다 — 조용히 자르지 않는다(A-9).
 - **범위는 `docScopeWhere` 하나** — 이 에픽 + 전체 공통의 승인본. 다른 에픽의 문서는 실리지 않는다.
+- **검토 중(`review`)인 문서는 잠근다** — 본문 수정·수정본 버리기·첨부 추가(MCP `update_doc` 포함)가 422.
+  승인되는 본문이 검토를 요청한 본문과 같아야 하기 때문이다. 검토 밖에서는 작성자가 아니어도 고칠 수 있다.
 - **「팀에 나온 문서」는 `PUBLISHED_DOC_WHERE`** — 상태 이름이 아니라 **승인본이 있느냐**로 본다.
   `state: 'team'` 을 새로 적지 말 것 — 개정을 검토 중인 문서가 그동안 사라진다(실제로 그랬다).
 - **승인할 때 한 번 읽는다** — `DocDigestService` 가 요약·핵심어·절마다 한 줄을 승인본에 적는다
