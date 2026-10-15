@@ -54,6 +54,23 @@ const POLL_TIMEOUT_MS = BROKER_POLL_TIMEOUT_MS
 const EXEC_TIMEOUT_MS = BROKER_EXEC_TIMEOUT_MS
 /** `search` 한 건의 상한. 이건 앱만의 사정이라 규약에 없다. */
 const SEARCH_TIMEOUT_MS = 30_000
+/** 한 번에 돌려주는 줄 수 — 서버 도구 예산(30,000자) 안에 들어가는 만큼. */
+const SEARCH_MAX_LINES = 60
+/** 한 파일에서 가져오는 줄 수 — 결과가 파일 하나(빌드 산출물 등)로 채워지지 않게. */
+const SEARCH_PER_FILE = 5
+/** 한 줄의 글자 상한 — 압축된 번들 한 줄이 결과 예산을 혼자 다 먹지 않게. */
+const SEARCH_LINE_CHARS = 240
+/**
+ * git 을 못 쓸 때 grep 이 건너뛰는 폴더 — 의존성·빌드 산출물.
+ *
+ * 전에는 `grep -rn 검색어 .` 하나였다. `node_modules`·`storybook-static` 의 압축된 한 줄들이
+ * 처음 60줄을 채워 소스의 줄은 끝내 안 나왔고, 드문 말은 `node_modules` 를 도는 사이 30초에
+ * 잘려 «0건» 으로 돌아왔다. 모델은 같은 검색을 되풀이하다 반복 상한에 걸려 답 없이 멈췄다.
+ */
+const SEARCH_SKIP_DIRS = [
+  'node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', '.turbo', '.cache', '.parcel-cache',
+  'coverage', 'storybook-static', 'target', 'vendor', '.venv', 'venv', '__pycache__', '.pnpm-store',
+]
 /**
  * 남은 예산이 이보다 적으면 **시작하지 않는다.**
  *
@@ -437,21 +454,78 @@ async function execute(command: BrokerCommand, workdir: string, deadline: number
 
       case 'search': {
         if (typeof a.query !== 'string' || !a.query) return bad(command, '검색어가 없습니다')
-        const matches = await new Promise<string[]>((done) => {
-          const child = spawn('grep', ['-rn', '--', a.query as string, '.'], {
-            cwd: workdir, stdio: ['ignore', 'pipe', 'pipe'], timeout: SEARCH_TIMEOUT_MS,
-          })
-          let stdout = ''
-          child.stdout.on('data', (c) => (stdout += c))
-          child.on('close', () => done(stdout.split('\n').filter(Boolean).slice(0, 60)))
-          child.on('error', () => done([]))
-        })
-        return ok(command, { matches })
+        return ok(command, await searchLines(workdir, a.query))
       }
     }
   } catch (e) {
     return bad(command, e instanceof Error ? e.message : '알 수 없는 오류')
   }
+}
+
+/**
+ * 코드에서 한 말을 찾는다 — 결과 줄은 전과 같은 `경로:줄:내용` 모양이다.
+ *
+ * - 저장소면 **`git grep`** 으로 찾는다. `.gitignore` 를 따르므로 의존성·빌드 산출물이 빠지고,
+ *   아직 커밋 안 한 새 파일(`--untracked`)도 들어간다.
+ * - 저장소가 아니거나 git 이 없으면 grep 으로, 위 폴더들을 건너뛰고 찾는다.
+ * - 한 파일에서 `SEARCH_PER_FILE` 줄까지, 한 줄은 `SEARCH_LINE_CHARS` 자까지만 싣는다.
+ * - 결과가 잘렸으면(상한·시간 초과) **잘렸다고 말한다.** 전에는 30초에 잘린 검색이 «0건» 으로
+ *   돌아와, 모델은 «없다» 로 읽고 같은 검색을 되풀이했다.
+ */
+async function searchLines(workdir: string, query: string): Promise<{ matches: string[]; truncated: boolean }> {
+  const viaGit = await collectMatches('git', ['grep', '-n', '-I', '--no-color', '--untracked', '--exclude-standard', '-e', query], workdir, query)
+  if (viaGit) return viaGit
+  const skip = SEARCH_SKIP_DIRS.map((d) => `--exclude-dir=${d}`)
+  return (await collectMatches('grep', ['-rnI', ...skip, '-e', query, '.'], workdir, query)) ?? { matches: [], truncated: false }
+}
+
+/** 명령의 출력을 줄 단위로 받아 상한까지 모은다. 명령 자체가 못 돌면(`git` 이 저장소 밖 등) `null`. */
+function collectMatches(
+  cmd: string, args: string[], cwd: string, query: string,
+): Promise<{ matches: string[]; truncated: boolean } | null> {
+  return new Promise((done) => {
+    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], timeout: SEARCH_TIMEOUT_MS })
+    const matches: string[] = []
+    const perFile = new Map<string, number>()
+    let rest = ''
+    let full = false
+    let skipped = false
+    const take = (line: string) => {
+      if (!line || full) return
+      const m = /^(.+?):(\d+):(.*)$/.exec(line)
+      if (!m) return
+      const path = m[1].replace(/^\.\//, '')
+      const seen = perFile.get(path) ?? 0
+      if (seen >= SEARCH_PER_FILE) { skipped = true; return }
+      perFile.set(path, seen + 1)
+      matches.push(`${path}:${m[2]}:${clipLine(m[3], query)}`)
+      if (matches.length >= SEARCH_MAX_LINES) {
+        full = true
+        child.kill()
+      }
+    }
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      const lines = (rest + chunk).split('\n')
+      rest = lines.pop() ?? ''
+      for (const l of lines) take(l)
+    })
+    child.on('error', () => done(null))
+    child.on('close', (code, signal) => {
+      take(rest)
+      // git 은 저장소 밖이면 128 — 이때는 grep 으로 넘어간다. grep·git grep 의 1 은 «없음» 이다.
+      if (!full && signal == null && code !== 0 && code !== 1) return done(null)
+      done({ matches, truncated: full || skipped || (signal != null && !full) })
+    })
+  })
+}
+
+/** 긴 줄은 찾은 말 둘레만 남긴다 — 압축된 한 줄 앞머리만 남기면 찾은 말이 잘려 나간다. */
+function clipLine(text: string, query: string): string {
+  if (text.length <= SEARCH_LINE_CHARS) return text
+  const at = Math.max(0, text.indexOf(query))
+  const start = Math.max(0, at - Math.floor(SEARCH_LINE_CHARS / 3))
+  return (start > 0 ? '…' : '') + text.slice(start, start + SEARCH_LINE_CHARS) + '…'
 }
 
 const ok = (c: BrokerCommand, data: unknown): BrokerResult => ({ callId: c.callId, ok: true, data })

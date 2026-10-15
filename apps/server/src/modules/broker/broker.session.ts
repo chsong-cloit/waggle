@@ -211,7 +211,8 @@ export class BrokerSession {
     return this.send('mcp', args)
   }
 
-  search(query: string): Promise<{ matches: string[] }> {
+  /** `truncated` 는 앱이 상한·시간 초과로 다 못 실었다는 뜻이다 — 옛 앱은 보내지 않는다. */
+  search(query: string): Promise<{ matches: string[]; truncated?: boolean }> {
     return this.send('search', { query })
   }
 

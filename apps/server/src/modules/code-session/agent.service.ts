@@ -962,6 +962,8 @@ export class AgentService {
       let stopReason: string | null = null
       let answered = false
       let cancelled = false
+      /** 답 본문이 빈 응답을 한 번 되물었는가 — 두 번은 묻지 않는다. */
+      let askedForText = false
       // 워크트리가 켜져 있으면 파일 도구가 그 안에서만 움직인다.
       // `root` 는 이 세션이 승인한 폴더 — 도구 하나하나가 **그 폴더로** 나가야 한다.
       const wt = { branch: session.worktreeBranch, path: session.worktreePath, root: work.path }
@@ -1158,10 +1160,24 @@ export class AgentService {
             // 다시 나타나고, 그 깜빡임은 「뭔가 잘못됐나」로 읽힌다.
             if (draftId) await this.prisma.artifact.update({ where: { id: draftId }, data: { payload: { text } as any } })
             else await this.prisma.artifact.create({ data: { id: ulid(), runId, kind: 'answer', payload: { text } as any } })
-          } else {
-            await dropDraft()
+            answered = true
+            break
           }
-          answered = true
+          await dropDraft()
+          /**
+           * **생각만 하고 답 본문을 비운 응답** — 추론 모델이 결론까지 생각 칸에 쓰고 본문을
+           * 비울 때가 있다. 전에는 이걸 «답했다»로 쳐서, 사람에게는 「생각하는 중」 한 칸만 남은
+           * 「완료」 턴이 됐다. 한 번은 본문으로 답하라고 되묻는다.
+           */
+          if (!askedForText) {
+            askedForText = true
+            messages.push({
+              role: 'user',
+              content: '[직전 응답에 답 본문이 없습니다] 생각한 결론을 사용자에게 보낼 답으로 본문에 쓰세요.',
+            })
+            continue
+          }
+          stopReason = '모델이 답 본문을 비워 보냈습니다'
           break
         }
 
@@ -1298,6 +1314,47 @@ export class AgentService {
         await finish(id, 'failed')
       }
 
+      /**
+       * **멈췄어도 답은 남긴다.**
+       *
+       * 반복·상한에서 멈추면 지금까지 읽은 것이 다 있는데도 답 없이 「완료」 가 됐다 — 사람은
+       * 「대답」 이라고 한 번 더 쳐야 답을 받았다. 도구 없이 한 번 더 불러, 확인한 것과 못 한 것을
+       * 가려 답하게 한다. 이 답도 실패하면 그때 멈춘 이유를 남긴다.
+       */
+      if (!answered && stopReason && !cancelled) {
+        messages.push({
+          role: 'user',
+          content:
+            `[도구 호출을 멈췄습니다 — ${stopReason}] 더 도구를 부르지 말고, 지금까지 확인한 것만으로 ` +
+            '사용자에게 답하세요. 확인하지 못한 것은 확인하지 못했다고 밝히세요.',
+        })
+        try {
+          let draftId: string | null = null
+          const reply = await this.callLlmWith(
+            session.ownerId, applyTrim(messages, level, foldNote), [], false,
+            async ({ content }) => {
+              if (!content) return
+              if (draftId) await this.prisma.artifact.update({ where: { id: draftId }, data: { payload: { text: content, streaming: true } as any } })
+              else {
+                draftId = ulid()
+                await this.prisma.artifact.create({ data: { id: draftId, runId, kind: 'answer', payload: { text: content, streaming: true } as any } })
+              }
+            },
+          )
+          const text = String(reply.content ?? '').trim()
+          if (text) {
+            messages.push({ role: 'assistant', content: text })
+            if (draftId) await this.prisma.artifact.update({ where: { id: draftId }, data: { payload: { text } as any } })
+            else await this.prisma.artifact.create({ data: { id: ulid(), runId, kind: 'answer', payload: { text } as any } })
+            answered = true
+          } else if (draftId) {
+            await this.prisma.artifact.delete({ where: { id: draftId } }).catch(() => undefined)
+          }
+        } catch (e) {
+          this.log.warn(`멈춘 턴의 마무리 답을 받지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
+
       // **검증이 통과했으면 완료 조건을 맞춰 본다.**
       // 「다 됐다」고 느끼는 순간이 바로 지금이라, 사람이 따로 부르게 두면 잊는다.
       // 안에서 조건을 다 보고 «돌 이유가 없다»면 조용히 돌아간다.
@@ -1306,7 +1363,11 @@ export class AgentService {
 
       // 지난 턴이 아니라 **이 턴에서 새로 오간 것만** 남긴다 — 히스토리를 겹쳐 저장하지 않는다.
       // 답 없이 멈췄으면 왜 멈췄는지 한 줄을 붙인다 — 다음 턴의 모델이 «끝냈다» 로 읽지 않게.
-      const note = stopReason ? `[이 턴은 답을 내지 못하고 멈췄습니다 — ${stopReason}]` : null
+      const note = stopReason
+        ? answered
+          ? `[이 턴은 도구 호출을 멈추고 확인한 것만으로 답했습니다 — ${stopReason}]`
+          : `[이 턴은 답을 내지 못하고 멈췄습니다 — ${stopReason}]`
+        : null
       /**
        * **사람이 먼저 끝낸 것을 덮지 않는다.** 중단(`cancelled`)은 루프가 도는 중에 따로 쓰인다.
        * 전에는 여기서 `where id` 로 `done` 을 써서, 사람이 멈춘 턴이 「완료」 로 바뀌었다.
@@ -1575,14 +1636,26 @@ export class AgentService {
       const id = await step('step', `검색 — ${queries.join(' · ')}`, { queries })
       // 브로커로 나란히 나간다 — 순서대로 보내면 한 번에 담은 뜻이 없다
       // 읽기를 막은 파일의 줄은 결과에서 뺀다 — 검색이 막힌 파일을 읽는 길이 되면 안 된다
-      const found = await Promise.all(queries.map(async (q) => {
-        try { return { query: q, matches: withoutDeniedMatches((await broker.search(q)).matches, readDenied).lines } }
-        catch (e) { return { query: q, error: String(e) } }
-      }))
+      const found: Array<{ query: string; matches?: string[]; truncated?: boolean; error?: string }> =
+        await Promise.all(queries.map(async (q) => {
+          try {
+            const r = await broker.search(q)
+            return { query: q, matches: withoutDeniedMatches(r.matches, readDenied).lines, ...(r.truncated ? { truncated: true } : {}) }
+          } catch (e) { return { query: q, error: String(e) } }
+        }))
       const total = found.reduce((n, f) => n + (f.matches?.length ?? 0), 0)
       await finish(id, found.every((f) => f.error) ? 'failed' : 'done', { queries: queries.length, matches: total })
+      /**
+       * **잘린 결과는 잘렸다고 말한다.** 같은 말로 다시 찾아도 같은 결과뿐이니, 좁히라고 이른다 —
+       * 전에는 잘린 결과를 «이게 다» 로 읽고 같은 검색을 되풀이하다 반복 상한에 걸렸다.
+       */
+      const note = found.some((f) => f.truncated)
+        ? { note: '결과가 상한에서 잘렸습니다. 같은 말로 다시 찾지 말고, 더 구체적인 이름으로 찾거나 찾은 파일을 read_file 로 읽으세요.' }
+        : {}
       // 하나만 물었으면 예전과 **같은 모양**으로 돌려준다 — 모델이 형태를 되짚지 않아도 되게
-      return queries.length === 1 ? (found[0].error ? { error: found[0].error } : { matches: found[0].matches }) : { results: found }
+      return queries.length === 1
+        ? (found[0].error ? { error: found[0].error } : { matches: found[0].matches, ...note })
+        : { results: found, ...note }
     }
 
     if (name === 'read_file') {
@@ -3477,7 +3550,8 @@ ${context || '(없음)'}`
       body: JSON.stringify({
         model: config.LLM_MODEL_CODE,
         messages,
-        tools,
+        // 도구가 없는 부름(멈춘 턴의 마무리 답)에는 빈 목록을 싣지 않는다 — 빈 `tools` 를 거절하는 서버가 있다
+        ...(tools.length ? { tools } : {}),
         temperature: 0.2,
         max_tokens: config.LLM_MAX_TOKENS,
         stream: true,
