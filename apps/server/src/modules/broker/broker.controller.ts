@@ -1,8 +1,9 @@
-import { Body, Controller, HttpCode, Post, Query, Req } from '@nestjs/common'
+import { BadRequestException, Body, Controller, HttpCode, Post, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
-import { BrokerHello, BrokerResults } from '@waggle/contracts'
+import { BROKER_INSTANCE_HEADER, BrokerHello, BrokerResults } from '@waggle/contracts'
 import { ZodPipe } from '../../zod.pipe.js'
 import { BrokerHub, POLL_CAP_MS } from './broker.hub.js'
+import { connectionIdOf } from './relay-rules.js'
 
 /**
  * 데스크탑 앱이 **자기 컴퓨터를 서버에 붙이는** 창구.
@@ -12,6 +13,9 @@ import { BrokerHub, POLL_CAP_MS } from './broker.hub.js'
  *
  * 인증은 전역 가드가 한다 — **로그인한 사람의 세션 토큰이 곧 «누구의 컴퓨터인가»** 다.
  * 그래서 브로커 전용 열쇠가 없다. 예전에는 모두가 같은 열쇠를 앱 안에 들고 다녔다.
+ *
+ * **«그 사람의 어느 앱인가»** 는 헤더(`x-waggle-broker-instance`)가 정한다. 네 요청 모두에
+ * 붙어 온다 — 없으면 옛 앱이고, 그때는 사람 하나에 줄 하나다(예전 그대로).
  */
 @Controller('api/broker')
 export class BrokerController {
@@ -25,8 +29,9 @@ export class BrokerController {
    */
   @Post('hello')
   @HttpCode(200)
-  hello(@Req() req: FastifyRequest, @Body(new ZodPipe(BrokerHello)) body: { workdir: string; workdirs?: string[] }) {
-    this.hub.hello(userId(req), body.workdirs?.length ? body.workdirs : [body.workdir])
+  async hello(@Req() req: FastifyRequest, @Body(new ZodPipe(BrokerHello)) body: { workdir: string; workdirs?: string[] }) {
+    const { userId, connectionId } = who(req)
+    await this.hub.hello(userId, connectionId, body.workdirs?.length ? body.workdirs : [body.workdir])
     return { ok: true }
   }
 
@@ -39,9 +44,10 @@ export class BrokerController {
   @Post('commands')
   @HttpCode(200)
   async commands(@Req() req: FastifyRequest, @Query('wait') wait?: string) {
+    const { userId, connectionId } = who(req)
     const waitMs = Math.min(Math.max(Number(wait) || POLL_CAP_MS, 1_000), POLL_CAP_MS)
-    const commands = await this.hub.poll(userId(req), waitMs)
-    // 서버가 재시작해 표가 비었으면 «다시 인사해라» 를 명시적으로 말한다.
+    const commands = await this.hub.poll(userId, connectionId, waitMs)
+    // 서버가 이 앱을 잊었으면(작별·죽음 판정) «다시 인사해라» 를 명시적으로 말한다.
     if (commands === null) return { commands: [], reconnect: true }
     return { commands }
   }
@@ -49,18 +55,26 @@ export class BrokerController {
   /** 실행 결과. 실패도 결과다 — 안 오는 것과 구분되어야 한다. */
   @Post('results')
   @HttpCode(204)
-  results(@Req() req: FastifyRequest, @Body(new ZodPipe(BrokerResults)) body: { results: Array<{ callId: string; ok: boolean; data?: unknown; error?: string }> }) {
-    this.hub.settle(userId(req), body.results)
+  async results(@Req() req: FastifyRequest, @Body(new ZodPipe(BrokerResults)) body: { results: Array<{ callId: string; ok: boolean; data?: unknown; error?: string }> }) {
+    const { userId, connectionId } = who(req)
+    await this.hub.settle(userId, connectionId, body.results)
   }
 
-  /** 앱을 닫는다 — 기다리던 명령을 타임아웃까지 끌지 않고 즉시 끊는다. */
+  /** 앱을 닫는다 — 그 앱의 줄에서 기다리던 명령을 타임아웃까지 끌지 않고 즉시 끊는다. */
   @Post('bye')
   @HttpCode(204)
-  bye(@Req() req: FastifyRequest) {
-    this.hub.bye(userId(req))
+  async bye(@Req() req: FastifyRequest) {
+    const { userId, connectionId } = who(req)
+    await this.hub.bye(userId, connectionId)
   }
 }
 
-function userId(req: FastifyRequest): string {
-  return (req as unknown as { userId: string }).userId
+/** 누구의, 어느 앱인가. 모양이 틀린 앱 id 는 옛 앱으로 치지 않고 거절한다 — 남의 줄에 섞이지 않게. */
+function who(req: FastifyRequest): { userId: string; connectionId: string } {
+  const userId = (req as unknown as { userId: string }).userId
+  const connectionId = connectionIdOf(userId, req.headers[BROKER_INSTANCE_HEADER])
+  if (connectionId === null) {
+    throw new BadRequestException(`${BROKER_INSTANCE_HEADER} 헤더가 올바르지 않습니다 — 영숫자·-·_ 8~64자여야 합니다`)
+  }
+  return { userId, connectionId }
 }

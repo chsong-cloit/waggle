@@ -234,6 +234,30 @@ export const BrokerHello = z.object({
 export type BrokerHello = z.infer<typeof BrokerHello>
 
 /**
+ * 앱 **한 대**를 가리키는 id 를 싣는 헤더 — hello·commands·results·bye 네 요청 모두에 붙는다.
+ *
+ * 예전 연결은 사용자 id 하나였다. 같은 사람이 데스크탑 앱을 두 대 켜면 두 앱이 **한 줄을
+ * 나눠 가져갔고**(A 의 폴더 명령을 B 가 받아 「그 폴더를 열고 있지 않습니다」로 거절),
+ * `hello` 가 서로의 폴더 목록을 덮었고, 한쪽의 `bye` 가 둘 다 끊었다.
+ *
+ * **본문이 아니라 헤더인 이유:** `BrokerHello`·`BrokerResults` 는 `.strict()` 라 칸을 더하면
+ * 옛 서버가 새 앱의 인사를 400 으로 거절한다 — 앱이 먼저 올라가는 날 아무도 못 붙는다.
+ * 헤더는 옛 서버가 모르는 채로 지나간다. `commands`·`bye` 는 본문이 아예 없다.
+ *
+ * 없으면(옛 앱) 서버는 **사용자 id 를 연결 id 로** 쓴다 — 예전 동작 그대로다.
+ */
+export const BROKER_INSTANCE_HEADER = 'x-waggle-broker-instance'
+
+/**
+ * 앱 인스턴스 id 의 모양. 앱이 처음 켜질 때 만들어 자기 폴더(userData)에 적어 둔다 —
+ * 껐다 켜도 같은 연결이라, 서버에 «죽은 앱» 줄이 남아 명령을 받아 가지 않는다.
+ *
+ * 연결은 `(사용자, 이 id)` 로 갈린다 — 남의 id 를 보내도 남의 줄에 닿지 않는다.
+ */
+export const BrokerInstanceId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, '앱 인스턴스 id 는 영숫자·`-`·`_` 8~64자입니다')
+export type BrokerInstanceId = z.infer<typeof BrokerInstanceId>
+
+/**
  * 서버 → 앱, 롱폴 응답. 빈 배열은 «아직 시킬 일이 없다» 이지 오류가 아니다.
  * `reconnect` 는 «너를 모른다» — 서버가 재시작했으니 다시 인사하라는 뜻이다.
  */

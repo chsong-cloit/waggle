@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, protocol, session, shell } from 'electron'
-import { connectBroker, disconnectBroker, getBrokerStatus } from './broker-agent.js'
+import { connectBroker, disconnectBroker, getBrokerStatus, initBrokerInstance } from './broker-agent.js'
 import {
   allowBrowserEval, browserState, closeBrowser, goBrowser, grantBrowser, openBrowser,
   registerBrowserIpc, setBrowserBounds, setBrowserHost,
@@ -579,6 +579,9 @@ if (!app.requestSingleInstanceLock()) {
     // 코드 지도를 둘 자리. 큰 저장소를 앱 켤 때마다 처음부터 훑으면
     // 첫 질문이 몇 분씩 걸린다 — 껐다 켜도 남게 디스크에 적어 둔다.
     setIndexDir(join(app.getPath('userData'), 'code-index'))
+    // 이 앱 한 대의 브로커 id — 서버가 같은 사람의 앱 두 대를 가른다. 껐다 켜도 같아야 하므로
+    // userData 에 적어 둔다. 브로커 IPC 보다 **먼저** — 첫 연결부터 이 id 로 붙게.
+    initBrokerInstance(app.getPath('userData'))
     applyCsp()
     // 창을 만들기 «전»에 등록한다 — 창이 먼저 뜨면 첫 로드가 ERR_UNKNOWN_URL_SCHEME 로 죽는다.
     registerAppProtocol()

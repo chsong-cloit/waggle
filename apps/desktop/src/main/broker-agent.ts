@@ -28,14 +28,21 @@
  * 지금은 폴 루프가 받은 것을 **레인에 던져 놓고 곧바로 다시 폰다.** 실행은 레인이
  * 정해진 동시성으로 소화하고, 끝난 결과는 아웃박스가 모아 한 번에 돌려보낸다.
  * 연결의 살아 있음은 실행 시간과 아무 상관이 없어진다.
+ *
+ * ## 앱 한 대 = 연결 하나
+ *
+ * 서버는 연결을 **사람**이 아니라 **앱 한 대**로 센다 — 모든 요청에 이 앱의 인스턴스 id 를
+ * 헤더로 싣는다(`BROKER_INSTANCE_HEADER`). 예전에는 같은 사람이 앱을 두 대 켜면 두 앱이
+ * 서버의 한 줄을 나눠 가져갔고, 인사가 서로의 폴더 목록을 덮었고, 한쪽을 닫으면 둘 다 끊겼다.
  */
 import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { join, resolve, relative, dirname } from 'node:path'
 import { spawn } from 'node:child_process'
 import {
-  BROKER_CALL_TIMEOUT_MS, BROKER_EXEC_TIMEOUT_MS, BROKER_POLL_CAP_MS, BROKER_POLL_TIMEOUT_MS,
-  BROKER_READ_MANY_CAP, MAX_OPEN_WORKDIRS,
+  BROKER_CALL_TIMEOUT_MS, BROKER_EXEC_TIMEOUT_MS, BROKER_INSTANCE_HEADER, BROKER_POLL_CAP_MS, BROKER_POLL_TIMEOUT_MS,
+  BROKER_READ_MANY_CAP, BrokerInstanceId, MAX_OPEN_WORKDIRS,
   brokerDeadline, parseBrokerCommands, type BrokerCommand, type BrokerOp, type BrokerResult,
 } from '@waggle/contracts'
 import { buildIndex, findSymbols, impact, indexStatus, repoMap } from './code-index/index.js'
@@ -145,6 +152,41 @@ let running = false
 let lastError: string | null = null
 /** 지금 도는 루프를 세대(generation)로 구분한다 — 옛 루프가 새 연결을 덮지 않게. */
 let generation = 0
+
+/**
+ * 이 앱의 인스턴스 id — 서버가 «같은 사람의 어느 앱인가» 를 가르는 열쇠.
+ *
+ * 기본은 이번 실행에서 만든 값이고, `initBrokerInstance` 가 userData 에 적어 둔 값으로 바꾼다.
+ * 껐다 켜도 같은 id 여야 하는 이유: 새 id 로 붙으면 서버에는 꺼진 앱의 줄이 죽음 판정
+ * (`BROKER_STALE_MS`, 2분)까지 «살아 있는 연결» 로 남고, 그 줄로 간 명령은 2분을 기다린 뒤 죽는다.
+ * 같은 id 면 다시 인사하는 순간 그 줄을 이어받는다.
+ */
+let instanceId: string = randomUUID()
+
+/**
+ * userData 에 적어 둔 인스턴스 id 를 읽는다. 없거나 모양이 틀렸으면 새로 만들어 적는다.
+ * **연결 전에** 불러야 한다(`index.ts` 가 창을 띄우기 전에 부른다). 적지 못하면 이번 실행의
+ * id 로 간다 — 붙는 것을 막을 이유는 아니다.
+ */
+export function initBrokerInstance(userDataDir: string): string {
+  const file = join(userDataDir, 'broker-instance')
+  try {
+    const saved = BrokerInstanceId.safeParse(readFileSync(file, 'utf8').trim())
+    if (saved.success) {
+      instanceId = saved.data
+      return instanceId
+    }
+  } catch {
+    // 처음 켜졌다 — 아래에서 만든다.
+  }
+  try {
+    mkdirSync(userDataDir, { recursive: true })
+    writeFileSync(file, instanceId, 'utf8')
+  } catch {
+    // 못 적어도 이번 실행은 돈다 — 다음 실행이 새 id 로 붙을 뿐이다.
+  }
+  return instanceId
+}
 
 /* ── 승인 폴더 경계 ────────────────────────────────────── */
 
@@ -548,7 +590,7 @@ function laneOf(op: BrokerOp): 'heavy' | 'light' {
 }
 
 /**
- * **폴더에 묶지 않는** 일 — 서버 쪽 짝은 `broker.hub.ts` 의 같은 이름이다.
+ * **폴더에 묶지 않는** 일 — 서버 쪽 짝은 `modules/broker/relay-rules.ts` 의 같은 이름이다.
  *
  * `mcp` 는 작업 폴더 밖의 명령이고, `browser` 는 앱에 하나뿐인 화면이다. 예전에는
  * 이 둘도 폴더를 찾았고, 서버가 붙여 보낸 세션 폴더가 방금 닫혔으면 「이 앱이 «…» 를
@@ -733,12 +775,17 @@ async function flush(gen: number): Promise<void> {
 
 /* ── 서버와의 연결 ─────────────────────────────────────── */
 
+/**
+ * 서버로 한 번. **모든 브로커 요청에 이 앱의 id 가 실린다** — 인사·폴·회신·작별이 같은 줄을
+ * 가리켜야 한다. 옛 서버는 이 헤더를 모르고 지나친다(그때는 사람 하나에 줄 하나다).
+ */
 async function post(path: string, body?: unknown, timeoutMs = 15_000): Promise<Response> {
   const s = state!
   return fetch(`${s.baseUrl}${path}`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${s.token}`,
+      [BROKER_INSTANCE_HEADER]: instanceId,
       ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -786,8 +833,9 @@ async function loop(mine: number): Promise<void> {
       const parsed = parseBrokerCommands(await res.json())
       if (!parsed) throw new Error('서버 응답을 이해하지 못했습니다')
 
-      // 서버가 재시작해 우리를 잊었다 — 다시 인사한다. 손에 든 일은 **버린다**:
-      // 짝지을 pending 이 저쪽에 없으므로, 실행해 봐야 아무 데도 안 닿는다.
+      // 서버가 우리를 잊었다 — 죽음 판정·작별 뒤의 폴이거나, 표를 메모리에 두던 옛 서버가
+      // 재시작했다. 다시 인사한다. 손에 든 일은 **버린다**: 이 줄의 명령은 서버가 이미
+      // 거뒀으므로(«연결을 끊었습니다»), 실행해 봐야 아무 데도 안 닿는다.
       if (parsed.reconnect) {
         discardWork()
         await hello()
