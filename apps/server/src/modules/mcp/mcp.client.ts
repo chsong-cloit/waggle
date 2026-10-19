@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { loadConfig } from '../../config.js'
 import { BrokerHub } from '../broker/broker.hub.js'
-import { egressProblem } from './egress.js'
+import { guardedPost, type GuardedReply } from './egress.js'
 
 /**
  * 외부 MCP 서버 클라이언트.
@@ -150,37 +150,53 @@ export class McpClient {
     onHeaders?: (h: Headers) => void,
     notification = false,
   ): Promise<unknown> {
-    const config = loadConfig()
-    // 화면에서 등록한 주소는 **부를 때마다** 어디로 풀리는지 본다 — 등록할 때 본 것은
-    // 이름의 그때 답이다. 배포가 적은 서버는 배포가 책임진다(A-18).
-    if (!server.managed) {
-      const problem = await egressProblem(server.url!)
-      if (problem) throw new Error(`MCP ${server.name} — ${problem}`)
-    }
     const session = this.httpSession.get(server.id)
-    const res = await fetch(server.url!, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        ...(session ? { 'mcp-session-id': session } : {}),
-        ...(server.headers ?? {}),
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id: nextId++ }), method, params }),
-      signal: AbortSignal.timeout(config.MCP_TIMEOUT_MS),
-      // **넘겨주는 주소를 따라가지 않는다**(화면 등록만). 따라가면 위의 검사는 첫 주소에만
-      // 걸리고, 그 서버가 「메타데이터로 가라」고 답하는 순간 헤더를 단 채 그리로 간다.
-      redirect: server.managed ? 'follow' : 'manual',
-    })
-    onHeaders?.(res.headers)
-    if (res.status >= 300 && res.status < 400) {
-      throw new Error(`MCP ${server.name} — 주소가 다른 곳으로 넘깁니다(HTTP ${res.status}). 넘어간 최종 주소로 등록해 주세요.`)
-    }
-    if (!res.ok) throw new Error(`MCP ${server.name} — HTTP ${res.status}`)
-    if (notification || res.status === 202) return null
+    const res = await this.send(server, {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(session ? { 'mcp-session-id': session } : {}),
+      ...(server.headers ?? {}),
+    }, JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id: nextId++ }), method, params }))
+    try {
+      onHeaders?.(res.headers)
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error(`MCP ${server.name} — 주소가 다른 곳으로 넘깁니다(HTTP ${res.status}). 넘어간 최종 주소로 등록해 주세요.`)
+      }
+      if (!res.ok) throw new Error(`MCP ${server.name} — HTTP ${res.status}`)
+      if (notification || res.status === 202) return null
 
-    const text = await res.text()
-    return unwrap(parseBody(text), server.name)
+      const text = await res.text().catch((e: unknown) => {
+        throw new Error(`MCP ${server.name} — ${e instanceof Error ? e.message : String(e)}`)
+      })
+      return unwrap(parseBody(text), server.name)
+    } finally {
+      // 읽지 않고 끝낸 본문(오류 응답·알림)은 흘려보낸다 — 연결이 시간 상한까지 묶이지 않게.
+      res.release()
+    }
+  }
+
+  /**
+   * 요청 한 번 — **어느 길로 나가는가.**
+   *
+   * 화면에서 등록한 주소는 `guardedPost` 로 간다: 소켓이 붙는 그 순간의 주소를 본다
+   * (DNS 리바인딩 — `egress.ts` 머리말). 넘겨주는 주소도 따라가지 않는다 — 따라가면 검사는
+   * 첫 주소에만 걸리고, 그 서버가 「메타데이터로 가라」고 답하는 순간 헤더를 단 채 그리로 간다.
+   *
+   * 배포가 적은 서버(`MCP_SERVERS`)는 나가는 길을 배포가 책임진다(A-18) — 예전 그대로
+   * `fetch` 로, 넘기는 주소도 따라간다.
+   */
+  private async send(server: McpServer, headers: Record<string, string>, body: string): Promise<GuardedReply> {
+    const timeoutMs = loadConfig().MCP_TIMEOUT_MS
+    if (server.managed) {
+      const r = await fetch(server.url!, { method: 'POST', headers, body, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' })
+      // 같은 꼴로 돌려준다 — `post` 는 어느 길로 왔는지 모른다.
+      return { status: r.status, ok: r.ok, headers: r.headers, text: () => r.text(), release: () => undefined }
+    }
+    try {
+      return await guardedPost(server.url!, { headers, body, timeoutMs })
+    } catch (e) {
+      throw new Error(`MCP ${server.name} — ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   /** `stdio` — 앱이 프로세스를 들고 있고, 우리는 한 번씩 물어본다. */

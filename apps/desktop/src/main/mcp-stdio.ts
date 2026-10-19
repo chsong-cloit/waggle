@@ -12,9 +12,12 @@
  *   서버는 「이 도구 불러 줘」만 말한다.
  * - 줄 단위 JSON-RPC. 응답은 `id` 로 짝짓는다.
  * - 놀면 스스로 정리한다. 앱을 켜 두는 내내 붙잡고 있을 이유가 없다.
+ * - **띄우기 전에 사람에게 묻는다** — 이 컴퓨터에서 처음 보는 (명령, 인자)면 확인 창을 띄우고,
+ *   거절하면 띄우지 않는다(`mcp-consent.ts`). 서버가 준 명령을 그대로 믿지 않는다.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { confirmLaunch } from './mcp-consent.js'
 
 /** 한 번 부르고 이만큼 기다린다. 서버 쪽 총 예산(150초)보다 **작아야** 한다. */
 const CALL_TIMEOUT_MS = 60_000
@@ -53,16 +56,27 @@ export interface McpStdioCall {
 /** 한 번 부른다. 프로세스가 없으면 띄우고, 처음이면 핸드셰이크까지 한다. */
 export async function mcpCall(a: McpStdioCall): Promise<unknown> {
   const signature = signatureOf(a)
-  let slot = live.get(a.key)
-  if (slot && slot.signature !== signature) {
-    stop(a.key)
-    slot = undefined
+  let slot = current(a.key, signature)
+  if (!slot) {
+    // 거절하면 여기서 던진다 — 프로세스는 생기지 않고 그 호출은 실패로 회신된다.
+    await confirmLaunch(a.command, a.args)
+    // 묻는 사이 같은 등록의 다른 호출이 먼저 띄웠을 수 있다 — 두 벌 띄우지 않는다.
+    slot = current(a.key, signature) ?? start(a.key, a, signature)
   }
-  if (!slot) slot = start(a.key, a, signature)
 
   slot.lastUsed = Date.now()
   await handshake(slot, a)
   return send(slot, a.method, a.params)
+}
+
+/** 이 등록에 떠 있는 프로세스 — 설정이 바뀌었으면 내리고 없는 것으로 친다. */
+function current(key: string, signature: string): Live | undefined {
+  const slot = live.get(key)
+  if (slot && slot.signature !== signature) {
+    stop(key)
+    return undefined
+  }
+  return slot
 }
 
 /**
@@ -71,6 +85,9 @@ export async function mcpCall(a: McpStdioCall): Promise<unknown> {
  * 예전에는 환경값의 이름만 봤다. 그래서 등록에서 토큰을 바꿔도(`GITHUB_TOKEN` 이름은
  * 그대로) 옛 토큰으로 뜬 프로세스를 계속 썼고, 놀아서 정리될 때까지(최대 ~11분) 새 토큰이
  * 안 먹었다. 값은 해시로만 들고 있는다 — 지문이 메모리에 토큰을 한 벌 더 남길 이유는 없다.
+ *
+ * 사람에게 묻는 지문(`launchFingerprint`)과는 다르다 — 그쪽은 환경값을 넣지 않는다.
+ * 토큰을 바꾸면 프로세스는 새로 띄우되, 다시 묻지는 않는다.
  */
 function signatureOf(a: McpStdioCall): string {
   const env = Object.entries(a.env).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))

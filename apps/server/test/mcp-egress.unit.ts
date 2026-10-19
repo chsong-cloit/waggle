@@ -5,11 +5,18 @@
  *  ① 링크 로컬·클라우드 메타데이터 주소를 MCP 서버로 등록하면, 서버가 그 사람 대신
  *    자기 기계의 자격증명 자리를 두드렸다(사내망 주소는 그대로 받는다 — A-18).
  *  ② 프로젝트 등록의 주소만 바꾸면, 남이 넣어 둔 `Authorization` 이 새 주소로 따라갔다.
+ *  ③ 부르기 직전에 한 번 풀어 보고 `fetch` 에 맡겼다 — `fetch` 가 이름을 **다시** 풀어서,
+ *    그 사이에 답을 바꾸는 이름(DNS 리바인딩)은 검사를 지나 메타데이터에 붙었다.
  */
 import { strict as assert } from 'node:assert'
+import type { LookupAddress } from 'node:dns'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import { isLinkLocalOrMetadata, McpServerInput, McpServerPatch } from '@waggle/contracts'
-import { egressProblem } from '../src/modules/mcp/egress.ts'
+import {
+  blockedAmong, connectAnswer, egressProblem, guardedLookup, guardedPost, type Resolve,
+} from '../src/modules/mcp/egress.ts'
 import { patchSecrets } from '../src/modules/mcp/secrets-patch.ts'
 
 /* ── ① 나가는 주소 ──────────────────────────────────────── */
@@ -58,7 +65,7 @@ test('나가기 직전 검사도 같은 판정을 쓴다', async () => {
   assert.equal(await egressProblem('http://127.0.0.1:3000/mcp'), null)
 })
 
-test('이름은 풀어서 본다 — 못 풀면 판정하지 않고 fetch 에 맡긴다', async () => {
+test('이름은 풀어서 본다 — 못 풀면 판정하지 않고 부르는 쪽에 맡긴다', async () => {
   assert.equal(await egressProblem('http://localhost:3000/mcp'), null)
   assert.equal(await egressProblem('http://no-such-host.invalid/mcp'), null)
 })
@@ -99,4 +106,176 @@ test('준 것만 갈아 끼우고, null 을 준 이름은 지운다', () => {
 test('못 연 옛 비밀은 되살리지 않는다 — 준 것만으로 새로 봉한다', () => {
   const next = patchSecrets('https://mcp.a/x', { headers: { authorization: 'Bearer 다시' } }, () => null)
   assert.deepEqual(next, { headers: { authorization: 'Bearer 다시' }, env: {} })
+})
+
+/* ── ③ 연결하는 순간의 주소 (DNS 리바인딩) ────────────────── */
+
+const v4 = (address: string): LookupAddress => ({ address, family: 4 })
+const v6 = (address: string): LookupAddress => ({ address, family: 6 })
+
+test('풀린 주소 중 하나라도 걸리면 그 주소를 짚는다', () => {
+  assert.equal(blockedAmong([v4('10.0.0.5'), v4('169.254.169.254')]), '169.254.169.254')
+  assert.equal(blockedAmong([v6('::ffff:169.254.169.254')]), '::ffff:169.254.169.254', '싸 넣은 IPv4 도 속을 본다')
+  assert.equal(blockedAmong([v6('fe80::1%en0')]), 'fe80::1%en0', '영역 표시가 붙은 링크 로컬')
+  assert.equal(blockedAmong([v4('10.0.0.5'), v4('127.0.0.1'), v6('::1')]), null)
+  assert.equal(blockedAmong([]), null)
+})
+
+test('섞인 답은 전부 거절한다 — 안전한 쪽만 골라 붙으면 어디로 갈지를 DNS 순서가 정한다', () => {
+  const r = connectAnswer('mcp.x', [v4('10.0.0.5'), v4('169.254.169.254')], true)
+  assert.equal(r.ok, false)
+  assert.ok(!r.ok && r.code === 'EGRESS_BLOCKED' && r.message.includes('169.254.169.254'), JSON.stringify(r))
+})
+
+test('주소 고르기 — 소켓이 목록을 물으면 목록을, 아니면 DNS 가 준 첫 주소를', () => {
+  const answers = [v6('fd00::5'), v4('10.0.0.5')]
+  assert.deepEqual(connectAnswer('mcp.x', answers, true), { ok: true, all: answers })
+  assert.deepEqual(connectAnswer('mcp.x', answers, false), { ok: true, address: 'fd00::5', family: 6 })
+  const none = connectAnswer('mcp.x', [], false)
+  assert.ok(!none.ok && none.code === 'ENOTFOUND')
+})
+
+/** 물을 때마다 다음 답을 주는 이름 — 리바인딩 하는 DNS 의 흉내. */
+function rebinding(...answers: string[]): Resolve & { asked: number } {
+  const fn = ((_host: string, _opts: unknown, cb: (e: NodeJS.ErrnoException | null, a: LookupAddress[]) => void) => {
+    const next = answers[Math.min(fn.asked, answers.length - 1)]!
+    fn.asked += 1
+    cb(null, [next.includes(':') ? v6(next) : v4(next)])
+  }) as Resolve & { asked: number }
+  fn.asked = 0
+  return fn
+}
+
+function lookupOnce(resolve: Resolve, all: boolean): Promise<{ err: Error | null; address: unknown; family?: number }> {
+  return new Promise((done) => {
+    guardedLookup(resolve)('mcp.x', { all }, (err, address, family) => done({ err, address, family }))
+  })
+}
+
+test('검사한 답과 붙는 답이 같은 한 번의 풀기다 — 두 번째 답이 바뀌어도 그 답으로 판정한다', async () => {
+  const dns = rebinding('10.0.0.5', '169.254.169.254')
+  const first = await lookupOnce(dns, false)
+  assert.equal(first.err, null)
+  assert.equal(first.address, '10.0.0.5')
+  assert.equal(first.family, 4)
+  const second = await lookupOnce(dns, true)
+  assert.ok(second.err, '바뀐 답으로는 붙지 않는다')
+  assert.equal((second.err as NodeJS.ErrnoException).code, 'EGRESS_BLOCKED')
+  assert.equal(dns.asked, 2, '한 번 붙을 때 한 번만 묻는다')
+})
+
+test('못 푼 이름은 그 오류 그대로 — 판정이 이유를 덮지 않는다', async () => {
+  const failing: Resolve = (_h, _o, cb) => cb(Object.assign(new Error('getaddrinfo ENOTFOUND mcp.x'), { code: 'ENOTFOUND' }), [])
+  const r = await lookupOnce(failing, true)
+  assert.equal((r.err as NodeJS.ErrnoException).code, 'ENOTFOUND')
+})
+
+/* 진짜 소켓으로 — `lookup` 자리가 실제로 연결 단계에 쓰이는지 본다. */
+
+async function serve(handler: (req: IncomingMessage, res: ServerResponse) => void) {
+  let connections = 0
+  let requests = 0
+  const server = createServer((req, res) => {
+    requests += 1
+    // 묶음 소켓을 다음 시험이 물려받지 않게 — 시험마다 새로 붙어야 판정을 본다.
+    res.setHeader('connection', 'close')
+    handler(req, res)
+  })
+  server.on('connection', () => { connections += 1 })
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok))
+  const port = (server.address() as AddressInfo).port
+  return {
+    url: `http://mcp.rebind.test:${port}/mcp`,
+    get connections() { return connections },
+    get requests() { return requests },
+    close: () => new Promise<void>((ok) => {
+      server.closeAllConnections()
+      server.close(() => ok())
+    }),
+  }
+}
+
+const post = (url: string, lookup = guardedLookup(rebinding('127.0.0.1')), timeoutMs = 5_000) =>
+  guardedPost(url, { headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}', timeoutMs, lookup })
+
+test('허용된 답이면 붙고, 머리·본문·세션 id 를 그대로 돌려준다', async () => {
+  const srv = await serve((req, res) => {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's-1' })
+      res.end(`data: ${body}\n\n`)
+    })
+  })
+  try {
+    const r = await post(srv.url)
+    assert.equal(r.status, 200)
+    assert.equal(r.ok, true)
+    assert.equal(r.headers.get('mcp-session-id'), 's-1')
+    assert.equal(await r.text(), 'data: {"jsonrpc":"2.0","id":1,"method":"ping"}\n\n')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('리바인딩 — 연결 때 답이 메타데이터면 소켓을 열지도 않는다', async () => {
+  const srv = await serve((_req, res) => res.end('{}'))
+  try {
+    // 등록 때 본 답(127.0.0.1)과 연결 때 답(169.254.169.254)이 다르다.
+    const dns = rebinding('127.0.0.1', '169.254.169.254')
+    await post(srv.url, guardedLookup(dns)).then((r) => r.release())
+    const before = srv.connections
+    await assert.rejects(post(srv.url, guardedLookup(dns)), /169\.254\.169\.254/)
+    assert.equal(srv.connections, before, '막힌 답으로는 한 번도 붙지 않았다')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('글자로 적은 IP 는 이름 풀기를 지나지 않으므로 앞에서 막는다', async () => {
+  const dns = rebinding('127.0.0.1')
+  await assert.rejects(post('http://169.254.169.254/latest', guardedLookup(dns)), /메타데이터/)
+  await assert.rejects(post('http://[fe80::1]:8080/', guardedLookup(dns)), /메타데이터/)
+  await assert.rejects(post('ftp://mcp/x', guardedLookup(dns)), /http · https/)
+  assert.equal(dns.asked, 0)
+})
+
+test('넘겨주는 주소를 따라가지 않는다 — 3xx 는 부르는 쪽에 그대로', async () => {
+  const srv = await serve((_req, res) => {
+    res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' })
+    res.end()
+  })
+  try {
+    const r = await post(srv.url)
+    r.release()
+    assert.equal(r.status, 302)
+    assert.equal(r.ok, false)
+    assert.equal(srv.requests, 1, '한 번만 불렀다')
+  } finally {
+    await srv.close()
+  }
+})
+
+test('시간 상한은 본문 끝까지 덮는다 — 머리만 주고 멈춘 서버', async () => {
+  const srv = await serve((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write(': 기다려\n')
+  })
+  try {
+    const r = await post(srv.url, undefined, 300)
+    const started = Date.now()
+    await assert.rejects(r.text(), /초 안에 답하지 않았습니다/)
+    assert.ok(Date.now() - started < 3_000)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('답이 아예 없으면 요청이 같은 문장으로 끝난다', async () => {
+  const srv = await serve(() => { /* 답하지 않는다 */ })
+  try {
+    await assert.rejects(post(srv.url, undefined, 300), /0\.3초 안에 답하지 않았습니다/)
+  } finally {
+    await srv.close()
+  }
 })
