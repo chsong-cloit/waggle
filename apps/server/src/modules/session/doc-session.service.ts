@@ -1,10 +1,11 @@
-import { Injectable, Logger, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException } from '@nestjs/common'
+import { Injectable, Logger, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException, type OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
 import { expandSkillCommand } from '../skill/skill-command.js'
 import { loadConfig } from '../../config.js'
 import { SseService } from '../inbox/sse.service.js'
+import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
 import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
 import { DIGEST_LIST_LIMIT } from '../attachment/digest.js'
@@ -48,9 +49,13 @@ const TURN_LOCK = 72_840_119
 /**
  * 문서 세션 서비스 — T-71~T-72(R-59).
  * 폴더 안 물음 · 격리 실행(코드 함께 표시) · 6순위와 같은 엔진.
+ *
+ * **턴은 worker 에서 돈다**(A-2). api 는 턴·실행 행과 그 턴의 잡(`doc-session.turn`)을 한
+ * 트랜잭션으로 만들고 바로 돌려준다. 화면은 예전처럼 턴 상태를 다시 묻고, 끝나면 스트림으로 안다.
+ * 멈춤(`cancelTurn`)은 DB 의 턴 상태라 어느 프로세스에서 눌러도 도는 쪽이 본다.
  */
 @Injectable()
-export class DocSessionService {
+export class DocSessionService implements OnModuleInit {
   private readonly logger = new Logger('doc-session')
 
   constructor(
@@ -59,7 +64,13 @@ export class DocSessionService {
     private readonly sse: SseService,
     private readonly store: AttachmentStoreService,
     private readonly digests: AttachmentDigestService,
+    private readonly jobs: JobsService,
   ) {}
+
+  onModuleInit(): void {
+    this.jobs.handle('doc-session.turn', ({ turnId }) => this.startTurn(turnId))
+    this.jobs.sweep('doc-session.turn', (ctx) => this.recoverTurns(ctx))
+  }
 
   async create(ownerId: string, body: { epicId: string; title?: string }) {
     const session = await this.prisma.workSession.create({
@@ -262,6 +273,12 @@ export class DocSessionService {
           skillVersionId,
         }, tx)
         await tx.sessionTurn.create({ data: { id: turnId, sessionId: id, seq, input, runId } })
+        /*
+          **도는 것은 worker 다** — 잡도 같은 트랜잭션으로 넣는다. 따로 넣으면 그 사이에 api 가
+          죽었을 때 아무도 돌리지 않는 «도는 턴» 이 남고, 위의 규칙 때문에 세션째 막힌다.
+          못 넣으면 턴·실행까지 함께 없던 일이 되고 사람은 503 을 받아 다시 보낸다.
+        */
+        await this.jobs.send('doc-session.turn', { turnId }, { key: turnId, tx })
         return { turnId, seq, runId }
       })
     } catch (e) {
@@ -272,22 +289,58 @@ export class DocSessionService {
       throw e
     }
 
-    /**
-     * **턴을 실제로 돌린다.**
-     *
-     * 예전에는 여기까지가 전부였다 — 턴과 실행 행만 만들고 아무도 돌리지 않아서,
-     * 문서 세션에 무엇을 입력하든 「도는 중」에서 영영 멈췄다. 화면은 4초마다 다시
-     * 물었고 답은 오지 않았다.
-     *
-     * 코딩 세션과 같이 **기다리지 않고 띄운다** — 사람이 입력하자마자 화면이 돌아가고,
-     * 결과는 스트림으로 따라온다. 끝내 실패하면 로그에라도 남긴다 — 조용히 삼키면
-     * 「도는 중」으로 남은 턴의 이유를 아무도 모른다.
-     */
-    void this.runTurn(created.turnId, created.runId, id, userId, prompt, !!skillId).catch((e) => {
-      this.logger.error(`턴 ${created.turnId} 을 끝내지 못했습니다: ${String(e instanceof Error ? e.stack ?? e.message : e)}`)
-    })
-
+    /*
+      **턴은 이미 줄에 섰다**(위 트랜잭션). 기다리지 않는다 — 사람이 입력하자마자 화면이
+      돌아가고, 결과는 스트림으로 따라온다. 예전에는 여기서 이 프로세스 안에 띄웠다.
+    */
     return created
+  }
+
+  /**
+   * worker 의 처리기 — 줄에서 꺼낸 턴을 돌린다.
+   *
+   * **그 사이 멈췄으면 돌리지 않는다.** 줄에서 기다리는 동안 사람이 «멈춤» 을 누를 수 있다 —
+   * 그런 턴을 돌리면 모델을 한 번 헛부르고 답을 버린다. 모델이 받는 말(스킬 전개본)은 실행 행에
+   * 적혀 있다 — 잡에는 턴 id 만 싣는다.
+   */
+  private async startTurn(turnId: string): Promise<void> {
+    const turn = await this.prisma.sessionTurn.findUnique({
+      where: { id: turnId },
+      select: { state: true, input: true, sessionId: true, runId: true, session: { select: { ownerId: true } } },
+    })
+    if (!turn || turn.state !== 'running' || !turn.runId) return
+    const run = await this.prisma.run.findUnique({ where: { id: turn.runId }, select: { input: true } })
+    const given = (run?.input ?? {}) as { prompt?: unknown; skillId?: unknown }
+    const prompt = typeof given.prompt === 'string' ? given.prompt : turn.input
+    // 세션 주인만 턴을 만들 수 있으므로(`createTurn`) 주인이 곧 그 턴을 보낸 사람이다.
+    await this.runTurn(turnId, turn.runId, turn.sessionId, turn.session.ownerId, prompt, !!given.skillId)
+  }
+
+  /**
+   * 복구 — 「도는 중」인데 **아무도 돌리지 않는** 문서 세션 턴을 실패로 닫는다.
+   *
+   * 예전에는 api 가 도는 도중에 다시 뜨면 그 턴은 영영 「도는 중」이었고(6일짜리가 있었다),
+   * «도는 턴이 있으면 새 턴을 받지 않는다» 때문에 세션째 막혔다. 다시 돌리지는 않는다 —
+   * 반쯤 된 답을 덮어쓸 수 있다. 실패로 닫고 이유를 남기면 사람이 다시 보낸다.
+   */
+  private async recoverTurns(ctx: SweepContext): Promise<void> {
+    const rows = await this.prisma.sessionTurn.findMany({
+      where: { state: 'running', session: { kind: 'doc' } },
+      select: { id: true, createdAt: true },
+    })
+    if (rows.length === 0) return
+    await ctx.turns('doc-session.turn', rows.map((r) => ({ turnId: r.id, createdAt: r.createdAt })), async (turnId, reason) => {
+      const turn = await this.prisma.sessionTurn.findUnique({
+        where: { id: turnId },
+        select: { sessionId: true, runId: true, session: { select: { ownerId: true } } },
+      })
+      if (!turn) return
+      // 턴이 먼저 — 그 사이 끝난 턴(`done`)·멈춘 턴(`cancelled`)은 건드리지 않는다.
+      if (!(await this.finishTurn(turnId, 'failed'))) return
+      if (turn.runId) await this.runs.failRun(turn.runId, reason)
+      // 화면이 4초 폴링을 기다리지 않고 바로 따라오게.
+      await this.sse.emit(turn.session.ownerId, 'session', { sessionId: turn.sessionId, turnId }).catch(() => undefined)
+    })
   }
 
   /**

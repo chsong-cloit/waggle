@@ -1,10 +1,11 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common'
+import { Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { RunService } from '../llm/run.service.js'
 import { SandboxClient } from '../sandbox/sandbox.client.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
+import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
 import { isRenderableImage, visionAvailable, type VisionImage } from '../llm/vision.js'
 import { attachmentSection, canSeeDoc, docScopeWhere, type Section } from '../llm/grounding.js'
 import { EXIT_NO_TEXT, EXTRACT_INPUT, extractScript, readExtractOutput } from './extract.js'
@@ -40,9 +41,15 @@ import {
  *     그때 원문을 실어 한 번 더 부른다(`parseExpandRequest`).
  *
  * 이 순서가 지키는 것: 첨부가 열 개여도 맥락은 열 줄이고, 원문을 본 턴은 **본 사실이 기록**된다.
+ *
+ * ## ① 은 worker 에서 돈다
+ *
+ * 붙일 때 읽기는 잡 큐(`attachment.digest`)에 넣고 worker 가 하나씩 읽는다(A-2). api 가 다시 떠도
+ * 줄은 DB 에 남고, 「읽는 중」으로 남은 것은 복구가 다시 넣는다(`recover`). 사람이 누르는
+ * «다시 읽기» 는 결과를 기다리는 요청이라 api 에서 바로 읽는다.
  */
 @Injectable()
-export class AttachmentDigestService {
+export class AttachmentDigestService implements OnModuleInit {
   private readonly logger = new Logger(AttachmentDigestService.name)
 
   constructor(
@@ -51,7 +58,21 @@ export class AttachmentDigestService {
     private readonly runs: RunService,
     private readonly keys: LlmKeyService,
     private readonly sandbox: SandboxClient,
+    private readonly jobs: JobsService,
   ) {}
+
+  onModuleInit(): void {
+    this.jobs.handle('attachment.digest', async ({ attachmentId, userId }) => {
+      try {
+        await this.digest(attachmentId, userId, { reuse: true })
+      } catch (err) {
+        // 읽기 전에 지워진 첨부는 할 일이 없다 — 다시 돌려 봐야 같은 답이다.
+        if (err instanceof NotFoundException) return
+        throw err
+      }
+    })
+    this.jobs.sweep('attachment.digest', (ctx) => this.recover(ctx))
+  }
 
   /**
    * 글 뽑기는 **한 번에 하나씩** 줄을 세운다.
@@ -62,6 +83,9 @@ export class AttachmentDigestService {
    * 끝났다(`CHILD_ENV` 로 고쳤지만, 몰아치지 않는 쪽이 옳다).
    *
    * 요약은 뒤에서 도는 일이라 조금 늦어도 된다. **급한 것은 올리기 응답이지 요약이 아니다.**
+   *
+   * 이 줄은 **프로세스 안의 것**이다. 붙일 때 읽기는 큐가 이미 하나씩 넘겨주고(`concurrency: 1`),
+   * 여기서는 같은 프로세스 안의 다른 길(worker 의 문서 세션 펼치기, api 의 «다시 읽기»)과 겹치지 않게 한다.
    */
   private extracting: Promise<unknown> = Promise.resolve()
 
@@ -81,16 +105,44 @@ export class AttachmentDigestService {
   /* ── ① 붙일 때 ─────────────────────────────────────────── */
 
   /**
-   * 요약을 **기다리지 않고** 띄운다.
+   * 요약을 **기다리지 않고** 띄운다 — 잡 큐에 넣고 돌아간다(읽는 것은 worker).
    *
    * 올리기 응답을 모델 호출만큼 붙잡아 두면 10MB 짜리를 붙인 사람은 화면이 멈춘 줄 안다.
    * 상태를 `pending` 으로 두고 먼저 돌려주면, 화면은 「읽는 중」을 보여 주고 사람은 계속
    * 일한다. 실패해도 첨부는 남는다 — **요약이 첨부의 전제가 아니다**(NFR-4).
+   *
+   * 키가 첨부 id 라 같은 첨부가 두 번 줄에 서지 않는다. 넣지 못했으면 행은 `pending` 으로 남고,
+   * 복구가 1분 안에 다시 넣는다.
    */
   schedule(attachmentId: string, userId: string): void {
-    void this.digest(attachmentId, userId, { reuse: true }).catch((err) => {
-      this.logger.warn(`첨부 요약 실패(${attachmentId}): ${String(err)}`)
+    this.jobs.post('attachment.digest', { attachmentId, userId }, { key: attachmentId })
+  }
+
+  /**
+   * 복구 — 「읽는 중」인데 **아무도 읽고 있지 않은** 첨부를 다시 줄에 세운다.
+   *
+   * 예전에는 api 가 읽는 도중에 다시 뜨면 그 첨부는 영영 「읽는 중」이었다 — 화면은 그것을
+   * 「읽고 있다」로 보여 주는데, 실제로는 아무도 안 읽었다. 몇 번을 넣어도 끝내지 못한 것은
+   * 사유를 적고 사람에게 넘긴다(«다시 읽기»). 모델 키는 올린 사람 것이다 — 처음 붙일 때와 같다.
+   */
+  private async recover(ctx: SweepContext): Promise<void> {
+    const rows = await this.prisma.attachment.findMany({
+      where: { summaryState: 'pending' },
+      orderBy: { createdAt: 'asc' },
+      take: 200,
+      select: { id: true, uploaderId: true },
     })
+    if (rows.length === 0) return
+    await ctx.pending(
+      'attachment.digest',
+      rows.map((r) => ({ key: r.id, data: { attachmentId: r.id, userId: r.uploaderId } })),
+      async (id, reason) => {
+        await this.prisma.attachment.updateMany({
+          where: { id, summaryState: 'pending' },
+          data: { summaryState: 'failed', summary: reason, summaryBy: null, summarizedAt: new Date() },
+        })
+      },
+    )
   }
 
   /**

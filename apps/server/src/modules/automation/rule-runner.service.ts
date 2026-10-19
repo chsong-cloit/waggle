@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ulid } from 'ulid'
 import type { Issue, Prisma } from '../../../node_modules/.prisma/client/index.js'
@@ -12,6 +12,7 @@ import {
   type StoredRuleAction,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
+import { JobsService } from '../jobs/jobs.service.js'
 
 /** 규칙이 반응하는 순간. 지금 실제로 발화하는 두 곳만 받는다. */
 export type RuleEvent =
@@ -47,29 +48,43 @@ class RuleActionError extends Error {}
  * **④ 한 규칙이 실패해도 나머지는 돈다.** 그리고 **부르는 쪽을 실패시키지 않는다** —
  * 자동화가 깨졌다고 이슈 생성이 롤백되면, 사람은 이슈가 안 만들어진 이유를 영영 모른다.
  * 이력 한 줄을 못 적었다고 남은 규칙을 버리지도 않는다.
+ *
+ * ## 어디서 도나
+ *
+ * **worker 다**(A-2). `fire` 는 api 에서 사건을 잡 큐(`automation.rule`)에 넣기만 하고, 규칙을
+ * 집어 액션을 하는 것은 worker 의 처리기다. 루프 차단의 «지금 자동화 안인가» 는 넣는 순간에
+ * 재서 함께 싣는다(`blockedBy`) — `AsyncLocalStorage` 는 프로세스를 넘어가지 않는다.
  */
 @Injectable()
-export class RuleRunnerService {
+export class RuleRunnerService implements OnModuleInit {
   private readonly logger = new Logger('automation')
 
   /** 「지금 자동화가 일으킨 변경 안에 있는가」. 있으면 그 안의 이벤트는 발화하지 않는다. */
   private static readonly inside = new AsyncLocalStorage<{ ruleId: string }>()
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jobs: JobsService,
+  ) {}
+
+  onModuleInit(): void {
+    this.jobs.handle('automation.rule', ({ event, blockedBy }) => this.run(event, blockedBy))
+  }
 
   /**
    * 이벤트 하나를 규칙들에 물린다.
    *
    * **기다리지 않는다.** 이슈 생성 응답이 규칙 세 개가 도는 동안 멈춰 있으면,
-   * 사람은 제품이 느려진 줄 안다. 뒤에서 돌고 결과는 이력에 남는다.
+   * 사람은 제품이 느려진 줄 안다. 큐에 넣고 돌아가며, 결과는 이력에 남는다.
+   * 넣지 못하면 로그에 남는다 — 이미 끝난 이슈 생성·이동을 그 때문에 실패시키지 않는다.
    */
   fire(event: RuleEvent): void {
-    void this.run(event).catch((e) => this.logger.warn(`규칙 실행 실패: ${String(e)}`))
+    const outer = RuleRunnerService.inside.getStore()
+    this.jobs.post('automation.rule', { event, blockedBy: outer?.ruleId ?? null })
   }
 
-  private async run(event: RuleEvent): Promise<void> {
-    const outer = RuleRunnerService.inside.getStore()
-
+  /** worker 의 처리기 — `blockedBy` 가 있으면 자동화가 일으킨 사건이다(루프 차단). */
+  private async run(event: RuleEvent, blockedBy: string | null): Promise<void> {
     const rules = await this.prisma.rule.findMany({
       where: { projectId: event.projectId, enabled: true },
     })
@@ -78,9 +93,9 @@ export class RuleRunnerService {
 
     for (const rule of matching) {
       // ① 자기가 일으킨 변경이 다시 자기를 부르는 자리 — 끊고 남긴다.
-      if (outer) {
+      if (blockedBy) {
         await this.record(rule.id, event, 'loop_blocked', 0, {
-          blockedBy: outer.ruleId,
+          blockedBy,
           note: '자동화가 일으킨 변경이라 규칙을 다시 돌리지 않았습니다.',
         })
         continue

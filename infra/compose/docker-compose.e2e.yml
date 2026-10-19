@@ -80,6 +80,9 @@ services:
       llm:
         condition: service_healthy
 
+  # **턴·요약·규칙은 worker 가 돌린다**(잡 큐). 그래서 api 와 같은 DB·스텁 LLM·세션 비밀을 받아야 한다 —
+  # 여기가 실제 모델을 보거나 비밀이 다르면, api 는 스텁인데 시나리오의 턴은 다른 데서 도는 셈이 된다.
+  # 격리 실행기(SANDBOX_URL)·첨부 볼륨은 기본 파일의 것을 그대로 쓴다(이 오버레이가 볼륨 이름만 갈라 둔다).
   worker:
     environment:
       DATABASE_URL: postgresql://waggle_app:waggle_app_dev_only@postgres:5432/waggle?schema=public

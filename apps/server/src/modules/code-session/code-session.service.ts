@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, BadRequestException } from '@nestjs/common'
+import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, BadRequestException, type OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
@@ -14,6 +14,7 @@ import { TransitionService } from '../work/transition.service.js'
 import { CommentService } from '../work/comment.service.js'
 import { assertLeadOrAdmin } from '../work/guards.js'
 import { docsInScope, pinnedDocIds, setPinnedDocs } from '../llm/doc-selector.js'
+import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
 
 /**
  * 코딩 세션 서비스 — `code-session` 화면(R-43~R-58).
@@ -39,7 +40,7 @@ import { docsInScope, pinnedDocIds, setPinnedDocs } from '../llm/doc-selector.js
  * 세션의 파일 목록이 남의 저장소로 바뀐다.
  */
 @Injectable()
-export class CodeSessionService {
+export class CodeSessionService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
@@ -51,7 +52,15 @@ export class CodeSessionService {
     /** MCP — 승인된 호출을 실제로 내보내는 쪽. */
     private readonly mcp: McpClient,
     private readonly mcpServers: McpServerService,
+    /** 턴은 잡 큐로 간다 — api 는 넣고 worker 가 돌린다(A-2). */
+    private readonly jobs: JobsService,
   ) {}
+
+  /** 턴의 처리기와 복구를 잡 큐에 건다 — 도는 것은 worker 뿐이다(`JobsService.consume`). */
+  onModuleInit(): void {
+    this.jobs.handle('code-session.turn', ({ turnId }) => this.startTurn(turnId))
+    this.jobs.sweep('code-session.turn', (ctx) => this.recoverTurns(ctx))
+  }
 
   /**
    * 이 세션의 **승인 폴더로 묶인** 손잡이.
@@ -535,10 +544,7 @@ export class CodeSessionService {
 
     // 턴 생성
     const seq = turnCount + 1
-    const turn = await this.prisma.sessionTurn.create({
-      // 그때 무엇을 하고 있었는지를 턴에 새긴다 — 포인터가 옮겨 가도 이 기록은 안 흔들린다
-      data: { id: ulid(), sessionId: id, seq, input, issueId: session.currentIssueId },
-    })
+    const turnId = ulid()
 
     // T-64: 에이전트 루프 — Run 생성
     // 계획 모드면 쓰기 도구 제외 (유효 집합 축소)
@@ -551,33 +557,90 @@ export class CodeSessionService {
       planMode,
     }
 
-    const runId = await this.runs.createRun({
-      kind: 'session_turn',
-      originKind: 'session_turn',
-      originId: turn.id,
-      actorId: userId,
-      input: runInput,
-      // 스킬은 계속 바뀐다 — 이 턴이 «그때의 어느 판» 으로 풀렸는지 실행에 남긴다
-      skillVersionId,
+    /**
+     * **턴·실행·잡을 한 트랜잭션으로 세운다.** 도는 것은 worker 다(A-2) — 응답은 기다리지 않는다.
+     * 턴은 몇십 초가 걸리고, 화면은 단계가 쌓이는 것을 본다.
+     *
+     * 예전에는 Run 행만 만들고 아무도 실행하지 않아 화면이 영원히 「도는 중」이었고, 그다음에는
+     * 이 프로세스 안에서 `void` 로 띄웠다 — api 가 다시 뜨면 그 턴은 또 영원히 「도는 중」이었다.
+     * 잡을 같은 트랜잭션으로 넣으면 «잡 없는 도는 턴» 이 생길 틈이 없다. 못 넣으면 턴째 없던 일이
+     * 되고 사람은 503 을 받아 다시 보낸다.
+     *
+     * 모델이 받는 것은 **전개본**(`prompt`, 실행 행의 `input`)이고, 턴에 남는 것은 사람이 친
+     * 그대로(`input`)다 — worker 가 실행 행에서 전개본을 꺼내 쓴다(`startTurn`).
+     */
+    const runId = await this.prisma.$transaction(async (tx) => {
+      await tx.sessionTurn.create({
+        // 그때 무엇을 하고 있었는지를 턴에 새긴다 — 포인터가 옮겨 가도 이 기록은 안 흔들린다
+        data: { id: turnId, sessionId: id, seq, input, issueId: session.currentIssueId },
+      })
+      const runId = await this.runs.createRun({
+        kind: 'session_turn',
+        originKind: 'session_turn',
+        originId: turnId,
+        actorId: userId,
+        input: runInput,
+        // 스킬은 계속 바뀐다 — 이 턴이 «그때의 어느 판» 으로 풀렸는지 실행에 남긴다
+        skillVersionId,
+      }, tx)
+      // 턴에 run 연결
+      await tx.sessionTurn.update({ where: { id: turnId }, data: { runId } })
+      await this.jobs.send('code-session.turn', { turnId }, { key: turnId, tx })
+      return runId
     })
 
-    // 턴에 run 연결
-    await this.prisma.sessionTurn.update({
-      where: { id: turn.id },
-      data: { runId },
-    })
+    return { turnId, seq, runId }
+  }
 
-    // **여기서 실제로 돈다.** 예전에는 Run 행만 만들고 아무도 실행하지 않아
-    // 화면이 영원히 「도는 중」이었다 — 기능이 없는 것과 같았다.
-    // 응답은 기다리지 않는다: 턴은 몇십 초가 걸리고, 화면은 단계가 쌓이는 것을 본다.
-    //
-    // 모델이 받는 것은 **전개본**(`prompt`)이고, 턴에 남는 것은 사람이 친 그대로(`input`)다.
-    // 전에는 원문을 넘겨 `/스킬` 이 모델에 그냥 «/이름» 한 줄로 닿았다 — 전개가 통째로 버려졌다.
-    void this.agent.runTurn(turn.id, runId, id, input, { prompt, skill: !!skillId }).catch(() => {
-      // runTurn 이 스스로 실패를 기록한다. 여기서 또 삼키지 않도록 남길 것은 없다.
+  /**
+   * worker 의 처리기 — 줄에서 꺼낸 턴을 에이전트 루프에 넘긴다.
+   *
+   * **그 사이 멈췄으면 돌리지 않는다.** 줄에서 기다리는 동안 사람이 «중단» 을 누를 수 있다 —
+   * 루프는 첫 도구 경계에서야 그걸 보므로, 그 전에 맥락을 싣고 모델을 한 번 헛부른다.
+   * 잡에는 턴 id 만 싣는다. 친 말은 턴에, 전개본과 스킬 여부는 실행 행에 있다.
+   */
+  private async startTurn(turnId: string): Promise<void> {
+    const turn = await this.prisma.sessionTurn.findUnique({
+      where: { id: turnId },
+      select: { state: true, input: true, sessionId: true, runId: true },
     })
+    if (!turn || turn.state !== 'running' || !turn.runId) return
+    const run = await this.prisma.run.findUnique({ where: { id: turn.runId }, select: { input: true } })
+    const given = (run?.input ?? {}) as { prompt?: unknown; skillId?: unknown }
+    const prompt = typeof given.prompt === 'string' ? given.prompt : turn.input
+    // runTurn 이 스스로 실패를 기록한다 — 여기서 던지는 것은 그 기록마저 못 한 경우뿐이다(복구가 닫는다).
+    await this.agent.runTurn(turnId, turn.runId, turn.sessionId, turn.input, { prompt, skill: !!given.skillId })
+  }
 
-    return { turnId: turn.id, seq, runId }
+  /**
+   * 복구 — 「도는 중」인데 **아무도 돌리지 않는** 코딩 세션 턴을 실패로 닫는다.
+   *
+   * **다시 돌리지 않는다.** 반쯤 돈 턴을 처음부터 다시 돌리면 이미 세운 편집·명령 제안과 이미
+   * 나간 읽기가 한 번 더 나간다. 닫을 때 기록 끝에 왜 멈췄는지 한 줄을 붙인다 — 다음 턴의
+   * 모델이 이 요청을 «끝냈다» 로 읽지 않게(`AgentService.history` 가 이걸 싣는다).
+   */
+  private async recoverTurns(ctx: SweepContext): Promise<void> {
+    const rows = await this.prisma.sessionTurn.findMany({
+      where: { state: 'running', session: { kind: 'code' } },
+      select: { id: true, createdAt: true },
+    })
+    if (rows.length === 0) return
+    await ctx.turns('code-session.turn', rows.map((r) => ({ turnId: r.id, createdAt: r.createdAt })), async (turnId, reason) => {
+      const turn = await this.prisma.sessionTurn.findUnique({ where: { id: turnId }, select: { input: true, runId: true } })
+      if (!turn) return
+      // 도는 중일 때만 — 그 사이 끝난 턴(`done`)·사람이 멈춘 턴(`cancelled`)은 덮지 않는다.
+      const moved = await this.prisma.sessionTurn.updateMany({
+        where: { id: turnId, state: 'running' },
+        data: {
+          state: 'failed',
+          messages: [
+            { role: 'user', content: turn.input },
+            { role: 'user', content: `[이 턴은 끝나지 못했습니다 — ${reason}]` },
+          ] as any,
+        },
+      })
+      if (moved.count > 0 && turn.runId) await this.runs.failRun(turn.runId, reason)
+    })
   }
 
   /** `GET /api/sessions/:id/turns` — 턴 목록 */

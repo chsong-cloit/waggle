@@ -5,6 +5,8 @@ import { StorageModule } from '../storage/storage.module.js'
 import { LlmModule } from '../llm/llm.module.js'
 // pdf·xlsx·docx·pptx 에서 글을 뽑는 일은 **망이 끊긴 곳**에서 한다(A-15).
 import { SandboxModule } from '../sandbox/sandbox.module.js'
+// 붙일 때 읽기는 잡 큐로 간다 — api 는 넣고 worker 가 읽는다(A-2).
+import { JobsModule } from '../jobs/jobs.module.js'
 
 /**
  * 첨부 요약 모듈 — 「붙일 때 한 번 읽고, 쓸 때 펼친다」.
@@ -15,7 +17,7 @@ import { SandboxModule } from '../sandbox/sandbox.module.js'
  * 생기고, 그 차이는 화면에서 설명되지 않는다.
  */
 @Module({
-  imports: [StorageModule, LlmModule, SandboxModule],
+  imports: [StorageModule, LlmModule, SandboxModule, JobsModule],
   controllers: [AttachmentController],
   providers: [AttachmentDigestService],
   exports: [AttachmentDigestService],

@@ -6,6 +6,7 @@ import { LlmModule } from '../llm/llm.module.js'
 import { WorkModule } from '../work/work.module.js'
 import { AgentService } from './agent.service.js'
 import { McpModule } from '../mcp/mcp.module.js'
+import { JobsModule } from '../jobs/jobs.module.js'
 
 /**
  * 코딩 세션 모듈 — `code-session` 화면(R-43~R-58).
@@ -18,7 +19,8 @@ import { McpModule } from '../mcp/mcp.module.js'
   // 만들면 전이 검증과 활동 기록을 두 번 짜게 되고, 언젠가 한쪽만 고쳐진다.
   // McpModule — MCP 서버는 이제 **화면에서 등록**한다. 클라이언트를 여기서 들고 있지
   // 않고 그 모듈에서 받아 쓴다(A-1: 남의 모듈 속살을 직접 주입하지 않는다).
-  imports: [LlmModule, WorkModule, McpModule],
+  // JobsModule — 턴은 잡 큐로 간다. api 는 넣고, 에이전트 루프는 worker 에서 돈다(A-2).
+  imports: [LlmModule, WorkModule, McpModule, JobsModule],
   controllers: [CodeSessionController],
   providers: [CodeSessionService, CodeIndexService, AgentService],
   exports: [CodeSessionService, CodeIndexService],

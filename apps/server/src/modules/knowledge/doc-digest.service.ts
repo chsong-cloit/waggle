@@ -1,7 +1,8 @@
-import { Injectable, Logger, NotFoundException, ServiceUnavailableException, type OnApplicationBootstrap } from '@nestjs/common'
+import { Injectable, Logger, NotFoundException, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { RunService } from '../llm/run.service.js'
+import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
 import { canSeeDoc, extractJson } from '../llm/grounding.js'
 import {
   docDigestPrompt,
@@ -24,15 +25,27 @@ import {
  *
  * **모델이 없어도 돈다.** 모델이 꺼져 있거나(`DOC_DIGEST=off`) 실패하면 제목·절 제목·첫
  * 문단으로 적는다(`plain`). 고르기와 검색이 모델에 기대지 않게 — 끄는 대신 낮춘다(NFR-4).
+ *
+ * **승인 때 읽기는 worker 에서 돈다** — 잡 큐(`knowledge.doc-digest`)에 넣고 worker 가 하나씩
+ * 읽는다(A-2). 옛 승인본 채우기와 「읽는 중」에 묶인 것 되살리기도 worker 의 복구가 한다(`recover`).
+ * 사람이 누르는 «다시 읽기» 만 결과를 기다리는 요청이라 api 에서 바로 읽는다.
  */
 @Injectable()
-export class DocDigestService implements OnApplicationBootstrap {
+export class DocDigestService implements OnModuleInit {
   private readonly logger = new Logger('doc-digest')
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly runs: RunService,
+    private readonly jobs: JobsService,
   ) {}
+
+  onModuleInit(): void {
+    this.jobs.handle('knowledge.doc-digest', async ({ snapshotId, userId }) => {
+      await this.digest(snapshotId, userId)
+    })
+    this.jobs.sweep('knowledge.doc-digest', (ctx) => this.recover(ctx))
+  }
 
   /**
    * **한 번에 하나씩** 읽는다.
@@ -40,6 +53,9 @@ export class DocDigestService implements OnApplicationBootstrap {
    * 승인 열 건이 한꺼번에 오거나(옛 문서 채우기) 승인이 몰리면 모델 호출이 같은 순간에
    * 겹친다. 색인은 뒤에서 도는 일이라 조금 늦어도 된다 — 사람이 기다리는 호출(세션 턴)의
    * 동시성 예산을 먹지 않는 쪽이 옳다.
+   *
+   * 뒤에서 읽는 것은 큐가 하나씩 넘겨준다(`concurrency: 1`). 이 줄은 api 에서 «다시 읽기» 가
+   * 몰릴 때 그것끼리 겹치지 않게 하는 프로세스 안의 줄이다.
    */
   private chain: Promise<unknown> = Promise.resolve()
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
@@ -48,11 +64,12 @@ export class DocDigestService implements OnApplicationBootstrap {
     return next
   }
 
-  /** 기다리지 않고 띄운다 — 승인 응답을 모델 호출만큼 붙잡지 않는다. */
+  /**
+   * 기다리지 않고 띄운다 — 승인 응답을 모델 호출만큼 붙잡지 않는다(잡 큐에 넣고 돌아간다).
+   * 키가 승인본 id 라 같은 승인본이 두 번 줄에 서지 않는다. 넣지 못했으면 복구가 다시 넣는다.
+   */
   schedule(snapshotId: string, userId: string): void {
-    void this.enqueue(() => this.digest(snapshotId, userId)).catch((err) => {
-      this.logger.warn(`팀 문서 색인 실패(${snapshotId}): ${String(err)}`)
-    })
+    this.jobs.post('knowledge.doc-digest', { snapshotId, userId }, { key: snapshotId })
   }
 
   /**
@@ -167,48 +184,50 @@ export class DocDigestService implements OnApplicationBootstrap {
   }
 
   /**
-   * **옛 승인본을 채운다** — 색인 칸이 생기기 전에 승인된 문서들, 그리고 **읽다 실패한 것**.
+   * 복구 — **옛 승인본을 채우고, 읽다 멈춘 것을 되살린다.**
    *
-   * 실패한 것(`failed`)도 다시 집는다. 예전에는 비어 있는 것만 봐서, 한 번 실패한 승인본은
+   * worker 가 뜰 때(`boot`) — 색인 칸이 생기기 전에 승인된 문서들, 그리고 **읽다 실패한 것**을 다시
+   * 넣는다. 실패한 것(`failed`)도 다시 집는 이유: 예전에는 비어 있는 것만 봐서, 한 번 실패한 승인본은
    * 사람이 «다시 읽기» 를 누르기 전까지 영영 실패로 남았다 — 검색과 선별이 그 문서를 요약 없이 본다.
    *
-   * 지금 쓰는 승인본(`currentSnapshotId`)만 읽는다 — 지난 판은 맥락에도 검색에도 안 쓰인다.
-   * api 와 worker 가 같은 이미지로 함께 뜨므로(A-2) **먼저 집은 쪽만** 읽는다: 비어 있는
-   * 행을 `pending` 으로 바꾸는 데 성공한 프로세스가 그 행의 주인이다.
+   * 그 뒤 1분마다 — 「읽는 중」(`pending`)인데 아무도 읽고 있지 않은 것(읽던 worker 가 죽었다)과,
+   * 최근 하루 안에 승인됐는데 아직 안 읽힌 것(승인 때 줄에 넣지 못했다)을 다시 넣는다.
    *
-   * 부팅을 붙잡지 않는다 — 몇 초 뒤 뒤에서 하나씩 돈다.
+   * 지금 쓰는 승인본(`currentSnapshotId`)만 읽는다 — 지난 판은 맥락에도 검색에도 안 쓰인다.
+   * 예전에는 api 와 worker 가 함께 떠서 «먼저 `pending` 으로 바꾼 쪽» 이 주인이었다. 이제 읽는 것은
+   * worker 하나이고, 같은 승인본이 두 번 줄에 서지 않는 것은 잡 키가 지킨다.
    */
-  onApplicationBootstrap(): void {
-    setTimeout(() => {
-      void this.backfill().catch((err) => this.logger.warn(`옛 승인본 색인 채우기 실패: ${String(err)}`))
-    }, 3_000).unref()
-  }
+  private async recover(ctx: SweepContext): Promise<void> {
+    const dayAgo = new Date(ctx.now.getTime() - 24 * 3_600_000)
+    const candidates = await this.prisma.docSnapshot.findMany({
+      where: ctx.boot
+        ? { OR: [{ digestState: null }, { digestState: { in: ['pending', 'failed'] } }] }
+        : { OR: [{ digestState: 'pending' }, { digestState: null, approvedAt: { gt: dayAgo } }] },
+      select: { id: true, approvedBy: true, digestState: true },
+    })
+    if (candidates.length === 0) return
+    const current = new Set(
+      (await this.prisma.doc.findMany({
+        where: { currentSnapshotId: { in: candidates.map((c) => c.id) } },
+        select: { currentSnapshotId: true },
+      })).map((d) => d.currentSnapshotId),
+    )
+    const todo = candidates.filter((c) => current.has(c.id))
+    if (todo.length === 0) return
 
-  private async backfill(): Promise<void> {
-    const docs = await this.prisma.doc.findMany({
-      where: { currentSnapshotId: { not: null } },
-      select: { currentSnapshotId: true },
-    })
-    const ids = docs.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
-    if (ids.length === 0) return
-    // 읽는 중(`pending`)은 집지 않는다 — 다른 프로세스가 지금 읽고 있을 수 있다.
-    const unread = { OR: [{ digestState: null }, { digestState: 'failed' }] }
-    const todo = await this.prisma.docSnapshot.findMany({
-      where: { id: { in: ids }, ...unread },
-      select: { id: true, approvedBy: true },
-    })
-    let done = 0
-    for (const t of todo) {
-      const claimed = await this.prisma.docSnapshot.updateMany({
-        where: { id: t.id, ...unread },
-        data: { digestState: 'pending' },
+    /** 실패를 적는다 — 「읽는 중」으로 굳히지 않는다(화면이 영영 «읽는 중» 이면 거짓말이다). */
+    const giveUp = async (id: string) => {
+      await this.prisma.docSnapshot.updateMany({
+        where: { id, OR: [{ digestState: null }, { digestState: 'pending' }] },
+        data: { digestState: 'failed', digestedAt: new Date() },
       })
-      if (claimed.count === 0) continue // 다른 프로세스가 집었다
-      await this.enqueue(() => this.digest(t.id, t.approvedBy)).catch((err) => {
-        this.logger.warn(`옛 승인본 색인 실패(${t.id}): ${String(err)}`)
-      })
-      done += 1
     }
-    if (done > 0) this.logger.log(`옛 승인본 ${done}건의 색인을 채웠습니다.`)
+    const asJob = (t: { id: string; approvedBy: string }) => ({ key: t.id, data: { snapshotId: t.id, userId: t.approvedBy } })
+
+    // 뜰 때의 «실패한 것 다시 집기» 는 실패 횟수를 세지 않는다 — 예전과 같이 부팅마다 한 번 더 해 본다.
+    const failed = todo.filter((t) => t.digestState === 'failed')
+    const rest = todo.filter((t) => t.digestState !== 'failed')
+    if (failed.length > 0) await ctx.pending('knowledge.doc-digest', failed.map(asJob), giveUp, { maxFailed: Infinity })
+    if (rest.length > 0) await ctx.pending('knowledge.doc-digest', rest.map(asJob), giveUp)
   }
 }

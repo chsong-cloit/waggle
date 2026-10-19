@@ -61,6 +61,7 @@ import { AttachmentModule } from './modules/attachment/attachment.module.js'
     SafetyModule,
     AgentModule,
     LlmModule,
+    // 잡 큐 — api 는 넣고 worker 가 받아 돌린다(A-2). 무엇이 큐에 서는지는 `jobs/queues.ts`.
     JobsModule,
     SandboxModule,
     // 보조

@@ -8,6 +8,8 @@ import { AttachmentModule } from '../attachment/attachment.module.js'
 // 승인할 때 한 번 읽어 요약·핵심어를 적는다 — 모델 호출은 `RunService` 하나로 나간다(A-3).
 import { LlmModule } from '../llm/llm.module.js'
 import { DocDigestService } from './doc-digest.service.js'
+// 승인 때 읽기는 잡 큐로 간다 — api 는 넣고 worker 가 읽는다(A-2).
+import { JobsModule } from '../jobs/jobs.module.js'
 
 /**
  * 팀 문서 모듈 — `knowledge` 화면(R-29~R-33).
@@ -20,7 +22,7 @@ import { DocDigestService } from './doc-digest.service.js'
   // 승인 요청·결과를 상대의 «나를 기다리는 것» 에 넣기 위해.
   // 수신함 쪽도 이 모듈을 쓴다(인라인 승인) — **양쪽 다** forwardRef 여야 한다.
   // 한쪽만 감싸면 남은 쪽이 먼저 평가되며 «before initialization» 로 죽는다.
-  imports: [forwardRef(() => InboxModule), StorageModule, AttachmentModule, LlmModule],
+  imports: [forwardRef(() => InboxModule), StorageModule, AttachmentModule, LlmModule, JobsModule],
   controllers: [DocController],
   providers: [DocService, DocDigestService],
   exports: [DocService, DocDigestService],
