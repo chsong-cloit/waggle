@@ -8,6 +8,7 @@ import { currentProjectId } from '../../current-project.js'
 import { McpClient, type McpServer } from './mcp.client.js'
 import { egressProblem } from './egress.js'
 import { patchSecrets, type McpSecrets } from './secrets-patch.js'
+import { AuditService } from '../safety/audit.service.js'
 
 /** 상자의 용도 — 다른 비밀과 열쇠를 나눈다. */
 const PURPOSE = 'waggle/mcp-server'
@@ -49,7 +50,12 @@ type Row = {
  */
 @Injectable()
 export class McpServerService {
-  constructor(private readonly prisma: PrismaService, private readonly client: McpClient) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly client: McpClient,
+    /** 등록·수정·삭제는 그 쓰기와 같은 트랜잭션에 기록한다(A-7). **비밀 값은 적지 않는다** — 이름만. */
+    private readonly audit: AuditService,
+  ) {}
 
   /* ── 보기 ─────────────────────────────────────────── */
 
@@ -81,22 +87,29 @@ export class McpServerService {
     await this.assertNameFree(scope, input.name, pid, userId, null)
     if (input.url) await assertEgress(input.url)
 
-    const row = await this.prisma.mcpServer.create({
-      data: {
-        id: ulid(),
-        scope,
-        projectId: pid,
-        ownerId: scope === 'user' ? userId : null,
-        name: input.name,
-        transport: input.transport,
-        url: input.url ?? null,
-        command: input.command ?? null,
-        args: input.args,
-        enabled: input.enabled,
-        autoApprove: input.autoApprove,
-        createdBy: userId,
-        ...secretColumns(input.headers, input.env),
-      },
+    const row = await this.prisma.$transaction(async (tx) => {
+      const made = await tx.mcpServer.create({
+        data: {
+          id: ulid(),
+          scope,
+          projectId: pid,
+          ownerId: scope === 'user' ? userId : null,
+          name: input.name,
+          transport: input.transport,
+          url: input.url ?? null,
+          command: input.command ?? null,
+          args: input.args,
+          enabled: input.enabled,
+          autoApprove: input.autoApprove,
+          createdBy: userId,
+          ...secretColumns(input.headers, input.env),
+        },
+      })
+      await this.audit.record({
+        action: 'mcp_server.created', actorKind: 'human', actorId: userId,
+        targetKind: 'mcp_server', targetId: made.id, detail: auditDetail(made as Row),
+      }, tx)
+      return made
     })
     return view(row as Row)
   }
@@ -112,17 +125,26 @@ export class McpServerService {
     }
     if (patch.url !== undefined && patch.url !== row.url) await assertEgress(patch.url)
 
-    const next = await this.prisma.mcpServer.update({
-      where: { id },
-      data: {
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.url !== undefined ? { url: patch.url } : {}),
-        ...(patch.command !== undefined ? { command: patch.command } : {}),
-        ...(patch.args !== undefined ? { args: patch.args } : {}),
-        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-        ...(patch.autoApprove !== undefined ? { autoApprove: patch.autoApprove } : {}),
-        ...nextSecrets(row, patch),
-      },
+    const next = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.mcpServer.update({
+        where: { id },
+        data: {
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.url !== undefined ? { url: patch.url } : {}),
+          ...(patch.command !== undefined ? { command: patch.command } : {}),
+          ...(patch.args !== undefined ? { args: patch.args } : {}),
+          ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+          ...(patch.autoApprove !== undefined ? { autoApprove: patch.autoApprove } : {}),
+          ...nextSecrets(row, patch),
+        },
+      })
+      // 무엇을 고쳤는지는 칸 이름으로 — 헤더·환경값은 «바꿨다» 만 남고 값은 남지 않는다.
+      await this.audit.record({
+        action: 'mcp_server.updated', actorKind: 'human', actorId: userId,
+        targetKind: 'mcp_server', targetId: id,
+        detail: { changed: Object.keys(patch).filter((k) => patch[k as keyof McpServerPatch] !== undefined), ...auditDetail(updated as Row) },
+      }, tx)
+      return updated
     })
     // 들고 있던 도구 목록·http 세션을 버린다 — 고친 것이 다음 턴부터 보여야 한다.
     this.client.forgetServer(id)
@@ -130,8 +152,14 @@ export class McpServerService {
   }
 
   async remove(id: string, userId: string, role: string): Promise<{ id: string }> {
-    await this.own(id, userId, role)
-    await this.prisma.mcpServer.delete({ where: { id } })
+    const row = await this.own(id, userId, role)
+    await this.prisma.$transaction(async (tx) => {
+      await tx.mcpServer.delete({ where: { id } })
+      await this.audit.record({
+        action: 'mcp_server.deleted', actorKind: 'human', actorId: userId,
+        targetKind: 'mcp_server', targetId: id, detail: auditDetail(row),
+      }, tx)
+    })
     this.client.forgetServer(id)
     return { id }
   }
@@ -272,6 +300,35 @@ function envView(s: McpServer): McpServerView {
     managed: true,
     createdBy: null,
     updatedAt: new Date(0).toISOString(),
+  }
+}
+
+/**
+ * 감사 기록에 남길 모양 — **비밀은 이름만**, 주소는 질의 문자열을 뗀다(토큰을 `?key=` 로 붙이는 서버가 있다).
+ * 명령 인자는 개수만 — 인자에 토큰을 넣어 띄우는 도구가 있고, 개인 등록은 팀장도 못 보는 것이다.
+ */
+function auditDetail(r: Row): Record<string, unknown> {
+  let url: string | null = null
+  if (r.url) {
+    try {
+      const u = new URL(r.url)
+      url = `${u.origin}${u.pathname}`
+    } catch {
+      url = null
+    }
+  }
+  return {
+    name: r.name,
+    scope: r.scope,
+    ...(r.projectId ? { projectId: r.projectId } : {}),
+    transport: r.transport,
+    ...(url ? { url } : {}),
+    ...(r.command ? { command: r.command } : {}),
+    argCount: Array.isArray(r.args) ? r.args.length : 0,
+    headerKeys: keysOf(r.secretKeys, 'headers'),
+    envKeys: keysOf(r.secretKeys, 'env'),
+    enabled: r.enabled,
+    autoApprove: r.autoApprove,
   }
 }
 

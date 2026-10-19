@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma.service.js'
 import { DocService, type DocAudit } from '../knowledge/doc.service.js'
 import { searchDocs } from '../knowledge/doc-search.js'
 import type { TokenOwner } from '../auth/access-token.service.js'
+import type { AuditAction } from '@waggle/contracts'
 import { errorText, pickSections, renderDoc, renderDocList } from './doc-render.js'
 
 /**
@@ -295,8 +296,9 @@ export class DocsMcpService {
 /**
  * 감사 기록 — **쓰기와 같은 트랜잭션으로, 실패하면 실패로**(A-7). 행위자는 사람이 아니라 그 사람
  * 토큰을 든 바깥 AI 다: `actorKind: 'ai'` · `actorId` 는 토큰 주인 · `detail` 에 어느 토큰으로 왔는지.
+ * 적는 것은 `DocService` 가 쓰기 트랜잭션 안에서 `AuditService` 로 한다 — 행위명은 계약의 닫힌 목록이다.
  */
-function auditOf(owner: TokenOwner, action: string, extra: Record<string, unknown>): DocAudit {
+function auditOf(owner: TokenOwner, action: AuditAction, extra: Record<string, unknown>): DocAudit {
   return {
     actorKind: 'ai',
     actorId: owner.userId,

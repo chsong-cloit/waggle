@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ConflictException, UnprocessableEntityEx
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { DEFAULT_PERMISSION_GRANTS, PROJECT_KEY_RE } from '@waggle/contracts'
+import { AuditService } from '../safety/audit.service.js'
 
 /**
  * 프로젝트 서비스 — `project-settings` 화면 일반 탭.
@@ -11,7 +12,14 @@ import { DEFAULT_PERMISSION_GRANTS, PROJECT_KEY_RE } from '@waggle/contracts'
  */
 @Injectable()
 export class ProjectService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /**
+     * 만들기·일반 편집은 같은 트랜잭션에 기록한다(A-7). 컨트롤러가 행위자를 넘기지 않는다 —
+     * 기록부가 요청의 로그인 사용자로 채운다.
+     */
+    private readonly audit: AuditService,
+  ) {}
 
   /** `GET /api/projects/:id` — 프로젝트 상세 */
   async get(id: string) {
@@ -43,13 +51,25 @@ export class ProjectService {
 
     // 버전을 **쓰는 조건에** 건다. 읽고 비교한 뒤 id 로만 쓰면, 그 사이에 먼저 저장한
     // 사람의 변경을 뒤 사람이 말없이 덮는다.
-    const written = await this.prisma.project.updateMany({
-      where: { id, version: body.version },
-      data: {
-        ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
-        ...(body.description !== undefined ? { descript: body.description } : {}),
-        version: { increment: 1 },
-      },
+    const written = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.project.updateMany({
+        where: { id, version: body.version },
+        data: {
+          ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+          ...(body.description !== undefined ? { descript: body.description } : {}),
+          version: { increment: 1 },
+        },
+      })
+      if (r.count > 0) {
+        const changes: Record<string, { from: unknown; to: unknown }> = {}
+        if (body.name !== undefined && String(body.name).trim() !== existing.name) changes.name = { from: existing.name, to: String(body.name).trim() }
+        if (body.description !== undefined && body.description !== existing.descript) changes.description = { from: existing.descript, to: body.description }
+        await this.audit.record({
+          action: 'project.updated', actorKind: 'human',
+          targetKind: 'project', targetId: id, detail: { key: existing.key, version: body.version + 1, changes },
+        }, tx)
+      }
+      return r
     })
     if (written.count === 0) {
       throw new ConflictException({
@@ -176,6 +196,10 @@ export class ProjectService {
             },
           },
         })
+        await this.audit.record({
+          action: 'project.created', actorKind: 'human',
+          targetKind: 'project', targetId: projectId, detail: { key, name },
+        }, tx)
         return project
       })
       return { id: project.id, key: project.key, name: project.name }

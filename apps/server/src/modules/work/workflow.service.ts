@@ -1,6 +1,7 @@
 import { Injectable, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { AuditService } from '../safety/audit.service.js'
 import { checkTransitionRules } from './work-rules.js'
 import { rejectInvalid } from './guards.js'
 
@@ -19,7 +20,11 @@ import { rejectInvalid } from './guards.js'
  */
 @Injectable()
 export class WorkflowService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 워크플로 저장은 같은 트랜잭션에 기록한다(A-7). 행위자는 기록부가 요청의 로그인 사용자로 채운다. */
+    private readonly audit: AuditService,
+  ) {}
 
   /** `GET /api/projects/:id/workflow` — 전체 워크플로 */
   async get(projectId: string) {
@@ -109,6 +114,7 @@ export class WorkflowService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      const before = await tx.transition.count({ where: { projectId } })
       await tx.transition.deleteMany({ where: { projectId } })
       if (rows.length > 0) {
         await tx.transition.createMany({
@@ -124,6 +130,18 @@ export class WorkflowService {
           })),
         })
       }
+      // 전이는 통째로 갈린다 — 무엇이 남았는지를 «시작 → 도착» 으로 적는다(이름·규칙 종류까지).
+      await this.audit.record({
+        action: 'workflow.saved', actorKind: 'human',
+        targetKind: 'project', targetId: projectId,
+        detail: {
+          before,
+          transitions: rows.map((r) => ({
+            from: r.fromStatusId, to: r.toStatusId, name: r.name,
+            validators: r.validators.map((v) => (v as { type?: unknown }).type ?? null),
+          })),
+        },
+      }, tx)
     })
 
     return this.get(projectId)

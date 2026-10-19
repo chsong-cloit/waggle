@@ -10,6 +10,7 @@ import { loadConfig } from '../../config.js'
 import type { User, Landing } from '@waggle/contracts'
 import { normalizePermissionGrants } from '@waggle/contracts'
 import { currentProjectId } from '../../current-project.js'
+import { AuditService } from '../safety/audit.service.js'
 import { LoginThrottle } from './login-throttle.js'
 
 /**
@@ -93,7 +94,15 @@ export class AuthService {
   /** 로그인 시도 제한 — 이 서비스는 프로세스에 하나라 숫자도 하나다. */
   private readonly throttle = new LoginThrottle()
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /**
+     * 계정을 바꾸는 쓰기는 같은 트랜잭션에 기록한다(A-7). **비밀번호·초대 토큰은 적지 않는다.**
+     * 컨트롤러가 역할만 넘기는 자리(`createMember` · `reissueInvite`)의 행위자는 기록부가
+     * 요청의 로그인 사용자로 채운다.
+     */
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * 로그인 — 아이디·비밀번호 검증 후 세션 토큰 발급.
@@ -358,9 +367,13 @@ export class AuthService {
       })
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { passwordHash: await bcrypt.hash(next, loadConfig().BCRYPT_ROUNDS) },
+    const passwordHash = await bcrypt.hash(next, loadConfig().BCRYPT_ROUNDS)
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { passwordHash } })
+      await this.audit.record({
+        action: 'account.password_changed', actorKind: 'human', actorId: userId,
+        targetKind: 'user', targetId: userId, detail: { loginId: user.loginId },
+      }, tx)
     })
 
     /**
@@ -408,19 +421,28 @@ export class AuthService {
      * 그때까지 이 계정으로는 로그인할 수 없다 — 아무도 모르는 값을 해시로 넣어 둔다.
      */
     const invite = this.newInvite()
-    const user = await this.prisma.user.create({
-      data: {
-        id: ulid(),
-        loginId,
-        name: body.name.trim(),
-        role: body.role,
-        active: true,
-        // 로그인 불가 상태. 초대를 받아야 진짜 비밀번호가 앉는다.
-        passwordHash: await bcrypt.hash(randomBytes(32).toString('hex'), loadConfig().BCRYPT_ROUNDS),
-        inviteHash: invite.hash,
-        inviteExpiresAt: invite.expiresAt,
-      },
-      select: { id: true, name: true, loginId: true, role: true, active: true },
+    // 로그인 불가 상태. 초대를 받아야 진짜 비밀번호가 앉는다. (해시는 트랜잭션 밖에서 — 수백 ms 를 붙잡지 않게)
+    const placeholder = await bcrypt.hash(randomBytes(32).toString('hex'), loadConfig().BCRYPT_ROUNDS)
+    const user = await this.prisma.$transaction(async (tx) => {
+      const made = await tx.user.create({
+        data: {
+          id: ulid(),
+          loginId,
+          name: body.name.trim(),
+          role: body.role,
+          active: true,
+          passwordHash: placeholder,
+          inviteHash: invite.hash,
+          inviteExpiresAt: invite.expiresAt,
+        },
+        select: { id: true, name: true, loginId: true, role: true, active: true },
+      })
+      await this.audit.record({
+        action: 'account.created', actorKind: 'human',
+        targetKind: 'user', targetId: made.id,
+        detail: { loginId, name: made.name, role: made.role, inviteExpiresAt: invite.expiresAt.toISOString() },
+      }, tx)
+      return made
     })
 
     // **여기서만 토큰 평문이 나간다.** 해시만 저장하므로 잃어버리면 다시 발급해야 한다.
@@ -453,9 +475,17 @@ export class AuthService {
     if (!user) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
     const invite = this.newInvite()
-    await this.prisma.user.update({
-      where: { id },
-      data: { inviteHash: invite.hash, inviteExpiresAt: invite.expiresAt },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id },
+        data: { inviteHash: invite.hash, inviteExpiresAt: invite.expiresAt },
+      })
+      // 이 링크로 비밀번호를 새로 정할 수 있다 — 비밀번호 초기화와 같은 무게다.
+      await this.audit.record({
+        action: 'account.invited', actorKind: 'human',
+        targetKind: 'user', targetId: id,
+        detail: { loginId: user.loginId, inviteExpiresAt: invite.expiresAt.toISOString() },
+      }, tx)
     })
     return { loginId: user.loginId, name: user.name, invite: { token: invite.token, expiresAt: invite.expiresAt.toISOString() } }
   }
@@ -488,14 +518,23 @@ export class AuthService {
       })
     }
 
-    const updated = await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        passwordHash: await bcrypt.hash(password, loadConfig().BCRYPT_ROUNDS),
-        // **한 번 쓰면 끝난다.** 링크가 남아 있는 채팅 로그로 다시 들어올 수 없게.
-        inviteHash: null,
-        inviteExpiresAt: null,
-      },
+    const passwordHash = await bcrypt.hash(password, loadConfig().BCRYPT_ROUNDS)
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const done = await tx.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash,
+          // **한 번 쓰면 끝난다.** 링크가 남아 있는 채팅 로그로 다시 들어올 수 없게.
+          inviteHash: null,
+          inviteExpiresAt: null,
+        },
+      })
+      // 로그인 전의 길(`@Public`)이라 요청에 사람이 없다 — 초대를 받은 그 사람이 행위자다.
+      await this.audit.record({
+        action: 'account.invite_accepted', actorKind: 'human', actorId: user.id,
+        targetKind: 'user', targetId: user.id, detail: { loginId: user.loginId },
+      }, tx)
+      return done
     })
 
     // 자격은 방금 초대 토큰으로 확인했다 — 비밀번호를 다시 대조하지 않고 세션을 연다.
@@ -537,14 +576,26 @@ export class AuthService {
       }
     }
 
-    return this.prisma.user.update({
-      where: { id },
-      data: {
-        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
-        ...(body.role !== undefined ? { role: body.role } : {}),
-        ...(body.active !== undefined ? { active: body.active } : {}),
-      },
-      select: { id: true, name: true, loginId: true, role: true, active: true },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id },
+        data: {
+          ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+          ...(body.role !== undefined ? { role: body.role } : {}),
+          ...(body.active !== undefined ? { active: body.active } : {}),
+        },
+        select: { id: true, name: true, loginId: true, role: true, active: true },
+      })
+      // 바뀐 칸만 «전 → 후» 로 남긴다 — 역할·사용 여부가 언제 누구 손에 바뀌었는지가 요점이다.
+      const changes: Record<string, { from: unknown; to: unknown }> = {}
+      if (updated.name !== target.name) changes.name = { from: target.name, to: updated.name }
+      if (updated.role !== target.role) changes.role = { from: target.role, to: updated.role }
+      if (updated.active !== target.active) changes.active = { from: target.active, to: updated.active }
+      await this.audit.record({
+        action: 'account.updated', actorKind: 'human', actorId,
+        targetKind: 'user', targetId: id, detail: { loginId: target.loginId, changes },
+      }, tx)
+      return updated
     })
   }
 

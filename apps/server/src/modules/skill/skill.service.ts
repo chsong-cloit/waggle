@@ -3,14 +3,15 @@ import { ulid } from 'ulid'
 import type { SkillImportOutcome, SkillImportRequest, SkillImportResult, SkillStepInput } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { AuditService } from '../safety/audit.service.js'
 import { canSee } from './skill-access.js'
 import { contentDigest, fileIndex, importOrigin, readSkillPackages, type ParsedSkill } from './skill-package.js'
 import { stepList } from './skill-steps.js'
 
 type ImportRequest = Required<Pick<SkillImportRequest, 'files' | 'scope' | 'onConflict' | 'dryRun'>> & { source?: string }
 
-/** 스킬 행을 읽고 쓰는 자리 — 바깥 트랜잭션 안에서도 같은 함수를 쓴다. */
-type SkillDb = Pick<PrismaService, 'skill' | 'skillVersion' | '$executeRaw'>
+/** 스킬 행을 읽고 쓰는 자리 — 바깥 트랜잭션 안에서도 같은 함수를 쓴다. 감사 기록도 같은 자리에 적는다. */
+type SkillDb = Pick<PrismaService, 'skill' | 'skillVersion' | '$executeRaw' | 'auditEvent'>
 
 /** 이름을 정하는 쓰기를 한 줄로 세우는 자문 잠금의 이름 칸. 다른 곳에서 같은 수를 쓰지 않는다. */
 const NAME_LOCK = 72_840_118
@@ -56,7 +57,11 @@ async function assertNameFree(db: SkillDb, ownerId: string, name: string, except
  */
 @Injectable()
 export class SkillService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 배포·내리기·가져오기·새 판·삭제는 그 쓰기와 **같은 트랜잭션**에 기록한다(A-7). */
+    private readonly audit: AuditService,
+  ) {}
 
   /** `GET /api/skills` — 목록 */
   async list(userId: string) {
@@ -204,6 +209,11 @@ export class SkillService {
         },
       })
       await tx.skill.update({ where: { id }, data: { currentVersionId: created.id } })
+      await this.audit.record({
+        action: 'skill.version_added', actorKind: 'human', actorId: userId,
+        targetKind: 'skill', targetId: id, skillVersionId: created.id,
+        detail: { name: skill.name, seq: created.seq, steps: steps.length, bodyChanged: typeof body === 'string' },
+      }, tx)
       return created
     })
     return { id: version.id, seq: version.seq }
@@ -235,10 +245,19 @@ export class SkillService {
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
     if (!skill.currentVersionId) throw new UnprocessableEntityException({ code: 'no_version', message: '배포할 버전이 없습니다.' })
 
-    return this.prisma.skill.update({
-      where: { id },
-      data: { published: true, publishedBy: userId },
-      select: { id: true, name: true, published: true },
+    // 전원의 `/이름` 이 되는 순간이다 — 어느 판을 누가 내놓았는지 같은 트랜잭션에 남긴다.
+    return this.prisma.$transaction(async (tx) => {
+      const out = await tx.skill.update({
+        where: { id },
+        data: { published: true, publishedBy: userId },
+        select: { id: true, name: true, published: true },
+      })
+      await this.audit.record({
+        action: 'skill.published', actorKind: 'human', actorId: userId,
+        targetKind: 'skill', targetId: id, skillVersionId: skill.currentVersionId!,
+        detail: { name: skill.name, ownerId: skill.ownerId },
+      }, tx)
+      return out
     })
   }
 
@@ -252,10 +271,19 @@ export class SkillService {
     if (userRole !== 'admin') throw new ForbiddenException({ code: 'forbidden', message: '관리자만 내릴 수 있습니다.' })
     const skill = await this.prisma.skill.findUnique({ where: { id } })
     if (!skill) throw new NotFoundException({ code: 'target_gone', message: '스킬을 찾을 수 없습니다.' })
-    return this.prisma.skill.update({
-      where: { id },
-      data: { published: false },
-      select: { id: true, name: true, published: true },
+    // 누른 사람은 컨트롤러가 역할만 넘긴다 — 행위자는 기록부가 요청의 로그인 사용자로 채운다.
+    return this.prisma.$transaction(async (tx) => {
+      const out = await tx.skill.update({
+        where: { id },
+        data: { published: false },
+        select: { id: true, name: true, published: true },
+      })
+      await this.audit.record({
+        action: 'skill.unpublished', actorKind: 'human',
+        targetKind: 'skill', targetId: id,
+        detail: { name: skill.name, ownerId: skill.ownerId, publishedBy: skill.publishedBy },
+      }, tx)
+      return out
     })
   }
 
@@ -271,7 +299,15 @@ export class SkillService {
     if (skill.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 삭제할 수 있습니다.' })
     if (skill.published) throw new UnprocessableEntityException({ code: 'published', message: '배포된 스킬은 삭제할 수 없습니다.' })
 
-    await this.prisma.skill.delete({ where: { id } })
+    // 행은 사라져도 기록은 남는다 — 「무엇을 지웠나」는 이름으로 답한다.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.skill.delete({ where: { id } })
+      await this.audit.record({
+        action: 'skill.deleted', actorKind: 'human', actorId: userId,
+        targetKind: 'skill', targetId: id,
+        detail: { name: skill.name, origin: skill.origin },
+      }, tx)
+    })
     return { id }
   }
 
@@ -421,6 +457,12 @@ export class SkillService {
         where: { id: skillId },
         data: { currentVersionId: version.id, descript: s.descript },
       })
+      // 한 장에 한 줄 — 같은 트랜잭션이라 기록이 실패하면 묶음 전체가 들어가지 않는다.
+      await this.audit.record({
+        action: 'skill.imported', actorKind: 'human', actorId: userId,
+        targetKind: 'skill', targetId: skillId, skillVersionId: version.id,
+        detail: { name: s.name, outcome: action, scope: req.scope, seq: version.seq, root: s.root, ...(req.source ? { source: req.source } : {}) },
+      }, db)
       out.push({ ...base, action, id: skillId, ...(note ? { note } : {}) })
     }
 

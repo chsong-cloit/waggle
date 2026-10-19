@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, UnprocessableEntityException } from '@ne
 import { createHash, randomBytes } from 'node:crypto'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
+import { AuditService } from '../safety/audit.service.js'
 import type { AccessTokenCreated, AccessTokenInput, AccessTokenScope, AccessTokenView } from '@waggle/contracts'
 
 /**
@@ -31,7 +32,11 @@ export interface TokenOwner {
 
 @Injectable()
 export class AccessTokenService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 발급·폐기는 같은 트랜잭션에 기록한다(A-7) — 원문은 적지 않는다. 바깥 AI 의 쓰기 기록이 이 토큰 id 를 가리킨다. */
+    private readonly audit: AuditService,
+  ) {}
 
   private hash(token: string): string {
     return createHash('sha256').update(token).digest('hex')
@@ -67,15 +72,23 @@ export class AccessTokenService {
       })
     }
     const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-    const row = await this.prisma.accessToken.create({
-      data: {
-        id: ulid(),
-        userId,
-        name: input.name,
-        scope: input.scope,
-        tokenHash: this.hash(token),
-        prefix: token.slice(0, TOKEN_PREFIX.length + 4),
-      },
+    const row = await this.prisma.$transaction(async (tx) => {
+      const made = await tx.accessToken.create({
+        data: {
+          id: ulid(),
+          userId,
+          name: input.name,
+          scope: input.scope,
+          tokenHash: this.hash(token),
+          prefix: token.slice(0, TOKEN_PREFIX.length + 4),
+        },
+      })
+      await this.audit.record({
+        action: 'access_token.created', actorKind: 'human', actorId: userId,
+        targetKind: 'access_token', targetId: made.id,
+        detail: { name: made.name, scope: made.scope, prefix: made.prefix },
+      }, tx)
+      return made
     })
     return { ...this.view(row), token }
   }
@@ -85,11 +98,19 @@ export class AccessTokenService {
    * 가리키고, 「그때 어느 열쇠로 들어왔나」는 끊은 뒤에도 답할 수 있어야 한다.
    */
   async revoke(userId: string, id: string): Promise<{ id: string }> {
-    const done = await this.prisma.accessToken.updateMany({
-      where: { id, userId, revokedAt: null },
-      data: { revokedAt: new Date() },
+    const done = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.accessToken.updateMany({
+        where: { id, userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+      if (r.count === 0) return false
+      await this.audit.record({
+        action: 'access_token.revoked', actorKind: 'human', actorId: userId,
+        targetKind: 'access_token', targetId: id,
+      }, tx)
+      return true
     })
-    if (done.count === 0) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    if (!done) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     return { id }
   }
 

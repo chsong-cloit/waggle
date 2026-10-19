@@ -8,7 +8,8 @@ import { AttachmentDigestService } from '../attachment/attachment-digest.service
 // 형식 짐작은 첨부 모듈 한 곳에 있다 — 이슈 첨부와 문서 첨부가 같은 파일을 다르게 부르지 않게.
 import { guessMime } from '../attachment/mime.js'
 import { canSeeDoc, visibleDocWhere } from '../llm/grounding.js'
-import { josa } from '@waggle/contracts'
+import { josa, type AuditAction, type AuditEventInput } from '@waggle/contracts'
+import { AuditService } from '../safety/audit.service.js'
 import { DocDigestService } from './doc-digest.service.js'
 import { searchDocs } from './doc-search.js'
 import { decomposeSections } from './doc-sections.js'
@@ -22,7 +23,7 @@ import { decomposeSections } from './doc-sections.js'
 export interface DocAudit {
   actorKind: 'human' | 'ai'
   actorId: string
-  action: string
+  action: AuditAction
   detail: Record<string, unknown>
 }
 
@@ -53,6 +54,8 @@ export class DocService {
     private readonly digests: AttachmentDigestService,
     /** 승인본 색인(요약·핵심어). 첨부 요약(`digests`)과 다른 것이다 — 이쪽은 문서 본문을 읽는다. */
     private readonly indexer: DocDigestService,
+    /** 감사 기록 — 상태를 바꾸는 쓰기와 **같은 트랜잭션**에 적는다(A-7). */
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -130,7 +133,7 @@ export class DocService {
           state: 'personal',
         },
       })
-      if (audit) await tx.auditEvent.create({ data: auditRow(made.id, audit) })
+      if (audit) await this.audit.record(docEvent(made.id, audit), tx)
       return made
     })
     return { id: doc.id, title: doc.title, state: doc.state, version: doc.version }
@@ -282,7 +285,7 @@ export class DocService {
     const done = await this.prisma.$transaction(async (tx) => {
       const r = await tx.doc.updateMany({ where: { id, version, state: { not: REVIEW } }, data })
       if (r.count === 0) return false
-      if (audit) await tx.auditEvent.create({ data: auditRow(id, audit) })
+      if (audit) await this.audit.record(docEvent(id, audit), tx)
       return true
     })
     if (!done) return this.lost(id)
@@ -306,6 +309,11 @@ export class DocService {
       await tx.attachment.deleteMany({ where: { docId: id } })
       const gone = await tx.doc.deleteMany({ where: { id } })
       if (gone.count === 0) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+      // 문서 행은 사라져도 기록은 남는다 — 「누가 언제 무엇을 지웠나」는 제목으로 답한다.
+      await this.audit.record(docEvent(id, {
+        actorKind: 'human', actorId: userId, action: 'doc.deleted',
+        detail: { title: doc.title, state: doc.state, attachments: rows.length },
+      }), tx)
       return rows.map((r) => r.sha256)
     })
     for (const sha of new Set(files)) {
@@ -351,7 +359,11 @@ export class DocService {
     const moved = await this.prisma.$transaction(async (tx) => {
       const r = await tx.doc.updateMany({ where: { id, state: doc.state, version: doc.version }, data: { state: REVIEW } })
       if (r.count === 0) return false
-      if (audit) await tx.auditEvent.create({ data: auditRow(id, audit) })
+      // 화면에서 누른 것은 사람이, 바깥 도구가 부른 것은 그 토큰의 AI 가 — 같은 행위명이다.
+      await this.audit.record(docEvent(id, audit ?? {
+        actorKind: 'human', actorId: userId, action: 'doc.review_requested',
+        detail: { title: doc.title, from: doc.state, version: doc.version },
+      }), tx)
       return true
     })
     if (!moved) {
@@ -478,6 +490,11 @@ export class DocService {
           data: sections.map((s, i) => ({ id: ulid(), snapshotId, anchor: s.anchor, heading: s.heading, body: s.body, order: i })),
         })
       }
+      // 팀 지식이 되는 순간이다(A-8) — 기록이 실패하면 승인본도 생기지 않는다.
+      await this.audit.record(docEvent(id, {
+        actorKind: 'human', actorId: approverId, action: 'doc.approved',
+        detail: { title: doc.title, snapshotId, previousSnapshotId: doc.currentSnapshotId, version: doc.version },
+      }), tx)
       return true
     })
     if (!claimed) {
@@ -538,9 +555,7 @@ export class DocService {
     const done = await this.prisma.$transaction(async (tx) => {
       const r = await tx.doc.updateMany({ where: { id, state: REVIEW, version: doc.version }, data: { state: next } })
       if (r.count === 0) return false
-      await tx.auditEvent.create({
-        data: auditRow(id, { actorKind: 'human', actorId: rejecterId, action: 'doc.rejected', detail: { reason: why } }),
-      })
+      await this.audit.record(docEvent(id, { actorKind: 'human', actorId: rejecterId, action: 'doc.rejected', detail: { reason: why } }), tx)
       return true
     })
     if (!done) {
@@ -757,24 +772,25 @@ export class DocService {
     const snapshot = await this.currentSnapshot(doc)
     if (!snapshot) return { id, message: '되돌릴 스냅샷이 없습니다.' }
 
-    const r = await this.prisma.doc.updateMany({
-      where: { id, version: doc.version, state: { not: REVIEW } },
-      data: { body: snapshot.body, version: { increment: 1 } },
+    // 승인 전 본문은 이력이 없다 — 버리면 되돌릴 수 없으므로 같은 트랜잭션에 누가 버렸는지 남긴다.
+    const done = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.doc.updateMany({
+        where: { id, version: doc.version, state: { not: REVIEW } },
+        data: { body: snapshot.body, version: { increment: 1 } },
+      })
+      if (r.count === 0) return false
+      await this.audit.record(docEvent(id, {
+        actorKind: 'human', actorId: userId, action: 'doc.revision_discarded',
+        detail: { title: doc.title, version: doc.version, snapshotId: snapshot.id },
+      }), tx)
+      return true
     })
-    if (r.count === 0) return this.lost(id)
+    if (!done) return this.lost(id)
     return { id, version: doc.version + 1 }
   }
 }
 
-/** 감사 기록 한 줄 — 문서가 대상이다. */
-function auditRow(docId: string, a: DocAudit) {
-  return {
-    id: ulid(),
-    actorKind: a.actorKind,
-    actorId: a.actorId,
-    action: a.action,
-    targetKind: 'doc',
-    targetId: docId,
-    detail: a.detail as any,
-  }
+/** 감사 기록 한 줄 — 문서가 대상이다. 적는 것은 `AuditService` 다(계약으로 파싱한 뒤). */
+function docEvent(docId: string, a: DocAudit): AuditEventInput {
+  return { actorKind: a.actorKind, actorId: a.actorId, action: a.action, targetKind: 'doc', targetId: docId, detail: a.detail }
 }

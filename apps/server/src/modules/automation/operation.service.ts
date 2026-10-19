@@ -11,6 +11,7 @@ import {
   type RulePatch,
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
+import { AuditService } from '../safety/audit.service.js'
 
 /**
  * 운영 스킴·자동화 서비스 — T-B1~T-B4(R-73~R-80).
@@ -20,7 +21,14 @@ import { PrismaService } from '../../prisma.service.js'
  */
 @Injectable()
 export class OperationService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /**
+     * 스킴 저장·규칙 만들기·고치기·지우기는 같은 트랜잭션에 기록한다(A-7). 컨트롤러가 역할만 넘기는
+     * 자리(스킴 저장·규칙 삭제)의 행위자는 기록부가 요청의 로그인 사용자로 채운다.
+     */
+    private readonly audit: AuditService,
+  ) {}
 
   /** 설정을 바꾸는 쓰기의 문지기 — 팀원은 읽기만 한다. */
   private guard(role: string): void {
@@ -64,10 +72,19 @@ export class OperationService {
     await this.mustHaveProject(projectId)
     const existing = await this.prisma.permissionScheme.findUnique({ where: { projectId } })
     const grants = normalizePermissionGrants({ ...normalizePermissionGrants(existing?.grants ?? {}), ...rules })
-    return this.prisma.permissionScheme.upsert({
-      where: { projectId },
-      create: { id: ulid(), projectId, grants: grants as never },
-      update: { grants: grants as never, version: { increment: 1 } },
+    return this.prisma.$transaction(async (tx) => {
+      const saved = await tx.permissionScheme.upsert({
+        where: { projectId },
+        create: { id: ulid(), projectId, grants: grants as never },
+        update: { grants: grants as never, version: { increment: 1 } },
+      })
+      // 보낸 행위만 남긴다 — «누가 무엇을 누구에게 열었나» 가 요점이고, 표 전체는 스킴 행에 있다.
+      await this.audit.record({
+        action: 'permission_scheme.saved', actorKind: 'human',
+        targetKind: 'project', targetId: projectId,
+        detail: { rules, version: saved.version },
+      }, tx)
+      return saved
     })
   }
 
@@ -97,11 +114,16 @@ export class OperationService {
   async putNotificationScheme(projectId: string, role: string, rules: Record<string, string[]>) {
     this.guard(role)
     const existing = await this.prisma.notificationScheme.findUnique({ where: { projectId } })
-    if (existing) {
-      return this.prisma.notificationScheme.update({ where: { projectId }, data: { routes: rules as any } })
-    }
-    return this.prisma.notificationScheme.create({
-      data: { id: ulid(), projectId, routes: rules as any },
+    return this.prisma.$transaction(async (tx) => {
+      const saved = existing
+        ? await tx.notificationScheme.update({ where: { projectId }, data: { routes: rules as any } })
+        : await tx.notificationScheme.create({ data: { id: ulid(), projectId, routes: rules as any } })
+      await this.audit.record({
+        action: 'notification_scheme.saved', actorKind: 'human',
+        targetKind: 'project', targetId: projectId,
+        detail: { routes: rules },
+      }, tx)
+      return saved
     })
   }
 
@@ -125,17 +147,25 @@ export class OperationService {
   async createRule(projectId: string, userId: string, role: string, body: RuleInput) {
     this.guard(role)
     await this.mustHaveProject(projectId)
-    return this.prisma.rule.create({
-      data: {
-        id: ulid(),
-        projectId,
-        name: body.name,
-        trigger: body.trigger as never,
-        condition: body.condition as never,
-        actions: withCommentAuthor(body.actions, userId) as never,
-        enabled: body.enabled ?? false, // AI 초안은 비활성
-        draftRunId: body.draftRunId,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const rule = await tx.rule.create({
+        data: {
+          id: ulid(),
+          projectId,
+          name: body.name,
+          trigger: body.trigger as never,
+          condition: body.condition as never,
+          actions: withCommentAuthor(body.actions, userId) as never,
+          enabled: body.enabled ?? false, // AI 초안은 비활성
+          draftRunId: body.draftRunId,
+        },
+      })
+      await this.audit.record({
+        action: 'rule.created', actorKind: 'human', actorId: userId,
+        targetKind: 'rule', targetId: rule.id,
+        detail: { projectId, ...ruleShape(rule), ...(body.draftRunId ? { draftRunId: body.draftRunId } : {}) },
+      }, tx)
+      return rule
     })
   }
 
@@ -178,16 +208,31 @@ export class OperationService {
       }
     }
 
-    return this.prisma.rule.update({ where: { id: rule.id }, data: data as never })
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.rule.update({ where: { id: rule.id }, data: data as never })
+      // 켜고 끈 것이 제일 무겁다 — 켜는 순간부터 이 규칙이 남의 이슈를 바꾼다.
+      await this.audit.record({
+        action: 'rule.updated', actorKind: 'human', actorId: userId,
+        targetKind: 'rule', targetId: rule.id,
+        detail: { projectId, changed: Object.keys(body).filter((k) => body[k as keyof RulePatch] !== undefined), ...ruleShape(updated) },
+      }, tx)
+      return updated
+    })
   }
 
   /** `DELETE /api/projects/:id/rules/:ruleId` — 자동화 규칙 삭제 */
   async removeRule(projectId: string, ruleId: string, role: string) {
     this.guard(role)
     // 다른 프로젝트의 규칙 id 로는 지우지 못한다 — 경로의 프로젝트가 범위다.
-    const rule = await this.prisma.rule.findFirst({ where: { id: ruleId, projectId }, select: { id: true } })
+    const rule = await this.prisma.rule.findFirst({ where: { id: ruleId, projectId } })
     if (!rule) throw new NotFoundException({ code: 'target_gone', message: '규칙을 찾을 수 없습니다.' })
-    await this.prisma.rule.delete({ where: { id: rule.id } })
+    await this.prisma.$transaction(async (tx) => {
+      await tx.rule.delete({ where: { id: rule.id } })
+      await this.audit.record({
+        action: 'rule.deleted', actorKind: 'human',
+        targetKind: 'rule', targetId: rule.id, detail: { projectId, ...ruleShape(rule) },
+      }, tx)
+    })
     return { id: ruleId }
   }
 
@@ -240,6 +285,16 @@ export class OperationService {
       orderBy: { createdAt: 'desc' },
       take: 50,
     })
+  }
+}
+
+/** 감사 기록에 남길 규칙의 모양 — 무엇에 반응해 무엇을 하는 규칙이었나. */
+function ruleShape(r: { name: string; enabled: boolean; trigger: unknown; actions: unknown }): Record<string, unknown> {
+  return {
+    name: r.name,
+    enabled: r.enabled,
+    trigger: (r.trigger as { kind?: unknown } | null)?.kind ?? null,
+    actions: Array.isArray(r.actions) ? r.actions.map((a) => (a as { kind?: unknown } | null)?.kind ?? null) : [],
   }
 }
 

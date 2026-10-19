@@ -1,0 +1,118 @@
+import { z } from 'zod'
+
+/**
+ * 감사 기록(`audit_event`) — **누가 · 무엇을 · 무엇에** 했나.
+ *
+ * 기록은 append-only 다. 앱 롤에는 UPDATE·DELETE 권한이 없다(A-7) — 고치거나 지우는 길은
+ * 코드가 아니라 DB 가 막는다. 그리고 **기록 실패 = 행위 실패**다: 행위와 같은 트랜잭션에
+ * 적거나, 트랜잭션에 담을 수 없는 행위(격리 실행·브로커)는 행위 **전**에 적고 실패하면
+ * 행위를 하지 않는다. 적는 자리는 서버의 `AuditService` 하나다.
+ *
+ * 행위명은 **닫힌 목록**이다. 아무 문자열이나 받으면 같은 일이 자리마다 다른 이름으로
+ * 남고(`doc.approve` · `doc.approved` · `docApproved`), 「누가 승인했나」를 찾는 조회가 하나를
+ * 빠뜨린다. 이름은 `<무엇>.<과거분사>` — 이미 쓰던 `doc.rejected` · `doc.review_requested` 와 같은 체계.
+ *
+ * **쓰는 자리가 없는 이름은 넣지 않는다.** 목록에만 있는 이름은 기록 화면의 거르개에서
+ * 골라도 늘 빈 목록인 선택지가 된다 — 그건 「기록이 없다」는 거짓말이다.
+ */
+
+/** 누가 했나. `ai` 는 사람 토큰을 든 바깥 AI(MCP)·세션의 에이전트, `automation` 은 자동화 규칙. */
+export const AuditActorKind = z.enum(['human', 'ai', 'automation', 'system'])
+export type AuditActorKind = z.infer<typeof AuditActorKind>
+
+/** 무엇에 했나 — `target_id` 가 가리키는 표. */
+export const AuditTargetKind = z.enum([
+  'doc', 'skill', 'mcp_server', 'user', 'access_token', 'project', 'rule', 'run', 'artifact',
+])
+export type AuditTargetKind = z.infer<typeof AuditTargetKind>
+
+/**
+ * 행위명 → 그 행위가 가리키는 대상. **목록은 이 표 하나다** — 행위명 enum 도 여기서 나온다.
+ *
+ * 대상까지 묶는 이유: `doc.approved` 를 `skill` 로 적는 실수는 컴파일러가 못 잡고, 적힌 뒤에는
+ * 고칠 수 없다(append-only). 그래서 적기 전에 거절한다.
+ */
+export const AUDIT_ACTION_TARGET = {
+  // ── 팀 문서 (`knowledge/doc.service.ts`, 바깥 도구 `mcp-host/docs-mcp.service.ts`)
+  'doc.created': 'doc',              // 바깥 도구(MCP)가 개인 문서를 만들었다
+  'doc.updated': 'doc',              // 바깥 도구(MCP)가 본문·제목을 고쳤다
+  'doc.review_requested': 'doc',     // 검토 요청(승격) — 화면·바깥 도구
+  'doc.approved': 'doc',             // 승인 → 새 승인본(스냅샷)
+  'doc.rejected': 'doc',             // 반려 — `detail.reason` 이 이력에 뜬다
+  'doc.deleted': 'doc',
+  'doc.revision_discarded': 'doc',   // 수정본 버리기 — 본문을 승인본으로 되돌렸다
+
+  // ── 스킬 (`skill/skill.service.ts`)
+  'skill.published': 'skill',
+  'skill.unpublished': 'skill',
+  'skill.imported': 'skill',         // 묶음 가져오기 — 스킬 한 장에 한 줄
+  'skill.version_added': 'skill',
+  'skill.deleted': 'skill',
+
+  // ── MCP 서버 등록 (`mcp/mcp-server.service.ts`) — 비밀 값은 적지 않는다(이름만)
+  'mcp_server.created': 'mcp_server',
+  'mcp_server.updated': 'mcp_server',
+  'mcp_server.deleted': 'mcp_server',
+
+  // ── 계정 (`auth/auth.service.ts`) · 개인 접근 토큰 (`auth/access-token.service.ts`)
+  'account.created': 'user',         // 팀원 추가(초대가 함께 만들어진다)
+  'account.updated': 'user',         // 이름·역할·사용 여부
+  'account.invited': 'user',         // 초대를 다시 만들었다 — 비밀번호를 잊었을 때도 이 길이다
+  'account.invite_accepted': 'user', // 본인이 초대로 비밀번호를 정했다
+  'account.password_changed': 'user',
+  'access_token.created': 'access_token',
+  'access_token.revoked': 'access_token',
+
+  // ── 운영 스킴·자동화 (`automation/operation.service.ts`)
+  'permission_scheme.saved': 'project',
+  'notification_scheme.saved': 'project',
+  'rule.created': 'rule',
+  'rule.updated': 'rule',
+  'rule.deleted': 'rule',
+
+  // ── 프로젝트 설정 (`work/project.service.ts` · `status.service.ts` · `workflow.service.ts`)
+  'project.created': 'project',
+  'project.updated': 'project',
+  'statuses.saved': 'project',
+  'workflow.saved': 'project',
+
+  // ── 실행
+  'sandbox.requested': 'run',        // 사람이 누른 격리 실행 — 실행 **전**에 적는다(`llm/run.service.ts`)
+  'coding.safety_override': 'artifact', // 안전 차단이 걸린 변경·명령을 사람이 눌러 통과시켰다(코딩 세션)
+} as const satisfies Record<string, AuditTargetKind>
+
+export type AuditAction = keyof typeof AUDIT_ACTION_TARGET
+export const AuditAction = z.enum(Object.keys(AUDIT_ACTION_TARGET) as [AuditAction, ...AuditAction[]])
+
+/**
+ * 기록 한 줄의 입력. 서버는 **이 스키마로 파싱한 뒤에만** 적는다 — 파싱이 실패하면 기록
+ * 실패이고, 그러면 행위도 없던 일이 된다.
+ *
+ * - `actorId` — 비우면(`undefined`) 지금 요청의 로그인 사용자로 채운다(사람 행위만).
+ *   요청 밖(부팅·잡)에서 사람 행위를 적을 때는 직접 준다. 정말 모르면 `null`.
+ * - `detail` — 행위마다의 사정. **비밀 값은 넣지 않는다**(헤더·환경값·토큰 원문·비밀번호).
+ */
+export const AuditEventInput = z
+  .object({
+    action: AuditAction,
+    actorKind: AuditActorKind,
+    actorId: z.string().min(1).nullable().optional(),
+    targetKind: AuditTargetKind,
+    targetId: z.string().min(1),
+    runId: z.string().min(1).optional(),
+    stepId: z.string().min(1).optional(),
+    skillVersionId: z.string().min(1).optional(),
+    detail: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict()
+  .superRefine((e, ctx) => {
+    const want = AUDIT_ACTION_TARGET[e.action]
+    if (e.targetKind !== want) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['targetKind'],
+        message: `${e.action} 의 대상은 ${want} 입니다(받은 것: ${e.targetKind}).`,
+      })
+    }
+  })
+export type AuditEventInput = z.infer<typeof AuditEventInput>

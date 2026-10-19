@@ -1,11 +1,13 @@
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
 import { ulid } from 'ulid'
+import { createHash } from 'node:crypto'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { LlmKeyService } from './llm-key.service.js'
 import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { FileStoreService } from '../storage/file-store.service.js'
 import { SandboxClient } from '../sandbox/sandbox.client.js'
+import { AuditService } from '../safety/audit.service.js'
 import { isRenderableImage, toContentParts, visionAvailable, type VisionImage } from './vision.js'
 import { canActOnRun, canSeeRun, isPersonalRun } from './run-access.js'
 
@@ -46,6 +48,8 @@ export class RunService {
     private readonly keys: LlmKeyService = new LlmKeyService(prisma),
     private readonly attachments: AttachmentStoreService = new AttachmentStoreService(prisma, new FileStoreService()),
     private readonly sandboxes: SandboxClient = new SandboxClient(),
+    /** 사람이 누른 격리 실행은 돌리기 **전에** 기록한다(A-7) — 적지 못하면 돌리지 않는다. */
+    private readonly audit: AuditService = new AuditService(prisma),
   ) {}
 
   /**
@@ -540,6 +544,25 @@ export class RunService {
      * 사람 눈에는 «AI 가 코드를 잘못 썼다» 로 보인다 — 틀린 것은 우리 쪽이었다.
      */
     const files = await this.sandboxFiles(run.originKind, run.originId)
+
+    /*
+      **돌리기 전에 적는다**(A-7). 바깥 컨테이너에서 도는 일이라 트랜잭션으로 되돌릴 수 없다 —
+      그래서 «누가 무엇을 돌리라고 했나» 를 먼저 남기고, 남기지 못했으면 돌리지 않는다.
+      아래 `try` 밖에 둔다: 기록 실패가 «격리 실행기에 연결할 수 없음» 으로 바뀌어 보이면 안 된다.
+
+      **코드 원문과 파일 이름은 싣지 않는다.** 실행은 대개 개인 세션의 것이고(A-10 — 남이 볼 길이
+      없다), 감사 기록은 팀장 이상이 읽는다. 해시·길이·파일 수만 — 원문은 주인의 실행 산출물에 있고,
+      같은 코드였는지는 해시로 가린다.
+    */
+    await this.audit.record({
+      action: 'sandbox.requested', actorKind: 'human', actorId: userId,
+      targetKind: 'run', targetId: id, runId: id,
+      detail: {
+        codeSha256: createHash('sha256').update(code).digest('hex'),
+        codeChars: code.length,
+        fileCount: files.length,
+      },
+    })
 
     // 실행기에 말을 거는 길은 **한 곳**이다(`SandboxClient`) — 첨부에서 글을 뽑는 쪽도
     // 같은 길을 쓴다. 주소·상한·실패 해석을 두 벌로 두면 한쪽만 고쳐진다.

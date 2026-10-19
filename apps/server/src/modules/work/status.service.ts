@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, UnprocessableEntityException } from '@ne
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import type { StatusCategory } from '@waggle/contracts'
+import { AuditService } from '../safety/audit.service.js'
 import { planStatusSave } from './work-rules.js'
 import { rejectInvalid } from './guards.js'
 
@@ -14,7 +15,11 @@ import { rejectInvalid } from './guards.js'
  */
 @Injectable()
 export class StatusService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 상태 저장은 같은 트랜잭션에 기록한다(A-7) — 상태를 지우면 그 상태의 전이도 사라지는 무거운 저장이다. */
+    private readonly audit: AuditService,
+  ) {}
 
   /** `GET /api/projects/:id/statuses` — 상태 목록(순서대로) */
   async list(projectId: string) {
@@ -144,6 +149,17 @@ export class StatusService {
           message: '다른 사람이 먼저 수정했습니다. 최신 내용을 불러옵니다.',
         })
       }
+
+      await this.audit.record({
+        action: 'statuses.saved', actorKind: 'human', ...(actorId ? { actorId } : {}),
+        targetKind: 'project', targetId: projectId,
+        detail: {
+          version: body.version + 1,
+          statuses: rows.map((r) => ({ ...(r.id ? { id: r.id } : {}), name: r.name, category: r.category })),
+          removed: removed.map((s) => ({ id: s.id, name: s.name })),
+          moveTo,
+        },
+      }, tx)
     })
 
     return this.list(projectId)
