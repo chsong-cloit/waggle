@@ -1,11 +1,10 @@
 import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, BadRequestException, type OnModuleInit } from '@nestjs/common'
-import { createHash } from 'node:crypto'
 import { ulid } from 'ulid'
-import type { AuditEventInput } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { AuditService } from '../safety/audit.service.js'
 import { sessionTitle } from '../session/session-title.js'
 import { CARD_KINDS, STATE_ONLY_KINDS, awaitsHuman } from './pending.js'
+import { auditCommand, commandDetail, editDetail, mcpDetail } from './audit-detail.js'
 import { RunService } from '../llm/run.service.js'
 import { AgentService } from './agent.service.js'
 import { normalizeCommand } from './command.js'
@@ -1610,12 +1609,10 @@ export class CodeSessionService implements OnModuleInit {
       if (p.safetyBlock) {
         await this.audit.record({ ...base, action: 'coding.safety_override', detail: { path: p.path, reason: p.safetyBlock } })
       }
+      // 칸은 AI 가 스스로 반영한 길(`agent.service.ts` · `autoEditApplied`)과 같다 — `audit-detail.ts`
       await this.audit.record({
         ...base, action: 'coding.edit_applied',
-        detail: {
-          sessionId: turn.sessionId, path: p.path,
-          contentSha256: sha256(content), contentChars: content.length, excludedLines: excludeLines.length,
-        },
+        detail: editDetail(turn.sessionId, p.path, content, excludeLines.length),
       })
       written = await broker.write(p.path, content)
     } catch (e) {
@@ -1660,9 +1657,10 @@ export class CodeSessionService implements OnModuleInit {
       if (p.safetyBlock) {
         await this.audit.record({ ...base, action: 'coding.safety_override', detail: { ...auditCommand(p.command, p.args), reason: p.safetyBlock } })
       }
+      // 칸은 allow 규칙·확인 명령으로 바로 돈 길(`agent.service.ts` · `autoCommandRan`)과 같다
       await this.audit.record({
         ...base, action: 'coding.command_approved',
-        detail: { sessionId: turn.sessionId, ...auditCommand(p.command, p.args) },
+        detail: commandDetail(turn.sessionId, p.command, p.args),
       })
       const [head, ...rest] = p.command.split(/\s+/)
       result = await broker.exec(head, p.args?.length ? p.args : rest)
@@ -1709,7 +1707,8 @@ export class CodeSessionService implements OnModuleInit {
         action: 'coding.mcp_call_approved', actorKind: 'human', actorId: userId,
         targetKind: 'artifact', targetId: artifactId,
         ...(turn.runId ? { runId: turn.runId } : {}),
-        detail: { sessionId: turn.sessionId, serverId: server.id, server: server.name, tool: p.tool, argNames: Object.keys(p.args ?? {}) },
+        // 칸은 등록의 자동 승인으로 바로 부른 길(`agent.service.ts` · `autoMcpCalled`)과 같다
+        detail: mcpDetail(turn.sessionId, server.id, server.name, p.tool, p.args),
       })
     } catch (e) {
       await this.release(artifactId)
@@ -1719,7 +1718,7 @@ export class CodeSessionService implements OnModuleInit {
     try {
       result = await this.mcp.call(servers, {
         name: `mcp_${server.name}_${p.tool}`, originalName: p.tool, server: server.name, serverId: server.id,
-        description: '', parameters: {}, gated: true,
+        description: '', parameters: {}, gated: true, readOnly: false,
       }, p.args ?? {})
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
@@ -1864,10 +1863,7 @@ export class CodeSessionService implements OnModuleInit {
         action: 'coding.command_declined', actorKind: 'human', actorId: userId,
         targetKind: 'artifact', targetId: cmdId,
         ...(turn.runId ? { runId: turn.runId } : {}),
-        detail: {
-          sessionId: turn.sessionId,
-          ...auditCommand(String(p.command ?? ''), Array.isArray(p.args) ? p.args.map(String) : undefined),
-        },
+        detail: commandDetail(turn.sessionId, String(p.command ?? ''), Array.isArray(p.args) ? p.args.map(String) : undefined),
       }, tx)
     })
     return { turnId, cmdId, declined: true }
@@ -2329,27 +2325,5 @@ export class CodeSessionService implements OnModuleInit {
     if (at > 0) rows.unshift(rows.splice(at, 1)[0])
     else if (at < 0) rows.unshift({ kind: 'issue', refId: cur })
     return rows
-  }
-}
-
-/** 기록에 싣는 해시 — 같은 본문·명령이었는지는 이것으로 가린다. 원문은 카드(산출물)에 있다. */
-function sha256(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
-}
-
-/**
- * 명령을 감사 기록에 싣는 모양 — **원문·인자 값은 싣지 않는다.**
- *
- * 명령 줄에는 토큰·비밀번호가 인자로 들어 있을 수 있고(`curl -H "Authorization: …"`), 감사 기록은
- * 팀장 이상이 읽는다. 세션은 개인 소유다(A-10). 그래서 프로그램 이름·인자 수·해시·길이만 — 무엇을
- * 돌렸는지는 프로그램 이름으로, 같은 명령이었는지는 해시로 가린다.
- */
-function auditCommand(command: string, args?: string[]): NonNullable<AuditEventInput['detail']> {
-  const parts = command.trim().split(/\s+/).filter(Boolean)
-  return {
-    program: parts[0] ?? '',
-    argCount: args?.length ?? Math.max(0, parts.length - 1),
-    commandSha256: sha256(command),
-    commandChars: command.length,
   }
 }

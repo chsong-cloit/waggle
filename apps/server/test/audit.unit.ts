@@ -16,6 +16,9 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AUDIT_ACTION_TARGET, AuditAction, type AuditEventInput } from '@waggle/contracts'
 import { AuditFailedError, AuditLog, auditRow, requestActor, withRequestActor, type AuditDb } from '../src/modules/safety/audit.ts'
+import {
+  AUTO_VIA, autoCommandRan, autoEditApplied, autoMcpCalled, commandDetail, editDetail, mcpDetail,
+} from '../src/modules/code-session/audit-detail.ts'
 
 /** 적힌 줄을 모으는 가짜 DB. `fail` 을 주면 적는 순간 그 오류로 실패한다. */
 function fakeDb(fail?: Error): AuditDb & { rows: Array<Record<string, unknown>> } {
@@ -220,4 +223,123 @@ test('코딩 세션·자동화·폴더 승인 — 행위마다 대상이 정해�
   }, 'u-request')
   assert.equal(row.actorId, null)
   assert.throws(() => auditRow({ action: 'rule.applied', actorKind: 'automation', targetKind: 'rule', targetId: 'r-1' }, null))
+})
+
+/* ── AI 가 사람 클릭 없이 한 행위 ─────────────────────────
+ *
+ * 자동 승인·allow 규칙으로 바로 쓴 파일, allow 규칙·확인 명령으로 바로 돌린 명령, 등록의 자동 승인으로
+ * 바로 부른 MCP 도구(`code-session/agent.service.ts`). 행위자는 `ai`, `actorId` 는 세션 주인이고,
+ * `detail` 은 사람이 누른 길과 **같은 모양**에 `via`(무엇이 사람 대신 통과시켰나)를 더한 것이다.
+ */
+
+const owner = { ownerId: 'u-owner', sessionId: 's-1', runId: 'r-1', stepId: 'st-1' }
+
+test('AI 길의 기록 — 계약을 지나고, 행위자는 세션 주인이며 요청의 사람으로 덮이지 않는다', async () => {
+  const events = [
+    autoEditApplied({ ...owner, artifactId: 'a-edit', path: 'src/a.ts', content: 'x', via: 'auto_approve' }),
+    autoCommandRan({ ...owner, artifactId: 'a-cmd', command: 'npm test', args: ['test'], via: 'allow_rule', rule: 'Bash(npm test*)' }),
+    autoCommandRan({ ...owner, artifactId: 'a-verify', command: 'tsc --noEmit', args: ['--noEmit'], via: 'verify' }),
+    autoMcpCalled({ ...owner, serverId: 'm-1', server: 'github', tool: 'create_issue', args: { title: 't' } }),
+  ]
+  await withRequestActor('u-somebody-else', async () => {
+    for (const e of events) {
+      const row = auditRow(e)
+      assert.equal(row.actorKind, 'ai')
+      assert.equal(row.actorId, 'u-owner', `${e.action} — worker 에는 요청의 사람이 없다, 직접 준 세션 주인이어야 한다`)
+      assert.equal(row.runId, 'r-1')
+      assert.equal(row.stepId, 'st-1')
+      assert.ok(Object.values(AUTO_VIA).includes((row.detail as { via: never }).via), `${e.action} 의 via 가 닫힌 목록 밖이다`)
+    }
+  })
+  // 카드가 있는 것은 카드를, 없는 것(MCP 자동 승인)은 세션을 가리킨다
+  assert.deepEqual(events.map((e) => [e.action, e.targetKind]), [
+    ['coding.edit_applied', 'artifact'],
+    ['coding.command_approved', 'artifact'],
+    ['coding.command_approved', 'artifact'],
+    ['coding.mcp_call_auto_approved', 'session'],
+  ])
+  assert.equal(AUDIT_ACTION_TARGET['coding.mcp_call_auto_approved'], 'session')
+})
+
+test('AI 길의 detail 은 사람 길과 같은 모양 + via — 같은 본문·명령이면 해시가 맞는다', () => {
+  const cut = (d: unknown) => { const { via: _v, rule: _r, ...rest } = d as Record<string, unknown>; return rest }
+
+  const edit = autoEditApplied({ ...owner, artifactId: 'a', path: 'src/a.ts', content: 'export const a = 1\n', via: 'allow_rule', rule: 'Edit(src/**)' })
+  assert.deepEqual(cut(edit.detail), editDetail('s-1', 'src/a.ts', 'export const a = 1\n', 0))
+  assert.equal(edit.detail?.via, 'allow_rule')
+  assert.equal(edit.detail?.rule, 'Edit(src/**)')
+
+  // 자동 승인으로 지나갔으면 규칙은 없다 — 걸리지 않은 규칙을 이유로 적지 않는다
+  const auto = autoEditApplied({ ...owner, artifactId: 'a', path: 'src/a.ts', content: 'x', via: 'auto_approve', rule: 'Edit(src/**)' })
+  assert.equal(auto.detail?.via, 'auto_approve')
+  assert.equal('rule' in (auto.detail ?? {}), false)
+
+  const cmd = autoCommandRan({ ...owner, artifactId: 'a', command: 'pnpm test --filter x', args: ['test', '--filter', 'x'], via: 'allow_rule', rule: 'Bash(pnpm test*)' })
+  assert.deepEqual(cut(cmd.detail), commandDetail('s-1', 'pnpm test --filter x', ['test', '--filter', 'x']))
+  const verify = autoCommandRan({ ...owner, artifactId: 'a', command: 'pnpm test --filter x', args: ['test', '--filter', 'x'], via: 'verify', rule: 'x' })
+  assert.equal(verify.detail?.commandSha256, cmd.detail?.commandSha256, '같은 명령은 어느 길로 돌았든 같은 해시')
+  assert.equal('rule' in (verify.detail ?? {}), false)
+
+  const mcp = autoMcpCalled({ ...owner, serverId: 'm-1', server: 'github', tool: 'create_issue', args: { title: 't', body: 'b' } })
+  assert.deepEqual(cut(mcp.detail), mcpDetail('s-1', 'm-1', 'github', 'create_issue', { title: 't', body: 'b' }))
+  assert.equal(mcp.detail?.via, 'mcp_auto_approve')
+})
+
+test('AI 길의 기록에 비밀이 실리지 않는다 — 본문 · 명령 원문 · 인자 값 · MCP 인자 값', () => {
+  const secret = 'ghp_SECRET0123456789'
+  const rows = [
+    autoEditApplied({ ...owner, artifactId: 'a', path: '.env.local', content: `TOKEN=${secret}\n`, via: 'auto_approve' }),
+    autoCommandRan({ ...owner, artifactId: 'a', command: `curl -H Authorization:${secret} x`, args: ['-H', `Authorization:${secret}`, 'x'], via: 'allow_rule', rule: 'Bash(curl *)' }),
+    autoMcpCalled({ ...owner, serverId: 'm-1', server: 'github', tool: 'create_issue', args: { token: secret } }),
+  ].map((e) => JSON.stringify(auditRow(e, null)))
+  for (const r of rows) assert.equal(r.includes(secret), false, r)
+  assert.ok(rows[2]!.includes('"argNames":["token"]'), 'MCP 인자는 이름만 남는다')
+})
+
+test('AI 길도 적지 못하면 하지 않는다 — 브로커 쓰기·명령·MCP 호출이 나가지 않는다', async () => {
+  let ran = 0
+  const act = async () => { ran++; return { before: null } }
+  const down = new AuditLog(fakeDb(new Error('connection refused')))
+  for (const e of [
+    autoEditApplied({ ...owner, artifactId: 'a', path: 'src/a.ts', content: 'x', via: 'auto_approve' }),
+    autoCommandRan({ ...owner, artifactId: 'a', command: 'npm test', args: ['test'], via: 'verify' }),
+    autoMcpCalled({ ...owner, serverId: 'm-1', server: 'github', tool: 'create_issue' }),
+  ]) {
+    await assert.rejects(down.before(e, act), AuditFailedError)
+  }
+  assert.equal(ran, 0)
+})
+
+/**
+ * **에이전트 루프에서 사람 클릭 없이 나가는 쓰기·명령·MCP 호출은 기록부를 거친다.**
+ *
+ * `agent.service.ts` 의 바깥 행위 호출을 한 줄씩 본다. 같은 줄에 `this.audit.before(` 가 있으면 기록을
+ * 거친 것이고, 아니면 아래 목록에 **이유와 함께** 있어야 한다. 새 쓰기·명령 자리를 더했는데 이 시험이
+ * 깨지면, 기록부로 감싸거나(`audit-detail.ts` 의 `auto*`) 왜 기록하지 않는지를 여기에 적는다.
+ * 공유 브라우저 조작(`broker.browser`)은 세션 스텝이 기록이다(AGENTS.md «공유 브라우저») — 여기서 보지 않는다.
+ */
+test('에이전트가 사람 클릭 없이 내보내는 쓰기·명령·MCP 호출은 행위 전에 기록부를 거친다', () => {
+  const file = join(SRC, 'modules', 'code-session', 'agent.service.ts')
+  const lines = readFileSync(file, 'utf8').split('\n')
+  const UNAUDITED: Array<{ re: RegExp; why: string }> = [
+    { re: /broker\.exec\('git', wt\.path \? \['-C', wt\.path, \.\.\.argv\] : argv\)/, why: 'git_status · git_diff · git_log — 읽기' },
+    { re: /broker\.exec\('git', \[\.\.\.\(wt\.path \? \['-C', wt\.path\] : \[\]\), '(status|diff|log)'/, why: '조사 갈래(probe)의 읽기 전용 git' },
+    { re: /broker\.exec\('git', \['worktree', 'add', /, why: '격리 트리 만들기 — 승인 카드가 없는 도구. 사람의 트리로 옮기기·버리기가 기록된다' },
+    { re: /broker\.write\(path, before\)/, why: '막힌 경로 되돌리기 — 명령이 고친 것을 서버가 원래대로 쓴다' },
+    { re: /broker\.exec\(command, \[\.\.\.args, JSON\.stringify\(input\)\]\)/, why: '팀 훅(.waggle/hooks.json) — 팀이 저장소에 적은 명령' },
+    { re: /^\s*: await this\.mcp\.call\(servers, tool, args\)$/, why: '읽기 전용이라고 밝힌 MCP 도구 — 읽기' },
+  ]
+  const audited: number[] = []
+  const unknown: string[] = []
+  lines.forEach((line, i) => {
+    if (!/broker\.(write|exec|spawn)\(|this\.mcp\.call\(/.test(line)) return
+    if (line.includes('this.audit.before(')) audited.push(i + 1)
+    else if (!UNAUDITED.some((u) => u.re.test(line))) unknown.push(`${i + 1}: ${line.trim()}`)
+  })
+  assert.deepEqual(unknown, [], '기록부를 거치지 않는 바깥 행위가 있다 — 감싸거나 이유와 함께 목록에 더한다')
+  // 파일 쓰기 · allow 규칙 명령 · 확인 명령 · 자동 승인 MCP — 넷이 기록부를 거친다
+  assert.equal(audited.length, 4, `기록부를 거치는 자리: ${audited.join(', ')}`)
+  const text = lines.join('\n')
+  for (const name of ['autoEditApplied(', 'autoMcpCalled(']) assert.equal(text.split(name).length - 1, 1, name)
+  assert.equal(text.split('autoCommandRan(').length - 1, 2, 'allow 규칙 명령과 확인 명령 두 자리')
 })

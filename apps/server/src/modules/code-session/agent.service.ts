@@ -12,6 +12,8 @@ import { CodeIndexService } from './code-index.service.js'
 import { LlmKeyService } from '../llm/llm-key.service.js'
 import { TransitionService } from '../work/transition.service.js'
 import { RunService } from '../llm/run.service.js'
+import { AuditService } from '../safety/audit.service.js'
+import { autoCommandRan, autoEditApplied, autoMcpCalled } from './audit-detail.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
@@ -747,6 +749,14 @@ export class AgentService {
     private readonly transitions: TransitionService,
     /** 근거를 함께 쓰는 산출물 저장 — 근거 없는 산출물은 여기서 튕긴다(A-12). */
     private readonly runs: RunService,
+    /**
+     * **사람이 누르지 않고 나가는 일도 기록부에 남는다**(A-7) — 자동 승인·allow 규칙으로 바로 쓴 파일,
+     * allow 규칙·확인 명령으로 바로 돌린 명령, 등록의 자동 승인으로 바로 부른 MCP 도구.
+     * 모두 사람의 컴퓨터·바깥 서버에 닿아 되돌릴 수 없으므로 행위 **전**에 적고, 적지 못하면 하지 않는다
+     * (`audit.before`). 그때는 그 자리의 원래 실패 길로 간다 — 쓰기·실행이 실패한 것과 같이 보인다.
+     * 행위자는 `ai`, `actorId` 는 세션 주인이다(worker 에는 요청의 사람이 없다 · `audit-detail.ts`).
+     */
+    private readonly audit: AuditService,
   ) {}
 
 
@@ -1802,17 +1812,28 @@ export class AgentService {
         return { proposed: true, note: `${danger} 사람이 «실행»을 눌러야 나갑니다. 결과를 기다리지 말고 그 사실을 답에 적으세요.` }
       }
       const id = await step('check', `검증 — ${cmd}`)
+      // 결과를 담을 검사 산출물 — 기록이 그 행을 가리키도록 id 를 먼저 정한다(돌리지 못하면 행은 생기지 않는다)
+      const verifyId = ulid()
       try {
+        /*
+          **승인 없이 돌아도 사람의 컴퓨터에서 도는 명령이다**(테스트·빌드는 프로젝트 코드를 돌린다) —
+          돌리기 **전**에 적는다(A-7). 적지 못하면 돌리지 않고 아래 `catch` 의 실패 길로 간다.
+          칸은 사람이 «실행»을 누른 명령과 같다(명령 원문 대신 프로그램 이름·인자 수·해시·길이).
+        */
+        const event = autoCommandRan({
+          ownerId: userId, sessionId, runId, stepId: id,
+          artifactId: verifyId, command: [head, ...rest].join(' '), args: rest, via: 'verify',
+        })
         // **워크트리에서는 그 폴더 안에서 돈다.** 전에는 모든 명령 앞에 `-C <경로>` 를
         // 끼워 넣었는데, 그건 git 전용 플래그라 `tsc -C 경로 --noEmit` 같은 게 됐다.
-        const r = await broker.exec(head, rest, wt.path ?? undefined)
+        const r = await this.audit.before(event, () => broker.exec(head, rest, wt.path ?? undefined))
         const ok = r.exitCode === 0
         await finish(id, ok ? 'done' : 'failed', {
           command: cmd, exitCode: r.exitCode, durationMs: r.durationMs,
         })
         await this.prisma.artifact.create({
           data: {
-            id: ulid(), runId, kind: 'verify',
+            id: verifyId, runId, kind: 'verify',
             payload: {
               checks: [{
                 command: cmd, ok,
@@ -1940,7 +1961,7 @@ export class AgentService {
 
       const applied = await this.maybeApply(
         broker,
-        { runId, sessionId, path: at(path), why, before, after: result.content, hunks: result.applied, danger },
+        { runId, sessionId, ownerId: userId, stepId: id, path: at(path), why, before, after: result.content, hunks: result.applied, danger },
         verdict, gate,
       )
       await finish(id, 'done', { path, hunks: result.applied, applied: applied.applied })
@@ -1961,7 +1982,7 @@ export class AgentService {
 
       const done = await this.maybeApply(
         broker,
-        { runId, sessionId, path: at(path), why, before, after: content, danger },
+        { runId, sessionId, ownerId: userId, stepId: id, path: at(path), why, before, after: content, danger },
         verdict, gate,
       )
       await finish(id, 'done', { path, applied: done.applied })
@@ -2194,7 +2215,16 @@ export class AgentService {
           }
         }
         try {
-          const out = await broker.exec(command, rawArgs)
+          /*
+            **돌리기 전에 적는다**(A-7) — 팀의 allow 규칙이 사람 대신 통과시켰을 뿐, 사람의 컴퓨터에서 도는
+            명령이다. 적지 못하면 돌리지 않고 아래 `catch` 로 간다 — 실행이 실패한 것과 같이 카드가
+            승인 대기로 돌아가고(사람이 «실행»을 누를 수 있다), 모델은 그 사유를 받는다.
+          */
+          const event = autoCommandRan({
+            ownerId: userId, sessionId, runId, stepId: id,
+            artifactId, command: [command, ...rawArgs].join(' '), args: rawArgs, via: 'allow_rule', rule: verdict.rule,
+          })
+          const out = await this.audit.before(event, () => broker.exec(command, rawArgs))
           const violated = await this.restoreDenied(broker, guarded)
           if (violated.length > 0) {
             await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
@@ -2371,7 +2401,19 @@ ${context || '(없음)'}`
 
     const id = await step('step', `${tool.server} · ${tool.originalName}`, { args })
     try {
-      const out = await this.mcp.call(servers, tool, args)
+      /*
+        여기까지 온 것은 읽기 전용이라고 **밝힌** 도구이거나, 등록의 «자동 승인»이 사람 대신 통과시킨 도구다.
+        뒤의 것은 부작용이 사람 없이 바깥 서버로 나가는 길이다 — 부르기 **전**에 적고, 적지 못하면 부르지
+        않는다(A-7). 그때는 아래 `catch` 로 간다(호출이 실패한 것과 같다). 읽기 전용은 읽기라 적지 않는다.
+        인자는 이름만 싣는다 — 값에는 비밀이 들어 있을 수 있다(사람이 승인한 호출과 같은 칸).
+      */
+      const event = tool.readOnly ? null : autoMcpCalled({
+        ownerId: userId, sessionId, runId, stepId: id,
+        serverId: tool.serverId, server: tool.server, tool: tool.originalName, args,
+      })
+      const out = event
+        ? await this.audit.before(event, () => this.mcp.call(servers, tool, args))
+        : await this.mcp.call(servers, tool, args)
       // 도구가 «실패했다» 고 답한 것(`isError`)은 실패로 선다 — 성공 단계로 세우면 사람은 된 줄 안다
       const failed = (out as { isError?: unknown } | null)?.isError === true
       await finish(id, failed ? 'failed' : 'done', failed ? { error: 'isError' } : undefined)
@@ -2667,6 +2709,10 @@ ${context || '(없음)'}`
     edit: {
       runId: string; sessionId: string; path: string; why: string
       before: string | null; after: string; hunks?: number; danger: string | null
+      /** 세션 주인 — 바로 반영할 때 감사 기록의 `actorId`. */
+      ownerId: string
+      /** 이 제안을 보여 주는 실행 단계. */
+      stepId?: string
     },
     verdict: Verdict,
     gate: { turnId: string; autoApprove: boolean },
@@ -2699,7 +2745,17 @@ ${context || '(없음)'}`
     }
 
     try {
-      const written = await broker.write(edit.path, edit.after)
+      /*
+        **쓰기 전에 적는다**(A-7) — 사람 대신 자동 승인·allow 규칙이 통과시켰을 뿐, 사람의 파일을 바꾸는 일이다.
+        적지 못하면 쓰지 않고 아래 `catch` 로 간다 — 쓰기가 실패한 것과 같이 카드가 승인 대기로 돌아가고
+        모델은 「쓰지 못했습니다 — 기록에 실패해…」를 받는다. 칸은 사람이 «반영»을 누른 것과 같다.
+      */
+      const event = autoEditApplied({
+        ownerId: edit.ownerId, sessionId: edit.sessionId, runId: edit.runId, stepId: edit.stepId,
+        artifactId, path: edit.path, content: edit.after,
+        via: verdict.decision === 'allow' ? 'allow_rule' : 'auto_approve', rule: verdict.rule,
+      })
+      const written = await this.audit.before(event, () => broker.write(edit.path, edit.after))
       if (gate.turnId) {
         await this.prisma.checkpoint.create({
           data: {

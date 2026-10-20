@@ -70,6 +70,11 @@ export interface McpTool {
   parameters: Record<string, unknown>
   /** 부르기 전에 사람이 눌러야 하는가. */
   gated: boolean
+  /**
+   * 도구가 읽기 전용이라고 **스스로 밝혔는가**(`readOnlyHint`). `gated` 가 꺼진 까닭이 이것인지
+   * 등록의 «자동 승인»인지 가른다 — 뒤의 것은 사람 없이 부작용이 나가는 길이라 감사 기록에 남는다.
+   */
+  readOnly: boolean
 }
 
 let nextId = 1
@@ -277,6 +282,7 @@ export class McpClient {
         // 읽기 전용이라고 **밝힌** 것만 그냥 돈다. 나머지는 사람이 누르거나,
         // 서버를 통째로 믿기로 한 경우(`autoApprove`)에만 지나간다.
         gated: !(readOnly || server.autoApprove),
+        readOnly,
       }
     })
   }

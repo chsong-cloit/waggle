@@ -16,7 +16,10 @@ import { z } from 'zod'
  * 골라도 늘 빈 목록인 선택지가 된다 — 그건 「기록이 없다」는 거짓말이다.
  */
 
-/** 누가 했나. `ai` 는 사람 토큰을 든 바깥 AI(MCP)·세션의 에이전트, `automation` 은 자동화 규칙. */
+/**
+ * 누가 했나. `ai` 는 사람 토큰을 든 바깥 AI(MCP)·세션의 에이전트, `automation` 은 자동화 규칙.
+ * `ai` 의 `actorId` 는 그 AI 를 부린 사람(토큰 주인·세션 주인)이다 — 요청 문맥으로 채우지 않으므로 직접 준다.
+ */
 export const AuditActorKind = z.enum(['human', 'ai', 'automation', 'system'])
 export type AuditActorKind = z.infer<typeof AuditActorKind>
 
@@ -92,12 +95,21 @@ export const AUDIT_ACTION_TARGET = {
   // ── 코딩 세션 — 사람이 누른 승인 카드 (`code-session/code-session.service.ts`)
   //    바깥 일(브로커 쓰기·명령·MCP 호출)은 행위 **전**에, DB 쓰기는 같은 트랜잭션에 적는다.
   //    명령 원문·인자 값·MCP 인자 값·파일 본문은 싣지 않는다 — 프로그램 이름·해시·길이·개수·경로만.
+  //
+  //    **카드 없이 지나간 것도 같은 이름이다**(`code-session/agent.service.ts`) — 파일에 쓴 일·명령을 돌린
+  //    일은 누가 통과시켰든 같은 행위다. 이름을 가르면 「이 파일에 무엇이 쓰였나」를 찾는 조회가 한쪽을
+  //    빠뜨린다. 가르는 것은 행위자다: `actorKind: 'ai'` · `actorId` 는 세션 주인 · `detail.via` 가
+  //    무엇이 사람 대신 통과시켰는지(`auto_approve` 세션 자동 승인 · `allow_rule` 권한 규칙 · `verify` 확인 명령 목록).
+  //    `detail` 의 나머지 칸은 사람 경로와 같은 모양이다(`code-session/audit-detail.ts`).
   'coding.safety_override': 'artifact', // 안전 차단이 걸린 변경·명령을 사람이 눌러 통과시켰다
-  'coding.edit_applied': 'artifact',    // 제안된 변경을 파일에 썼다
-  'coding.command_approved': 'artifact',
+  'coding.edit_applied': 'artifact',    // 제안된 변경을 파일에 썼다 — 사람이 «반영», 또는 자동 승인·allow 규칙
+  'coding.command_approved': 'artifact', // 명령을 돌렸다 — 사람이 «실행», 또는 allow 규칙·확인 명령(`run_verify`)
   'coding.command_declined': 'artifact',
   'coding.mcp_call_approved': 'artifact',
   'coding.mcp_call_declined': 'artifact',
+  // 등록의 «자동 승인»으로 MCP 도구를 사람 없이 불렀다 — 카드(산출물)가 서지 않아 세션을 가리킨다.
+  // 실행 단계는 `runId` · `stepId` 로 짚는다. 읽기 전용이라고 밝힌 도구는 읽기라 적지 않는다.
+  'coding.mcp_call_auto_approved': 'session',
   'coding.plan_approved': 'artifact',
   'coding.plan_rejected': 'artifact',
   'coding.process_started': 'session',  // 끝나지 않는 프로세스를 띄웠다 — 제안 카드로든 직접이든
