@@ -141,3 +141,11 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}),
   delete: <T>(path: string, body?: unknown) => request<T>('DELETE', path, body),
 }
+
+/**
+ * 문서 세션 이름 바꾸기 — `PATCH /api/doc-sessions/:id` `{ title }` → `{ id, title }`.
+ * 머리줄의 세션 이름을 눌러 고칠 때 부른다. (코딩 세션은 설정 PATCH `/api/sessions/:id` 를 같이 쓴다.)
+ */
+export function renameDocSession(id: string, title: string): Promise<{ id: string; title: string }> {
+  return api.patch<{ id: string; title: string }>(`/api/doc-sessions/${id}`, { title })
+}

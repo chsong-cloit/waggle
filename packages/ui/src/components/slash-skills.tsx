@@ -109,5 +109,6 @@ export function useSlashSkills({ input, setInput }: { input: string; setInput: (
     )
     : null
 
-  return { menu, onKeyDown, open, activeId: open ? `wg-slash-${matches[cursor]?.id}` : undefined }
+  // `skills` — 문서 세션 시작 화면의 바로가기가 같은 목록을 쓴다(한 번만 부른다).
+  return { menu, onKeyDown, open, activeId: open ? `wg-slash-${matches[cursor]?.id}` : undefined, skills }
 }
