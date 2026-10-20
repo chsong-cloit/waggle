@@ -6,7 +6,7 @@
  */
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { readStream } from '../src/modules/code-session/stream.ts'
+import { readStream } from '../src/modules/llm/stream.ts'
 
 /** 준 바이트를 그대로 흘리는 가짜 응답 — 덩어리 경계를 시험이 정한다. */
 const sse = (pieces: string[]): Response =>

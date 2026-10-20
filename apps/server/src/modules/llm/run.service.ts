@@ -10,6 +10,7 @@ import { SandboxClient } from '../sandbox/sandbox.client.js'
 import { AuditService } from '../safety/audit.service.js'
 import { isRenderableImage, toContentParts, visionAvailable, type VisionImage } from './vision.js'
 import { canActOnRun, canSeeRun, isPersonalRun } from './run-access.js'
+import { readStream } from './stream.js'
 
 /**
  * 아직 끝나지 않은 실행 상태. 끝내는 쓰기(`completeRun`·`failRun`)는 **이 상태에서만** 먹는다.
@@ -363,9 +364,62 @@ export class RunService {
     systemPrompt?: string,
     images?: VisionImage[],
   ): Promise<{ text: string; visionNote: string | null }> {
+    const { res, note } = await this.textRequest(userId, prompt, systemPrompt, images ?? [], { stream: false })
+    const data = await res.json() as any
+    const choice = data.choices?.[0]
+    return { text: textOrTruncated(choice?.message?.content ?? '', choice?.finish_reason), visionNote: note }
+  }
+
+  /**
+   * LLM 호출 — `callLlmWithNote` 와 같은 답을 **조각으로 받으며**, 쓰이는 대로 `onText` 에 건넨다.
+   *
+   * 왜 따로 있나: 문서 세션 턴은 worker 에서 돈다. 한 번에 받으면 긴 답일수록 몇십 초 동안
+   * 화면이 빈 칸이고, 사람은 멈춘 것과 쓰는 것을 구별할 수 없다. 조각을 받는 동안 부르는 쪽이
+   * 지금까지의 글을 DB 에 적으면(`session_turn.draft`) api 가 그것을 내준다.
+   *
+   * - `onText` 는 **지금까지 쓰인 본문 전체**를 받는다(생각은 넘기지 않는다 — 답이 아니다).
+   *   간격은 해석기(`readStream`)가 이미 줄인다. 더 줄이는 것은 부르는 쪽의 일이다.
+   * - `signal` 을 주면 그것으로도 끊는다 — 사람이 «멈춤» 을 눌렀을 때 모델을 계속 돌리지 않게.
+   *
+   * 모델은 글 모델(`LLM_MODEL_TEXT`)이다 — 용도별 매핑은 설정값이다(A-3).
+   */
+  async streamLlmWithNote(
+    userId: string,
+    prompt: string,
+    opts: {
+      systemPrompt?: string
+      images?: VisionImage[]
+      onText?: (text: string) => void | Promise<void>
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ text: string; visionNote: string | null }> {
+    const { res, note } = await this.textRequest(userId, prompt, opts.systemPrompt, opts.images ?? [], {
+      stream: true, signal: opts.signal,
+    })
+    const onText = opts.onText
+    const data = await readStream(res, onText ? (p) => onText(p.content) : undefined)
+    const choice = data.choices?.[0]
+    return { text: textOrTruncated(choice?.message?.content ?? '', choice?.finish_reason), visionNote: note }
+  }
+
+  /**
+   * 글 모델에 한 번 묻는다 — 동기·스트리밍 두 길이 **같은 요청**을 쓴다.
+   *
+   * 두 벌로 짜면 한쪽만 그림 처리·키·상한이 바뀌고, 그 차이는 «스트리밍으로 받은 답만 이상하다» 로
+   * 나타난다. 실패(HTTP 오류)는 여기서 던진다 — 무엇이 틀렸는지 남긴다: 404 는 대개 «모델 이름이
+   * 그 서버에 없다» 는 뜻이고, 그 사실을 삼키면 화면에는 「근거 없음」으로만 보인다.
+   */
+  private async textRequest(
+    userId: string,
+    prompt: string,
+    systemPrompt: string | undefined,
+    images: VisionImage[],
+    how: { stream: boolean; signal?: AbortSignal },
+  ): Promise<{ res: Response; note: string | null }> {
     const config = loadConfig()
     const apiKey = await this.keys.keyFor(userId)
-    const { content, note } = await this.buildUserContent(prompt, images ?? [], apiKey)
+    const { content, note } = await this.buildUserContent(prompt, images, apiKey)
+    const timeout = AbortSignal.timeout(config.LLM_TIMEOUT_MS)
     const res = await fetch(`${config.LLM_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -380,26 +434,16 @@ export class RunService {
         ],
         temperature: 0.3,
         max_tokens: config.LLM_MAX_TOKENS,
+        ...(how.stream ? { stream: true } : {}),
       }),
-      signal: AbortSignal.timeout(config.LLM_TIMEOUT_MS),
+      signal: how.signal ? AbortSignal.any([timeout, how.signal]) : timeout,
     })
 
     if (!res.ok) {
-      // 무엇이 틀렸는지 남긴다 — 404 는 대개 «모델 이름이 그 서버에 없다»는 뜻이고,
-      // 그 사실을 삼키면 화면에는 「근거 없음」으로만 보인다.
       const body = await res.text().catch(() => '')
       throw new Error(`LLM 호출 실패 ${res.status} (model=${config.LLM_MODEL_TEXT}) ${body.slice(0, 200)}`)
     }
-
-    const data = await res.json() as any
-    const choice = data.choices?.[0]
-    const text = choice?.message?.content ?? ''
-    // 추론형 모델은 생각에 예산을 다 쓰면 본문 없이 끝난다. 빈 문자열로 뭉개면
-    // «근거가 없다»와 구별되지 않으므로, 잘렸다는 사실을 그대로 올린다.
-    if (!text && choice?.finish_reason === 'length') {
-      throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 잘렸습니다. LLM_MAX_TOKENS 를 올리세요.`)
-    }
-    return { text, visionNote: note }
+    return { res, note }
   }
 
   /**
@@ -621,6 +665,19 @@ export class RunService {
     }
     return out
   }
+}
+
+/**
+ * 답 본문 — 비었는데 출력 상한에서 끝났으면 **잘렸다고 던진다.**
+ *
+ * 추론형 모델은 생각에 예산을 다 쓰면 본문 없이 끝난다. 빈 문자열로 뭉개면
+ * «근거가 없다»와 구별되지 않으므로, 잘렸다는 사실을 그대로 올린다.
+ */
+function textOrTruncated(text: string, finishReason: string | null | undefined): string {
+  if (!text && finishReason === 'length') {
+    throw new Error(`LLM 응답이 출력 상한(${loadConfig().LLM_MAX_TOKENS})에서 잘렸습니다. LLM_MAX_TOKENS 를 올리세요.`)
+  }
+  return text
 }
 
 /** 창을 모를 때 쓰는 보수적 기본값 — 코딩 세션(`code-session/context.ts`)과 같은 값이다. */

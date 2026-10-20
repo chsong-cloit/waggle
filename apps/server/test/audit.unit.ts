@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AUDIT_ACTION_TARGET, AuditAction, type AuditEventInput } from '@waggle/contracts'
 import { AuditFailedError, AuditLog, auditRow, requestActor, withRequestActor, type AuditDb } from '../src/modules/safety/audit.ts'
@@ -185,17 +185,39 @@ test('서버 코드에 감사 기록을 고치거나 지우는 쓰기가 없다'
 
 /**
  * **적는 자리는 하나다.** 서비스가 `prisma.auditEvent.create` 를 직접 부르면 계약 파싱·실패 처리를
- * 건너뛴다. 코딩 세션의 두 자리(`coding.safety_override`)는 그 파일을 고치는 작업(잡 큐 이전)이 끝난 뒤
- * `AuditService` 로 옮긴다 — 옮기면 이 목록에서 지운다.
+ * 건너뛴다. 예외는 없다 — 코딩 세션의 `coding.safety_override` 두 자리도 `AuditService` 로 옮겼다.
  */
-const DIRECT_WRITE_PENDING = new Set([['modules', 'code-session', 'code-session.service.ts'].join(sep)])
-
 test('감사 기록을 직접 적는 자리가 기록부 밖에 없다', () => {
   const direct: string[] = []
   for (const file of sources(SRC)) {
     const rel = relative(SRC, file)
-    if (rel === join('modules', 'safety', 'audit.ts') || DIRECT_WRITE_PENDING.has(rel)) continue
+    if (rel === join('modules', 'safety', 'audit.ts')) continue
     if (/auditEvent\s*\.\s*(create|createMany)\b/.test(readFileSync(file, 'utf8'))) direct.push(rel)
   }
   assert.deepEqual(direct, [])
+})
+
+/**
+ * 이번에 더한 이름이 **실제로 쓰인다** — 계약 머리말의 「쓰는 자리가 없는 이름은 넣지 않는다」를 지킨다.
+ * 기록 화면의 거르개에서 골라도 늘 빈 목록인 선택지는 「기록이 없다」는 거짓말이 된다.
+ */
+test('목록의 행위명은 서버 코드 어딘가에서 적힌다', () => {
+  const text = sources(SRC).map((f) => readFileSync(f, 'utf8')).join('\n')
+  const unused = AuditAction.options.filter((name) => !text.includes(`'${name}'`))
+  assert.deepEqual(unused, [])
+})
+
+test('코딩 세션·자동화·폴더 승인 — 행위마다 대상이 정해져 있다', () => {
+  assert.equal(AUDIT_ACTION_TARGET['coding.dod_applied'], 'issue')
+  assert.equal(AUDIT_ACTION_TARGET['coding.issue_transition_applied'], 'issue')
+  assert.equal(AUDIT_ACTION_TARGET['rule.applied'], 'issue')
+  assert.equal(AUDIT_ACTION_TARGET['grant.revoked'], 'grant')
+  assert.equal(AUDIT_ACTION_TARGET['coding.worktree_discarded'], 'session')
+  // 자동화의 행위자는 사람으로 채우지 않는다 — worker 에는 요청의 사람도 없다.
+  const row = auditRow({
+    action: 'rule.applied', actorKind: 'automation', actorId: null, targetKind: 'issue', targetId: 'i-1',
+    detail: { ruleId: 'r-1', field: 'priority', before: 'normal', after: 'high' },
+  }, 'u-request')
+  assert.equal(row.actorId, null)
+  assert.throws(() => auditRow({ action: 'rule.applied', actorKind: 'automation', targetKind: 'rule', targetId: 'r-1' }, null))
 })

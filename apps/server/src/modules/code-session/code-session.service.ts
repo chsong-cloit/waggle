@@ -1,6 +1,11 @@
 import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, BadRequestException, type OnModuleInit } from '@nestjs/common'
+import { createHash } from 'node:crypto'
 import { ulid } from 'ulid'
+import type { AuditEventInput } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
+import { AuditService } from '../safety/audit.service.js'
+import { sessionTitle } from '../session/session-title.js'
+import { CARD_KINDS, STATE_ONLY_KINDS, awaitsHuman } from './pending.js'
 import { RunService } from '../llm/run.service.js'
 import { AgentService } from './agent.service.js'
 import { normalizeCommand } from './command.js'
@@ -54,6 +59,12 @@ export class CodeSessionService implements OnModuleInit {
     private readonly mcpServers: McpServerService,
     /** 턴은 잡 큐로 간다 — api 는 넣고 worker 가 돌린다(A-2). */
     private readonly jobs: JobsService,
+    /**
+     * 사람이 누른 승인 카드·폴더 승인은 **기록부에 남는다**(A-7). 바깥 일(브로커 쓰기·명령·MCP 호출·
+     * 프로세스)은 행위 **전**에, DB 쓰기는 같은 트랜잭션에 적는다 — 적지 못하면 행위도 없다.
+     * 명령 원문·인자 값·파일 본문은 싣지 않는다(`auditCommand` · 경로·해시·길이·개수만).
+     */
+    private readonly audit: AuditService,
   ) {}
 
   /** 턴의 처리기와 복구를 잡 큐에 건다 — 도는 것은 worker 뿐이다(`JobsService.consume`). */
@@ -174,15 +185,24 @@ export class CodeSessionService implements OnModuleInit {
     })
     if (!prev || prev.grants.length === 0) return []
 
-    await this.prisma.localGrant.createMany({
-      data: prev.grants.map((g) => ({
-        id: ulid(),
-        sessionId,
-        path: g.path,
-        mode: g.mode,
-        tier: g.tier,
-        grantedBy: ownerId,
-      })),
+    // 물려받은 것도 **새 승인**이다 — 이 세션의 AI 가 그 폴더에 닿게 된다. 한 줄씩 같은 트랜잭션으로 남긴다.
+    const rows = prev.grants.map((g) => ({
+      id: ulid(),
+      sessionId,
+      path: g.path,
+      mode: g.mode,
+      tier: g.tier,
+      grantedBy: ownerId,
+    }))
+    await this.prisma.$transaction(async (tx) => {
+      await tx.localGrant.createMany({ data: rows })
+      for (const r of rows) {
+        await this.audit.record({
+          action: 'grant.created', actorKind: 'human', actorId: ownerId,
+          targetKind: 'grant', targetId: r.id,
+          detail: { sessionId, path: r.path, mode: r.mode, tier: r.tier, inheritedFrom: prev.id },
+        }, tx)
+      }
     })
     return prev.grants.map((g) => ({ path: g.path, mode: g.mode, tier: g.tier }))
   }
@@ -212,13 +232,66 @@ export class CodeSessionService implements OnModuleInit {
      * 목록마다 턴을 세지 않고 **한 번에 모아 온다** — 세션 스무 개면 질의도 스무 번이 된다.
      */
     if (sessions.length === 0) return []
-    const running = await this.prisma.sessionTurn.findMany({
-      where: { sessionId: { in: sessions.map((s) => s.id) }, state: 'running' },
-      select: { sessionId: true },
-      distinct: ['sessionId'],
-    })
+    const epicIds = [...new Set(sessions.map((s) => s.epicId).filter((x): x is string => !!x))]
+    const [running, epics, pending] = await Promise.all([
+      this.prisma.sessionTurn.findMany({
+        where: { sessionId: { in: sessions.map((s) => s.id) }, state: 'running' },
+        select: { sessionId: true },
+        distinct: ['sessionId'],
+      }),
+      epicIds.length > 0
+        ? this.prisma.issue.findMany({ where: { id: { in: epicIds } }, select: { id: true, title: true } })
+        : Promise.resolve([]),
+      // 닫힌 세션의 카드는 누를 수 없다(`proposalOf` — 「닫힌 세션입니다」) — 열린 세션만 센다.
+      this.pendingCounts(sessions.filter((s) => !s.closedAt).map((s) => s.id)),
+    ])
     const hot = new Set(running.map((r) => r.sessionId))
-    return sessions.map((s) => ({ ...s, running: hot.has(s.id) }))
+    const epicTitle = new Map(epics.map((e) => [e.id, e.title]))
+    return sessions.map((s) => ({
+      ...s,
+      running: hot.has(s.id),
+      /** 사람이 눌러야 하는 승인 카드 수 — 판정은 `pending.ts` 하나다. */
+      pendingCount: pending.get(s.id) ?? 0,
+      // 이슈 하나로 연 세션(에픽 없음)·사라진 에픽은 비운다 — 지어낸 이름을 채우지 않는다.
+      epicTitle: s.epicId ? (epicTitle.get(s.epicId) ?? null) : null,
+    }))
+  }
+
+  /**
+   * 세션마다 **사람이 눌러야 하는 카드** 수 — 목록 전체를 한 번에 모아 센다(세션마다 묻지 않는다).
+   *
+   * 카드는 턴의 실행에 매달린 산출물이다(`artifact.run_id = session_turn.run_id`). 아직 반영되지 않은
+   * 것(`accepted = false`)만 읽고, «건너뛰기» 같은 내용 판정이 필요한 종류만 내용을 함께 읽는다 —
+   * 편집 제안은 파일 전문을 싣고 있어 목록 한 번에 끌어오면 무겁다(`STATE_ONLY_KINDS`).
+   */
+  private async pendingCounts(sessionIds: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>()
+    if (sessionIds.length === 0) return out
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId: { in: sessionIds }, NOT: { runId: null } },
+      select: { sessionId: true, runId: true },
+    })
+    if (turns.length === 0) return out
+    const sessionOf = new Map(turns.map((t) => [t.runId as string, t.sessionId]))
+    const runIds = [...sessionOf.keys()]
+    const stateOnly = CARD_KINDS.filter((k) => STATE_ONLY_KINDS.has(k))
+    const withPayload = CARD_KINDS.filter((k) => !STATE_ONLY_KINDS.has(k))
+    const [bare, full] = await Promise.all([
+      this.prisma.artifact.findMany({
+        where: { runId: { in: runIds }, accepted: false, kind: { in: stateOnly } },
+        select: { runId: true, kind: true, accepted: true },
+      }),
+      this.prisma.artifact.findMany({
+        where: { runId: { in: runIds }, accepted: false, kind: { in: withPayload } },
+        select: { runId: true, kind: true, accepted: true, payload: true },
+      }),
+    ])
+    for (const card of [...bare.map((c) => ({ ...c, payload: null })), ...full]) {
+      if (!awaitsHuman(card)) continue
+      const sessionId = sessionOf.get(card.runId)
+      if (sessionId) out.set(sessionId, (out.get(sessionId) ?? 0) + 1)
+    }
+    return out
   }
 
   /** `GET /api/sessions/:id` — 세션 상세 */
@@ -278,17 +351,22 @@ export class CodeSessionService implements OnModuleInit {
     })
   }
 
-  /** `PATCH /api/sessions/:id` — 세션 설정 (planMode·autoApprove·resumeNote·지금 이 이슈) */
+  /**
+   * `PATCH /api/sessions/:id` — 세션 설정 (이름·planMode·autoApprove·resumeNote·지금 이 이슈)
+   *
+   * 이름(`title`)은 앞뒤 공백을 지우고 저장한다 — 빈 값·200자 넘는 값은 400(`sessionTitle`, 문서 세션과 같은 규칙).
+   */
   async updateSettings(
     id: string,
     userId: string,
-    body: { planMode?: boolean; autoApprove?: boolean; resumeNote?: string; currentIssueId?: string | null },
+    body: { title?: unknown; planMode?: boolean; autoApprove?: boolean; resumeNote?: string; currentIssueId?: string | null },
   ) {
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 변경할 수 있습니다.' })
 
     const data: any = {}
+    if (body.title !== undefined) data.title = sessionTitle(body.title)
     if (body.planMode !== undefined) data.planMode = body.planMode
     if (body.autoApprove !== undefined) data.autoApprove = body.autoApprove
     if (body.resumeNote !== undefined) data.resumeNote = body.resumeNote
@@ -309,7 +387,7 @@ export class CodeSessionService implements OnModuleInit {
 
     return this.prisma.workSession.update({
       where: { id }, data,
-      select: { id: true, planMode: true, autoApprove: true, resumeNote: true, currentIssueId: true },
+      select: { id: true, title: true, planMode: true, autoApprove: true, resumeNote: true, currentIssueId: true },
     })
   }
 
@@ -335,6 +413,20 @@ export class CodeSessionService implements OnModuleInit {
     const dir = session.worktreePath
     const branch = session.worktreeBranch
     const done: string[] = []
+
+    /*
+      **가져오기·버리기는 사람의 컴퓨터에서 되돌릴 수 없는 일**이다(트리에 패치를 얹고, 격리 트리와
+      브랜치를 지운다). 브로커에 시키기 **전**에 적는다 — 적지 못하면 하지 않는다(A-7).
+      남겨두기는 세션의 칸만 비운다 — 파일에 닿지 않으므로 남기지 않는다.
+    */
+    if (action === 'apply' || action === 'discard') {
+      await this.audit.record({
+        action: action === 'apply' ? 'coding.worktree_applied' : 'coding.worktree_discarded',
+        actorKind: 'human', actorId: userId,
+        targetKind: 'session', targetId: id,
+        detail: { branch, path: dir },
+      })
+    }
 
     if (action === 'apply') {
       // 워크트리의 변경을 패치로 뽑아 사람의 트리에 얹는다.
@@ -666,17 +758,26 @@ export class CodeSessionService implements OnModuleInit {
     // 정규화 — 심링크·상대 경로 처리 (단순화: 절대 경로로 정규화)
     const normalizedPath = body.path.replace(/\/+$/, '') // trailing slash 제거
 
-    return this.prisma.localGrant.create({
-      data: {
-        id: ulid(),
-        sessionId: id,
-        path: normalizedPath,
-        mode: body.mode,
-        // 권한과 등급은 하나다 — 쓰기면 고칠 폴더, 읽기면 참고
-        tier: body.tier ?? (body.mode === 'read' ? 'reference' : 'work'),
-        grantedBy: userId,
-      },
-      select: { id: true, path: true, mode: true, tier: true },
+    // 폴더 승인은 «AI 가 내 컴퓨터의 어디에 닿는가» 를 정한다 — 같은 트랜잭션으로 남긴다(A-7).
+    return this.prisma.$transaction(async (tx) => {
+      const made = await tx.localGrant.create({
+        data: {
+          id: ulid(),
+          sessionId: id,
+          path: normalizedPath,
+          mode: body.mode,
+          // 권한과 등급은 하나다 — 쓰기면 고칠 폴더, 읽기면 참고
+          tier: body.tier ?? (body.mode === 'read' ? 'reference' : 'work'),
+          grantedBy: userId,
+        },
+        select: { id: true, path: true, mode: true, tier: true },
+      })
+      await this.audit.record({
+        action: 'grant.created', actorKind: 'human', actorId: userId,
+        targetKind: 'grant', targetId: made.id,
+        detail: { sessionId: id, path: made.path, mode: made.mode, tier: made.tier },
+      }, tx)
+      return made
     })
   }
 
@@ -841,6 +942,16 @@ export class CodeSessionService implements OnModuleInit {
       })
     }
 
+    // 사람의 파일을 그때 내용으로 **다시 쓴다** — 쓰기 전에 적는다(A-7). 경로만, 내용은 싣지 않는다.
+    await this.audit.record({
+      action: 'coding.checkpoint_reverted', actorKind: 'human', actorId: userId,
+      targetKind: 'session', targetId: cp.sessionId,
+      detail: {
+        checkpointId: cpId, turnId: cp.turnId,
+        fileCount: files.length, paths: files.slice(0, 50).map((f) => f.path),
+      },
+    })
+
     const restored: Array<{ path: string; unchanged: boolean }> = []
     const failed: Array<{ path: string; error: string }> = []
     const undo: Array<{ path: string; before: string | null }> = []
@@ -886,8 +997,12 @@ export class CodeSessionService implements OnModuleInit {
     }
   }
 
-  /** `POST /api/sessions/:id/processes` — 장기 프로세스 시작 (T-6F) */
-  async startProcess(id: string, userId: string, command: string) {
+  /**
+   * `POST /api/sessions/:id/processes` — 장기 프로세스 시작 (T-6F)
+   *
+   * `proposal` — 제안 카드(`approveProcess`)에서 왔으면 그 카드. 기록이 «어느 제안을 띄웠나» 를 가리킨다.
+   */
+  async startProcess(id: string, userId: string, command: string, proposal?: { artifactId: string; runId: string | null }) {
     const broker = await this.brokerFor(id, userId)
     const session = await this.prisma.workSession.findUnique({ where: { id } })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
@@ -910,6 +1025,19 @@ export class CodeSessionService implements OnModuleInit {
       })
     }
 
+    /*
+      **띄우기 전에 적는다**(A-7) — 사람의 컴퓨터에서 끝나지 않고 도는 일이라 되돌릴 수 없다.
+      행 id 를 먼저 정해 기록이 그 행을 가리키게 한다(띄우지 못하면 행은 생기지 않는다 — 기록은
+      «띄우려 했다» 로 남는다). 기록 실패가 «띄우지 못했습니다» 로 바뀌어 보이지 않게 `try` 밖에 둔다.
+    */
+    const procId = ulid()
+    await this.audit.record({
+      action: 'coding.process_started', actorKind: 'human', actorId: userId,
+      targetKind: 'session', targetId: id,
+      ...(proposal?.runId ? { runId: proposal.runId } : {}),
+      detail: { processId: procId, ...auditCommand(command, norm.args), ...(proposal ? { artifactId: proposal.artifactId } : {}) },
+    })
+
     let pid: number
     try {
       pid = (await broker.spawn(norm.command, norm.args)).pid
@@ -921,7 +1049,7 @@ export class CodeSessionService implements OnModuleInit {
     }
 
     return this.prisma.longProcess.create({
-      data: { id: ulid(), sessionId: id, command, state: 'running', pid },
+      data: { id: procId, sessionId: id, command, state: 'running', pid },
       select: { id: true, command: true, state: true, pid: true, startedAt: true },
     })
   }
@@ -941,7 +1069,7 @@ export class CodeSessionService implements OnModuleInit {
     await this.claim(artifactId)
     let started: Awaited<ReturnType<CodeSessionService['startProcess']>>
     try {
-      started = await this.startProcess(turn.sessionId, userId, p.command)
+      started = await this.startProcess(turn.sessionId, userId, p.command, { artifactId, runId: turn.runId })
     } catch (e) {
       await this.release(artifactId)
       throw e
@@ -1078,14 +1206,23 @@ export class CodeSessionService implements OnModuleInit {
       throw new UnprocessableEntityException({ code: 'validation_failed', message: '진행할 단계가 없습니다.' })
     }
 
-    await this.prisma.artifact.update({
-      where: { id: artifact.id },
-      data: { accepted: true, payload: { ...payload, approved: picked } as any },
+    // 승인 표시 · 계획 모드 풀기 · 기록 — 한 트랜잭션(A-7). 기록이 실패하면 승인도 없던 일이다.
+    // 이어질 턴(아래 `createTurn`)은 그 뒤다 — 승인이 남지 않았는데 턴이 도는 일이 없게.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.artifact.update({
+        where: { id: artifact.id },
+        data: { accepted: true, payload: { ...payload, approved: picked } as any },
+      })
+      if (session.planMode) {
+        await tx.workSession.update({ where: { id: session.id }, data: { planMode: false } })
+      }
+      await this.audit.record({
+        action: 'coding.plan_approved', actorKind: 'human', actorId: userId,
+        targetKind: 'artifact', targetId: artifact.id,
+        ...(artifact.runId ? { runId: artifact.runId } : {}),
+        detail: { sessionId: session.id, turnId, approvedSteps: picked.length, proposedSteps: proposed.length, planModeLifted: session.planMode },
+      }, tx)
     })
-
-    if (session.planMode) {
-      await this.prisma.workSession.update({ where: { id: session.id }, data: { planMode: false } })
-    }
 
     const verify = ((payload.verify ?? []) as unknown[]).map(String).filter(Boolean)
     const next = await this.createTurn(session.id, userId, [
@@ -1118,9 +1255,18 @@ export class CodeSessionService implements OnModuleInit {
     const reason = String(why ?? '').trim().slice(0, 500)
 
     // 산출물에 남긴다 — `accepted` 는 켜지 않는다. 거절은 승인이 아니다.
-    await this.prisma.artifact.update({
-      where: { id: artifact.id },
-      data: { payload: { ...payload, rejected: true, rejectedWhy: reason } as any },
+    // 이유 원문은 기록에 싣지 않는다 — 개인 세션의 말이다(A-10). 산출물에 있다.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.artifact.update({
+        where: { id: artifact.id },
+        data: { payload: { ...payload, rejected: true, rejectedWhy: reason } as any },
+      })
+      await this.audit.record({
+        action: 'coding.plan_rejected', actorKind: 'human', actorId: userId,
+        targetKind: 'artifact', targetId: artifact.id,
+        ...(artifact.runId ? { runId: artifact.runId } : {}),
+        detail: { sessionId: session.id, turnId, reasonChars: reason.length },
+      }, tx)
     })
 
     const next = await this.createTurn(session.id, userId, [
@@ -1197,27 +1343,39 @@ export class CodeSessionService implements OnModuleInit {
     const after = before.map((d) => (targets.includes(String(d.id)) ? { ...d, checked: true } : d))
     const turned = after.filter((d, i) => d.checked && !before[i]?.checked).length
 
-    await this.prisma.issue.update({
-      where: { id: issue.id },
-      data: { dod: after as any, version: { increment: 1 } },
-    })
+    /*
+      이슈 · 활동 · 카드 · 감사 기록을 **한 트랜잭션으로** — 이슈의 완료 조건은 팀이 보는 공유 상태다.
+      따로 나가면 중간에 실패했을 때 체크는 켜졌는데 카드는 «아직» 이라 한 번 더 눌린다.
+    */
+    await this.prisma.$transaction(async (tx) => {
+      await tx.issue.update({
+        where: { id: issue.id },
+        data: { dod: after as any, version: { increment: 1 } },
+      })
 
-    // **누가 켰고 어디서 나온 제안인지 남긴다.** 누른 것은 사람이고, 판정한 것은 실행이다 —
-    // 둘 다 안 남기면 나중에 「누가 이걸 켰지」가 된다.
-    await this.prisma.activity.create({
-      data: {
-        id: ulid(),
-        issueId: issue.id,
-        actorKind: 'human',
-        actorId: userId,
-        field: 'dod',
-        before: before as any,
-        after: after as any,
-        refRunId: turn.runId,
-      },
-    })
+      // **누가 켰고 어디서 나온 제안인지 남긴다.** 누른 것은 사람이고, 판정한 것은 실행이다 —
+      // 둘 다 안 남기면 나중에 「누가 이걸 켰지」가 된다.
+      await tx.activity.create({
+        data: {
+          id: ulid(),
+          issueId: issue.id,
+          actorKind: 'human',
+          actorId: userId,
+          field: 'dod',
+          before: before as any,
+          after: after as any,
+          refRunId: turn.runId,
+        },
+      })
 
-    await this.prisma.artifact.update({ where: { id: artifact.id }, data: { accepted: true } })
+      await tx.artifact.update({ where: { id: artifact.id }, data: { accepted: true } })
+      await this.audit.record({
+        action: 'coding.dod_applied', actorKind: 'human', actorId: userId,
+        targetKind: 'issue', targetId: issue.id,
+        ...(turn.runId ? { runId: turn.runId } : {}),
+        detail: { issueKey: issue.key, artifactId: artifact.id, sessionId: session.id, turnedOn: turned, itemIds: targets },
+      }, tx)
+    })
 
     const remaining = after.filter((d) => !d.checked).length
     return {
@@ -1320,6 +1478,13 @@ export class CodeSessionService implements OnModuleInit {
     await this.claim(artifact.id)
     let comment: { id: string }
     try {
+      // 코멘트 쓰기는 `CommentService` 의 트랜잭션이라 같이 묶지 못한다 — **쓰기 전에** 적는다(A-7).
+      await this.audit.record({
+        action: 'coding.issue_comment_applied', actorKind: 'human', actorId: userId,
+        targetKind: 'issue', targetId: issue.id,
+        ...(turn.runId ? { runId: turn.runId } : {}),
+        detail: { issueKey: issue.key, artifactId: artifact.id, sessionId: session.id, bodyChars: body.length },
+      })
       comment = await this.comments.create(issue.id, userId, body)
     } catch (e) {
       await this.release(artifact.id)
@@ -1370,6 +1535,17 @@ export class CodeSessionService implements OnModuleInit {
     await this.claim(artifact.id)
     let result: Awaited<ReturnType<TransitionService['transition']>>
     try {
+      // 전이는 `TransitionService` 의 쓰기라 같이 묶지 못한다 — **옮기기 전에** 적는다(A-7).
+      // 전이 검증에서 막히면 기록은 «옮기려 했다» 로 남는다 — 무엇이 막았는지는 응답과 이슈 이력이 말한다.
+      await this.audit.record({
+        action: 'coding.issue_transition_applied', actorKind: 'human', actorId: userId,
+        targetKind: 'issue', targetId: issue.id,
+        ...(turn.runId ? { runId: turn.runId } : {}),
+        detail: {
+          issueKey: issue.key, artifactId: artifact.id, sessionId: turn.sessionId,
+          fromStatusId: issue.statusId, toStatusId: String(payload?.toStatusId ?? ''),
+        },
+      })
       result = await this.transitions.transition(issue.id, { to: String(payload?.toStatusId ?? ''), version: issue.version }, userId)
     } catch (e) {
       await this.release(artifact.id)
@@ -1423,17 +1599,24 @@ export class CodeSessionService implements OnModuleInit {
     await this.claim(editId)
     let written: { before: string | null }
     try {
-      // 자동 승인 면역은 **서버가 지킨다.** 화면 버튼만 막으면 API 로 그대로 뚫린다.
-      // 여기서는 사람이 눌렀다는 사실이 곧 승인이므로 통과시키되, 기록에 남긴다.
+      /*
+        **쓰기 전에 적는다**(A-7) — 사람의 컴퓨터에 쓰는 일이라 트랜잭션으로 되돌릴 수 없다.
+        적지 못하면 쓰지 않는다(아래 `catch` 가 카드를 놓아 준다). 본문은 싣지 않는다 — 경로·해시·길이만.
+
+        자동 승인 면역은 **서버가 지킨다.** 화면 버튼만 막으면 API 로 그대로 뚫린다.
+        여기서는 사람이 눌렀다는 사실이 곧 승인이므로 통과시키되, 차단을 넘겼다는 줄을 따로 남긴다.
+      */
+      const base = { actorKind: 'human', actorId: userId, targetKind: 'artifact', targetId: editId, ...(turn.runId ? { runId: turn.runId } : {}) } as const
       if (p.safetyBlock) {
-        await this.prisma.auditEvent.create({
-          data: {
-            id: ulid(), actorKind: 'human', actorId: userId,
-            action: 'coding.safety_override', targetKind: 'artifact', targetId: editId,
-            detail: { path: p.path, reason: p.safetyBlock } as any,
-          },
-        })
+        await this.audit.record({ ...base, action: 'coding.safety_override', detail: { path: p.path, reason: p.safetyBlock } })
       }
+      await this.audit.record({
+        ...base, action: 'coding.edit_applied',
+        detail: {
+          sessionId: turn.sessionId, path: p.path,
+          contentSha256: sha256(content), contentChars: content.length, excludedLines: excludeLines.length,
+        },
+      })
       written = await broker.write(p.path, content)
     } catch (e) {
       await this.release(editId)
@@ -1469,15 +1652,18 @@ export class CodeSessionService implements OnModuleInit {
     await this.claim(cmdId)
     let result: Awaited<ReturnType<typeof broker.exec>>
     try {
+      /*
+        **돌리기 전에 적는다**(A-7) — 적지 못하면 돌리지 않는다. 명령 원문·인자 값은 싣지 않는다
+        (토큰이 인자로 들어 있을 수 있다) — 프로그램 이름·인자 수·해시·길이(`auditCommand`). 원문은 카드에 있다.
+      */
+      const base = { actorKind: 'human', actorId: userId, targetKind: 'artifact', targetId: cmdId, ...(turn.runId ? { runId: turn.runId } : {}) } as const
       if (p.safetyBlock) {
-        await this.prisma.auditEvent.create({
-          data: {
-            id: ulid(), actorKind: 'human', actorId: userId,
-            action: 'coding.safety_override', targetKind: 'artifact', targetId: cmdId,
-            detail: { command: p.command, reason: p.safetyBlock } as any,
-          },
-        })
+        await this.audit.record({ ...base, action: 'coding.safety_override', detail: { ...auditCommand(p.command, p.args), reason: p.safetyBlock } })
       }
+      await this.audit.record({
+        ...base, action: 'coding.command_approved',
+        detail: { sessionId: turn.sessionId, ...auditCommand(p.command, p.args) },
+      })
       const [head, ...rest] = p.command.split(/\s+/)
       result = await broker.exec(head, p.args?.length ? p.args : rest)
     } catch (e) {
@@ -1514,6 +1700,21 @@ export class CodeSessionService implements OnModuleInit {
     }
 
     await this.claim(artifactId)
+    /*
+      **부르기 전에 적는다**(A-7) — 바깥 도구가 무엇을 하는지는 우리가 되돌릴 수 없다. 적지 못하면 부르지 않고
+      카드를 놓아 준다. 인자 **값**은 싣지 않는다(비밀이 들어 있을 수 있다) — 이름만. 등록의 헤더·환경값도 없다.
+    */
+    try {
+      await this.audit.record({
+        action: 'coding.mcp_call_approved', actorKind: 'human', actorId: userId,
+        targetKind: 'artifact', targetId: artifactId,
+        ...(turn.runId ? { runId: turn.runId } : {}),
+        detail: { sessionId: turn.sessionId, serverId: server.id, server: server.name, tool: p.tool, argNames: Object.keys(p.args ?? {}) },
+      })
+    } catch (e) {
+      await this.release(artifactId)
+      throw e
+    }
     let result: unknown
     try {
       result = await this.mcp.call(servers, {
@@ -1550,12 +1751,21 @@ export class CodeSessionService implements OnModuleInit {
    * 싶지 않은 호출은 영영 «승인 대기» 로 남았다. 건너뛴 사실은 다음 턴에 모델에게 전해진다.
    */
   async declineMcpCall(turnId: string, artifactId: string, userId: string) {
-    const { artifact } = await this.proposalOf(turnId, userId, artifactId, 'mcp_call', {
+    const { turn, artifact } = await this.proposalOf(turnId, userId, artifactId, 'mcp_call', {
       act: '거절', missing: '건너뛸 MCP 호출을 찾을 수 없습니다.',
     })
-    await this.prisma.artifact.update({
-      where: { id: artifactId },
-      data: { payload: { ...(artifact.payload as object), declined: true, declinedAt: new Date().toISOString() } as any },
+    const p = (artifact.payload ?? {}) as { server?: unknown; serverId?: unknown; tool?: unknown }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.artifact.update({
+        where: { id: artifactId },
+        data: { payload: { ...(artifact.payload as object), declined: true, declinedAt: new Date().toISOString() } as any },
+      })
+      await this.audit.record({
+        action: 'coding.mcp_call_declined', actorKind: 'human', actorId: userId,
+        targetKind: 'artifact', targetId: artifactId,
+        ...(turn.runId ? { runId: turn.runId } : {}),
+        detail: { sessionId: turn.sessionId, serverId: String(p.serverId ?? ''), server: String(p.server ?? ''), tool: String(p.tool ?? '') },
+      }, tx)
     })
     return { turnId, artifactId, declined: true }
   }
@@ -1644,9 +1854,21 @@ export class CodeSessionService implements OnModuleInit {
       throw new UnprocessableEntityException({ code: 'already_applied', message: '이미 실행한 명령입니다.' })
     }
 
-    await this.prisma.artifact.update({
-      where: { id: cmdId },
-      data: { payload: { ...(artifact.payload as object), declined: true, declinedAt: new Date().toISOString() } as any },
+    const p = (artifact.payload ?? {}) as { command?: unknown; args?: unknown }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.artifact.update({
+        where: { id: cmdId },
+        data: { payload: { ...(artifact.payload as object), declined: true, declinedAt: new Date().toISOString() } as any },
+      })
+      await this.audit.record({
+        action: 'coding.command_declined', actorKind: 'human', actorId: userId,
+        targetKind: 'artifact', targetId: cmdId,
+        ...(turn.runId ? { runId: turn.runId } : {}),
+        detail: {
+          sessionId: turn.sessionId,
+          ...auditCommand(String(p.command ?? ''), Array.isArray(p.args) ? p.args.map(String) : undefined),
+        },
+      }, tx)
     })
     return { turnId, cmdId, declined: true }
   }
@@ -1979,20 +2201,47 @@ export class CodeSessionService implements OnModuleInit {
       data.tier = body.mode === 'write' ? 'work' : 'reference'
     }
     if (body.revoked) data.revokedAt = new Date()
+    // 바꿀 것이 없으면 쓰지도 적지도 않는다 — 「바꿨다」는 기록이 아무것도 안 바뀐 줄을 가리키게 된다.
+    if (Object.keys(data).length === 0) {
+      return { id: grant.id, path: grant.path, mode: grant.mode, tier: grant.tier, revokedAt: grant.revokedAt }
+    }
 
-    return this.prisma.localGrant.update({
-      where: { id: grantId }, data,
-      select: { id: true, path: true, mode: true, tier: true, revokedAt: true },
+    /*
+      철회가 섞이면 **철회로 적는다** — 「권한을 바꿨다」 한 줄로 두면 「언제부터 그 폴더에 못 닿았나」를
+      기록에서 못 찾는다. 같은 트랜잭션이다(A-7).
+    */
+    return this.prisma.$transaction(async (tx) => {
+      const saved = await tx.localGrant.update({
+        where: { id: grantId }, data,
+        select: { id: true, path: true, mode: true, tier: true, revokedAt: true },
+      })
+      await this.audit.record({
+        action: body.revoked ? 'grant.revoked' : 'grant.updated', actorKind: 'human', actorId: userId,
+        targetKind: 'grant', targetId: grantId,
+        detail: {
+          sessionId: grant.sessionId, path: saved.path,
+          before: { mode: grant.mode, tier: grant.tier }, after: { mode: saved.mode, tier: saved.tier },
+        },
+      }, tx)
+      return saved
     })
   }
 
-  /** `DELETE /api/grants/:id` — 승인 삭제 */
+  /** `DELETE /api/grants/:id` — 승인 삭제. 기록에는 철회(`grant.revoked`)로, 지웠다는 표시와 함께 남는다. */
   async deleteGrant(grantId: string, userId: string) {
     const grant = await this.prisma.localGrant.findUnique({ where: { id: grantId }, include: { session: true } })
     if (!grant) throw new NotFoundException({ code: 'target_gone', message: '승인을 찾을 수 없습니다.' })
     if (grant.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 삭제할 수 있습니다.' })
 
-    return this.prisma.localGrant.delete({ where: { id: grantId } })
+    return this.prisma.$transaction(async (tx) => {
+      const gone = await tx.localGrant.delete({ where: { id: grantId } })
+      await this.audit.record({
+        action: 'grant.revoked', actorKind: 'human', actorId: userId,
+        targetKind: 'grant', targetId: grantId,
+        detail: { sessionId: grant.sessionId, path: grant.path, mode: grant.mode, tier: grant.tier, deleted: true },
+      }, tx)
+      return gone
+    })
   }
 
   // ===== 내부 메서드 =====
@@ -2080,5 +2329,27 @@ export class CodeSessionService implements OnModuleInit {
     if (at > 0) rows.unshift(rows.splice(at, 1)[0])
     else if (at < 0) rows.unshift({ kind: 'issue', refId: cur })
     return rows
+  }
+}
+
+/** 기록에 싣는 해시 — 같은 본문·명령이었는지는 이것으로 가린다. 원문은 카드(산출물)에 있다. */
+function sha256(text: string): string {
+  return createHash('sha256').update(text).digest('hex')
+}
+
+/**
+ * 명령을 감사 기록에 싣는 모양 — **원문·인자 값은 싣지 않는다.**
+ *
+ * 명령 줄에는 토큰·비밀번호가 인자로 들어 있을 수 있고(`curl -H "Authorization: …"`), 감사 기록은
+ * 팀장 이상이 읽는다. 세션은 개인 소유다(A-10). 그래서 프로그램 이름·인자 수·해시·길이만 — 무엇을
+ * 돌렸는지는 프로그램 이름으로, 같은 명령이었는지는 해시로 가린다.
+ */
+function auditCommand(command: string, args?: string[]): NonNullable<AuditEventInput['detail']> {
+  const parts = command.trim().split(/\s+/).filter(Boolean)
+  return {
+    program: parts[0] ?? '',
+    argCount: args?.length ?? Math.max(0, parts.length - 1),
+    commandSha256: sha256(command),
+    commandChars: command.length,
   }
 }

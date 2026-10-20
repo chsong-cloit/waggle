@@ -13,6 +13,7 @@ import {
 } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { JobsService } from '../jobs/jobs.service.js'
+import { AuditService } from '../safety/audit.service.js'
 
 /** 규칙이 반응하는 순간. 지금 실제로 발화하는 두 곳만 받는다. */
 export type RuleEvent =
@@ -65,6 +66,12 @@ export class RuleRunnerService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jobs: JobsService,
+    /**
+     * 규칙이 이슈를 바꾸면 **감사 기록에도** 남는다(A-7) — 액션과 같은 트랜잭션이라, 기록이 실패하면
+     * 그 규칙의 액션 전부가 없던 일이 되고 실행 이력에는 «실패» 로 남는다. 행위자는 `automation`,
+     * 사람이 아니다(worker 라 요청의 사람도 없다 — 지어내지 않는다).
+     */
+    private readonly audit: AuditService,
   ) {}
 
   onModuleInit(): void {
@@ -171,6 +178,11 @@ export class RuleRunnerService implements OnModuleInit {
               refRuleId: ruleId,
             },
           })
+          await this.audit.record({
+            action: 'rule.applied', actorKind: 'automation', actorId: null,
+            targetKind: 'issue', targetId: issueId,
+            detail: { ruleId, field: a.field, before: shown(before), after: a.value ?? null },
+          }, tx)
           done.push(`${a.field} 를 바꿨습니다`)
           continue
         }
@@ -185,6 +197,12 @@ export class RuleRunnerService implements OnModuleInit {
             field: 'comment', after: { commentId: c.id } as never, refRuleId: ruleId,
           },
         })
+        // 본문은 이슈에 있다 — 기록은 어느 코멘트인지만 가리킨다(활동 이력과 같은 모양).
+        await this.audit.record({
+          action: 'rule.applied', actorKind: 'automation', actorId: null,
+          targetKind: 'issue', targetId: issueId,
+          detail: { ruleId, field: 'comment', before: null, after: { commentId: c.id } },
+        }, tx)
         done.push('코멘트를 남겼습니다')
       }
       return done

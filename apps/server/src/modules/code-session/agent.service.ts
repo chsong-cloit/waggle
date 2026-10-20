@@ -33,7 +33,7 @@ import {
 import { normalizeCommand } from './command.js'
 import { verifyCheck } from './verify.js'
 import { STOPPABLE, stoppedTools, toldKey, untoldStops } from './stop.js'
-import { readStream, type StreamProgress } from './stream.js'
+import { readStream, type StreamProgress } from '../llm/stream.js'
 import { manyArgs } from './many-args.js'
 import { PLAN_ALLOWED, describeContext, toolAllowed, type ToolContext } from './tool-set.js'
 import { readSkillFile } from '../skill/skill-command.js'

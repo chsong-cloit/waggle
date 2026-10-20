@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "start": "node dist/entry/api.js",
     "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput & node --watch dist/entry/api.js",
+    "dev:worker": "tsc -p tsconfig.build.json --watch --preserveWatchOutput & node --watch dist/entry/worker.js",
     "test:e2e": "node test/run-all.mjs"
   },
   "dependencies": {

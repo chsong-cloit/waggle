@@ -434,12 +434,24 @@ console.log('\n⑬ 첨부 펼치기')
     check(turn.status === 200 || turn.status === 201, '턴을 만든다', `받은 것: ${turn.status} ${turn.text?.slice(0, 120)}`)
 
     let state = 'running'
+    let finished = null
+    /**
+     * 도는 동안 본 «쓰이는 중인 답» 중 펼치기 요청 모양인 것. 스텁은 답을 조각으로 흘리지만 금방 끝나서
+     * 쓰이는 중인 답을 **못 볼 수도 있다** — 그래서 «보였다» 는 단언하지 않고 «펼치기 요청은 안 보였다» 만 본다.
+     */
+    let expandShown = null
     for (let i = 0; i < 40 && state === 'running'; i++) {
       await new Promise((r) => setTimeout(r, 500))
       const got = await call(tokens.member, 'GET', `/api/doc-sessions/${session.body.id}`)
-      state = (got.body?.turns ?? []).find((x) => x.id === turn.body.turnId)?.state ?? 'running'
+      finished = (got.body?.turns ?? []).find((x) => x.id === turn.body.turnId) ?? null
+      state = finished?.state ?? 'running'
+      if (typeof finished?.draft === 'string' && /^\s*펼치기\s*:/.test(finished.draft)) expandShown = finished.draft
     }
     check(state === 'done', '펼치기를 거친 턴이 끝난다', `받은 것: ${state}`)
+    check(expandShown === null, '펼치기 요청은 쓰이는 중인 답으로 보이지 않는다', String(expandShown).slice(0, 80))
+    // 쓰이는 중인 답 — 칸은 늘 있고, 턴이 끝나면 비어 있다(최종 답은 실행의 산출물이다).
+    check(!!finished && 'draft' in finished, '턴에 «쓰이는 중인 답» 칸(draft)이 있다', JSON.stringify(Object.keys(finished ?? {})))
+    check(finished?.draft === null, '끝난 턴의 draft 는 null 이다', `받은 것: ${JSON.stringify(finished?.draft)?.slice(0, 80)}`)
 
     const run = await call(tokens.member, 'GET', `/api/runs/${turn.body.runId}`)
     const artifact = (run.body?.artifacts ?? [])[0]
@@ -452,6 +464,32 @@ console.log('\n⑬ 첨부 펼치기')
     const mine = grounds.find((g) => g.kind === 'attachment')
     check(!!mine, '읽은 첨부가 근거로 남는다', JSON.stringify(grounds.map((g) => g.kind)))
     check(/원문도 함께 실렸습니다/.test(String(mine?.quote ?? '')), '펼친 뒤에는 근거가 «원문도 봤다» 로 바뀐다', String(mine?.quote ?? '').slice(0, 160))
+
+    // 진행 판 — 팀 문서 말고도 이슈·첨부를 무엇을 실었는지 실행 단계로 남는다
+    const labels = (run.body?.steps ?? []).map((x) => String(x.label))
+    check(labels.some((l) => l.startsWith('이슈')), '이슈를 무엇을 실었는지 실행 단계에 남는다', JSON.stringify(labels))
+    check(labels.some((l) => /^첨부 \d+건/.test(l)), '첨부를 무엇을 실었는지 실행 단계에 남는다', JSON.stringify(labels))
+
+    // 목록 — 어느 에픽의 세션인지 이름까지 온다(세션마다 에픽을 따로 묻지 않게)
+    const list = await call(tokens.member, 'GET', '/api/doc-sessions')
+    const row = (list.body ?? []).find?.((s) => s.id === session.body.id)
+    check(row?.epicId === epic.id, '문서 세션 목록에 epicId 가 온다', JSON.stringify(row)?.slice(0, 200))
+    check(typeof row?.epicTitle === 'string' && row.epicTitle === epic.title, '문서 세션 목록에 에픽 이름(epicTitle)이 온다', `받은 것: ${row?.epicTitle}`)
+
+    // 이름 바꾸기 — 앞뒤 공백은 지우고, 빈 이름·너무 긴 이름·남의 세션은 막는다
+    const renamed = await call(tokens.member, 'PATCH', `/api/doc-sessions/${session.body.id}`, { title: `  다시 지은 이름 ${stamp}  ` })
+    check(renamed.status === 200 && renamed.body?.title === `다시 지은 이름 ${stamp}` && renamed.body?.id === session.body.id,
+      '문서 세션 이름을 바꾼다 → { id, title } (앞뒤 공백 제거)', `받은 것: ${renamed.status} ${JSON.stringify(renamed.body)}`)
+    const blank = await call(tokens.member, 'PATCH', `/api/doc-sessions/${session.body.id}`, { title: '   ' })
+    check(blank.status === 400, '빈 이름은 400', `받은 것: ${blank.status}`)
+    const tooLong = await call(tokens.member, 'PATCH', `/api/doc-sessions/${session.body.id}`, { title: 'ㄱ'.repeat(201) })
+    check(tooLong.status === 400, '200자 넘는 이름은 400', `받은 것: ${tooLong.status}`)
+    const byOther = await call(tokens.lead, 'PATCH', `/api/doc-sessions/${session.body.id}`, { title: '남이 바꾼 이름' })
+    check(byOther.status === 403 || byOther.status === 404, '남의 문서 세션 이름은 못 바꾼다 (A-10)', `받은 것: ${byOther.status}`)
+    // 닫힌 세션도 이름은 바꾼다 — 끝난 세션일수록 나중에 찾으려고 이름을 고친다.
+    await call(tokens.member, 'POST', `/api/doc-sessions/${session.body.id}/close`)
+    const closedRename = await call(tokens.member, 'PATCH', `/api/doc-sessions/${session.body.id}`, { title: `닫은 뒤 이름 ${stamp}` })
+    check(closedRename.status === 200 && closedRename.body?.title === `닫은 뒤 이름 ${stamp}`, '닫힌 문서 세션도 이름은 바꾼다', `받은 것: ${closedRename.status}`)
   }
 }
 
@@ -556,6 +594,24 @@ console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
   const ctx = await call(tokens.member, 'GET', `/api/sessions/${cs.body?.id}/context`)
   check((ctx.body?.docs ?? []).length === 1 && ctx.body.docs[0].id === deployA, '고정한 문서가 맥락 패널에 뜬다', JSON.stringify(ctx.body?.docs))
   check((ctx.body?.docScope ?? 0) >= 2, '범위 안 문서 수를 알려 준다', `받은 것: ${ctx.body?.docScope}`)
+
+  // ⑦ 코딩 세션 목록 — 에픽 이름과 승인 대기 수가 한 번에 온다
+  const csList = await call(tokens.member, 'GET', '/api/sessions')
+  const csRow = (csList.body ?? []).find?.((s) => s.id === cs.body?.id)
+  check(csRow?.epicTitle === `문서 선별 A ${tag}`, '코딩 세션 목록에 에픽 이름(epicTitle)이 온다', `받은 것: ${csRow?.epicTitle}`)
+  // 이 시험에는 데스크톱 앱이 없어 턴이 카드를 세우지 못한다 — 칸이 있고 0 인 것까지만 본다.
+  check(csRow?.pendingCount === 0, '코딩 세션 목록에 승인 대기 수(pendingCount)가 온다 — 카드가 없으면 0', `받은 것: ${csRow?.pendingCount}`)
+  check((csList.body ?? []).every?.((s) => typeof s.pendingCount === 'number' && 'epicTitle' in s), '목록의 모든 행에 pendingCount · epicTitle 이 있다')
+
+  // ⑧ 코딩 세션 이름 바꾸기 — 문서 세션과 같은 규칙
+  const csRenamed = await call(tokens.member, 'PATCH', `/api/sessions/${cs.body?.id}`, { title: `  고친 이름 ${tag} ` })
+  check(csRenamed.status === 200 && csRenamed.body?.title === `고친 이름 ${tag}`, '코딩 세션 이름을 바꾼다 (앞뒤 공백 제거)', `받은 것: ${csRenamed.status} ${JSON.stringify(csRenamed.body)?.slice(0, 160)}`)
+  const csBlank = await call(tokens.member, 'PATCH', `/api/sessions/${cs.body?.id}`, { title: '' })
+  check(csBlank.status === 400, '코딩 세션 — 빈 이름은 400', `받은 것: ${csBlank.status}`)
+  const csOther = await call(tokens.lead, 'PATCH', `/api/sessions/${cs.body?.id}`, { title: '남이 바꾼 이름' })
+  check(csOther.status === 403 || csOther.status === 404, '남의 코딩 세션 이름은 못 바꾼다 (A-10)', `받은 것: ${csOther.status}`)
+  const csAfter = (await call(tokens.member, 'GET', '/api/sessions')).body?.find?.((s) => s.id === cs.body?.id)
+  check(csAfter?.title === `고친 이름 ${tag}`, '바꾼 이름이 목록에 보인다', `받은 것: ${csAfter?.title}`)
 }
 
 /* ── ⑮ 바깥 도구 — MCP 로 팀 문서를 읽고 쓴다 ─────────────────────────── */

@@ -20,9 +20,17 @@ import { z } from 'zod'
 export const AuditActorKind = z.enum(['human', 'ai', 'automation', 'system'])
 export type AuditActorKind = z.infer<typeof AuditActorKind>
 
-/** 무엇에 했나 — `target_id` 가 가리키는 표. */
+/**
+ * 무엇에 했나 — `target_id` 가 가리키는 표.
+ *
+ * `issue` 는 이슈(코딩 세션이 옮겨 적은 코멘트·전이·완료 조건, 자동화 규칙이 바꾼 칸),
+ * `grant` 는 로컬 폴더 승인(`local_grant`), `session` 은 세션(`work_session`) — 세션 하나에 걸린
+ * 행위(격리 트리 정리·체크포인트 되돌리기·프로세스 띄우기)처럼 따로 가리킬 행이 없는 것이다.
+ * 세션은 개인 소유라(A-10) 기록에는 id 와 개수·경로만 남는다 — 대화·파일 내용은 싣지 않는다.
+ */
 export const AuditTargetKind = z.enum([
   'doc', 'skill', 'mcp_server', 'user', 'access_token', 'project', 'rule', 'run', 'artifact',
+  'issue', 'grant', 'session',
 ])
 export type AuditTargetKind = z.infer<typeof AuditTargetKind>
 
@@ -69,6 +77,8 @@ export const AUDIT_ACTION_TARGET = {
   'rule.created': 'rule',
   'rule.updated': 'rule',
   'rule.deleted': 'rule',
+  // 규칙이 이슈를 바꿨다 — 액션 하나에 한 줄(`automation/rule-runner.service.ts`, 행위자 `automation`)
+  'rule.applied': 'issue',
 
   // ── 프로젝트 설정 (`work/project.service.ts` · `status.service.ts` · `workflow.service.ts`)
   'project.created': 'project',
@@ -78,7 +88,30 @@ export const AUDIT_ACTION_TARGET = {
 
   // ── 실행
   'sandbox.requested': 'run',        // 사람이 누른 격리 실행 — 실행 **전**에 적는다(`llm/run.service.ts`)
-  'coding.safety_override': 'artifact', // 안전 차단이 걸린 변경·명령을 사람이 눌러 통과시켰다(코딩 세션)
+
+  // ── 코딩 세션 — 사람이 누른 승인 카드 (`code-session/code-session.service.ts`)
+  //    바깥 일(브로커 쓰기·명령·MCP 호출)은 행위 **전**에, DB 쓰기는 같은 트랜잭션에 적는다.
+  //    명령 원문·인자 값·MCP 인자 값·파일 본문은 싣지 않는다 — 프로그램 이름·해시·길이·개수·경로만.
+  'coding.safety_override': 'artifact', // 안전 차단이 걸린 변경·명령을 사람이 눌러 통과시켰다
+  'coding.edit_applied': 'artifact',    // 제안된 변경을 파일에 썼다
+  'coding.command_approved': 'artifact',
+  'coding.command_declined': 'artifact',
+  'coding.mcp_call_approved': 'artifact',
+  'coding.mcp_call_declined': 'artifact',
+  'coding.plan_approved': 'artifact',
+  'coding.plan_rejected': 'artifact',
+  'coding.process_started': 'session',  // 끝나지 않는 프로세스를 띄웠다 — 제안 카드로든 직접이든
+  'coding.issue_comment_applied': 'issue',
+  'coding.issue_transition_applied': 'issue',
+  'coding.dod_applied': 'issue',
+  'coding.checkpoint_reverted': 'session',
+  'coding.worktree_applied': 'session', // 격리 트리의 변경을 사람의 트리로 옮기고 정리했다
+  'coding.worktree_discarded': 'session',
+
+  // ── 로컬 폴더 승인 (`code-session/code-session.service.ts`) — 경로·권한만
+  'grant.created': 'grant',          // 승인 · 새 세션이 앞 세션의 승인을 물려받은 것도
+  'grant.updated': 'grant',          // 읽기 ↔ 쓰기
+  'grant.revoked': 'grant',          // 철회 · 지우기(`detail.deleted`)
 } as const satisfies Record<string, AuditTargetKind>
 
 export type AuditAction = keyof typeof AUDIT_ACTION_TARGET

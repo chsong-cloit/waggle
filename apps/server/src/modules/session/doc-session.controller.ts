@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, Req, Query } from '@nestjs/common'
+import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Req, Query } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { DocSessionService } from './doc-session.service.js'
 
@@ -17,9 +17,16 @@ export class DocSessionController {
     return this.sessions.list((req as any).userId as string, kind)
   }
 
+  /** 각 턴에 `draft` — 도는 동안 지금까지 쓰인 답(끝나면 `null`). 최종 답은 실행의 산출물이다. */
   @Get(':id')
   async get(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.sessions.get(id, (req as any).userId as string)
+  }
+
+  /** 이름 바꾸기 — `{ title }` → `{ id, title }`. 코딩 세션과 같은 규칙(앞뒤 공백 제거 · 빈 값·200자 넘음은 400). */
+  @Patch(':id')
+  async rename(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { title?: unknown }) {
+    return this.sessions.rename(id, (req as any).userId as string, body?.title)
   }
 
   @Post(':id/turns')

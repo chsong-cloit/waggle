@@ -30,6 +30,8 @@ import {
   setPinnedDocs,
 } from '../llm/doc-selector.js'
 import { reportLabel } from '../llm/doc-context.js'
+import { DraftWriter } from './draft.js'
+import { sessionTitle } from './session-title.js'
 
 /** 앞 턴을 몇 개까지 기억하나. 전부 실으면 세션이 길어질수록 창이 먼저 찬다. */
 const HISTORY_TURNS = 6
@@ -90,19 +92,48 @@ export class DocSessionService implements OnModuleInit {
     const sessions = await this.prisma.workSession.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      select: { id: true, title: true, kind: true, closedAt: true, createdAt: true, _count: { select: { turns: true } } },
+      select: {
+        id: true, title: true, kind: true, epicId: true, closedAt: true, createdAt: true,
+        _count: { select: { turns: true } },
+      },
     })
 
-    // 지금 도는 세션이 어느 것인지 목록이 말한다 — 하나씩 열어 보게 하지 않는다.
-    // 세션마다 세지 않고 한 번에 모아 온다.
+    // 지금 도는 세션이 어느 것인지 · 어느 에픽의 것인지 목록이 말한다 — 하나씩 열어 보게 하지 않는다.
+    // 세션마다 묻지 않고 한 번에 모아 온다.
     if (sessions.length === 0) return []
-    const running = await this.prisma.sessionTurn.findMany({
-      where: { sessionId: { in: sessions.map((s) => s.id) }, state: 'running' },
-      select: { sessionId: true },
-      distinct: ['sessionId'],
-    })
+    const epicIds = [...new Set(sessions.map((s) => s.epicId).filter((x): x is string => !!x))]
+    const [running, epics] = await Promise.all([
+      this.prisma.sessionTurn.findMany({
+        where: { sessionId: { in: sessions.map((s) => s.id) }, state: 'running' },
+        select: { sessionId: true },
+        distinct: ['sessionId'],
+      }),
+      epicIds.length > 0
+        ? this.prisma.issue.findMany({ where: { id: { in: epicIds } }, select: { id: true, title: true } })
+        : Promise.resolve([]),
+    ])
     const hot = new Set(running.map((r) => r.sessionId))
-    return sessions.map((s) => ({ ...s, running: hot.has(s.id) }))
+    const epicTitle = new Map(epics.map((e) => [e.id, e.title]))
+    return sessions.map((s) => ({
+      ...s,
+      running: hot.has(s.id),
+      // 에픽이 없거나(옛 세션) 사라졌으면 비운다 — 지어낸 이름을 채우지 않는다.
+      epicTitle: s.epicId ? (epicTitle.get(s.epicId) ?? null) : null,
+    }))
+  }
+
+  /**
+   * `PATCH /api/doc-sessions/:id` — **이름 바꾸기.** 코딩 세션과 같은 규칙(`sessionTitle`).
+   *
+   * 닫힌 세션도 이름은 바꾼다 — 닫힘은 «더 시키지 않는다» 이지 «목록에서 고칠 수 없다» 가 아니다.
+   * 다 끝난 세션일수록 나중에 찾으려고 이름을 고친다.
+   */
+  async rename(id: string, userId: string, raw: unknown) {
+    const title = sessionTitle(raw)
+    const session = await this.prisma.workSession.findUnique({ where: { id }, select: { ownerId: true } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 이름을 바꿀 수 있습니다.' })
+    return this.prisma.workSession.update({ where: { id }, data: { title }, select: { id: true, title: true } })
   }
 
   async get(id: string, userId: string) {
@@ -138,8 +169,10 @@ export class DocSessionService implements OnModuleInit {
       `cancelled` 로 덮는다. 턴이 멈춰진 뒤에는 도는 쪽(`runTurn`)이 턴도 실행도 끝내지
       않는다 — 실행의 끝은 여기서 `cancelled` 로 적는다.
     */
+    // 쓰이던 답(`draft`)도 함께 비운다 — 멈춘 턴 아래 반쯤 쓴 글이 답처럼 남지 않게. 도는 쪽은
+    // 다음에 적으려다 턴이 멈춘 것을 알고 모델 호출을 끊는다(`DraftWriter`).
     const moved = await this.prisma.sessionTurn.updateMany({
-      where: { id: turnId, sessionId: id, state: 'running' }, data: { state: 'cancelled' },
+      where: { id: turnId, sessionId: id, state: 'running' }, data: { state: 'cancelled', draft: null },
     })
     if (moved.count === 0) {
       throw new UnprocessableEntityException({ code: 'turn_not_running', message: '실행 중인 턴만 중단할 수 있습니다.' })
@@ -354,6 +387,13 @@ export class DocSessionService implements OnModuleInit {
     /** 이번 요청이 스킬로 풀렸나 — 그러면 앞에서 쓰던 스킬은 다시 싣지 않는다. */
     isSkill: boolean,
   ): Promise<void> {
+    /**
+     * **답은 쓰이는 대로 DB 에 적는다**(`session_turn.draft`) — 이 턴은 worker 에서 돌고, 화면은 api 를
+     * 묻는다. 적으려는데 턴이 더는 도는 중이 아니면(사람이 «멈춤») 모델 호출을 끊는다.
+     */
+    const stop = new AbortController()
+    const draft = new DraftWriter((text) => this.writeDraft(turnId, text), { onStopped: () => stop.abort() })
+    const onText = (text: string) => draft.push(text)
     try {
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId } })
       if (!session) throw new Error('세션이 사라졌습니다.')
@@ -376,7 +416,14 @@ export class DocSessionService implements OnModuleInit {
         expandMax: loadConfig().DOC_EXPAND_MAX,
       })
       await this.runs.recordStep(runId, reportLabel(docs.report), docs.report)
-      const base = await this.buildSections(session.epicId, prompt, sessionId, docs.sections)
+      /*
+        **이슈도 무엇을 실었는지 남긴다** — 팀 문서와 같은 자리(실행 단계)·같은 말투로. 남기지 않으면
+        진행 판에는 팀 문서만 보이고, 「WGL-4 는 왜 몰랐지」를 사람이 확인할 곳이 없다(A-9).
+        `loaded` 칸은 쓰지 않는다 — 화면의 팀 문서 보고(`DocReport`)가 그 칸을 문서로 읽는다.
+      */
+      const issues = await this.issueContext(session.epicId, sessionId)
+      if (issues.label) await this.runs.recordStep(runId, issues.label, issues.detail)
+      const base = this.buildSections(session.epicId, prompt, docs.sections, issues.sections)
 
       /**
        * **자기가 만든 그래프를 본다.**
@@ -397,6 +444,11 @@ export class DocSessionService implements OnModuleInit {
        * 원문은 여기 없다. 모델이 「요약만으로는 모르겠다」고 말하면 그때 싣는다(아래).
        */
       const catalog = await this.digests.catalogFor({ sessionId, epicId: session.epicId }, DIGEST_LIST_LIMIT)
+      if (catalog.rows.length > 0) {
+        await this.runs.recordStep(runId, `첨부 ${catalog.rows.length}건 — 요약만 실림`, {
+          attachments: catalog.rows.map((r) => ({ id: r.id, summaryState: r.summaryState })),
+        })
+      }
       /** 격리 실행기에 실려 가는 것은 **이 세션에 올린 파일**뿐이다 — 문서 첨부는 가지 않는다. */
       const dataCount = await this.prisma.attachment.count({ where: { sessionId } })
 
@@ -405,11 +457,10 @@ export class DocSessionService implements OnModuleInit {
       const rule = [docs.rule, catalog.rule].filter(Boolean).join('\n\n')
       // 그림에 무슨 일이 있었는지는 **이 호출의 답과 함께** 받는다. 서비스에 남겨 두면
       // 겹친 남의 턴 주석이 내 답 아래 붙는다.
-      let { text: answer, visionNote } = await this.runs.callLlmWithNote(
+      let { text: answer, visionNote } = await this.runs.streamLlmWithNote(
         userId,
         this.composePrompt({ history, skill, sections, prompt, rule, expanded: '', dataCount, images: images.length }),
-        undefined,
-        images,
+        { images, onText, signal: stop.signal },
       )
 
       /**
@@ -439,15 +490,15 @@ export class DocSessionService implements OnModuleInit {
         }
         const withOpened = [...images, ...opened.images]
         const nothing = !opened.text && docOpened.sections.length === 0
-        ;({ text: answer, visionNote } = await this.runs.callLlmWithNote(
+        // 같은 자리에 이어 적는다 — 첫 호출의 답은 펼치기 요청이라 적힌 것이 없다(`draftToShow`).
+        ;({ text: answer, visionNote } = await this.runs.streamLlmWithNote(
           userId,
           this.composePrompt({
             history, skill, sections, prompt, rule: '',
             expanded: opened.text || (nothing ? '(요청한 원문을 싣지 못했습니다 — 요약만으로 답하세요.)' : ''),
             dataCount, images: withOpened.length,
           }),
-          undefined,
-          withOpened,
+          { images: withOpened, onText, signal: stop.signal },
         ))
         expandNote = [opened.note, docOpened.note].filter(Boolean).join(' ')
 
@@ -491,7 +542,8 @@ export class DocSessionService implements OnModuleInit {
     } catch (err) {
       // **세션을 닫지 않는다.** 만들어내는 턴만 실패로 두고 나머지는 그대로 산다(NFR-4).
       const reason = String(err instanceof Error ? err.message : err)
-      this.logger.warn(`턴 ${turnId} 실패: ${reason}`)
+      // 사람이 멈춰서 우리가 끊은 호출이면 실패가 아니다 — 턴은 이미 `cancelled` 다(아래 `finishTurn` 은 아무것도 안 바꾼다).
+      if (!stop.signal.aborted) this.logger.warn(`턴 ${turnId} 실패: ${reason}`)
       // 기록 쓰기마저 실패하면(DB 가 내려갔다) 턴은 «도는 중»으로 남는다 — 적어도 로그에는 남긴다.
       try {
         if (await this.finishTurn(turnId, 'failed')) await this.runs.failRun(runId, reason)
@@ -499,6 +551,16 @@ export class DocSessionService implements OnModuleInit {
         this.logger.error(`턴 ${turnId} 의 실패를 기록하지 못했습니다: ${String(e)}`)
       }
     } finally {
+      /*
+        쓰이던 답은 턴이 끝나면 **비어 있어야 한다.** 끝내는 쓰기(`finishTurn`·멈춤)가 함께 비우지만,
+        그 쓰기를 못 한 길(위에서 기록마저 실패)도 있다 — 적은 적이 있으면 한 번 더 비운다.
+        도는 중인 턴은 건드리지 않는다: 그 턴의 상태는 복구(`recoverTurns`)가 닫으며 비운다.
+      */
+      if (draft.wrote) {
+        await this.prisma.sessionTurn.updateMany({
+          where: { id: turnId, state: { not: 'running' }, NOT: { draft: null } }, data: { draft: null },
+        }).catch(() => undefined)
+      }
       // 화면이 4초 폴링을 기다리지 않고 바로 따라오게.
       await this.sse.emit(userId, 'session', { sessionId, turnId }).catch(() => undefined)
     }
@@ -508,10 +570,29 @@ export class DocSessionService implements OnModuleInit {
    * 도는 턴을 끝낸다 — **아직 `running` 일 때만.** 바꿨으면 `true`.
    *
    * 멈춘 턴(`cancelled`)을 뒤늦게 돌아온 답이 `done`·`failed` 로 덮지 않게 한다.
+   * 쓰이던 답(`draft`)도 같은 쓰기로 비운다 — 최종 답은 이미 산출물로 남았거나(완료) 없다(실패).
    */
   private async finishTurn(turnId: string, state: 'done' | 'failed'): Promise<boolean> {
-    const r = await this.prisma.sessionTurn.updateMany({ where: { id: turnId, state: 'running' }, data: { state } })
+    const r = await this.prisma.sessionTurn.updateMany({ where: { id: turnId, state: 'running' }, data: { state, draft: null } })
     return r.count > 0
+  }
+
+  /**
+   * 쓰이는 중인 답을 적는다 — **도는 턴에만.** 적었으면 `true`.
+   *
+   * 멈춘 턴에는 적지 않는다. 확인과 쓰기 사이에 멈춤이 끼어들 틈이 없게 조건을 건 쓰기 하나로 한다.
+   *
+   * **못 적어도 턴을 죽이지 않는다.** 쓰이는 중인 글은 보여 주는 편의이고, 답은 끝에 산출물로 남는다 —
+   * DB 가 한 번 늦게 답한 것으로 모델 호출을 끊으면 사람은 다 된 답을 잃는다. 다음 조각에서 다시 적는다.
+   */
+  private async writeDraft(turnId: string, text: string): Promise<boolean> {
+    try {
+      const r = await this.prisma.sessionTurn.updateMany({ where: { id: turnId, state: 'running' }, data: { draft: text } })
+      return r.count > 0
+    } catch (e) {
+      this.logger.warn(`턴 ${turnId} 의 쓰이는 중인 답을 적지 못했습니다: ${String(e)}`)
+      return true
+    }
   }
 
   private async stillRunning(turnId: string): Promise<boolean> {
@@ -569,12 +650,9 @@ export class DocSessionService implements OnModuleInit {
     ].filter(Boolean).join('\n')
   }
 
-  /** 근거 목록 — 사용자가 적은 것 + 고른 팀 문서 절(`selectDocContext`) + 에픽 하위 이슈. */
-  private async buildSections(epicId: string | null, prompt: string, sessionId: string, docSections: Section[]): Promise<Section[]> {
-    const out: Section[] = [userInstructionSection(epicId ?? 'session', prompt)]
-    out.push(...docSections)
-    out.push(...(await this.issueSections(epicId, sessionId)))
-    return out
+  /** 근거 목록 — 사용자가 적은 것 + 고른 팀 문서 절(`selectDocContext`) + 에픽 하위 이슈(`issueContext`). */
+  private buildSections(epicId: string | null, prompt: string, docSections: Section[], issueSections: Section[]): Section[] {
+    return [userInstructionSection(epicId ?? 'session', prompt), ...docSections, ...issueSections]
   }
 
   /** 바로 앞 요청 둘 — 이어 묻기(「그거 더 자세히」)가 무엇에 대한 것인지 문서를 고를 때 쓴다. */
@@ -624,21 +702,38 @@ export class DocSessionService implements OnModuleInit {
    *
    * **고른 것이 있으면 그것만** 싣는다(F-08 ②). 줄기에 이슈가 서른 개면 전부 싣는
    * 것이 오히려 맥락을 흐린다 — 좁히는 것은 사람이 정한다.
+   *
+   * 무엇을 실었는지도 함께 돌려준다 — 실행 단계 한 줄(`label`)과 그 아래 목록(`detail`).
+   * 말투는 팀 문서 보고(`reportLabel` — 「팀 문서 12건 중 실린 3건」)를 따른다. 에픽 없는 세션은
+   * 이슈를 싣지 않으므로 남길 줄도 없다(`label: null`).
    */
-  private async issueSections(epicId: string | null, sessionId: string): Promise<Section[]> {
-    if (!epicId) return []
-    const picked = await this.prisma.contextItem.findMany({
-      where: { sessionId, kind: 'issue', excluded: false },
-      select: { refId: true },
-    })
+  private async issueContext(epicId: string | null, sessionId: string): Promise<{
+    sections: Section[]
+    label: string | null
+    detail: { total: number; picked: boolean; issues: Array<{ id: string; key: string }> } | null
+  }> {
+    if (!epicId) return { sections: [], label: null, detail: null }
     // 고른 것도 **이 에픽 안에서만** 싣는다 — 고른 뒤에 다른 에픽으로 옮겨 간 이슈는 범위 밖이다(A-9).
     const inScope = { epicId, archived: false, level: { not: 'epic' } }
+    const [picked, total] = await Promise.all([
+      this.prisma.contextItem.findMany({ where: { sessionId, kind: 'issue', excluded: false }, select: { refId: true } }),
+      this.prisma.issue.count({ where: inScope }),
+    ])
     const issues = await this.prisma.issue.findMany({
       where: picked.length > 0 ? { id: { in: picked.map((p) => p.refId) }, ...inScope } : inScope,
       select: { id: true, key: true, title: true, descript: true, dod: true },
       orderBy: { key: 'asc' },
       take: 30,
     })
+    return {
+      sections: this.issueSections(issues),
+      label: total === 0 ? '이슈 — 범위 안에 이슈가 없습니다' : `이슈 ${total}건 중 실린 ${issues.length}건`,
+      detail: { total, picked: picked.length > 0, issues: issues.map((i) => ({ id: i.id, key: i.key })) },
+    }
+  }
+
+  /** 이슈 한 건 = 근거 절 하나. 설명과 완료 조건을 싣는다. */
+  private issueSections(issues: Array<{ id: string; key: string; title: string; descript: string | null; dod: unknown }>): Section[] {
     return issues.map((i) => {
       const dod = (Array.isArray(i.dod) ? i.dod : []) as Array<{ text?: string; checked?: boolean }>
       const lines = [i.descript?.trim() || '(설명 없음)']

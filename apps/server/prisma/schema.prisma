@@ -802,6 +802,12 @@ model SessionTurn {
   /// 루프가 도구 호출 경계에서 이걸 읽어 접힌 도구를 아예 안 싣는다. 부탁으로 두면
   /// 모델이 「한 번만 더」 하고 계속 도는 것을 사람이 볼 수밖에 없다.
   stopped   Json?
+  /// **도는 동안 지금까지 쓰인 답 글** — 문서 세션 턴만 쓴다.
+  ///
+  /// 턴은 worker 에서 돌고 화면은 api 를 묻는다 — 두 프로세스는 메모리를 나누지 않으므로
+  /// 쓰이는 중인 답이 보이려면 DB 에 있어야 한다. worker 가 모델 답을 받는 동안 주기적으로
+  /// 적고(`session/draft.ts`), 턴이 끝나면(완료·실패·멈춤) 비운다. 최종 답은 산출물(`note`)이다.
+  draft     String?
   createdAt DateTime @default(now()) @map("created_at")
 
   session WorkSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
