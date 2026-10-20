@@ -83,6 +83,12 @@ export class DocController {
     return this.docs.reject(id, userId, user?.role ?? 'member', body?.reason)
   }
 
+  /** `POST /api/docs/:id/withdraw` — 검토 요청 취소 (검토를 요청한 사람만 · 검토 중일 때만) */
+  @Post('docs/:id/withdraw')
+  async withdraw(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.docs.withdraw(id, (req as any).userId as string)
+  }
+
   /** `GET /api/docs/:id/diff` — 수정본 대조 */
   @Get('docs/:id/diff')
   async diff(@Req() req: FastifyRequest, @Param('id') id: string) {

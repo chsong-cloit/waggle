@@ -8,27 +8,28 @@ import { AttachmentDigestService } from '../attachment/attachment-digest.service
 // 형식 짐작은 첨부 모듈 한 곳에 있다 — 이슈 첨부와 문서 첨부가 같은 파일을 다르게 부르지 않게.
 import { guessMime } from '../attachment/mime.js'
 import { canSeeDoc, visibleDocWhere } from '../llm/grounding.js'
-import { josa, type AuditAction, type AuditEventInput } from '@waggle/contracts'
+import { josa } from '@waggle/contracts'
 import { AuditService } from '../safety/audit.service.js'
 import { DocDigestService } from './doc-digest.service.js'
 import { searchDocs } from './doc-search.js'
 import { decomposeSections } from './doc-sections.js'
-
-/**
- * 쓰기와 **같은 트랜잭션**에 남길 감사 기록 — 바깥 도구(MCP)가 문서를 쓸 때 넘긴다.
- *
- * 쓰기 뒤에 따로 적으면 「기록 실패 = 행위 실패」(A-7)가 거꾸로 된다: 문서는 이미 생겼는데
- * 도구는 실패를 돌려주고, 바깥 AI 는 다시 불러 **같은 문서를 하나 더** 만든다.
- */
-export interface DocAudit {
-  actorKind: 'human' | 'ai'
-  actorId: string
-  action: AuditAction
-  detail: Record<string, unknown>
-}
+// 감사 기록 한 줄을 만드는 규칙(개인 문서는 제목을 싣지 않는다)은 그 파일 하나에 있다.
+import { docEvent, type DocAudit } from './doc-audit.js'
 
 /** 검토 중 — 이 상태의 본문은 팀장이 보고 있는 그 본문이라 고칠 수 없다. */
 const REVIEW = 'review'
+
+/**
+ * **검토가 끝나거나 거둬졌을 때 돌아갈 상태** — 승인본이 있으면 팀 문서, 없으면 개인 문서.
+ *
+ * 반려와 검토 요청 취소가 같은 규칙을 쓴다. 검토 요청은 `personal → review`(처음 올림)와
+ * `team → review`(수정본) 둘뿐이고, 승인본은 승인할 때만 생기므로 «승인본이 있나» 가 곧
+ * «요청 전에 무엇이었나» 다. 개정본을 돌려보낼 때 문서 전체가 개인 문서로 떨어지면 안 된다 —
+ * 다른 사람이 못 열고(404), 멀쩡한 승인본이 아무의 AI 에도 안 실린다.
+ */
+function outOfReview(doc: { currentSnapshotId: string | null }): 'team' | 'personal' {
+  return doc.currentSnapshotId ? 'team' : 'personal'
+}
 
 /**
  * 팀 문서 서비스 — `knowledge` 화면(R-29~R-33).
@@ -133,7 +134,8 @@ export class DocService {
           state: 'personal',
         },
       })
-      if (audit) await this.audit.record(docEvent(made.id, audit), tx)
+      // 새 문서는 늘 개인 문서다 — 바깥 도구가 넘긴 제목은 기록에 남지 않는다(`docEvent`).
+      if (audit) await this.audit.record(docEvent(made, audit), tx)
       return made
     })
     return { id: doc.id, title: doc.title, state: doc.state, version: doc.version }
@@ -282,14 +284,16 @@ export class DocService {
     if (body.content !== undefined) data.body = body.content
     data.version = version + 1
 
+    const title = (data.title as string | undefined) ?? doc.title
     const done = await this.prisma.$transaction(async (tx) => {
       const r = await tx.doc.updateMany({ where: { id, version, state: { not: REVIEW } }, data })
       if (r.count === 0) return false
-      if (audit) await this.audit.record(docEvent(id, audit), tx)
+      // 바뀐 제목으로 남긴다 — 승인본이 있는 문서일 때만(`docEvent`).
+      if (audit) await this.audit.record(docEvent({ ...doc, title }, audit), tx)
       return true
     })
     if (!done) return this.lost(id)
-    return { id, title: (data.title as string | undefined) ?? doc.title, version: version + 1 }
+    return { id, title, version: version + 1 }
   }
 
   /**
@@ -309,8 +313,9 @@ export class DocService {
       await tx.attachment.deleteMany({ where: { docId: id } })
       const gone = await tx.doc.deleteMany({ where: { id } })
       if (gone.count === 0) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-      // 문서 행은 사라져도 기록은 남는다 — 「누가 언제 무엇을 지웠나」는 제목으로 답한다.
-      await this.audit.record(docEvent(id, {
+      // 문서 행은 사라져도 기록은 남는다 — 「누가 언제 무엇을 지웠나」는 팀 문서면 제목으로,
+      // 개인 문서면 id 로만 답한다(제목은 주인만 보던 것이다 — `docEvent`).
+      await this.audit.record(docEvent(doc, {
         actorKind: 'human', actorId: userId, action: 'doc.deleted',
         detail: { title: doc.title, state: doc.state, attachments: rows.length },
       }), tx)
@@ -360,7 +365,8 @@ export class DocService {
       const r = await tx.doc.updateMany({ where: { id, state: doc.state, version: doc.version }, data: { state: REVIEW } })
       if (r.count === 0) return false
       // 화면에서 누른 것은 사람이, 바깥 도구가 부른 것은 그 토큰의 AI 가 — 같은 행위명이다.
-      await this.audit.record(docEvent(id, audit ?? {
+      // 처음 올리는 개인 문서는 아직 승인본이 없다 — 제목은 남지 않는다(`docEvent`).
+      await this.audit.record(docEvent(doc, audit ?? {
         actorKind: 'human', actorId: userId, action: 'doc.review_requested',
         detail: { title: doc.title, from: doc.state, version: doc.version },
       }), tx)
@@ -491,7 +497,8 @@ export class DocService {
         })
       }
       // 팀 지식이 되는 순간이다(A-8) — 기록이 실패하면 승인본도 생기지 않는다.
-      await this.audit.record(docEvent(id, {
+      // 이 트랜잭션에서 승인본이 생기므로 팀 문서로 적는다(제목을 남긴다).
+      await this.audit.record(docEvent({ ...doc, currentSnapshotId: snapshotId }, {
         actorKind: 'human', actorId: approverId, action: 'doc.approved',
         detail: { title: doc.title, snapshotId, previousSnapshotId: doc.currentSnapshotId, version: doc.version },
       }), tx)
@@ -539,10 +546,10 @@ export class DocService {
      * 것의 **개정본**을 반려하면 문서 전체가 작성자의 개인 문서로 떨어졌다 — 다른 사람은
      * 열 수 없게 되고(404), 승인본이 멀쩡히 있는데 아무의 AI 에도 안 실렸다.
      *
-     * 승인본이 있으면 `team` 으로 돌린다. 반려된 수정본은 본문(`body`)에 그대로 남아
+     * 승인본이 있으면 팀 문서로 돌린다(`outOfReview`). 반려된 수정본은 본문(`body`)에 그대로 남아
      * 작성자가 고쳐 다시 올리거나 「수정본 버리기」로 버린다.
      */
-    const next = doc.currentSnapshotId ? 'team' : 'personal'
+    const next = outOfReview(doc)
 
     /*
       **사유를 남긴다.** 화면은 「사유가 이력에 남는다」고 약속한다(시안 Know5).
@@ -555,7 +562,7 @@ export class DocService {
     const done = await this.prisma.$transaction(async (tx) => {
       const r = await tx.doc.updateMany({ where: { id, state: REVIEW, version: doc.version }, data: { state: next } })
       if (r.count === 0) return false
-      await this.audit.record(docEvent(id, { actorKind: 'human', actorId: rejecterId, action: 'doc.rejected', detail: { reason: why } }), tx)
+      await this.audit.record(docEvent(doc, { actorKind: 'human', actorId: rejecterId, action: 'doc.rejected', detail: { reason: why } }), tx)
       return true
     })
     if (!done) {
@@ -563,6 +570,61 @@ export class DocService {
     }
 
     await this.after('작성자 알림', id, () => this.notifyAuthor(doc.id, doc.title, doc.authorId, 'rejected', why))
+    await this.after('승인 요청 정리', id, () => this.closeRequests(id))
+    return { id, state: next }
+  }
+
+  /**
+   * `POST /api/docs/:id/withdraw` — **검토 요청 취소.** 검토를 요청한 사람이 요청을 거둔다.
+   *
+   * 검토 중에는 본문·첨부·수정본 버리기가 잠긴다(`unlocked`). 거둘 길이 없으면 오타 하나를
+   * 고치려 해도 팀장의 승인·반려를 기다려야 했다. 거두면 요청 전 상태로 돌아간다 — 승인본이
+   * 있으면 팀 문서(고친 본문은 그대로 남아 다시 「변경 승인 요청」을 할 수 있다), 없으면 개인 문서.
+   *
+   * 거두는 것은 승격이 아니다(A-6 면역 목록 밖) — 팀 지식은 바뀌지 않는다. 승인본에는 손대지
+   * 않는다(A-8): 바꾸는 것은 문서의 상태 하나다.
+   *
+   * **«요청한 사람» 은 작성자다.** 검토 요청(`promote`)은 작성자만 할 수 있고(화면 · 바깥 도구의
+   * `request_review` 가 같은 `promote` 를 탄다), 작성자는 만든 뒤 바뀌지 않는다. 그래서 따로 적어
+   * 둔 칸 없이 `authorId` 로 판정한다. 바깥 도구(MCP)에는 열지 않는다 — 거두는 것은 화면에서 사람이 한다.
+   *
+   * 거절은 둘 다 422 다(기획서 knowledge §4 K-1) — 검토 중이 아니면, 요청한 사람이 아니면.
+   */
+  async withdraw(id: string, userId: string) {
+    const doc = await this.visible(id, userId)
+    if (doc.state !== REVIEW) {
+      throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 중인 문서가 아닙니다.' })
+    }
+    if (doc.authorId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '검토를 요청한 사람만 취소할 수 있습니다.' })
+    }
+
+    const next = outOfReview(doc)
+
+    /*
+      «검토 중 · 이 판» 일 때만 되돌린다 — 반려와 같은 조건부 쓰기다. 같은 순간 팀장이 승인·반려했으면
+      이쪽은 0행이다. 판까지 거는 이유: 그사이 승인 → 고침 → 다시 요청이 지나가면 상태는 다시 «검토 중»
+      인데 승인본이 생겨 있다 — 위에서 읽은 대로 개인 문서로 돌리면 팀 문서가 사라진다.
+
+      기록은 같은 트랜잭션이다(A-7 — 기록 실패 = 행위 실패).
+    */
+    const done = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.doc.updateMany({ where: { id, state: REVIEW, version: doc.version }, data: { state: next } })
+      if (r.count === 0) return false
+      await this.audit.record(docEvent(doc, {
+        actorKind: 'human', actorId: userId, action: 'doc.review_withdrawn',
+        detail: { title: doc.title, to: next, version: doc.version },
+      }), tx)
+      return true
+    })
+    if (!done) {
+      if ((await this.stateOf(id)) !== REVIEW) {
+        throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 중인 문서가 아닙니다.' })
+      }
+      throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 처리된 요청입니다. 다시 열어 확인해 주세요.' })
+    }
+
+    // 승인자들의 «나를 기다리는 것» 에서 이 요청을 걷는다 — 걷힌 줄마다 스트림이 나가 배지가 그 자리에서 준다.
     await this.after('승인 요청 정리', id, () => this.closeRequests(id))
     return { id, state: next }
   }
@@ -779,7 +841,7 @@ export class DocService {
         data: { body: snapshot.body, version: { increment: 1 } },
       })
       if (r.count === 0) return false
-      await this.audit.record(docEvent(id, {
+      await this.audit.record(docEvent(doc, {
         actorKind: 'human', actorId: userId, action: 'doc.revision_discarded',
         detail: { title: doc.title, version: doc.version, snapshotId: snapshot.id },
       }), tx)
@@ -788,9 +850,4 @@ export class DocService {
     if (!done) return this.lost(id)
     return { id, version: doc.version + 1 }
   }
-}
-
-/** 감사 기록 한 줄 — 문서가 대상이다. 적는 것은 `AuditService` 다(계약으로 파싱한 뒤). */
-function docEvent(docId: string, a: DocAudit): AuditEventInput {
-  return { actorKind: a.actorKind, actorId: a.actorId, action: a.action, targetKind: 'doc', targetId: docId, detail: a.detail }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, withdrawDocReview } from '@/lib/api'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -157,6 +157,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
       <DocDetail
         docId={openId}
         canApprove={canApprove}
+        meId={me?.user.id ?? null}
         members={members}
         epics={epics}
         offline={offline}
@@ -387,10 +388,12 @@ function SnapshotSections({ snapshotId, sections, onError }: {
 }
 
 function DocDetail({
-  docId, canApprove, members, epics, offline, onBack,
+  docId, canApprove, meId, members, epics, offline, onBack,
 }: {
   docId: string
   canApprove: boolean
+  /** 검토를 요청한 사람(작성자)에게만 「검토 요청 취소」 를 단다. */
+  meId: string | null
   members: Member[]
   epics: EpicRow[]
   offline: boolean
@@ -452,16 +455,36 @@ function DocDetail({
     }
   }
 
-  const act = async (path: string, payload?: unknown, ok?: string) => {
+  /*
+    누른 뒤 안내 줄은 한 무늬다 — 되면 `ok` 를, 안 되면 서버가 준 사유를 띄우고 다시 읽는다.
+    사유는 `text` 로 꺼낸다: `message` 는 코드별 카탈로그 문구로 덮여 「검토 중인 문서가 아닙니다」 같은
+    사정이 「알 수 없는 오류입니다」 로 뭉개진다.
+  */
+  const settle = async (job: () => Promise<unknown>, ok?: string) => {
     try {
-      await api.post(`/api/docs/${docId}/${path}`, payload)
+      await job()
       setNote(ok ? { tone: 'ok', text: ok } : null)
       setRejecting(false); setReason('')
       await load()
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: (e as ApiError).text })
     }
   }
+  const act = (path: string, payload?: unknown, ok?: string) => settle(() => api.post(`/api/docs/${docId}/${path}`, payload), ok)
+
+  /*
+    **검토 요청 취소** — 검토를 요청한 사람(작성자)만. 검토 중에는 본문이 잠기므로, 거둘 길이 없으면
+    오타 하나에도 팀장의 승인·반려를 기다려야 한다. 확인 대화상자는 두지 않는다 — 다시 올리면 된다.
+  */
+  const withdrawButton = doc.state === 'review' && meId !== null && doc.authorId === meId && (
+    <button
+      onClick={() => void settle(() => withdrawDocReview(docId), '검토 요청을 취소했습니다. 다시 고칠 수 있습니다.')}
+      disabled={offline}
+      className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+    >
+      검토 요청 취소
+    </button>
+  )
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -501,6 +524,7 @@ function DocDetail({
         )}
         {doc.state === 'review' && canApprove && (
           <>
+            {withdrawButton}
             <button onClick={() => setRejecting(true)} disabled={offline} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
               반려
             </button>
@@ -515,7 +539,10 @@ function DocDetail({
           </>
         )}
         {doc.state === 'review' && !canApprove && (
-          <span className="text-body-sm text-ink-secondary">팀장이 검토 중입니다.</span>
+          <>
+            <span className="text-body-sm text-ink-secondary">팀장이 검토 중입니다.</span>
+            {withdrawButton}
+          </>
         )}
       </header>
 

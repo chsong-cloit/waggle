@@ -191,6 +191,112 @@ if (docId) {
   )
 }
 
+/* ── ③-3 검토 요청 취소 — 요청한 사람이 거두면 다시 고칠 수 있다 ──────── */
+
+console.log('\n③-3 검토 요청 취소')
+
+{
+  const inboxOf = async (who) => {
+    const r = await call(tokens[who], 'GET', '/api/inbox')
+    return Array.isArray(r.body) ? r.body : []
+  }
+  const auditOf = async (action, targetId) => {
+    const r = await call(tokens.lead, 'GET', `/api/audit?action=${action}`)
+    return (Array.isArray(r.body) ? r.body : []).filter((e) => e.targetId === targetId)
+  }
+  const memberId = me.body?.user?.id
+
+  // 재료를 스스로 만든다 — 처음 올린 개인 문서
+  const title = `E2E 취소할 문서 ${stamp}`
+  const made = await call(tokens.member, 'POST', '/api/docs', { title, content: `취소표식-${stamp}` })
+  const wid = made.body?.id
+  check(!!wid, '검토를 요청할 개인 문서를 만든다', `받은 것: ${made.status}`)
+
+  const notYet = await call(tokens.member, 'POST', `/api/docs/${wid}/withdraw`)
+  check(
+    notYet.status === 422 && notYet.body?.detail === '검토 중인 문서가 아닙니다.',
+    '검토 중이 아닌 문서는 취소할 수 없다 (422)',
+    `받은 것: ${notYet.status} ${notYet.text?.slice(0, 160)}`,
+  )
+
+  await call(tokens.member, 'POST', `/api/docs/${wid}/promote`)
+  check((await inboxOf('lead')).some((i) => i.refId === wid && i.kind === 'promotion'), '승인 요청이 팀장에게 도착한다')
+
+  const byOther = await call(tokens.lead, 'POST', `/api/docs/${wid}/withdraw`)
+  check(
+    byOther.status === 403 && byOther.body?.detail === '검토를 요청한 사람만 취소할 수 있습니다.',
+    '요청하지 않은 사람(팀장이라도)은 취소할 수 없다',
+    `받은 것: ${byOther.status} ${byOther.text?.slice(0, 160)}`,
+  )
+  check((await call(tokens.lead, 'GET', `/api/docs/${wid}`)).body?.state === 'review', '남이 취소를 눌러도 검토 중 그대로다')
+
+  const withdrawn = await call(tokens.member, 'POST', `/api/docs/${wid}/withdraw`)
+  check(
+    (withdrawn.status === 200 || withdrawn.status === 201) && withdrawn.body?.state === 'personal',
+    '요청한 사람이 취소한다 — 승인본이 없던 문서는 **개인 문서로** 돌아간다',
+    `받은 것: ${withdrawn.status} ${withdrawn.text?.slice(0, 160)}`,
+  )
+  const back = await call(tokens.member, 'GET', `/api/docs/${wid}`)
+  const editable = await call(tokens.member, 'PATCH', `/api/docs/${wid}`, { content: `${back.body?.body ?? ''}\n오타 고침`, version: back.body?.version })
+  check(editable.status === 200, '취소한 뒤에는 **본문을 고칠 수 있다**', `받은 것: ${editable.status} ${editable.text?.slice(0, 160)}`)
+  check(
+    !(await inboxOf('lead')).some((i) => i.refId === wid) && !(await inboxOf('admin')).some((i) => i.refId === wid),
+    '승인자들의 「나를 기다리는 것」에서 **그 항목이 빠진다**',
+  )
+  const lateApprove = await call(tokens.lead, 'POST', `/api/docs/${wid}/approve`)
+  check(lateApprove.status === 422 || lateApprove.status === 404, '거둔 요청은 승인할 수 없다', `받은 것: ${lateApprove.status}`)
+
+  const again = await call(tokens.member, 'POST', `/api/docs/${wid}/withdraw`)
+  check(again.status === 422, '두 번 취소하면 422 — 이미 검토 중이 아니다', `받은 것: ${again.status}`)
+
+  const rows = await auditOf('doc.review_withdrawn', wid)
+  check(
+    rows.length === 1 && rows[0].actorId === memberId && rows[0].actorKind === 'human',
+    '감사 기록에 「검토 요청 취소」 **한 줄**이 요청한 사람 이름으로 남는다',
+    `받은 것: ${JSON.stringify(rows).slice(0, 240)}`,
+  )
+  check(
+    rows.length === 1 && !JSON.stringify(rows[0].detail ?? {}).includes(title),
+    '개인 문서의 감사 기록에는 **제목이 없다** — 문서 id 만',
+    JSON.stringify(rows[0]?.detail ?? null),
+  )
+  const requested = await auditOf('doc.review_requested', wid)
+  check(
+    requested.length >= 1 && requested.every((e) => !JSON.stringify(e.detail ?? {}).includes(title)),
+    '처음 올린 검토 요청의 기록에도 제목이 없다',
+    JSON.stringify(requested.map((e) => e.detail)).slice(0, 240),
+  )
+
+  // 팀 문서의 수정본 — 취소하면 팀 문서로 돌아가고, 승인본은 그대로, 고친 본문도 그대로다.
+  if (docId) {
+    const cur = await call(tokens.member, 'GET', `/api/docs/${docId}`)
+    const revised = cur.body?.body !== cur.body?.approvedBody
+      ? cur
+      : await call(tokens.member, 'PATCH', `/api/docs/${docId}`, { content: `${cur.body?.body ?? ''}\n\n취소할 개정-${stamp}`, version: cur.body?.version })
+    check(revised.status === 200, '팀 문서에 고친 본문이 있다', `받은 것: ${revised.status}`)
+    const before = await call(tokens.member, 'GET', `/api/docs/${docId}`)
+    await call(tokens.member, 'POST', `/api/docs/${docId}/promote`)
+    const teamBack = await call(tokens.member, 'POST', `/api/docs/${docId}/withdraw`)
+    check(
+      (teamBack.status === 200 || teamBack.status === 201) && teamBack.body?.state === 'team',
+      '승인본이 있던 문서는 **팀 문서로** 돌아간다',
+      `받은 것: ${teamBack.status} ${teamBack.text?.slice(0, 160)}`,
+    )
+    const after = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
+    check(
+      after.body?.approvedBody === before.body?.approvedBody && after.body?.currentSnapshotId === before.body?.currentSnapshotId,
+      '취소해도 **승인본은 그대로**다 (A-8)',
+    )
+    check(after.body?.body === before.body?.body, '고친 본문도 그대로 남아 다시 「변경 승인 요청」을 할 수 있다')
+    const teamRows = await auditOf('doc.review_withdrawn', docId)
+    check(
+      teamRows.length >= 1 && teamRows[0].detail?.title === cur.body?.title,
+      '팀 문서의 감사 기록은 **제목을 남긴다**',
+      JSON.stringify(teamRows[0]?.detail ?? null),
+    )
+  }
+}
+
 /* ── ④ 첨부 — 올린 것이 그대로 내려온다 ─────────────────────────────── */
 
 console.log('\n④ 첨부')

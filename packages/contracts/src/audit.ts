@@ -52,6 +52,7 @@ export const AUDIT_ACTION_TARGET = {
   'doc.rejected': 'doc',             // 반려 — `detail.reason` 이 이력에 뜬다
   'doc.deleted': 'doc',
   'doc.revision_discarded': 'doc',   // 수정본 버리기 — 본문을 승인본으로 되돌렸다
+  'doc.review_withdrawn': 'doc',     // 검토 요청 취소 — 요청한 작성자가 거뒀다(문서는 검토 전 상태로)
 
   // ── 스킬 (`skill/skill.service.ts`)
   'skill.published': 'skill',
@@ -117,6 +118,10 @@ export const AUDIT_ACTION_TARGET = {
   'coding.issue_transition_applied': 'issue',
   'coding.dod_applied': 'issue',
   'coding.checkpoint_reverted': 'session',
+  // 격리 트리(작업 사본)를 만들었다(`code-session/agent.service.ts` 의 `enter_worktree`) — 카드 없이
+  // `git worktree add -B` 를 돌리므로 브로커 실행 **전**에 적는다. `-B` 는 같은 이름 브랜치를 리셋한다.
+  // 행위자는 `ai`(세션 주인), detail 은 브랜치·경로뿐이다.
+  'coding.worktree_created': 'session',
   'coding.worktree_applied': 'session', // 격리 트리의 변경을 사람의 트리로 옮기고 정리했다
   'coding.worktree_discarded': 'session',
 

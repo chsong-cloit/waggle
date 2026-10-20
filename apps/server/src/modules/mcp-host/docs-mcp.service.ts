@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common'
 import { z } from 'zod'
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server'
 import { PrismaService } from '../../prisma.service.js'
-import { DocService, type DocAudit } from '../knowledge/doc.service.js'
+import { DocService } from '../knowledge/doc.service.js'
+import type { DocAudit } from '../knowledge/doc-audit.js'
 import { searchDocs } from '../knowledge/doc-search.js'
 import type { TokenOwner } from '../auth/access-token.service.js'
 import type { AuditAction } from '@waggle/contracts'
@@ -22,6 +23,7 @@ import { errorText, pickSections, renderDoc, renderDocList } from './doc-render.
  *  · **쓴 것은 감사 기록에 남는다**(A-7) — 「바깥 도구가 이 사람 토큰으로」. 기록은 쓰기와 **같은
  *    트랜잭션**이다(`DocAudit`): 기록이 실패하면 쓰기도 없던 일이 된다. 따로 적던 때는 문서가 생긴
  *    뒤 기록이 실패해 도구가 실패를 돌려줬고, 바깥 AI 가 다시 불러 같은 문서가 둘이 됐다.
+ *    제목은 **승인본이 있는 문서만** 남는다 — 판정은 `DocService` 가 적을 때 `docEvent` 가 한다.
  */
 
 /**
@@ -142,7 +144,8 @@ export class DocsMcpService {
       const made = await this.docs.create(
         owner.userId,
         { title: args.title, content: args.content, epicId },
-        auditOf(owner, 'doc.created', { title: args.title }),
+        // 제목은 싣지 않는다 — 새 문서는 개인 문서이고, 개인 문서의 제목은 기록에 남지 않는다(`docEvent`).
+        auditOf(owner, 'doc.created', {}),
       )
       return `개인 문서를 만들었습니다 — id: ${made.id} · version: ${made.version}. 팀 문서로 올리려면 request_review 를 부르세요.`
     }))
