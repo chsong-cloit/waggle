@@ -19,8 +19,8 @@
 | `board` | 3순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/board/design/` |
 | `project-settings`(워크플로) | 4순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
 | `knowledge` | 5순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/knowledge/design/` |
-| `code-session` | 6순위 | ✅ | ✅ | ✅ | ⏳ | ⏳ | **v2(Claude Code 배치)** 기획서 `code-session.md` · 시안 `screens/code-session/design/` 승인 2026-10-20 |
-| `craft-session` | 7순위 | ✅ | ✅ | ✅ | ⏳ | ⏳ | **v2(Cowork 배치)** 기획서 `doc-session.md` · 시안 `screens/craft-session/design/` 승인 2026-10-20 |
+| `code-session` | 6순위 | ✅ | ✅ | ✅ | ✅ | ✅ | **v2(Claude Code 배치)** 기획서 `code-session.md` · 시안 `screens/code-session/design/` 승인 2026-10-20 · 구현 `382e2fb`·`569493d` · 실주행 `8c6caa5` |
+| `craft-session` | 7순위 | ✅ | ✅ | ✅ | ✅ | ✅ | **v2(Cowork 배치)** 기획서 `doc-session.md` · 시안 `screens/craft-session/design/` 승인 2026-10-20 · 구현 `382e2fb`·`569493d` · 실주행 `8c6caa5` |
 | `skills` | 7순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/skills/design/` |
 | `project-settings`(보드·타입·필드) | 8순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/project-settings/design/` | — | — | — | — |
 | `trace` | 9순위 | ✅ | ✅ | ✅ | ✅ | ✅ | 디자인 시스템 `screens/trace/design/` |
