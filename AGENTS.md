@@ -47,8 +47,17 @@ apps/
 ### @waggle/server (`apps/server/`)
 - NestJS 모듈러 모놀리스 + 헥사고날. 단일 이미지, 진입점 2개.
 - `src/entry/api.ts` — HTTP API 서버
-- `src/entry/worker.ts` — 잡 워커 자리. **지금은 잡 큐가 없다**(pg-boss 는 의존성에만 있음) — 같은 `AppModule` 을
-  올려 부팅 훅(시드 스킬·문서 요약 백필)만 돌고 대기한다. AI 실행은 전부 api 프로세스에서 돈다.
+- `src/entry/worker.ts` — 잡 워커. 같은 `AppModule` 을 `runAsWorker()` 로 올려 **pg-boss 잡을 받아 돌린다**
+  (`modules/jobs/`). worker 로 간 것: 코딩 세션 턴 · 문서 세션 턴 · 첨부 요약 · 팀 문서 색인 · 자동화 규칙.
+  api 는 넣기만 한다. 사람이 응답을 기다리는 동기 호출(이슈 AI·자연어 질의·다시 읽기·격리 실행·승인된
+  제안 내보내기)은 api 에 남는다 — 목록은 `entry/api.ts` 머리. **worker 가 없으면 턴은 서지만 돌지 않는다**
+  (로컬은 `pnpm --filter @waggle/server dev:worker`). api·worker 는 메모리를 나누지 않는다 —
+  화면이 읽을 것·멈춤·끼어들기는 전부 DB 칸이다.
+  - 턴 잡은 턴·실행과 **같은 트랜잭션**으로 넣고 id 만 싣는다. 재시도 0 · exclusive 키(턴 id)로 두 번 돌지 않는다.
+  - 복구 판정은 순수 함수 `jobs/recovery.ts` — worker 가 뜰 때와 1분마다. 산 잡 없는 `running` 턴은 2분 뒤
+    사유(「서버가 다시 시작되어 멈췄습니다」 등)와 함께 닫고, `pending` 요약은 다시 넣되 3번 실패하면 `failed`.
+  - pg-boss 스키마는 마이그레이션 `20261016200000_jobs` 가 고정한다(런타임 `migrate:false`, 판만 확인 —
+    판이 다르면 api·worker 가 뜨지 않는다). **pg-boss 를 올리면 마이그레이션을 같이 쓴다.**
 - 모듈 목록 (`src/modules/`):
 
 | 모듈 | 역할 | 상태 |
@@ -67,12 +76,12 @@ apps/
 | `search` | 통합 검색 (권한 범위 필터 서버 강제) | 구현 |
 | `insight` | 리포트 지표·실행 이력·릴리스·회고 초안 | 구현 |
 | `automation` | 트리거 구독→조건→액션 실행·루프 차단 | 구현 |
-| `broker` | 로컬 실행 평면 — 데스크탑 브로커 연결 (전역) | 구현 |
+| `broker` | 로컬 실행 평면 — 데스크탑 브로커 연결 (전역). 연결·명령 줄은 DB, 프로세스 사이는 LISTEN/NOTIFY | 구현 |
 | `health` | 운영 표면 (헬스체크) | 구현 |
 | `run` | 실행 트리·재개·취소·상태 전이 | 골격 |
-| `safety` | 권한 게이트·감사 로그 append-only | 골격 |
+| `safety` | 감사 기록 `AuditService`(@Global, append-only) · 권한 게이트 | 감사 구현 · 게이트 골격 |
 | `agent` | 에이전트 루프·도구 레지스트리·승인 훅 | 골격 |
-| `jobs` | 잡 큐 (pg-boss) | 골격 |
+| `jobs` | 잡 큐 (pg-boss) — worker 실행·재시작 복구 | 구현 |
 | `sandbox` | 격리 실행 (네트워크 차단) — 코드 실행 · **첨부에서 글 뽑기** | 구현 |
 | `code-index` | 코드 인덱스 (별도 모듈) | 골격 |
 | `grant` | 로컬 접근 승인·제외 경로 | 골격 |
@@ -177,10 +186,11 @@ pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
 
 - **검토 요청을 철회할 길이 없다** — 검토 중(`review`)인 문서는 본문·첨부·수정본 버리기가 잠기므로,
   작성자는 팀장의 승인·반려를 기다려야 한다. 기획서에 「철회」 동작·문구가 없어 만들지 않았다.
-- **같은 사용자의 데스크톱 앱 두 대** — `BrokerHub` 연결이 사용자 id 하나에 묶여, 두 앱이 한 큐를 나눠
-  가져가고 `hello` 가 서로의 폴더 목록을 덮는다. 앱마다 연결 id 를 두는 구조 변경이 필요하다.
-- **재시작 복구가 없다** — api 가 죽으면 `running` 턴·`pending` 요약이 그대로 남는다(사람이 취소·다시 읽기).
-  취소는 홉 경계에서 멈춘다 — 이미 도는 도구 하나는 끊지 못한다.
+- **재시작하면 도던 턴은 이어지지 않고 닫힌다** — worker 가 죽으면 그 턴은 복구 스윕이 2분 뒤 사유와 함께
+  닫는다(다시 돌리지 않는다 — 반쯤 반영된 편집을 두 번 내보낼 수 있어서). api 쪽 동기 실행(이슈 AI 등)이
+  api 재시작으로 `running` 에 남는 것은 복구 대상이 아니다. 취소는 홉 경계에서 멈춘다 — 이미 도는 도구 하나는 끊지 못한다.
+- **브로커 깨우기 알림이 끊기면 최대 5초 늦다** — 그동안 다른 프로세스의 `online()` 이 «앱이 꺼져 있습니다» 로
+  잘못 말할 수 있다(놓친 알림은 2초 재확인·5초 그림 갱신이 메운다).
 
 ## 문서 체인
 
@@ -199,10 +209,11 @@ docs-v2/
 
 ## 개발 상태
 
-`b8e5771` (2026-08-26) 기준. 브랜치 `feat/jira-parity-remaining`.
+`2e1723b` (2026-10-20) 기준. 브랜치 `feat/mcp-shared-browser-skill-package`.
 
-- **구현 완료 모듈** (12): auth, work, knowledge, code-session, skill, session, llm, inbox, calendar, search, insight, automation, broker, health
-- **골격 모듈** (9): run, safety, agent, jobs, sandbox, code-index, grant, verify, convention
+- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록)
+- **골격 모듈**: run, agent, code-index, grant, verify, convention, safety(권한 게이트)
+- 2026-10 구조 변경(T-3X): AI 실행 worker 이전(pg-boss) · 브로커 DB 이전(앱마다 연결 id) · 감사 기록 전면 · MCP 연결 시점 주소 검사 · stdio 명령 첫 확인
 - 최근 커밋 흐름: code-session 하네스 검증 + desktop 브로커 안정화 (T-2H ~ T-2Q 시리즈)
 
 에픽 상세: `docs-v2/05-delivery/DELIVERY.md` · `docs-v2/05-delivery/BUILD-PLAN.md`
@@ -228,6 +239,8 @@ docs-v2/
   `stdio` 를 팀 공용에 두지 않는 이유: 남이 적은 명령이 팀원 컴퓨터에서 도는 일이 된다.
 - `http` 는 서버가 부르고, `stdio` 는 **데스크탑 브로커**가 그 사람 컴퓨터에서 띄운다
   (`apps/desktop/src/main/mcp-stdio.ts`, 브로커 op `mcp`). 등록 하나에 프로세스 하나, 놀면 정리한다.
+  **처음 보는 (명령, 인자) 는 띄우기 전에 앱이 네이티브 대화상자로 묻는다**(`mcp-consent.ts`) — 승인한 지문의
+  해시만 userData 에 남고, 거절·창 없음은 띄우지 않고 실패로 회신한다. 서버가 아니라 앱이 쥐는 경계다.
 - **읽기 전용이라고 밝히지 않은 도구는 사람이 누른다.** 세션에 `mcp_call` 산출물이 서고
   `POST /api/turns/:turnId/mcp/:artifactId/approve` 로 나간다(A-6·A-11). 건너뛰기는 `…/decline`.
   사람이 승인·건너뛴 결과는 다음 판단 때 모델에게 한 번 실린다. 조회만 하는 서버는 등록할 때 `autoApprove` 를 켠다.
@@ -235,6 +248,8 @@ docs-v2/
   (풀어 주는 자리는 등록의 `autoApprove` 하나). MCP 도구도 PreToolUse 훅을 지난다.
 - 개인 등록 주소가 링크 로컬·클라우드 메타데이터면 거절한다(사내망은 허용). 주소의 오리진이 바뀌면
   저장된 헤더·환경값은 버린다 — 새 값은 같은 요청에 함께 준다.
+  등록 때만이 아니라 **붙는 순간에도 본다** — 화면에서 등록한 http 서버는 `mcp/egress.ts` 의 lookup 자리에서
+  풀린 주소 전부를 검사하고 붙는다(검사와 연결 사이에 이름이 바뀌는 DNS 리바인딩). 배포 설정 서버는 그대로.
 - 헤더·환경값은 `src/secret-box.ts` 로 봉투에 넣는다. **화면에는 이름만 내려간다.**
 
 **반대 방향 — 바깥 도구가 Waggle 을 부른다** (`modules/mcp-host/`, `POST /api/mcp`)
@@ -316,6 +331,12 @@ docs-v2/
 - ⚠ **새 테이블을 만드는 마이그레이션은 `GRANT` 를 같이 적는다** — `init_v2` 의 `ON ALL TABLES` 는
   그 시점의 테이블에만 걸린다. 빠뜨리면 증상은 「그 화면만 500」이다(`20260831000000_search_history_grant`).
 - 마이그레이션은 **스키마 소유자 롤**로 실행 (`DATABASE_URL_OWNER`), 런타임은 권한이 좁은 앱 롤 (`DATABASE_URL`) — 감사 로그 UPDATE/DELETE 불가 (A-7)
+- **감사 기록은 `AuditService` 로만 적는다**(`modules/safety/audit.ts`) — 계약 `AuditEventInput` 으로 파싱하고,
+  DB 쓰기는 `record(e, tx)` 로 같은 트랜잭션, 되돌릴 수 없는 바깥 행위는 행위 «전»에. 기록 실패는 500 `audit_failed`.
+  새 행위명은 contracts `AUDIT_ACTION_TARGET` 에 먼저. 비밀 값(헤더·환경값·토큰·비밀번호·코드 원문)은 싣지 않는다.
+  `audit.unit.ts` 가 기록부 밖 직접 쓰기와 UPDATE/DELETE 경로를 지킨다.
+- 프로세스를 넘는 상태: 브로커 `broker_connection`·`broker_command`(+ 채널 `waggle_broker`, 인자·결과는 secret-box 봉투),
+  잡 큐 스키마 `pgboss`. 둘 다 api·worker 가 같이 쓴다.
 - 마이그레이션: `cd apps/server && npx prisma migrate deploy` (api·worker 기동 전 1회, forward-only)
 - `prisma.config.ts`에서 연결 문자열 소유
 
