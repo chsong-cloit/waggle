@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문서 세션 시안 — v2 배치</title>
+<link rel="stylesheet" href="../../../styles.css">
+<link rel="stylesheet" href="../../code-session/design/sheet.css">
+</head>
+<body class="sheet">
+<header class="sheet-head"><h1>문서 세션 — v2 배치</h1><span class="src">docs-v2/06-screens/doc-session.md §3–§4 · Claude 데스크톱 Cowork 배치</span></header>
+<div class="frames">
+
+<!-- ① 다크 · 시작 화면 -->
+<figure class="frame"><figcaption>다크 · 시작 화면 — 왼쪽은 세션만, 스킬은 바로가기 6개</figcaption>
+<div class="screen dark"><div class="app">
+<nav class="rail" aria-label="표면"><div class="brand">Waggle</div>
+<a href="#">홈</a><div class="rg">지식</div><a href="#">팀 문서</a><a href="#">스킬</a>
+<div class="rg">세션</div><a href="#">코딩 세션</a><a class="on" href="#">문서 세션</a></nav>
+<aside class="list" aria-label="내 세션">
+<div class="list-h"><span class="t">내 세션</span></div>
+<div style="padding:var(--w-space-2) var(--w-space-3)"><button class="w-btn w-btn-outline w-btn-sm newbtn w-btn-pressed">새 세션</button></div>
+<div class="row"><span class="ring" aria-hidden="true"></span><span class="ttl">주간 보고 정리<span class="sub">착지 분기</span></span></div>
+<div class="row"><span class="idle"></span><span class="ttl">회고 초안<span class="sub">결제 재시도</span></span></div>
+<div class="row"><span class="idle"></span><span class="ttl">경쟁사 리서치 요약<span class="sub">착지 분기</span></span></div>
+<div class="row"><span class="idle"></span><span class="ttl">회의록 3월 2주<span class="sub">결제 재시도</span></span><span class="w-tag">닫힘</span></div>
+</aside>
+<section class="main">
+<div class="start" aria-label="새 문서 세션">
+<h2>무엇을 만들까요?</h2>
+<div class="lead">세션은 에픽 하나를 맥락으로 씁니다.</div>
+<div class="box"><div class="bar"><span class="sel">에픽 · 착지 분기 ▾</span></div><div class="ph">무엇을 만들지 입력하세요 · / 로 스킬</div>
+<div class="bar"><span class="plus" aria-label="파일 올리기">+</span><span class="w-grow"></span><button class="w-btn w-btn-accent w-btn-sm">보내기</button></div></div>
+<div class="quick"><span class="q">/주간보고</span><span class="q">/회고정리</span><span class="q">/리서치요약</span><span class="q">/회의록</span><span class="q">/요구사항정리</span><span class="q">/릴리스노트</span><a href="#">스킬 전체 보기</a></div>
+</div>
+</section>
+</div></div></figure>
+
+<!-- ② 라이트 · 도는 턴 · 진행 판 -->
+<figure class="frame"><figcaption>라이트 · 도는 턴 · 진행 판 열림 — 답이 쓰이는 대로 보인다</figcaption>
+<div class="screen"><div class="app">
+<nav class="rail" aria-label="표면"><div class="brand">Waggle</div>
+<a href="#">홈</a><div class="rg">세션</div><a href="#">코딩 세션</a><a class="on" href="#">문서 세션</a></nav>
+<aside class="list" aria-label="내 세션">
+<div class="list-h"><span class="t">내 세션</span></div>
+<div style="padding:var(--w-space-2) var(--w-space-3)"><button class="w-btn w-btn-outline w-btn-sm newbtn">새 세션</button></div>
+<div class="row on"><span class="ring" aria-hidden="true"></span><span class="ttl">주간 보고 정리<span class="sub">착지 분기</span></span></div>
+<div class="row"><span class="idle"></span><span class="ttl">회고 초안<span class="sub">결제 재시도</span></span></div>
+</aside>
+<section class="main">
+<header class="head"><span class="title">주간 보고 정리</span><a class="chip" href="#">착지 분기</a>
+<span class="toggles"><span class="tg on" aria-pressed="true">진행</span><span class="tg">결과물</span><span class="tg">맥락</span></span><span class="menu" aria-label="세션 메뉴">⋯</span></header>
+<div class="convo">
+<div class="me">/주간보고 이번 주 착지 분기 진행 상황 정리해 줘</div>
+<div class="status"><span class="w-tag w-r-running">실행 중</span></div>
+<div class="answer"><h3>이번 주 진행</h3>역할별 착지 분기는 서버 판정까지 끝났고, 화면 쪽 섹션 고르기가 남았습니다. 이슈 9건 중 6건이 완료 범주입니다…</div>
+</div>
+<div class="composer"><div class="box"><div class="ph">무엇을 만들지 입력하세요 · / 로 스킬</div>
+<div class="bar"><span class="plus" aria-label="파일 올리기">+</span><span class="w-grow"></span><span class="w-caption">도는 턴이 끝나거나 멈춘 뒤에 보낼 수 있습니다.</span><button class="w-btn w-btn-danger w-btn-sm">멈춤</button></div></div></div>
+</section>
+<aside class="pane" role="region" aria-label="진행 판" aria-live="polite">
+<div class="pane-h">진행</div>
+<div class="pane-b">
+<div class="prow"><span class="check ok">✓</span><span class="grow">팀 문서 6건 중 실린 것 3건</span><span class="w-caption">완료</span></div>
+<div class="prow"><span class="check ok">✓</span><span class="grow">이슈 9건 읽음</span><span class="w-caption">완료</span></div>
+<div class="prow"><span class="check run">●</span><span class="grow">쓰는 중</span><span class="w-caption w-mono-sm">12초</span></div>
+<div class="ph-sec">실린 팀 문서</div>
+<div class="prow"><a class="grow" href="#">착지 판정 규칙</a><span class="w-caption">§ 역할별 섹션</span></div>
+<div class="prow"><a class="grow" href="#">주간 보고 양식</a><span class="w-caption">고정</span></div>
+</div></aside>
+</div></div></figure>
+
+<!-- ③ 다크 · 끝난 턴 · 맥락 판 -->
+<figure class="frame"><figcaption>다크 · 끝난 턴 · 맥락 판 — 참조 이슈 · 참조 문서 · 데이터</figcaption>
+<div class="screen dark"><div class="app">
+<nav class="rail" aria-label="표면"><div class="brand">Waggle</div>
+<a href="#">홈</a><div class="rg">세션</div><a href="#">코딩 세션</a><a class="on" href="#">문서 세션</a></nav>
+<aside class="list" aria-label="내 세션">
+<div class="list-h"><span class="t">내 세션</span></div>
+<div style="padding:var(--w-space-2) var(--w-space-3)"><button class="w-btn w-btn-outline w-btn-sm newbtn">새 세션</button></div>
+<div class="row on"><span class="idle"></span><span class="ttl">주간 보고 정리<span class="sub">착지 분기</span></span></div>
+<div class="row"><span class="idle"></span><span class="ttl">회고 초안<span class="sub">결제 재시도</span></span></div>
+</aside>
+<section class="main">
+<header class="head"><span class="title">주간 보고 정리</span><a class="chip" href="#">착지 분기</a>
+<span class="toggles"><span class="tg">진행</span><span class="tg">결과물</span><span class="tg on" aria-pressed="true">맥락</span></span><span class="menu">⋯</span></header>
+<div class="convo">
+<div class="me">/주간보고 이번 주 착지 분기 진행 상황 정리해 줘</div>
+<div class="status"><span class="w-tag w-r-done">완료</span></div>
+<div class="answer"><h3>이번 주 진행</h3>역할별 착지 분기는 서버 판정까지 끝났고, 화면 쪽 섹션 고르기가 남았습니다.</div>
+<div class="actions"><button class="w-btn w-btn-accent w-btn-sm">개인 문서로 저장</button><button class="w-btn w-btn-ghost w-btn-sm">답 복사</button></div>
+<div class="done-line">개인 문서로 저장했습니다. <a href="#">문서 열기</a></div>
+<div class="w-caption">팀 문서가 되려면 팀장 승인이 필요합니다.</div>
+</div>
+<div class="composer"><div class="box"><div class="ph">무엇을 만들지 입력하세요 · / 로 스킬</div>
+<div class="bar"><span class="plus" aria-label="파일 올리기">+</span><span class="w-grow"></span><button class="w-btn w-btn-accent w-btn-sm">보내기</button></div></div>
+<div class="hint">엔터로 보냅니다 · 줄바꿈은 Shift+Enter</div></div>
+</section>
+<aside class="pane" role="region" aria-label="맥락 판">
+<div class="pane-h">맥락</div>
+<div class="pane-b">
+<div class="ph-sec">참조 이슈</div>
+<div class="prow"><span class="grow">에픽 전체 9건</span><button class="w-btn w-btn-ghost w-btn-sm">좁히기</button></div>
+<div class="ph-sec">참조 문서</div>
+<div class="prow"><span class="grow">고정 1건 · 나머지는 요청에 맞는 것</span><button class="w-btn w-btn-ghost w-btn-sm">고정</button></div>
+<div class="ph-sec">데이터</div>
+<div class="prow"><span class="grow w-mono-sm">이슈목록_3월.xlsx</span><span class="w-tag w-r-done">AI 가 읽음</span><span class="w-mono-sm">48KB</span></div>
+<div class="prow"><span class="grow w-mono-sm">스프린트_회고.pdf</span><span class="w-tag w-r-running">읽는 중</span><span class="w-mono-sm">212KB</span></div>
+<button class="w-btn w-btn-outline w-btn-sm" style="align-self:flex-start">파일 올리기</button>
+</div></aside>
+</div></div></figure>
+
+</div>
+<p class="notes">시안 메모 — 왼쪽 목록에서 스킬 행을 뺐다(스킬이 많아도 세션이 첫 화면에 보인다). 스킬은 시작 화면 바로가기(내 것 먼저, 최대 6)와 입력의 `/` 메뉴로 부른다. 대화 위 맥락 띠 3단은 맥락 판으로 옮겨 대화가 넓어졌다. 진행 판은 도는 동안 단계가 하나씩 는다. 색만으로 뜻을 전하는 곳은 없다.</p>
+</body>
+</html>

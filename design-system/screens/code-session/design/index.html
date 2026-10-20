@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코딩 세션 시안 — v2 배치</title>
+<link rel="stylesheet" href="../../../styles.css">
+<link rel="stylesheet" href="sheet.css">
+</head>
+<body class="sheet">
+<header class="sheet-head"><h1>코딩 세션 — v2 배치</h1><span class="src">docs-v2/06-screens/code-session.md §3–§4 · Claude 데스크톱 Code 탭 배치</span></header>
+<div class="frames">
+
+<!-- ① 다크 · 도는 턴 · 변경 판 -->
+<figure class="frame"><figcaption>다크 · 도는 턴 · 변경 판 열림</figcaption>
+<div class="screen dark"><div class="app">
+<nav class="rail" aria-label="표면"><div class="brand">Waggle</div>
+<a href="#">홈</a><div class="rg">일</div><a href="#">에픽</a><a href="#">이슈</a><a href="#">보드</a>
+<div class="rg">지식</div><a href="#">팀 문서</a><a href="#">스킬</a>
+<div class="rg">세션</div><a class="on" href="#">코딩 세션</a><a href="#">문서 세션</a>
+<div class="rg">기록</div><a href="#">실행 이력</a></nav>
+
+<aside class="list" aria-label="내 세션">
+<div class="list-h"><span class="t">내 세션</span></div>
+<div style="padding:var(--w-space-2) var(--w-space-3)"><button class="w-btn w-btn-outline w-btn-sm newbtn">새 세션</button></div>
+<div class="grp"><span>착지 분기</span><span class="n">2</span></div>
+<div class="row on"><span class="ring" aria-hidden="true"></span><span class="ttl">착지 분기 구현</span><span class="w-tag w-r-awaiting">승인 대기 2</span></div>
+<div class="row"><span class="idle"></span><span class="ttl">로그인 리다이렉트 정리</span></div>
+<div class="grp"><span>결제 재시도</span><span class="n">1</span></div>
+<div class="row"><span class="idle"></span><span class="ttl">재시도 백오프</span><span class="w-tag">닫힘</span></div>
+<div class="grp"><span>에픽 없음</span><span class="n">1</span></div>
+<div class="row"><span class="idle"></span><span class="ttl">제목 없는 세션</span></div>
+</aside>
+
+<section class="main">
+<header class="head"><span class="title">착지 분기 구현</span>
+<a class="chip" href="#">착지 분기</a><span class="chip mono">~/work/waggle</span><span class="chip mono">agent/landing</span>
+<span class="toggles" role="group"><span class="tg on" aria-pressed="true">변경</span><span class="tg">파일</span><span class="tg">브라우저</span><span class="tg">터미널</span><span class="tg">정보</span></span>
+<span class="menu" aria-label="세션 메뉴">⋯</span></header>
+<div class="notice info" role="status">앞 세션의 폴더를 그대로 이어받았습니다 — <span class="w-mono-sm">~/work/waggle</span><span class="w-grow"></span><button class="w-btn w-btn-ghost w-btn-sm">바꾸기</button><button class="w-btn w-btn-ghost w-btn-sm">닫기</button></div>
+<div class="convo">
+<div class="me">로그인 뒤 착지 화면을 역할별로 나눠 줘. 팀장은 승인 대기, 팀원은 내 이슈로.</div>
+<div class="status"><span class="w-tag w-r-running">실행 중</span><span>이 턴에 걸린 시간 — 1분 4초</span><button class="w-btn w-btn-ghost w-btn-sm">탐색 중지</button></div>
+<details class="steps"><summary>살펴본 것 12단계</summary></details>
+<div class="answer"><h3>바꿀 곳</h3>착지 판정은 <code class="w-code-inline">auth.service.ts</code> 의 <code class="w-code-inline">landing</code> 한 자리에서 정해집니다. 역할을 읽어 홈 섹션을 고르게 바꾸겠습니다.</div>
+<div class="card"><div class="card-h"><strong>파일 편집 제안</strong><span class="path">apps/server/src/modules/auth/auth.service.ts</span><span class="delta">+3 −1</span></div>
+<div class="card-b"><div class="diff"><div class="f">  안 바뀐 42줄 — 펼치기</div><div class="d">-      landing: { kind: 'home' },</div><div class="a">+      landing: user.role === 'member'</div><div class="a">+        ? { kind: 'home', section: 'mine' }</div><div class="a">+        : { kind: 'home', section: 'waiting' },</div></div>
+<div class="actions"><button class="w-btn w-btn-accent w-btn-sm">반영</button><button class="w-btn w-btn-outline w-btn-sm">마지막 줄 제외하고 반영</button><a class="w-caption" href="#">변경 판에서 보기</a></div></div></div>
+<div class="card"><div class="card-h"><strong>명령 실행 요청</strong></div><div class="card-b"><div class="cmd">pnpm --filter @waggle/server test:unit</div>
+<div class="actions"><button class="w-btn w-btn-accent w-btn-sm">실행</button><button class="w-btn w-btn-ghost w-btn-sm">건너뛰기</button></div></div></div>
+</div>
+<div class="composer">
+<div class="box"><div class="ph">진행 중인 작업에 지시를 추가합니다</div>
+<div class="bar"><span class="sel" aria-label="승인 방식">매번 묻기 ▾</span><span class="sel">지금 이 이슈 · WGL-142 ▾</span><span class="w-grow"></span><button class="w-btn w-btn-outline w-btn-sm">지시 추가</button><button class="w-btn w-btn-danger w-btn-sm">멈춤</button></div></div>
+<div class="hint">엔터로 보냅니다 · 줄바꿈은 Shift+Enter · 실행 중에는 다음 도구 호출 시점에 전달됩니다</div>
+</div>
+</section>
+
+<aside class="pane" role="region" aria-label="변경 판">
+<div class="pane-h">변경</div>
+<div class="pane-b">
+<div class="ph-sec">반영을 기다리는 편집</div>
+<div class="prow"><span class="grow w-mono-sm">auth/auth.service.ts</span><span class="w-mono-sm">+3 −1</span><button class="w-btn w-btn-accent w-btn-sm">반영</button></div>
+<div class="prow"><span class="grow w-mono-sm">ui/src/screens/today.tsx</span><span class="w-mono-sm">+12 −4</span><button class="w-btn w-btn-accent w-btn-sm">반영</button></div>
+<div class="ph-sec">복원 지점</div>
+<div class="w-caption">변경을 반영하기 직전 상태가 자동으로 저장됩니다.</div>
+<div class="prow"><span class="grow w-mono-sm">10:42 · auth.service.ts</span><button class="w-btn w-btn-ghost w-btn-sm">되돌리기</button></div>
+<div class="ph-sec">git</div>
+<div class="prow"><span class="grow w-mono-sm">agent/landing</span><span class="w-caption">변경 2개</span></div>
+<button class="w-btn w-btn-outline w-btn-sm" style="align-self:flex-start">커밋 메시지 복사</button>
+</div></aside>
+</div></div></figure>
+
+<!-- ② 라이트 · 정보 판 -->
+<figure class="frame"><figcaption>라이트 · 끝난 턴 · 정보 판 열림 · 계획 모드</figcaption>
+<div class="screen"><div class="app">
+<nav class="rail" aria-label="표면"><div class="brand">Waggle</div>
+<a href="#">홈</a><div class="rg">일</div><a href="#">에픽</a><a href="#">이슈</a><a href="#">보드</a>
+<div class="rg">지식</div><a href="#">팀 문서</a><a href="#">스킬</a>
+<div class="rg">세션</div><a class="on" href="#">코딩 세션</a><a href="#">문서 세션</a>
+<div class="rg">기록</div><a href="#">실행 이력</a></nav>
+<aside class="list" aria-label="내 세션">
+<div class="list-h"><span class="t">내 세션</span></div>
+<div style="padding:var(--w-space-2) var(--w-space-3)"><button class="w-btn w-btn-outline w-btn-sm newbtn">새 세션</button></div>
+<div class="grp"><span>착지 분기</span><span class="n">2</span></div>
+<div class="row on"><span class="idle"></span><span class="ttl">착지 분기 구현</span></div>
+<div class="row"><span class="idle"></span><span class="ttl">로그인 리다이렉트 정리</span></div>
+</aside>
+<section class="main">
+<header class="head"><span class="title">착지 분기 구현</span><a class="chip" href="#">착지 분기</a><span class="chip mono">~/work/waggle</span>
+<span class="toggles"><span class="tg">변경</span><span class="tg">파일</span><span class="tg">브라우저</span><span class="tg">터미널</span><span class="tg on" aria-pressed="true">정보</span></span><span class="menu">⋯</span></header>
+<div class="convo">
+<div class="me">테스트 돌려서 깨진 거 있는지 봐 줘.</div>
+<div class="status"><span class="w-tag w-r-done">완료</span><span>이 턴에 걸린 시간 — 38초</span></div>
+<details class="steps"><summary>살펴본 것 5단계</summary></details>
+<div class="answer">단위 시험 29개 묶음이 모두 통과했습니다. 바뀐 착지 판정에 맞는 시험 하나를 더 넣는 것을 권합니다.</div>
+<div class="actions"><button class="w-btn w-btn-ghost w-btn-sm">답 복사</button></div>
+<div class="card"><div class="card-h"><strong>명령 실행 요청</strong></div><div class="card-b"><div class="cmd">pnpm test:unit</div><div class="done-line">실행했습니다.</div></div></div>
+</div>
+<div class="composer"><div class="planband">계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.</div>
+<div class="box"><div class="ph">무엇을 할지 입력하세요 · / 로 스킬</div>
+<div class="bar"><span class="sel">계획 모드 — 쓰기 도구 제외 ▾</span><span class="sel">지금 이 이슈 · WGL-142 ▾</span><span class="w-grow"></span><button class="w-btn w-btn-accent w-btn-sm">보내기</button></div></div>
+<div class="hint">엔터로 보냅니다 · 줄바꿈은 Shift+Enter</div></div>
+</section>
+<aside class="pane" role="region" aria-label="정보 판">
+<div class="pane-h">정보</div>
+<div class="pane-b">
+<div class="ph-sec">지금 이 이슈</div>
+<div class="prow"><a class="w-mono-sm" href="#">WGL-142</a><span class="grow">로그인 뒤 착지를 역할별로</span></div>
+<div class="w-caption">완료 조건 2 / 3</div>
+<div class="ph-sec">AI 가 읽는 것</div>
+<div class="prow"><span class="grow">팀 문서 4 · 이슈 9 ▸ · 코멘트 12 · 개인 문서 2 ▸ · 컨벤션 1</span></div>
+<div class="w-caption">이 에픽과 전체 공통의 승인된 팀 문서만 읽습니다.</div>
+<div class="w-meter" aria-hidden="true"></div><div class="w-caption w-mono-sm">41%  52k / 128k 토큰 (어림)</div>
+<div class="ph-sec">코드 색인</div>
+<div class="prow"><span class="grow">완료 · 파일 812 · 심볼 6,204</span><button class="w-btn w-btn-ghost w-btn-sm">다시 색인</button></div>
+<div class="ph-sec">로컬 접근</div>
+<div class="prow"><span class="grow w-mono-sm">~/work/waggle</span><a class="w-caption" href="#">로컬 접근 관리</a></div>
+<div class="w-caption">데스크탑 앱이 붙어 있어 파일을 읽을 수 있습니다.</div>
+<div class="ph-sec">이어가기 메모</div>
+<div class="w-field" style="min-height:3.5rem;color:var(--w-ink-muted)">다음 세션에서 이어갈 지점을 적어 둡니다.</div>
+</div></aside>
+</div></div></figure>
+
+<!-- ③ 다크 · 시작 화면 -->
+<figure class="frame"><figcaption>다크 · 새 세션 — 시작 화면 (모달 없음)</figcaption>
+<div class="screen dark"><div class="app">
+<nav class="rail" aria-label="표면"><div class="brand">Waggle</div>
+<a href="#">홈</a><div class="rg">세션</div><a class="on" href="#">코딩 세션</a><a href="#">문서 세션</a></nav>
+<aside class="list" aria-label="내 세션">
+<div class="list-h"><span class="t">내 세션</span></div>
+<div style="padding:var(--w-space-2) var(--w-space-3)"><button class="w-btn w-btn-outline w-btn-sm newbtn w-btn-pressed">새 세션</button></div>
+<div class="grp"><span>착지 분기</span><span class="n">2</span></div>
+<div class="row"><span class="idle"></span><span class="ttl">착지 분기 구현</span></div>
+<div class="row"><span class="idle"></span><span class="ttl">로그인 리다이렉트 정리</span></div>
+</aside>
+<section class="main">
+<div class="start" aria-label="새 코딩 세션">
+<h2>새 코딩 세션</h2>
+<div class="lead">세션은 에픽 하나를 맥락으로 씁니다.</div>
+<div class="box"><div class="bar"><span class="sel">에픽 · 착지 분기 ▾</span></div><div class="ph">무엇을 할지 입력하세요 · / 로 스킬</div>
+<div class="bar"><span class="sel">매번 묻기 ▾</span><span class="w-grow"></span><button class="w-btn w-btn-accent w-btn-sm">보내기</button></div></div>
+<div class="hint">엔터로 보냅니다 · 줄바꿈은 Shift+Enter</div>
+</div>
+</section>
+</div></div></figure>
+
+</div>
+<p class="notes">시안 메모 — 와이어(design-system/screens/code-session/index.html …Code9)의 기능은 그대로 두고 자리만 옮겼다. 판 토글 다섯 개가 오른쪽 판 하나를 연다(대화를 갈아 끼우지 않는다). 안내 줄(중립)과 오류 줄(빨강)을 나눴다. 승인 방식·지금 이 이슈·멈춤은 입력 줄에 있다. 색만으로 뜻을 전하는 곳은 없다 — 도는 중·승인 대기·닫힘·완료는 모두 글자가 같이 간다.</p>
+</body>
+</html>
