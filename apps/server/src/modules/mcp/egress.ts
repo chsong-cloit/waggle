@@ -2,7 +2,7 @@ import { lookup as dnsLookup, type LookupAddress, type LookupAllOptions } from '
 import { lookup } from 'node:dns/promises'
 import { Agent as HttpAgent, request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https'
-import type { LookupFunction } from 'node:net'
+import { BlockList, isIP, type LookupFunction } from 'node:net'
 import { isLinkLocalOrMetadata } from '@waggle/contracts'
 
 /**
@@ -10,9 +10,18 @@ import { isLinkLocalOrMetadata } from '@waggle/contracts'
  *
  * 규약(`isLinkLocalOrMetadata`)은 글자로 적힌 주소만 본다. 그런데 `mcp.example` 이라는
  * 이름이 169.254.169.254 로 풀리게 해 두면 글자 검사는 그냥 지나간다. 그래서 이름을
- * 풀어서, **풀린 주소 중 하나라도** 링크 로컬·메타데이터면 나가지 않는다.
+ * 풀어서, **풀린 주소 중 하나라도** 막을 주소면 나가지 않는다.
  *
- * 사내망·루프백은 그대로 간다 — MCP 서버는 대개 사내에 있다(A-18 의 이그레스 봉투 안).
+ * 막는 것은 둘이다(`egressBlockReason`).
+ *  - **링크 로컬·클라우드 메타데이터** — MCP 서버가 있을 자리가 아니라 서버가 도는 기계의
+ *    자격증명이 있는 자리다.
+ *  - **루프백**(`localhost` · 127.0.0.0/8 · `::1` · `0.0.0.0` · `::`, IPv6 에 싸 넣은 꼴까지) —
+ *    이 길은 **서버가** 부른다. 서버 컨테이너의 루프백은 등록한 사람 컴퓨터의 localhost 가
+ *    아니라 서버 자신이고, 거기에는 사람이 띄운 MCP 서버가 아니라 서버의 내부 문이 있다.
+ *    자기 컴퓨터의 MCP 서버는 개인 `stdio` 로 붙는다(데스크톱 앱이 그 컴퓨터에서 띄운다).
+ *
+ * 사내망(사설 대역)은 그대로 간다 — MCP 서버는 대개 사내에 있다(A-18 의 이그레스 봉투 안).
+ * 배포 설정(`MCP_SERVERS`)의 서버는 이 길을 지나지 않는다 — 나가는 길을 배포가 정했다.
  *
  * ## 왜 연결하는 순간에 보는가 (DNS 리바인딩)
  *
@@ -27,6 +36,10 @@ import { isLinkLocalOrMetadata } from '@waggle/contracts'
  */
 
 const BLOCKED = '링크 로컬·클라우드 메타데이터 주소로는 나가지 않습니다.'
+/** 등록 화면(422)·연결 확인에 그대로 뜬다 — 사람이 할 일(개인 `stdio`)까지 말한다. */
+const LOOPBACK =
+  '루프백 주소(localhost)로는 나가지 않습니다. 이 주소는 서버가 부르므로 내 컴퓨터가 아니라 서버 자신을 가리킵니다. '
+  + '내 컴퓨터의 MCP 서버는 내 설정 «내 MCP 서버»에 stdio 로 등록하세요.'
 
 /** 등록 화면용 — 이름을 한 번 풀어 본다. 실제로 막는 것은 연결 단계(`guardedLookup`)다. */
 export async function egressProblem(url: string): Promise<string | null> {
@@ -36,12 +49,14 @@ export async function egressProblem(url: string): Promise<string | null> {
   } catch {
     return '주소를 읽지 못했습니다.'
   }
-  if (isLinkLocalOrMetadata(host)) return BLOCKED
+  const reason = egressBlockReason(host)
+  if (reason) return reason
   // 대괄호를 벗긴 IPv6 · 점 네 개 IPv4 는 이미 위에서 봤다 — 풀 이름이 아니다.
   const bare = host.replace(/^\[|\]$/g, '')
   if (/^[\d.]+$/.test(bare) || bare.includes(':')) return null
   try {
-    return blockedAmong(await lookup(bare, { all: true })) ? BLOCKED : null
+    const blocked = blockedAmong(await lookup(bare, { all: true }))
+    return blocked ? resolvesTo(bare, blocked) : null
   } catch {
     // 못 풀었으면 여기서 판정하지 않는다 — 부를 때 같은 이유로 실패하고,
     // 그 이유(「주소를 찾을 수 없습니다」)가 사람에게 더 정확하다.
@@ -51,9 +66,46 @@ export async function egressProblem(url: string): Promise<string | null> {
 
 /* ── 판정 · 주소 고르기 (순수) ─────────────────────────── */
 
+/**
+ * 루프백으로 치는 대역. IPv4 를 싸 넣은 IPv6 중 **사상**(`::ffff:127.0.0.1`)은 `BlockList` 가
+ * IPv4 규칙으로 본다. **옛 호환**(`::127.0.0.1` = `::7f00:1`)은 따로 적는다 — 겉만 보면 그 한 겹으로
+ * 지나간다(`isLinkLocalOrMetadata` 가 속을 보는 것과 같은 이유).
+ */
+const LOOPBACK_NETS = new BlockList()
+LOOPBACK_NETS.addSubnet('127.0.0.0', 8, 'ipv4')
+// «이 기계» — 0.0.0.0 으로 붙으면 자기 자신에 닿는다. 0.0.0.0/8 은 어디로도 보낼 주소가 아니다.
+LOOPBACK_NETS.addSubnet('0.0.0.0', 8, 'ipv4')
+LOOPBACK_NETS.addSubnet('::', 104, 'ipv6') // `::` · `::1` · 옛 호환 ::0.0.0.0/8
+LOOPBACK_NETS.addSubnet('::7f00:0', 104, 'ipv6') // 옛 호환 ::127.0.0.0/8
+
+/**
+ * 이 호스트(이름 또는 주소)가 **서버 자신**인가 — `localhost` · `*.localhost` · 루프백 · 미지정 주소.
+ * 주소는 `new URL().hostname` 이 펴 준 꼴이나 DNS 답을 받는다(`http://127.1/` 도 거기서 `127.0.0.1` 이 된다).
+ */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '').split('%')[0]!
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  const family = isIP(h)
+  if (family === 4) return LOOPBACK_NETS.check(h, 'ipv4')
+  if (family === 6) return LOOPBACK_NETS.check(h, 'ipv6')
+  return false
+}
+
+/** 이 호스트로 나가지 않는 이유 — 나가도 되면 `null`. 등록 화면 · 연결 단계가 같은 판정을 쓴다. */
+export function egressBlockReason(host: string): string | null {
+  if (isLinkLocalOrMetadata(host)) return BLOCKED
+  if (isLoopbackHost(host)) return LOOPBACK
+  return null
+}
+
 /** 풀린 주소 중 막을 것 — 하나라도 있으면 그 주소를, 없으면 `null`. */
 export function blockedAmong(addresses: readonly { address: string }[]): string | null {
-  return addresses.find((a) => isLinkLocalOrMetadata(a.address))?.address ?? null
+  return addresses.find((a) => egressBlockReason(a.address) !== null)?.address ?? null
+}
+
+/** 이름이 막을 주소로 풀렸다 — 어느 주소인지까지 말한다(이름만 보면 왜 막혔는지 모른다). */
+function resolvesTo(hostname: string, address: string): string {
+  return `«${hostname}» 이 ${address} 로 풀립니다 — ${egressBlockReason(address) ?? BLOCKED}`
 }
 
 export type ConnectAnswer =
@@ -70,7 +122,7 @@ export type ConnectAnswer =
  */
 export function connectAnswer(hostname: string, addresses: readonly LookupAddress[], all: boolean): ConnectAnswer {
   const blocked = blockedAmong(addresses)
-  if (blocked) return { ok: false, code: 'EGRESS_BLOCKED', message: `«${hostname}» 이 ${blocked} 로 풀립니다 — ${BLOCKED}` }
+  if (blocked) return { ok: false, code: 'EGRESS_BLOCKED', message: resolvesTo(hostname, blocked) }
   const first = addresses[0]
   if (!first) return { ok: false, code: 'ENOTFOUND', message: `«${hostname}» 의 주소를 찾지 못했습니다.` }
   return all ? { ok: true, all: [...addresses] } : { ok: true, address: first.address, family: first.family }
@@ -152,8 +204,9 @@ export function guardedPost(url: string, init: GuardedPostInit): Promise<Guarded
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
     return Promise.reject(new Error('http · https 주소만 부릅니다.'))
   }
-  // 글자로 적은 IP 는 이름 풀기를 지나지 않는다 — 여기서 본다.
-  if (isLinkLocalOrMetadata(target.hostname)) return Promise.reject(new Error(BLOCKED))
+  // 글자로 적은 IP 는 이름 풀기를 지나지 않는다 — 여기서 본다. `localhost` 도 이름 풀기 전에 막는다.
+  const blocked = egressBlockReason(target.hostname)
+  if (blocked) return Promise.reject(new Error(blocked))
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest
 
   return new Promise<GuardedReply>((resolve, reject) => {

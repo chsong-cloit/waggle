@@ -362,7 +362,7 @@ function nextSecrets(row: Row, patch: McpServerPatch): ReturnType<typeof secretC
   return next ? secretColumns(next.headers, next.env) : {}
 }
 
-/** 등록 화면이 준 주소가 어디로 풀리는지 — 링크 로컬·메타데이터면 받지 않는다. */
+/** 등록 화면이 준 주소가 어디로 풀리는지 — 링크 로컬·메타데이터·루프백이면 받지 않는다(`egress.ts`). */
 async function assertEgress(url: string): Promise<void> {
   const problem = await egressProblem(url)
   if (problem) throw new UnprocessableEntityException({ code: 'validation_failed', message: problem })
