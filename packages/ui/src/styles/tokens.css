@@ -396,6 +396,14 @@
     -webkit-app-region: no-drag;
   }
 
+  /* 세션 화면 — 창이 좁으면(xl 아래) 판이 열린 동안 세션 목록을 접는다(`session-frame.tsx` 머리말).
+     판 상태는 안쪽 화면이 쥐므로 바깥 틀은 «판이 있는가»를 :has 로 읽는다. */
+  @media (width < 80rem) {
+    .session-frame:has([data-side-pane]) > .session-list-slot {
+      display: none;
+    }
+  }
+
   /* 모션 감소 — OS 설정 존중 (Accessibility Floor) */
   @media (prefers-reduced-motion: reduce) {
     .animate-w-spin,

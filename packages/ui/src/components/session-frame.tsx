@@ -142,7 +142,9 @@ export function Elapsed({ from, to, live, inline }: { from: string; to: string |
   const end = to ? Date.parse(to) : now
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null
   const sec = Math.max(0, (end - start) / 1000)
-  if (!live && sec < 1) return null
+  // 판의 단계 줄은 1초 아래를 적지 않는다(순간에 끝난 단계마다 0.1초가 붙으면 읽을 것이 는다).
+  // 문장 안(「이 턴에 걸린 시간 — 」)에서는 비우면 문장이 «—» 로 끝나므로 그대로 적는다.
+  if (!live && sec < 1 && !inline) return null
 
   const text = sec < 60 ? `${sec.toFixed(sec < 10 ? 1 : 0)}초` : `${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초`
   if (inline) return <span className="font-mono text-mono-sm text-foreground">{text}</span>
@@ -195,12 +197,22 @@ export function titleFrom(input: string): string {
 
 // ────────────────────────── 뼈대 ──────────────────────────
 
-/** 목록 · 가운데 · 판 — 바깥 틀. `banner` 는 맨 위 한 줄(공용 오프라인 줄). */
+/**
+ * 목록 · 가운데 · 판 — 바깥 틀. `banner` 는 맨 위 한 줄(공용 오프라인 줄).
+ *
+ * 창이 좁으면(xl 아래) **판이 열린 동안 세션 목록을 접는다.** 1024 폭에서 목록·대화·판이
+ * 함께 서면 대화 칸이 제목 한 글자 너비로 줄고, 판이 대화를 덮게 하면 오른쪽에 붙는 내 말이
+ * 가려진다 — 판이 열려도 대화는 그 자리에 남아야 한다. 판을 닫으면 목록이 돌아온다.
+ */
 export function SessionFrame({ banner, list, children }: { banner?: ReactNode; list: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {banner}
-      <div className="flex min-h-0 min-w-0 flex-1">{list}{children}</div>
+      {/* 접는 규칙은 tokens.css 의 `.session-frame:has([data-side-pane])` — 판 상태는 안쪽 화면이 쥔다. */}
+      <div className="session-frame flex min-h-0 min-w-0 flex-1">
+        <div className="session-list-slot flex flex-none">{list}</div>
+        {children}
+      </div>
     </div>
   )
 }
@@ -344,10 +356,12 @@ export function SessionHead({
   menu?: ReactNode
 }) {
   return (
-    <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+    // 머리줄이 좁으면(넓은 판이 열린 1024 폭 등) 칩을 접는다 — 판 토글은 늘 온전히 보여야 하고,
+    // 칩이 남아 있으면 제목과 칩이 한두 글자로 같이 찌그러진다. 칩이 가리키는 것은 정보 판에도 있다.
+    <header className="@container flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
       <EditableTitle value={title} onSave={onRename} />
       {closed && <span className="flex-none rounded-sm border border-line bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
-      {chips}
+      {chips && <div className="flex min-w-0 items-center gap-2 @max-md:hidden">{chips}</div>}
       <div className="ml-auto flex flex-none items-center gap-1">
         {toggles}
         {menu}
@@ -484,9 +498,10 @@ export function SidePane({
   return (
     <aside
       role="region"
+      data-side-pane=""
       aria-label={`${label} 판`}
       aria-live={live ? 'polite' : undefined}
-      className={cn('flex min-h-0 max-w-[60%] flex-none flex-col border-l border-border bg-panel', widthClass)}
+      className={cn('flex min-h-0 max-w-[60%] flex-none flex-col border-l border-border bg-panel max-xl:max-w-[50%]', widthClass)}
     >
       <div className="flex h-12 flex-none items-center gap-2 border-b border-border px-3">
         <h2 className="m-0 flex-1 text-heading-sm text-foreground">{label}</h2>

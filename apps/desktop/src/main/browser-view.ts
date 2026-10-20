@@ -439,7 +439,7 @@ function ensureView(): WebContentsView {
    * **레이아웃을 못 한다** — 모든 요소가 「화면 밖」이 되고 클릭 좌표가 (0,0) 으로
    * 몰린다. 증상은 「AI 가 눌렀다는데 아무 일도 안 난다」다.
    *
-   * 그래서 창 크기만큼 깔아 두되 보이지는 않게 한다. 사람이 «브라우저» 탭을 열면
+   * 그래서 창 크기만큼 깔아 두되 보이지는 않게 한다. 사람이 «브라우저» 판을 열면
    * 그때 진짜 자리가 오고(`setBrowserBounds`) 보이기 시작한다.
    */
   const content = host.getContentBounds()
@@ -658,7 +658,7 @@ function blockedNote(origin: string | null): string {
     ? `${where} 로 옮겨 가려던 것을 막았습니다 — 넘겨받은 바깥 페이지가 처음 보는 자기 컴퓨터 주소로 데려가는 것은 따라가지 않습니다. ` +
       '그 주소가 필요하면 browser_act 의 navigate 로 직접 여세요.'
     : `${where} 로 옮겨 가려던 것을 막았습니다 — 넘겨받지 않은 오리진입니다. ` +
-      '사람이 «브라우저» 탭에서 그 주소를 열고 «AI에 넘기기» 를 눌러야 갈 수 있습니다.'
+      '사람이 «브라우저» 판에서 그 주소를 열고 «AI에 넘기기» 를 눌러야 갈 수 있습니다.'
 }
 
 const LEFT_NOTE = '넘겨받지 않은 오리진으로 옮겨 갔습니다 — 주소는 보이지 않습니다. 사람이 «AI에 넘기기» 를 눌러야 다시 읽고 만질 수 있습니다.'
@@ -728,7 +728,7 @@ function requireGrant(): { ok: false; needs: string; note: string; origin?: stri
     return needs(
       'open',
       '브라우저가 열려 있지 않습니다. 자기 컴퓨터의 주소(localhost · 127.0.0.1)는 ' +
-      'browser_act 의 navigate 로 **직접 열 수 있습니다.** 바깥 주소는 사람이 «브라우저» 탭에서 열어야 합니다.',
+      'browser_act 의 navigate 로 **직접 열 수 있습니다.** 바깥 주소는 사람이 «브라우저» 판에서 열어야 합니다.',
     )
   }
   const origin = originOf(wc.getURL())
@@ -736,7 +736,7 @@ function requireGrant(): { ok: false; needs: string; note: string; origin?: stri
   if (!isGranted(origin)) {
     return needs(
       'cross-origin',
-      `${origin} 은 아직 넘겨받지 않았습니다. 사람이 «브라우저» 탭에서 «AI에 넘기기» 를 눌러야 읽고 만질 수 있습니다.`,
+      `${origin} 은 아직 넘겨받지 않았습니다. 사람이 «브라우저» 판에서 «AI에 넘기기» 를 눌러야 읽고 만질 수 있습니다.`,
       origin,
     )
   }
@@ -901,7 +901,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
     if (!isGranted(target)) {
       return needs(
         'cross-origin',
-        `${target} 은 넘겨받지 않은 오리진입니다. 사람이 «브라우저» 탭에서 그 주소를 열고 ` +
+        `${target} 은 넘겨받지 않은 오리진입니다. 사람이 «브라우저» 판에서 그 주소를 열고 ` +
         '«AI에 넘기기» 를 눌러야 갈 수 있습니다. (자기 컴퓨터 주소는 넘기기 없이 바로 갑니다.)',
         target,
       )
@@ -1006,7 +1006,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       if (args.reveal && !isRevealAllowed(originOf(url)!)) {
         return needs(
           'reveal',
-          '값까지 보려면 사람이 «브라우저» 탭에서 «값·스크립트 허용» 을 켜야 합니다. ' +
+          '값까지 보려면 사람이 «브라우저» 판에서 «값·스크립트 허용» 을 켜야 합니다. ' +
           '이름·도메인·플래그·길이는 reveal 없이 볼 수 있습니다.',
         )
       }
@@ -1036,7 +1036,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
           return needs(
             'cross-origin',
             `${where === 'back' ? '이전' : '다음'} 페이지는 넘겨받지 않은 오리진입니다. ` +
-            '사람이 «브라우저» 탭에서 옮겨 가 «AI에 넘기기» 를 눌러야 갈 수 있습니다.',
+            '사람이 «브라우저» 판에서 옮겨 가 «AI에 넘기기» 를 눌러야 갈 수 있습니다.',
           )
         }
       }
@@ -1121,7 +1121,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       if (!isRevealAllowed(originOf(url)!)) {
         return needs(
           'eval',
-          '페이지 안에서 스크립트를 돌리려면 사람이 «브라우저» 탭에서 «값·스크립트 허용» 을 켜야 합니다. ' +
+          '페이지 안에서 스크립트를 돌리려면 사람이 «브라우저» 판에서 «값·스크립트 허용» 을 켜야 합니다. ' +
           '스크립트는 다른 모든 경계를 넘을 수 있어 넘기기와 따로 둡니다.',
         )
       }
