@@ -13,7 +13,7 @@ import { LlmKeyService } from '../llm/llm-key.service.js'
 import { TransitionService } from '../work/transition.service.js'
 import { RunService } from '../llm/run.service.js'
 import { AuditService } from '../safety/audit.service.js'
-import { autoCommandRan, autoEditApplied, autoMcpCalled } from './audit-detail.js'
+import { autoCommandRan, autoEditApplied, autoMcpCalled, autoWorktreeCreated } from './audit-detail.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
@@ -751,7 +751,8 @@ export class AgentService {
     private readonly runs: RunService,
     /**
      * **사람이 누르지 않고 나가는 일도 기록부에 남는다**(A-7) — 자동 승인·allow 규칙으로 바로 쓴 파일,
-     * allow 규칙·확인 명령으로 바로 돌린 명령, 등록의 자동 승인으로 바로 부른 MCP 도구.
+     * allow 규칙·확인 명령으로 바로 돌린 명령, 등록의 자동 승인으로 바로 부른 MCP 도구, 카드 없이 만든
+     * 격리 트리(`enter_worktree` — `git worktree add -B` 는 같은 이름 브랜치를 리셋한다).
      * 모두 사람의 컴퓨터·바깥 서버에 닿아 되돌릴 수 없으므로 행위 **전**에 적고, 적지 못하면 하지 않는다
      * (`audit.before`). 그때는 그 자리의 원래 실패 길로 간다 — 쓰기·실행이 실패한 것과 같이 보인다.
      * 행위자는 `ai`, `actorId` 는 세션 주인이다(worker 에는 요청의 사람이 없다 · `audit-detail.ts`).
@@ -1756,7 +1757,12 @@ export class AgentService {
       const dir = `.waggle/wt/${branch.replace(/\//g, '-')}`
       const id = await step('step', `격리 트리 만들기 — ${branch}`)
       try {
-        const r = await broker.exec('git', ['worktree', 'add', '-B', branch, dir])
+        /*
+          **만들기 전에 적는다**(A-7) — 승인 카드가 없는 도구지만 사람 컴퓨터의 저장소를 바꾸는 명령이다
+          (`-B` 는 같은 이름 브랜치를 그 자리에서 리셋한다). 적지 못하면 만들지 않고 아래 `catch` 의 실패 길로 간다.
+        */
+        const event = autoWorktreeCreated({ ownerId: userId, sessionId, runId, stepId: id, branch, path: dir })
+        const r = await this.audit.before(event, () => broker.exec('git', ['worktree', 'add', '-B', branch, dir]))
         if (r.exitCode !== 0) {
           await finish(id, 'failed', { stderr: r.stderr })
           return { error: `워크트리를 만들지 못했습니다: ${r.stderr.slice(0, 300)}` }

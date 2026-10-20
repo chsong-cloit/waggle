@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { AUDIT_ACTION_TARGET, AuditAction, type AuditEventInput } from '@waggle/contracts'
 import { AuditFailedError, AuditLog, auditRow, requestActor, withRequestActor, type AuditDb } from '../src/modules/safety/audit.ts'
 import {
-  AUTO_VIA, autoCommandRan, autoEditApplied, autoMcpCalled, commandDetail, editDetail, mcpDetail,
+  AUTO_VIA, autoCommandRan, autoEditApplied, autoMcpCalled, autoWorktreeCreated, commandDetail, editDetail, mcpDetail,
 } from '../src/modules/code-session/audit-detail.ts'
 
 /** 적힌 줄을 모으는 가짜 DB. `fail` 을 주면 적는 순간 그 오류로 실패한다. */
@@ -216,6 +216,7 @@ test('코딩 세션·자동화·폴더 승인 — 행위마다 대상이 정해�
   assert.equal(AUDIT_ACTION_TARGET['rule.applied'], 'issue')
   assert.equal(AUDIT_ACTION_TARGET['grant.revoked'], 'grant')
   assert.equal(AUDIT_ACTION_TARGET['coding.worktree_discarded'], 'session')
+  assert.equal(AUDIT_ACTION_TARGET['coding.worktree_created'], 'session')
   // 자동화의 행위자는 사람으로 채우지 않는다 — worker 에는 요청의 사람도 없다.
   const row = auditRow({
     action: 'rule.applied', actorKind: 'automation', actorId: null, targetKind: 'issue', targetId: 'i-1',
@@ -296,6 +297,22 @@ test('AI 길의 기록에 비밀이 실리지 않는다 — 본문 · 명령 원
   assert.ok(rows[2]!.includes('"argNames":["token"]'), 'MCP 인자는 이름만 남는다')
 })
 
+test('카드 없이 만든 격리 트리 — 세션을 가리키고, 사람 길(옮기기·버리기)과 같은 칸 · via 없음', async () => {
+  const e = autoWorktreeCreated({ ...owner, branch: 'agent/fix-login', path: '.waggle/wt/agent-fix-login' })
+  await withRequestActor('u-somebody-else', async () => {
+    const row = auditRow(e)
+    assert.equal(row.action, 'coding.worktree_created')
+    assert.equal(row.actorKind, 'ai')
+    assert.equal(row.actorId, 'u-owner', '세션 주인 — 요청의 사람으로 덮이지 않는다')
+    assert.equal(row.targetKind, 'session')
+    assert.equal(row.targetId, 's-1')
+    assert.equal(row.runId, 'r-1')
+    assert.equal(row.stepId, 'st-1')
+    // `code-session.service.ts` 의 coding.worktree_applied · _discarded 와 같은 칸 — 사람 대신 통과시킨 것이 없다
+    assert.deepEqual(row.detail, { branch: 'agent/fix-login', path: '.waggle/wt/agent-fix-login' })
+  })
+})
+
 test('AI 길도 적지 못하면 하지 않는다 — 브로커 쓰기·명령·MCP 호출이 나가지 않는다', async () => {
   let ran = 0
   const act = async () => { ran++; return { before: null } }
@@ -304,6 +321,7 @@ test('AI 길도 적지 못하면 하지 않는다 — 브로커 쓰기·명령·
     autoEditApplied({ ...owner, artifactId: 'a', path: 'src/a.ts', content: 'x', via: 'auto_approve' }),
     autoCommandRan({ ...owner, artifactId: 'a', command: 'npm test', args: ['test'], via: 'verify' }),
     autoMcpCalled({ ...owner, serverId: 'm-1', server: 'github', tool: 'create_issue' }),
+    autoWorktreeCreated({ ...owner, branch: 'agent/x', path: '.waggle/wt/agent-x' }),
   ]) {
     await assert.rejects(down.before(e, act), AuditFailedError)
   }
@@ -324,7 +342,6 @@ test('에이전트가 사람 클릭 없이 내보내는 쓰기·명령·MCP 호�
   const UNAUDITED: Array<{ re: RegExp; why: string }> = [
     { re: /broker\.exec\('git', wt\.path \? \['-C', wt\.path, \.\.\.argv\] : argv\)/, why: 'git_status · git_diff · git_log — 읽기' },
     { re: /broker\.exec\('git', \[\.\.\.\(wt\.path \? \['-C', wt\.path\] : \[\]\), '(status|diff|log)'/, why: '조사 갈래(probe)의 읽기 전용 git' },
-    { re: /broker\.exec\('git', \['worktree', 'add', /, why: '격리 트리 만들기 — 승인 카드가 없는 도구. 사람의 트리로 옮기기·버리기가 기록된다' },
     { re: /broker\.write\(path, before\)/, why: '막힌 경로 되돌리기 — 명령이 고친 것을 서버가 원래대로 쓴다' },
     { re: /broker\.exec\(command, \[\.\.\.args, JSON\.stringify\(input\)\]\)/, why: '팀 훅(.waggle/hooks.json) — 팀이 저장소에 적은 명령' },
     { re: /^\s*: await this\.mcp\.call\(servers, tool, args\)$/, why: '읽기 전용이라고 밝힌 MCP 도구 — 읽기' },
@@ -337,9 +354,14 @@ test('에이전트가 사람 클릭 없이 내보내는 쓰기·명령·MCP 호�
     else if (!UNAUDITED.some((u) => u.re.test(line))) unknown.push(`${i + 1}: ${line.trim()}`)
   })
   assert.deepEqual(unknown, [], '기록부를 거치지 않는 바깥 행위가 있다 — 감싸거나 이유와 함께 목록에 더한다')
-  // 파일 쓰기 · allow 규칙 명령 · 확인 명령 · 자동 승인 MCP — 넷이 기록부를 거친다
-  assert.equal(audited.length, 4, `기록부를 거치는 자리: ${audited.join(', ')}`)
+  // 파일 쓰기 · allow 규칙 명령 · 확인 명령 · 자동 승인 MCP · 격리 트리 만들기 — 다섯이 기록부를 거친다
+  assert.equal(audited.length, 5, `기록부를 거치는 자리: ${audited.join(', ')}`)
   const text = lines.join('\n')
-  for (const name of ['autoEditApplied(', 'autoMcpCalled(']) assert.equal(text.split(name).length - 1, 1, name)
+  for (const name of ['autoEditApplied(', 'autoMcpCalled(', 'autoWorktreeCreated(']) assert.equal(text.split(name).length - 1, 1, name)
+  // `-B` 는 같은 이름 브랜치를 리셋한다 — 기록 없이 나가는 길이 남지 않았는지 줄로 본다
+  assert.ok(
+    lines.some((l) => l.includes('this.audit.before(') && /broker\.exec\('git', \['worktree', 'add', '-B'/.test(l)),
+    '격리 트리 만들기가 기록부 안에서 나간다',
+  )
   assert.equal(text.split('autoCommandRan(').length - 1, 2, 'allow 규칙 명령과 확인 명령 두 자리')
 })

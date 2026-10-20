@@ -118,6 +118,18 @@ export function autoCommandRan(
   }
 }
 
+/**
+ * 격리 트리(작업 사본)를 만들었다 — `enter_worktree`. **승인 카드가 없는 도구**라 세션을 가리키고, 사람 대신
+ * 통과시킨 것이 없으므로 `via` 도 없다. 그래도 사람 컴퓨터의 저장소를 바꾸는 명령이다 — `git worktree add -B` 는
+ * 같은 이름 브랜치를 그 자리에서 **리셋한다.** 칸은 사람이 옮기기·버리기를 누른 기록과 같다(브랜치 · 저장소 기준 경로).
+ */
+export function autoWorktreeCreated(a: AutoActor & { branch: string; path: string }): AuditEventInput {
+  return {
+    ...base(a), action: 'coding.worktree_created', targetKind: 'session', targetId: a.sessionId,
+    detail: { branch: a.branch, path: a.path },
+  }
+}
+
 /** 등록의 «자동 승인»으로 MCP 도구를 바로 불렀다 — 카드가 없어 세션을 가리킨다. */
 export function autoMcpCalled(
   a: AutoActor & { serverId: string; server: string; tool: string; args?: Record<string, unknown> },

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { GROUND_KIND_LABEL, RUN_KIND_LABEL, RUN_STATE_LABEL, STEP_STATE_LABEL } from '@waggle/contracts'
+import { GROUND_KIND_LABEL, RUN_KIND_LABEL, RUN_STATE_LABEL, STEP_STATE_LABEL, type AuditAction } from '@waggle/contracts'
 import { api, ApiError, blobUrl } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -53,13 +53,76 @@ const ARTIFACT_KIND_LABEL: Record<string, string> = {
   description: '설명', dod: '완료 조건',
 }
 
-const AUDIT_ACTION_LABEL: Record<string, string> = {
+/**
+ * 감사 기록의 행위 이름표 — 기획서 `trace.md` §7 전수.
+ *
+ * **행위 집합은 contracts `AUDIT_ACTION_TARGET` 하나다.** 표를 `Record<AuditAction, string>` 으로 묶어
+ * 두었으므로 contracts 에 행위가 하나 늘면 여기에 이름표를 먼저 적어야 화면이 빌드된다 — 이름표가
+ * 빠진 행위가 기록 이름(영문) 그대로 표에 뜨는 일이 생기지 않는다.
+ *
+ * 이름표에 주체를 넣지 않는다. 같은 «파일 편집 반영» 을 사람이 눌렀는지 AI 가 했는지는 주체 칸이 가른다.
+ */
+const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
+  'doc.created': '문서 만듦',
+  'doc.updated': '문서 고침',
+  'doc.review_requested': '검토 요청',
+  'doc.review_withdrawn': '검토 요청 취소',
+  'doc.approved': '문서 승인',
   'doc.rejected': '문서 반려 — 사유 있음',
-  'doc.promoted': '문서 승격 승인',
+  'doc.deleted': '문서 지움',
+  'doc.revision_discarded': '수정본 버림',
+  'skill.published': '스킬 배포',
+  'skill.unpublished': '스킬 배포 내림',
+  'skill.imported': '스킬 가져옴',
+  'skill.version_added': '스킬 새 판',
+  'skill.deleted': '스킬 지움',
+  'mcp_server.created': 'MCP 서버 등록',
+  'mcp_server.updated': 'MCP 서버 고침',
+  'mcp_server.deleted': 'MCP 서버 지움',
+  'account.created': '팀원 추가',
+  'account.updated': '팀원 정보 바꿈',
+  'account.invited': '초대 다시 만듦',
+  'account.invite_accepted': '초대 수락',
+  'account.password_changed': '비밀번호 바꿈',
+  'access_token.created': '접근 토큰 만듦',
+  'access_token.revoked': '접근 토큰 끊음',
+  'permission_scheme.saved': '권한 스킴 저장',
+  'notification_scheme.saved': '알림 스킴 저장',
+  'rule.created': '자동화 규칙 만듦',
+  'rule.updated': '자동화 규칙 고침',
+  'rule.deleted': '자동화 규칙 지움',
+  'rule.applied': '자동화 규칙 적용',
+  'project.created': '프로젝트 만듦',
+  'project.updated': '프로젝트 설정 바꿈',
+  'statuses.saved': '상태 저장',
+  'workflow.saved': '워크플로 저장',
+  'sandbox.requested': '격리 실행',
+  'coding.safety_override': '안전 차단 통과',
+  'coding.edit_applied': '파일 편집 반영',
+  'coding.command_approved': '명령 실행',
+  'coding.command_declined': '명령 건너뜀',
+  'coding.mcp_call_approved': 'MCP 도구 호출',
+  'coding.mcp_call_declined': 'MCP 도구 호출 건너뜀',
+  'coding.mcp_call_auto_approved': 'MCP 도구 자동 호출',
+  'coding.plan_approved': '계획 승인',
+  'coding.plan_rejected': '계획 다시',
+  'coding.process_started': '프로세스 시작',
+  'coding.issue_comment_applied': '이슈에 남김',
+  'coding.issue_transition_applied': '상태 이동',
+  'coding.dod_applied': '완료 조건 반영',
+  'coding.checkpoint_reverted': '복원 지점 되돌림',
+  'coding.worktree_created': '작업 사본 만듦',
+  'coding.worktree_applied': '작업 사본 가져옴',
+  'coding.worktree_discarded': '작업 사본 버림',
   'grant.created': '로컬 폴더 승인',
-  'issue.transition_override': '예외 전이',
-  'issue.created': '이슈 생성',
-  'issue.transitioned': '상태 전이',
+  'grant.updated': '로컬 폴더 권한 바꿈',
+  'grant.revoked': '로컬 폴더 승인 철회',
+}
+
+/** 모르는 이름(목록에서 빠진 옛 기록)은 **원문 그대로** 둔다 — 이름표를 지어내지 않는다. */
+function auditActionLabel(action: string): string {
+  if (Object.hasOwn(AUDIT_ACTION_LABEL, action)) return AUDIT_ACTION_LABEL[action as AuditAction]
+  return action
 }
 
 export function Trace() {
@@ -168,7 +231,7 @@ export function Trace() {
                             {a.actorKind === 'ai' && <span className="ml-1.5 rounded-sm bg-ai-surface px-1.5 py-0.5 text-label text-ai">AI</span>}
                             {a.actorKind === 'automation' && <span className="ml-1.5 rounded-sm bg-warning-surface px-1.5 py-0.5 text-label text-warning">자동화</span>}
                           </td>
-                          <td className="px-2 py-1.5 text-foreground">{AUDIT_ACTION_LABEL[a.action] ?? a.action}</td>
+                          <td className="px-2 py-1.5 text-foreground">{auditActionLabel(a.action)}</td>
                           <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{a.targetKind} · {a.targetId.slice(-6)}</td>
                         </tr>
                       ))}
