@@ -135,7 +135,9 @@ export function AccessTokens() {
 /** 방금 만든 토큰 — 원문과 붙이는 줄. 닫으면 다시 볼 수 없다. */
 function Connect({ token, onClose }: { token: AccessTokenCreated; onClose: () => void }) {
   const url = endpoint()
-  const cli = `claude mcp add --transport http waggle ${url} --header "Authorization: Bearer ${token.token}"`
+  // **전역(`--scope user`)으로 붙인다.** 빼면 Claude Code 기본값(local)이라 명령을 친 폴더의 프로젝트에서만
+  // 보인다 — 팀 문서는 어느 저장소에서 일하든 부르는 것이라, 다른 폴더에서 열면 「연결이 안 됐다」로 읽힌다.
+  const cli = `claude mcp add --scope user --transport http waggle ${url} --header "Authorization: Bearer ${token.token}"`
   const json = JSON.stringify(
     { mcpServers: { waggle: { type: 'http', url, headers: { Authorization: `Bearer ${token.token}` } } } },
     null,
