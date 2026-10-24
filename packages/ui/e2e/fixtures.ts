@@ -32,7 +32,21 @@
  *   `[[SLOW:3000]]`        3초 늦게 답한다(진행 표시·멈춤 시험) → `STUB.slow(3000)`
  *   `[[FAIL:503]]`         그 상태로 실패한다(오류 문구 시험)   → `STUB.fail(503)`
  *   `[[THINK:없음]]`       생각을 내놓지 않는 모델 흉내          → `STUB.noThink`
+ * 지시자는 user 메시지 전부에서 **마지막 것**만 읽는다(앞 턴의 지시자는 무시된다).
+ *
+ * 지시자 없이도 스텁은 **형식을 맞춘다** — 시험이 응답을 바꿔 끼우지 않아도 성공 경로가 돈다.
+ *   - 프롬프트 끝의 `형식: {…}` 견본을 중첩 객체·배열까지 채운다(에픽 초안·쪼개기·하위 이슈·스프린트 쪼개기).
+ *     `cites` 는 컨텍스트에 실제로 실린 절 번호 앞 두 개, `size`·`"story"` 같은 열거값은 견본 그대로,
+ *     `"… 또는 null"` 은 null, 그 밖의 글은 칸마다 다른 고정 문장(`[stub] …` — 칸끼리 닮지 않아 «되뱉기»로 안 버려진다).
+ *     후보 목록(객체 배열)은 **두 건**이고, 제목은 `[stub] <에픽·이슈 제목> — 후보 1` — 제목에 tag 를 넣었으면 tag 로 찾힌다.
+ *   - 요청에 `response_format.json_schema` 가 실리면 그 스키마대로, `[[TOOL:…]]` 도구 인자는 그 도구의 `parameters` 대로.
+ *   - 평평한 견본(문서 요약 등)은 예전 그대로다. 실제로 무엇을 답하는지는 `server.mjs` 의 `fillNested`.
  * AI 턴은 worker 가 돈다. 턴이 «도는 중»에서 안 끝나면 worker 가 살아 있는지 먼저 본다.
+ *
+ * ── 전역 시험 잠금 ──────────────────────────────────────────────────────
+ * `global` 프로젝트의 워커는 `global-lock.ts` 의 잠금을 쥐고 돈다(아래 `_globalLock`) — 같은 컴퓨터의 다른
+ * 실행과 전역 시험이 겹치지 않는다. 실행기(`run.ts`)가 단계 전체를 이미 쥐고 있으면 그대로 지나간다.
+ * `*.global.spec.ts` 는 따로 잠그지 않는다.
  */
 import {
   test as base,
@@ -48,6 +62,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { SCREENS, OFF_RAIL_LABEL, type ScreenId } from '../src/lib/screens.ts'
+import { acquireGlobalLock, describeOwner } from './global-lock.ts'
 
 export { expect }
 export type { ScreenId }
@@ -328,7 +343,12 @@ export const STUB = {
 interface WorkerFixtures {
   /** 역할별 **공유** 세션 — 워커마다 한 번 확인한다. 로그아웃 금지(머리 주석). */
   sessions: Record<Role, Session>
+  /** `global` 프로젝트 워커가 쥐는 전역 시험 잠금(머리 주석). 다른 프로젝트에서는 아무것도 안 한다. */
+  _globalLock: void
 }
+
+/** 잠금을 기다리는 한도 — 다른 실행의 global 단계가 끝날 때까지. */
+const GLOBAL_LOCK_WAIT_MS = Number(process.env.WAGGLE_E2E_GLOBAL_LOCK_WAIT_MS ?? 30 * 60_000)
 
 interface TestFixtures {
   /** 기본 `page` 가 어느 역할로 열리나. `null` 이면 로그인하지 않은 채 열린다. 기본 `member`. */
@@ -350,6 +370,24 @@ interface TestFixtures {
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
+  _globalLock: [
+    async ({}, use, workerInfo) => {
+      if (workerInfo.project.name !== 'global') return use()
+      const lock = await acquireGlobalLock({
+        runId: process.env.WAGGLE_E2E_RUN_ID ?? `pid-${process.pid}`,
+        by: '워커',
+        waitMs: GLOBAL_LOCK_WAIT_MS,
+        onWait: (owner) => console.log(`[전역 시험 잠금] 다른 실행을 기다립니다 — ${describeOwner(owner)}`),
+      })
+      try {
+        await use()
+      } finally {
+        lock.release()
+      }
+    },
+    { scope: 'worker', auto: true, timeout: GLOBAL_LOCK_WAIT_MS + 60_000 },
+  ],
+
   sessions: [
     async ({}, use, workerInfo) => {
       const request = await playwrightRequest.newContext({ baseURL: workerInfo.project.use.baseURL })

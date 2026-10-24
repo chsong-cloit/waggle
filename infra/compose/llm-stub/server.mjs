@@ -12,6 +12,11 @@
  *   `[[TOOL:name]]`    해당 도구를 tool_call 로 호출
  *   `[[THINK:없음]]`   생각(`delta.reasoning`)을 안 내놓는 모델 흉내
  *   `[[EXPAND:A1]]`    첨부(A1)·팀 문서(D1) «펼치기» 를 한 번 요구한다 — 2단 호출을 시험하려고 있다
+ *
+ * 형식 맞추기(지시자 없이 저절로):
+ *   - 프롬프트의 `형식: {…}` 견본 — **중첩 객체·배열까지** 채운다(`fillNested`). 평평한 견본은 예전 그대로(`fillShape`).
+ *   - 요청의 `response_format.json_schema.schema` — 그 스키마대로 채운 JSON 을 답한다(`fromSchema`).
+ *   - `[[TOOL:…]]` 로 부른 도구 — 그 도구의 `parameters` 스키마대로 인자를 채운다(`synthesizeArgs`).
  */
 import { createServer } from 'node:http'
 
@@ -63,12 +68,18 @@ function synthesizeArgs(schema, hint, source = '') {
   const build = (s, key) => {
     if (!s || typeof s !== 'object') return null
     if (Array.isArray(s.enum) && s.enum.length) return s.enum[0]
+    if (s.const !== undefined) return s.const
+    // 고를 수 있는 모양이 여럿이면 null 이 아닌 첫 것 — 예전에는 여기서 문자열 하나로 떨어져 객체 자리가 깨졌다.
+    const alt = (s.anyOf ?? s.oneOf)?.find((x) => x?.type !== 'null')
+    if (alt) return build(alt, key)
+    if (Array.isArray(s.type)) return build({ ...s, type: s.type.find((t) => t !== 'null') ?? 'null' }, key)
     switch (s.type) {
       case 'string':
         return (key && fromContext(key)) || hint.slice(0, 60) || 'stub'
       case 'number':
       case 'integer': return s.minimum ?? 1
       case 'boolean': return true
+      case 'null': return null
       case 'array':
         return Array.from({ length: Math.max(1, s.minItems ?? 1) }, () =>
           build(s.items ?? { type: 'string' }, key),
@@ -104,6 +115,157 @@ function shapeFromPrompt(text) {
   } catch {
     return null
   }
+}
+
+/**
+ * **중첩된 형식 견본**을 괄호 짝을 맞춰 읽는다 — `shapeFromPrompt` 가 못 읽은 것만 여기로 온다.
+ *
+ * 위 정규식은 처음 만나는 `}` 에서 멈춘다. 그래서 `{"issues":[{…}]}` 처럼 안에 객체가 든 견본은
+ * 잘린 채 파싱에 실패했고, 스텁은 `[stub] …` 한 줄을 답했다 — 에픽 초안·쪼개기·하위 이슈·스프린트
+ * 쪼개기가 스텁에서 **늘** `llm_format`·`unparsable` 로 끝났다. 평평한 견본(문서 요약 등)은 위에서
+ * 이미 읽히므로 이 길을 타지 않는다 — 예전 답이 바뀌지 않는다.
+ *
+ * 견본은 프롬프트 **끝**에 놓이므로 마지막 `형식:` 을 본다(근거 문서 본문에 같은 말이 있을 수 있다).
+ */
+function nestedShapeFromPrompt(text) {
+  const heads = [...String(text).matchAll(/(?:출력\s*)?형식\s*[:：]\s*(?=[[{])/g)]
+  for (let h = heads.length - 1; h >= 0; h--) {
+    const start = heads[h].index + heads[h][0].length
+    const end = balancedEnd(text, start)
+    if (end < 0) continue
+    try {
+      return JSON.parse(text.slice(start, end + 1))
+    } catch {
+      // 견본이 JSON 이 아니다(설명용 꺾쇠 등) — 앞의 것을 본다
+    }
+  }
+  return null
+}
+
+/** `start` 의 여는 괄호와 짝인 닫는 괄호 자리. 문자열 안의 괄호·이스케이프는 센다에서 뺀다. */
+function balancedEnd(text, start) {
+  let depth = 0
+  let inStr = false
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (inStr) {
+      if (c === '\\') i++
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') inStr = true
+    else if (c === '{' || c === '[') depth++
+    else if (c === '}' || c === ']') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+/**
+ * 칸 이름별 결정적 문장 — **칸끼리 서로 다르게** 쓴다.
+ *
+ * 제품은 칸끼리 닮은 답(어미만 바꾼 문장)과 사용자 지시문을 되뱉은 답을 버린다(`work/echo-guard.ts`).
+ * 예전 채우기처럼 모든 칸에 같은 프롬프트 조각을 넣으면 첫 칸만 남고 나머지는 «되뱉기»로 떨어진다.
+ * 그래서 지시문을 옮기지 않고, 칸마다 낱말이 겹치지 않는 문장을 둔다.
+ */
+const FIELD_TEXT = {
+  goal: ['주간 처리 건수가 지금의 두 배가 되면 성공으로 봅니다.'],
+  scope: ['입력 화면과 저장 흐름만 손댑니다. 범위 밖: 알림 발송과 권한 체계는 그대로 둡니다.'],
+  dod: [
+    '저장을 누르면 3초 안에 목록에 새 줄이 보인다',
+    '실패하면 사유 한 줄이 화면 아래에 남는다',
+    '되돌리기를 누르면 이전 값이 다시 보인다',
+    '다른 사람 화면에서도 새로 고침 없이 바뀐 값이 뜬다',
+    '빈 칸으로 저장하면 어느 칸이 비었는지 짚어 준다',
+  ],
+  description: ['근거 문서에 적힌 요청을 한 흐름으로 끝낼 수 있게 만듭니다. 사람이 같은 값을 두 번 옮겨 적던 일을 없앱니다. 범위 밖: 다른 화면의 배치.'],
+  summary: ['스텁이 만든 요약입니다.'],
+  text: ['스텁이 만든 답입니다.'],
+}
+
+/** 프롬프트가 다루는 대상의 제목(`에픽 제목: …` · `이슈 제목: …`) — 후보 제목에 넣어 시험이 꼬리표로 찾게 한다. */
+function subjectOf(prompt) {
+  const m = /^(?:에픽|이슈|스프린트)?\s*(?:제목|이름)\s*[:：]\s*(.+)$/m.exec(String(prompt))
+  return m ? m[1].replace(/\[\[[^\]]+\]\]/g, '').trim().slice(0, 60) : ''
+}
+
+/**
+ * 중첩 견본을 채운다.
+ *  - `cites`·근거 칸 → 컨텍스트에 실제로 있는 절 번호(앞 두 개)
+ *  - 숫자·참거짓 → 견본 값 그대로(`"size":3` 은 허용되는 크기다)
+ *  - `"story"` 같은 소문자 낱말 → 그대로(타입 같은 열거값이다)
+ *  - `"… 또는 null"` → null
+ *  - 나머지 문자열(`"..."` 등) → 칸 이름별 문장(`FIELD_TEXT`), 제목은 `[stub] <대상 제목> — 후보 N`
+ *  - 객체가 든 배열 → 원소 둘(후보 목록이 «한 건» 이면 고르기·중복 판정을 볼 수 없다), 그 밖의 배열 → 견본 길이
+ */
+function fillNested(shape, prompt, cites) {
+  const subject = subjectOf(prompt)
+  const walk = (v, path, idx) => {
+    const key = path[path.length - 1] ?? ''
+    if (/cite|ground|근거/i.test(key)) return cites.length ? cites.slice(0, 2) : []
+    if (Array.isArray(v)) {
+      const sample = v.length ? v : ['...']
+      const objects = sample.some((x) => x && typeof x === 'object' && !Array.isArray(x))
+      const n = objects ? Math.max(2, sample.length) : sample.length
+      return Array.from({ length: n }, (_, i) => walk(sample[Math.min(i, sample.length - 1)], path, i))
+    }
+    if (v && typeof v === 'object') {
+      const out = {}
+      for (const [k, x] of Object.entries(v)) out[k] = walk(x, [...path, k], idx)
+      return out
+    }
+    if (v === null || typeof v === 'number' || typeof v === 'boolean') return v
+    const str = String(v)
+    if (/또는\s*null/.test(str)) return null
+    if (/^[a-z][a-z_]*$/.test(str)) return str
+    if (key === 'title') return `[stub] ${subject || '스텁'} — 후보 ${idx + 1}`
+    // 가장 바깥의 «아는 칸» — `goal.text`·`dod.items` 처럼 한 겹 안쪽에 든 칸도 바깥 이름으로 고른다.
+    const known = path.find((k) => FIELD_TEXT[k])
+    const pool = FIELD_TEXT[known ?? ''] ?? [`스텁이 채운 ${key || '값'}입니다.`]
+    return `[stub] ${pool[idx % pool.length]}`
+  }
+  return walk(shape, [], 0)
+}
+
+/**
+ * `response_format: { type: 'json_schema', json_schema: { schema } }` — 스키마대로 채운다.
+ * 지금 제품은 이 칸을 보내지 않는다(형식은 프롬프트 견본으로 준다). 보내기 시작해도 스텁이 따라가게 둔다.
+ */
+function fromSchema(schema, prompt, cites) {
+  const build = (s, key) => {
+    if (!s || typeof s !== 'object') return null
+    if (/cite|ground|근거/i.test(key ?? '') && (s.type === 'array' || s.items)) {
+      return cites.length ? cites.slice(0, 2) : []
+    }
+    if (Array.isArray(s.enum) && s.enum.length) return s.enum[0]
+    if (s.const !== undefined) return s.const
+    const alt = (s.anyOf ?? s.oneOf)?.find((x) => x?.type !== 'null')
+    if (alt) return build(alt, key)
+    const type = Array.isArray(s.type) ? s.type.find((t) => t !== 'null') : s.type ?? (s.properties ? 'object' : s.items ? 'array' : 'string')
+    switch (type) {
+      case 'object': {
+        const out = {}
+        for (const [k, x] of Object.entries(s.properties ?? {})) out[k] = build(x, k)
+        return out
+      }
+      case 'array': {
+        const n = Math.max(s.minItems ?? 1, s.items?.type === 'object' || s.items?.properties ? 2 : 1)
+        return Array.from({ length: Math.min(n, s.maxItems ?? n) }, () => build(s.items ?? { type: 'string' }, key))
+      }
+      case 'number':
+      case 'integer': return s.minimum ?? 1
+      case 'boolean': return true
+      case 'null': return null
+      default: {
+        const known = FIELD_TEXT[key ?? '']
+        const t = key === 'title' ? `[stub] ${subjectOf(prompt) || '스텁'}` : `[stub] ${known ? known[0] : `스텁이 채운 ${key || '값'}입니다.`}`
+        return s.maxLength ? t.slice(0, s.maxLength) : t
+      }
+    }
+  }
+  return build(schema, null)
 }
 
 /** 컨텍스트에 실제로 실린 절 번호 — `[1] 문서 §절` 형태. */
@@ -156,11 +318,15 @@ function expandRequest(text) {
 }
 
 /** 결정적 답변 — 입력을 요약해 되돌려 준다. 모델 품질이 아니라 배선을 검증하는 것이 목적이다. */
-function answer(text) {
+function answer(text, responseFormat, { nested = true } = {}) {
   const expand = expandRequest(text)
   if (expand) return expand
+  const schema = responseFormat?.json_schema?.schema
+  if (schema && typeof schema === 'object') return JSON.stringify(fromSchema(schema, text, citableSections(text)))
   const shape = shapeFromPrompt(text)
   if (shape) return JSON.stringify(fillShape(shape, text, citableSections(text)))
+  const deep = nested ? nestedShapeFromPrompt(text) : null
+  if (deep) return JSON.stringify(fillNested(deep, text, citableSections(text)))
   const clean = String(text).replace(/\[\[[^\]]+\]\]/g, '').trim()
   return `[stub] ${clean.slice(0, 300)}`
 }
@@ -230,7 +396,8 @@ const server = createServer(async (req, res) => {
               arguments: JSON.stringify(
                 synthesizeArgs(
                   (body.tools ?? []).find((t) => t.function?.name === toolName)?.function?.parameters,
-                  `${persona} ${answer(prompt)}`.trim(),
+                  // 인자 채우기의 힌트 글은 예전 그대로 둔다 — 도구 인자 값이 바뀌지 않게.
+                  `${persona} ${answer(prompt, undefined, { nested: false })}`.trim(),
                   prompt,
                 ),
               ),
@@ -238,7 +405,7 @@ const server = createServer(async (req, res) => {
           },
         ],
       }
-    : { role: 'assistant', content: answer(prompt) }
+    : { role: 'assistant', content: answer(prompt, body.response_format) }
 
   if (!body.stream) {
     res.writeHead(200, { 'content-type': 'application/json' })
@@ -285,7 +452,7 @@ const server = createServer(async (req, res) => {
     await new Promise((r) => setTimeout(r, 10))
   }
 
-  const chunks = toolName ? [message] : answer(prompt).match(/.{1,24}/gs) ?? ['']
+  const chunks = toolName ? [message] : answer(prompt, body.response_format).match(/.{1,24}/gs) ?? ['']
   for (const chunk of chunks) {
     // 도구 호출은 **`index` 를 달아** 보낸다 — 제공 측이 그렇게 보내고, 제품은 그걸로
     // 조각을 짝짓는다. 안 달면 갈래 여럿이 한 칸에 겹쳐 담기는 것을 못 잡는다.

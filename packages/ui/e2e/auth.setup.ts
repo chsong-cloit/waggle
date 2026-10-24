@@ -28,7 +28,7 @@ setup('E2E 스택에 닿고, 역할별 세션을 만든다', async ({ request })
   /*
    * 개발 서버가 **정말 E2E 스택으로** 넘기는가.
    *
-   * `reuseExistingServer` 는 5275 에 떠 있는 것이면 무엇이든 집는다. 다른 API_PORT 로 띄운 vite 였다면
+   * 실행기·`reuseExistingServer` 는 그 포트에 떠 있는 것이면 무엇이든 집는다. 다른 API_PORT 로 띄운 vite 였다면
    * 시험은 기본 스택(사내 모델)을 향해 돌고, 증상은 「스텁 지시자를 안 따른다」로만 보인다.
    * 프록시로 받은 토큰을 E2E 스택에 직접 내밀어 본다 — 같은 스택이면 받아 준다.
    */
@@ -40,8 +40,8 @@ setup('E2E 스택에 닿고, 역할별 세션을 만든다', async ({ request })
   await request.post('/api/auth/logout', { headers: { authorization: `Bearer ${viaProxy.token}` } })
   expect(
     sameStack,
-    `개발 서버(5275)의 /api 가 E2E 스택(${API_DIRECT})이 아닌 곳을 보고 있습니다 — ` +
-      '5275 에 떠 있는 vite 를 끄고 다시 돌리면 이 설정이 API_PORT=53000 으로 띄웁니다.',
+    `화면 서버(${new URL(setup.info().project.use.baseURL ?? '').port})의 /api 가 E2E 스택(${API_DIRECT})이 아닌 곳을 보고 있습니다 — ` +
+      '그 포트의 vite 를 끄고 다시 돌리면 실행기가 API_PORT=53000 으로 띄웁니다(얼린 빌드면 test:ui:frozen 이 띄운 것만 쓰세요).',
   ).toBe(true)
 })
 

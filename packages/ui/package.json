@@ -7,8 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
-    "test:ui": "playwright test -c e2e/playwright.config.ts",
-    "preview": "vite preview"
+    "test:ui": "node e2e/run.ts",
+    "preview": "vite preview",
+    "test:ui:frozen": "node e2e/run.ts --frozen"
   },
   "dependencies": {
     "@waggle/contracts": "workspace:*",

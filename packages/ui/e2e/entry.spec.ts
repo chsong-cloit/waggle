@@ -16,8 +16,8 @@ import {
 /**
  * `entry` — 관문(로그인). 기획서 `docs-v2/06-screens/entry.md`, 화면 `src/screens/entry.tsx`.
  *
- * 문구는 기획서 §7 과 화면 코드가 **같이 말하는 것**으로 단언한다. 둘이 어긋난 자리는
- * 시험을 맞춰 덮지 않고 주석으로 표시해 보고했다(서버 무응답 문구 · 로그아웃 확인 창).
+ * 문구는 기획서 §7 과 화면 코드가 **같이 말하는 것**으로 단언한다. 처음 쓸 때 어긋났던 자리
+ * (서버 무응답 문구 · 로그아웃 확인 창 · 틀린 비밀번호 뒤 포커스)는 화면을 기획서에 맞춰 고쳤다(2026-10-24).
  *
  * 로그인 시도 제한(아이디마다 5분에 5번)에 걸리지 않게, 틀린 비밀번호를 넣은 시험은
  * 같은 아이디로 **맞게 한 번 더 들어가** 그 아이디의 셈을 지운다(`login-throttle.ts` 의 `settle`).
@@ -149,10 +149,9 @@ test.describe('관문 — 오류는 원인별로 다르게 말한다', () => {
   })
 
   /*
-   * 기획서 §7 「자격 증명 불일치 → 비밀번호 비우고 포커스」, 화면 코드 주석도 같은 말을 한다.
-   * 이 시험이 빨갛다면 제품 결함이다 — 시험을 고쳐 덮지 않는다(2026-10-24 처음 확인, 보고함).
-   *   원인: `entry.tsx` onSubmit 의 catch 에서 `pwRef.current?.focus()` 를 부를 때 입력 칸이 아직
-   *   `disabled={submitting}` 이다(`setSubmitting(false)` 는 finally 에서야 그려진다). 꺼진 칸은 포커스를 받지 않는다.
+   * 기획서 §7 「자격 증명 불일치 → 비밀번호 비우고 포커스」.
+   *   보내는 동안 칸이 `disabled` 라, 칸이 다시 켜진 뒤에 포커스를 옮긴다(`entry.tsx` refocusPw). 예전에는 catch 안에서
+   *   꺼진 칸에 `focus()` 를 불러 아무 일도 없었다(2026-10-24 이 시험이 잡았고 고쳤다).
    * 없는 아이디로 친다 — 같은 자격 증명 오류 경로이고, 실제 계정의 시도 셈을 남기지 않는다.
    */
   test('틀린 비밀번호 뒤에는 포커스가 비밀번호 칸으로 간다 — 바로 다시 칠 수 있게 (§7 다음 행동)', async ({ page, tag }) => {
@@ -174,12 +173,8 @@ test.describe('관문 — 오류는 원인별로 다르게 말한다', () => {
     await page.goto('/')
     await loginByForm(page, 'member')
 
-    /*
-     * ⚠ 기획서 §5·§7 의 문구는 세 문장이다 — «… 잠시 후 다시 시도하세요. 계속되면 관리자에게 문의하세요.»
-     * 화면 코드(`entry.tsx` noticeOf 'unreachable')에는 셋째 문장이 없다. 둘이 같이 말하는 앞 두 문장까지만
-     * 단언하고, 어긋남은 보고했다(시험을 한쪽에 맞춰 덮지 않는다).
-     */
-    await expect(statusArea(page)).toContainText('연결 실패 — 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.')
+    // 기획서 §5·§7 의 세 문장 그대로 — 기다려도 안 되면 누구에게 갈지까지 말한다.
+    await expect(statusArea(page)).toHaveText('연결 실패 — 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요. 계속되면 관리자에게 문의하세요.')
     await expect(statusArea(page)).not.toContainText('아이디 또는 비밀번호')
     // 기다리면 되는 일이다 — 다시 칠 것이 없게 두 칸을 그대로 둔다.
     await expect(idInput(page)).toHaveValue('member')
@@ -209,18 +204,56 @@ test.describe('관문 — 세션', () => {
     expect(await sawLoginForm()).toBe(false)
   })
 
-  test('로그아웃하면 이 기기의 세션을 지우고 로그인 폼으로 돌아간다 — 서버 세션도 끝난다 (§2 · §9-10)', async ({ pageAs, freshSession, request }) => {
+  test('«로그아웃» 은 먼저 묻는다 — Esc · «취소» 는 아무것도 하지 않고 버튼으로 돌아오고, 창 안에서 Tab 이 돈다 (§7 로그아웃 · §8)', async ({ pageAs, freshSession, request }) => {
+    // 혹시 확인 없이 나가 버려도 남의 시험이 끊기지 않게 — 이 시험만의 세션을 쓴다.
+    const own = await freshSession('member')
+    const page = await pageAs(own)
+    await page.goto('/')
+    await expect(homeHeading(page)).toBeVisible()
+
+    const trigger = page.getByRole('button', { name: '로그아웃', exact: true })
+    const confirm = page.getByRole('alertdialog', { name: '로그아웃' })
+    await trigger.click()
+    await expect(confirm).toBeVisible()
+    await expect(confirm).toHaveAttribute('aria-modal', 'true')
+    await expect(confirm).toHaveAccessibleDescription('로그아웃하면 이 기기에 저장된 내용이 지워집니다.')
+    await expect(confirm.getByText('로그아웃하면 이 기기에 저장된 내용이 지워집니다.', { exact: true })).toBeVisible()
+    // 열리면 지우지 않는 쪽(«취소»)에 선다. Tab 은 창 밖으로 새지 않는다.
+    const cancel = confirm.getByRole('button', { name: '취소', exact: true })
+    const ok = confirm.getByRole('button', { name: '로그아웃', exact: true })
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(ok).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(ok).toBeFocused()
+
+    // Esc — 닫고, 아무 일도 없고, 포커스는 «로그아웃» 버튼으로 돌아온다.
+    await page.keyboard.press('Escape')
+    await expect(confirm).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await expect(homeHeading(page)).toBeVisible()
+
+    // «취소» 도 같다 — 키보드로 다시 열어(Enter) 본다.
+    await page.keyboard.press('Enter')
+    await expect(cancel).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(confirm).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    expect(await page.evaluate(() => window.sessionStorage.getItem('waggle-token'))).not.toBeNull()
+    expect((await new WaggleApi(request, own).call('GET', '/api/me')).status).toBe(200)
+  })
+
+  test('확인 창의 «로그아웃» 을 누르면 이 기기의 세션을 지우고 로그인 폼으로 돌아간다 — 서버 세션도 끝난다 (§2 · §7 · §9-10)', async ({ pageAs, freshSession, request }) => {
     // 공유 세션으로 로그아웃하면 남의 시험이 끊긴다 — 이 시험만의 세션을 쓴다.
     const own = await freshSession('member')
     const page = await pageAs(own)
     await page.goto('/')
     await expect(homeHeading(page)).toBeVisible()
 
-    /*
-     * ⚠ 기획서 §7 은 확인 창(«로그아웃하면 이 기기에 저장된 내용이 지워집니다.» + «로그아웃»)을 말하지만
-     * 화면 코드(`App.tsx` 상단 «로그아웃» 버튼)는 누르는 즉시 나간다. 지금 코드 동작을 단언하고 어긋남은 보고했다.
-     */
     await page.getByRole('button', { name: '로그아웃', exact: true }).click()
+    await page.getByRole('alertdialog', { name: '로그아웃' }).getByRole('button', { name: '로그아웃', exact: true }).click()
 
     await expect(page.getByRole('heading', { level: 1, name: '로그인', exact: true })).toBeVisible()
     await expect(rail(page)).toHaveCount(0)

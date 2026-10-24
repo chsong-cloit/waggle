@@ -17,5 +17,5 @@
     "types": ["node"]
   },
   "include": ["**/*.ts"],
-  "exclude": [".results", ".report", ".auth"]
+  "exclude": [".results", ".report", ".auth", ".locks", ".frozen"]
 }

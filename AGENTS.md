@@ -181,6 +181,22 @@ pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
   (안 넣으면 첫 단언 뒤 「로그인 실패 (admin) 401」로 끝난다.)
 - ⚠ **llm-stub 을 고쳤으면 컨테이너를 새로 띄운다.** 파일은 붙어 있지만 이미지(`node:24-alpine`)가
   그대로라 `e2e:up` 이 컨테이너를 다시 만들지 않고, 떠 있는 프로세스는 **옛 코드**를 돈다.
+  `docker restart waggle-e2e-llm-1` 이면 된다(bind mount). `compose up --force-recreate llm` 은 옛 `waggle-e2e_default`
+  망 잔재 때문에 실패하고 스텁을 내린 채로 둔다 — 그랬으면 `docker start waggle-e2e-llm-1`.
+- 스텁은 프롬프트의 `형식: {…}` 견본을 **중첩까지** 채운다(에픽 초안·쪼개기·하위 이슈·스프린트 쪼개기의 성공 경로가 돈다).
+  평평한 견본은 예전 답 그대로. 자세한 규칙은 `packages/ui/e2e/README.md` 「스텁 모델」.
+
+**화면 시험** (`packages/ui/e2e/`, Playwright — 같은 E2E 스택을 본다)
+
+```bash
+pnpm test:ui                                   # setup → ui(병렬) → global(전역 잠금) — 실행기 e2e/run.ts
+pnpm test:ui entry.spec.ts admin.global.spec.ts   # 필터에 걸린 것만 (전역 시험도)
+pnpm test:ui:frozen [파일…]                    # 작업 트리를 빌드해 preview 로 — 남이 src/ 를 고쳐도 새로 고쳐지지 않는다
+```
+
+- 전역 시험(`*.global.spec.ts`)은 같은 컴퓨터·같은 스택에서 한 번에 한 실행만 돈다(`e2e/global-lock.ts`).
+- 결과는 실행마다 `e2e/.results/<실행 id>/`, 보고서 `e2e/.report/<실행 id>/` — 동시에 돌려도 겹치지 않는다.
+- 공유 세션으로 로그아웃 금지 · 틀린 로그인 늘리지 않기(주소당 5분 30회) · 모두 한 프로젝트를 나눠 쓴다 — README 「함정」.
 
 ## 알려진 결함
 
