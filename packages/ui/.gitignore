@@ -1,0 +1,4 @@
+# UI E2E 산출물 — 실패 기록(trace·스크린샷)·보고서·역할별 세션 토큰. 소스가 아니다.
+e2e/.results/
+e2e/.report/
+e2e/.auth/
