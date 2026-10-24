@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe, refreshMe } from '@/lib/auth'
 import { SectionHeading } from '@/components/primitives'
 import { McpServers } from '@/screens/mcp-servers'
 import { AccessTokens } from '@/screens/access-tokens'
 import { useTheme } from '@/lib/theme'
+import { THEME_OPTIONS } from '@/components/theme-switch'
 import { desktop } from '@waggle/contracts/desktop'
 import { API_BASE } from '@/lib/api'
 
@@ -30,6 +31,8 @@ interface LlmKeyView {
 export function MySettings() {
   const me = getMe()
   const [key, setKey] = useState<LlmKeyView | null>(null)
+  /** 키를 못 받았다 — «불러오는 중»에 머물지 않고 그렇다고 말한다. 다시 받을 길을 함께 둔다. */
+  const [keyFailed, setKeyFailed] = useState(false)
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -38,10 +41,16 @@ export function MySettings() {
   const [pwBusy, setPwBusy] = useState(false)
 
   const load = useCallback(async () => {
+    setKeyFailed(false)
     try {
       setKey(await api.get<LlmKeyView>('/api/me/llm-key'))
+      // 다시 시도해서 받았으면 위의 실패 줄도 걷는다 — 지난 실패가 남아 있으면 지금도 안 되는 줄 안다.
+      setNote((n) => (n?.tone === 'bad' ? null : n))
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).text })
+      // 실패한 것을 «기다리는 중»으로 말하지 않는다 — 예전에는 `key === null` 그대로라
+      // «불러오는 중입니다.» 가 영영 남았다.
+      setKeyFailed(true)
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }, [])
 
@@ -110,7 +119,12 @@ export function MySettings() {
             AI 사용량이 이 키로 집계됩니다.
           </p>
 
-          {key === null ? (
+          {key === null && keyFailed ? (
+            <p className="m-0 mt-3 flex items-center gap-2 text-body-sm text-ink-secondary">
+              불러오지 못했습니다.
+              <button onClick={() => void load()} className="text-accent-strong underline">다시 시도</button>
+            </p>
+          ) : key === null ? (
             <p className="m-0 mt-3 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
           ) : (
             <div className="mt-3 rounded-md border border-line bg-panel p-3">
@@ -194,29 +208,37 @@ export function MySettings() {
             바꾸면 <strong className="font-semibold text-foreground">이 창을 포함해 모든 기기에서 로그아웃됩니다.</strong>
           </p>
 
+          {/*
+            칸마다 이름표를 붙인다 — 자리 표시 글만 있으면 화면 낭독기가 «비밀번호 입력란» 셋을
+            구별하지 못하고, 한 글자라도 치면 무엇을 적던 칸인지 눈으로도 사라진다.
+            이름은 예전 자리 표시 글 그대로다(프로필 절의 «이름»·«메일 주소» 와 같은 모양).
+          */}
           <div className="mt-3 flex max-w-sm flex-col gap-2">
+            <label className="text-label text-ink-secondary" htmlFor="pw-current">지금 비밀번호</label>
             <input
+              id="pw-current"
               type="password"
               autoComplete="current-password"
               value={pw.current}
               onChange={(e) => setPw({ ...pw, current: e.target.value })}
-              placeholder="지금 비밀번호"
               className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
             />
+            <label className="mt-1 text-label text-ink-secondary" htmlFor="pw-next">새 비밀번호 (8자 이상)</label>
             <input
+              id="pw-next"
               type="password"
               autoComplete="new-password"
               value={pw.next}
               onChange={(e) => setPw({ ...pw, next: e.target.value })}
-              placeholder="새 비밀번호 (8자 이상)"
               className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
             />
+            <label className="mt-1 text-label text-ink-secondary" htmlFor="pw-again">새 비밀번호 다시</label>
             <input
+              id="pw-again"
               type="password"
               autoComplete="new-password"
               value={pw.again}
               onChange={(e) => setPw({ ...pw, again: e.target.value })}
-              placeholder="새 비밀번호 다시"
               className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
             />
             <div>
@@ -386,8 +408,9 @@ function Preferences({ onSaved, onFailed }: { onSaved: (t: string) => void; onFa
       <div className="mt-3 flex flex-col gap-3">
         <div>
           <span className="text-label text-ink-secondary">테마</span>
+          {/* 칸 이름은 상단 스위치와 **같은 목록**에서 온다(`THEME_OPTIONS`) — 같은 값을 두 이름으로 부르지 않는다 */}
           <div className="mt-1 flex gap-1" role="group" aria-label="테마">
-            {([['system', '시스템'], ['light', '밝게'], ['dark', '어둡게']] as const).map(([v, label]) => (
+            {THEME_OPTIONS.map(({ id: v, label }) => (
               <button
                 key={v}
                 disabled={busy}

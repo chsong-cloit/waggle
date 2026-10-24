@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RUN_STATE_LABEL, STEP_STATE_LABEL } from '@waggle/contracts'
-import { api, ApiError, renameDocSession } from '@/lib/api'
+import { RUN_STATE_LABEL, STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
+import { api, ApiError, errorText, renameDocSession } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { useStickToBottom } from '@/lib/stick-to-bottom'
@@ -86,7 +86,7 @@ export function DocSession() {
       }
     } catch (e) {
       const err = e as ApiError
-      setOffline(err.isOffline); setFailed(err.message)
+      setOffline(err.isOffline); setFailed(errorText(err))
     }
   }, [])
 
@@ -135,7 +135,7 @@ export function DocSession() {
                   title={s.title}
                   sub={epicName(s)}
                   running={!!s.running}
-                  runningText="실행 중 — "
+                  runningText="도는 중 — "
                   closed={!!s.closedAt}
                   on={openId === s.id}
                   onOpen={() => open(s.id)}
@@ -197,7 +197,7 @@ function DocStart({
     if (!input.trim() || !epicId || busy || offline) return
     setBusy(true); setErr(null)
     try { await onStart(epicId, input.trim(), files) }
-    catch (e) { setErr((e as ApiError).text); setBusy(false) }
+    catch (e) { setErr(errorText(e)); setBusy(false) }
   }
 
   return (
@@ -222,6 +222,8 @@ function DocStart({
                 top={(
                   <Picker
                     label="에픽"
+                    // 보이는 글이 «에픽 · …» 로 이미 이름을 말한다 — 낭독이 «에픽 에픽 · …» 이 되지 않게
+                    hideLabel
                     placement="down"
                     display={<>에픽 · {epic?.title ?? ''}</>}
                     options={epics.map((e) => ({ key: e.id, value: e.id, label: e.title, selected: e.id === epicId }))}
@@ -332,15 +334,25 @@ function SessionView({
   const slash = useSlashSkills({ input, setInput })
   const data = useDataFiles(sessionId, setError)
 
+  /**
+   * 읽기 순번 — **늦게 온 옛 응답은 버린다.** 읽기는 여러 길로 겹쳐 나간다(StrictMode 의 첫 읽기 두 번 ·
+   * 도는 동안 1초 · 이벤트 스트림 · 누른 뒤). 순서 보장이 없어서, 앞서 나간 읽기가 늦게 오면
+   * 방금 바꾼 것(이름·닫기)을 옛 값으로 덮었다. 가장 나중에 건 읽기의 답만 그린다.
+   */
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current
     try {
-      setSession(await api.get<SessionDetail>(`/api/doc-sessions/${sessionId}`))
+      const s = await api.get<SessionDetail>(`/api/doc-sessions/${sessionId}`)
+      if (mine !== loadSeq.current) return
+      setSession(s)
       setMissing(false)
     } catch (e) {
+      if (mine !== loadSeq.current) return
       const err = e as ApiError
       // 남의 세션 id 로 들어왔다 — 있는지 없는지를 가르지 않는다.
       if (err.status === 403 || err.status === 404) setMissing(true)
-      else setError(err.message)
+      else setError(errorText(err))
     }
   }, [sessionId])
 
@@ -385,7 +397,7 @@ function SessionView({
         onChanged()
         scroll.toBottom()
       } catch (e) {
-        setError((e as ApiError).text)
+        setError(errorText(e))
         setInput(kickoff.input)
       } finally {
         setBusy(false)
@@ -417,7 +429,7 @@ function SessionView({
       scroll.toBottom()
     } catch (e) {
       // 서버가 적은 사정(`detail`)이 있으면 그쪽을 — 카탈로그 문구보다 맞는 말이다.
-      setError((e as ApiError).text)
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -435,7 +447,7 @@ function SessionView({
       await load()
       onChanged()
     } catch (e) {
-      setError((e as ApiError).message)
+      setError(errorText(e))
     } finally {
       setStopping(false)
     }
@@ -458,7 +470,7 @@ function SessionView({
           closed={closed}
           onRename={async (next) => {
             try { await renameDocSession(sessionId, next); await load(); onChanged() }
-            catch (e) { setError((e as ApiError).text) }
+            catch (e) { setError(errorText(e)) }
           }}
           chips={epicName && session.epicId
             ? <HeadChip href={`#/epics?epic=${session.epicId}`}>{epicName}</HeadChip>
@@ -473,7 +485,7 @@ function SessionView({
                 label: '세션 닫기',
                 onSelect: async () => {
                   try { await api.post(`/api/doc-sessions/${sessionId}/close`, {}); await load(); onChanged() }
-                  catch (e) { setError((e as ApiError).message) }
+                  catch (e) { setError(errorText(e)) }
                 },
               }]}
             />
@@ -574,11 +586,14 @@ function TurnBlock({
   /*
     턴 상태를 먼저 본다 — 멈춤을 누르면 턴은 `cancelled` 인데 실행은 잠시 `running` 일 수 있다.
     끝난 턴이면 실행이 적은 끝(완료·실패)을 쓴다 — 이유(`terminalReason`)가 거기 있다.
+    **이유는 실패에만 붙인다.** 멈춘 턴의 실행에는 서버가 기계 값 `cancelled` 를 적는다 — 사람이 멈춘 것은
+    실패가 아니고, 그 코드값은 사람이 읽는 이유가 아니다(«취소됨» 만으로 다 말했다).
   */
   const state = turn.state === 'running'
     ? (run?.state ?? 'running')
     : turn.state === 'cancelled' || !run || OPEN_RUN.has(run.state) ? turn.state : run.state
-  const reason = state === 'failed' || state === 'cancelled' ? run?.terminalReason ?? null : null
+  // 기록 이름(`llm_format` 등)은 사람 말로 — 표에 없으면 원문 그대로(contracts `runReasonLabel`)
+  const reason = state === 'failed' && run?.terminalReason ? runReasonLabel(run.terminalReason) : null
   const asks = run?.steps.filter((s) => s.kind === 'ask' && s.state === 'running') ?? []
   const answered = !!run?.artifacts.some((a) => a.kind !== 'sandbox_result' && typeof a.payload.text === 'string' && a.payload.text.trim())
   // 쓰이는 중인 답 — 답 산출물이 서면 그쪽이 본문이다.
@@ -667,7 +682,7 @@ function AskStep({
           onClick={async () => {
             if (!value.trim()) return
             try { await api.post(`/api/runs/${runId}/answer`, { stepId: step.id, value }); onAnswered() }
-            catch (e) { onError((e as ApiError).message) }
+            catch (e) { onError(errorText(e)) }
           }}
           disabled={!value.trim()}
           className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-panel disabled:opacity-60"
@@ -762,7 +777,7 @@ function ArtifactBlock({
       await api.post(`/api/runs/${run.id}/artifacts/${artifact.id}/accept`, {}).catch(() => undefined)
       onChanged()
     } catch (e) {
-      onError((e as ApiError).message)
+      onError(errorText(e))
     } finally {
       setSaving(false)
     }
@@ -812,7 +827,7 @@ function ArtifactBlock({
             onClick={async () => {
               setSandboxing(true)
               try { await api.post(`/api/runs/${run.id}/sandbox`, { code: python }); onChanged() }
-              catch (e) { onError((e as ApiError).text) }
+              catch (e) { onError(errorText(e)) }
               finally { setSandboxing(false) }
             }}
             className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -939,7 +954,8 @@ function ProgressPane({ turn, run }: { turn: Turn | null; run: RunDetail | undef
           <StepMark state={endState === 'done' ? 'done' : endState === 'failed' ? 'failed' : 'cancelled'} />
           <span className="min-w-0 flex-1 text-foreground">
             {RUN_STATE_LABEL[endState] ?? endState}
-            {(endState === 'failed' || endState === 'cancelled') && run.terminalReason ? ` — ${run.terminalReason}` : ''}
+            {/* 이유는 실패에만 — 멈춘 턴의 `cancelled` 는 서버의 코드값이다(턴 상태 줄과 같은 규칙) */}
+            {endState === 'failed' && run.terminalReason ? ` — ${runReasonLabel(run.terminalReason)}` : ''}
           </span>
           {run.startedAt && run.endedAt && (
             <span className="flex-none text-caption text-ink-secondary">
@@ -1027,7 +1043,7 @@ function RefIssues({ sessionId, onError }: { sessionId: string; onError: (m: str
 
   const save = async (issueIds: string[]) => {
     try { await api.put(`/api/doc-sessions/${sessionId}/issues`, { issueIds }); await load() }
-    catch (e) { onError((e as ApiError).message) }
+    catch (e) { onError(errorText(e)) }
   }
   const toggle = (id: string) => void save(data.picked.includes(id) ? data.picked.filter((x) => x !== id) : [...data.picked, id])
 
@@ -1094,12 +1110,12 @@ function useDataFiles(sessionId: string, onError: (m: string) => void) {
   const upload = async (file: File): Promise<boolean> => {
     setBusy(true)
     try { await uploadData(sessionId, file); await load(); return true }
-    catch (e) { onError((e as ApiError).message); return false }
+    catch (e) { onError(errorText(e)); return false }
     finally { setBusy(false) }
   }
   const remove = async (id: string) => {
     try { await api.delete(`/api/doc-sessions/${sessionId}/data/${id}`); await load() }
-    catch (e) { onError((e as ApiError).message) }
+    catch (e) { onError(errorText(e)) }
   }
   return { files, busy, load, upload, remove }
 }

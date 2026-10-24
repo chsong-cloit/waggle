@@ -2,7 +2,12 @@ import { Icon, icons, type IconPaths } from '@/components/icon'
 import { cn } from '@/lib/cn'
 import { useTheme, type ThemeChoice } from '@/lib/theme'
 
-const OPTIONS: ReadonlyArray<{ id: ThemeChoice; label: string; paths: IconPaths }> = [
+/**
+ * 테마 세 칸과 그 이름 — **상단 스위치와 내 설정이 같은 목록을 쓴다.**
+ * 예전에는 내 설정이 «시스템/밝게/어둡게», 상단이 «시스템 설정 따름/라이트/다크» 로 같은 값을
+ * 다른 이름으로 불렀다 — 화면 낭독기로는 «테마» 묶음 둘이 서로 다른 것을 고르는 것처럼 들렸다.
+ */
+export const THEME_OPTIONS: ReadonlyArray<{ id: ThemeChoice; label: string; paths: IconPaths }> = [
   { id: 'system', label: '시스템 설정 따름', paths: icons.themeSystem },
   { id: 'light', label: '라이트', paths: icons.themeLight },
   { id: 'dark', label: '다크', paths: icons.themeDark },
@@ -26,7 +31,7 @@ export function ThemeSwitch({ className }: { className?: string }) {
       aria-label="테마"
       className={cn('flex items-center gap-0.5 rounded-md bg-inset p-0.5', className)}
     >
-      {OPTIONS.map((o) => {
+      {THEME_OPTIONS.map((o) => {
         const on = choice === o.id
         return (
           <button

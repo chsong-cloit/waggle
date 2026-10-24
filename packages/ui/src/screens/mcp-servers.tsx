@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import type { McpProbeResult, McpServerView, McpTransport } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
@@ -37,13 +37,16 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
 
   useEffect(() => { void load() }, [load])
 
-  const act = async (fn: () => Promise<unknown>, ok: string) => {
+  /** 해 보고 결과를 위 한 줄에 적는다. 됐는지를 돌려준다 — 부른 쪽이 «닫을지»를 정한다. */
+  const act = async (fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
     try {
       await fn()
       setNote({ tone: 'ok', text: ok })
       await load()
+      return true
     } catch (e) {
       setNote({ tone: 'bad', text: (e as ApiError).text })
+      return false
     }
   }
 
@@ -68,8 +71,11 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
           scope={scope}
           onCancel={() => setAdding(false)}
           onSave={async (body) => {
-            await act(() => api.post(base, body), `«${body.name}» 을 등록했습니다.`)
-            setAdding(false)
+            /*
+              **거절되면 적던 칸을 닫지 않는다.** 예전에는 성공·실패와 상관없이 닫아서, 거절 이유가
+              «주소를 고쳐 다시 내라»(루프백 등)인데 고칠 칸이 사라졌다 — 이름·헤더까지 다시 쳐야 했다.
+            */
+            if (await act(() => api.post(base, body), `«${body.name}» 을 등록했습니다.`)) setAdding(false)
           }}
         />
       )}
@@ -183,20 +189,27 @@ function ServerForm({ scope, onCancel, onSave }: {
     name: '', transport: 'http', url: '', command: '', args: '', secrets: '', enabled: true, autoApprove: false,
   })
   const [err, setErr] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const transportLabel = useId()
   const set = (patch: Partial<Draft>) => setD((p) => ({ ...p, ...patch }))
 
   const submit = async () => {
     setErr(null)
     const secrets = parseSecrets(d.secrets)
     if ('error' in secrets) { setErr(secrets.error); return }
-    await onSave({
-      name: d.name.trim(),
-      transport: d.transport,
-      ...(d.transport === 'http' ? { url: d.url.trim() } : { command: d.command.trim(), args: splitArgs(d.args) }),
-      ...(Object.keys(secrets.values).length > 0 ? (d.transport === 'http' ? { headers: secrets.values } : { env: secrets.values }) : {}),
-      enabled: d.enabled,
-      autoApprove: d.autoApprove,
-    })
+    setSending(true)
+    try {
+      await onSave({
+        name: d.name.trim(),
+        transport: d.transport,
+        ...(d.transport === 'http' ? { url: d.url.trim() } : { command: d.command.trim(), args: splitArgs(d.args) }),
+        ...(Object.keys(secrets.values).length > 0 ? (d.transport === 'http' ? { headers: secrets.values } : { env: secrets.values }) : {}),
+        enabled: d.enabled,
+        autoApprove: d.autoApprove,
+      })
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -207,9 +220,14 @@ function ServerForm({ scope, onCancel, onSave }: {
           <span className="text-label text-ink-secondary">이름</span>
           <input value={d.name} onChange={(e) => set({ name: e.target.value })} placeholder="wiki" className={cn(inputCls, 'mt-1')} />
         </label>
+        {/*
+          고르기 이름은 «연결 방식» 하나다 — 이름표가 고르기를 감싸면 고른 값까지 이름에 읽혀
+          «연결 방식 http» 가 됐다(값이 바뀌면 이름도 바뀐다). 이름표 글만 가리킨다.
+        */}
         <label className="block">
-          <span className="text-label text-ink-secondary">연결 방식</span>
+          <span id={transportLabel} className="text-label text-ink-secondary">연결 방식</span>
           <select
+            aria-labelledby={transportLabel}
             value={d.transport}
             onChange={(e) => set({ transport: e.target.value as McpTransport })}
             className={cn(inputCls, 'mt-1')}
@@ -261,7 +279,7 @@ function ServerForm({ scope, onCancel, onSave }: {
         <button onClick={onCancel} className={btnCls}>취소</button>
         <button
           onClick={() => void submit()}
-          disabled={!d.name.trim() || (d.transport === 'http' ? !d.url.trim() : !d.command.trim())}
+          disabled={sending || !d.name.trim() || (d.transport === 'http' ? !d.url.trim() : !d.command.trim())}
           className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
         >
           등록

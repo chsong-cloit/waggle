@@ -178,8 +178,18 @@ export function SearchBox() {
 
   let cursor = -1
 
+  /*
+    **포커스가 상자 밖으로 나가면 닫는다.** 예전에는 바깥 «마우스 누름»에만 닫혀서, Tab 으로
+    지나가면 목록이 열린 채 아래 화면(리포트의 탭 줄 등)을 덮었다. 목록 안 단추로 옮겨 가는 것은
+    안이다(`relatedTarget` 이 상자 안).
+  */
+  const onBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    const next = e.relatedTarget as Node | null
+    if (!next || !boxRef.current?.contains(next)) setOpen(false)
+  }
+
   return (
-    <div ref={boxRef} className="no-drag relative w-64 max-w-[40vw]">
+    <div ref={boxRef} onBlur={onBlur} className="no-drag relative w-64 max-w-[40vw]">
       <div className="flex items-center gap-2 rounded-md border border-border bg-inset px-2 py-1">
         <Icon paths={icons.search} className="size-4 flex-none text-ink-secondary" />
         <input

@@ -268,10 +268,13 @@ export function SessionList({
   )
 }
 
-/** 목록 안의 묶음 머리 — 에픽 이름과 세션 수. */
+/**
+ * 목록 안의 묶음 — 머리에 에픽 이름과 세션 수. 묶음은 **이름을 가진 무리**(`group` + 에픽 이름)다 —
+ * 낭독기가 행 사이를 오갈 때 어느 에픽의 세션인지 함께 읽힌다.
+ */
 export function SessionGroup({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   return (
-    <div className="pb-1">
+    <div role="group" aria-label={title} className="pb-1">
       <p className="m-0 flex gap-2 px-3 pb-1 pt-3 text-caption text-ink-muted">
         <span className="min-w-0 truncate">{title}</span>
         <span className="flex-none font-mono">{count}</span>
@@ -358,7 +361,8 @@ export function SessionHead({
   return (
     // 머리줄이 좁으면(넓은 판이 열린 1024 폭 등) 칩을 접는다 — 판 토글은 늘 온전히 보여야 하고,
     // 칩이 남아 있으면 제목과 칩이 한두 글자로 같이 찌그러진다. 칩이 가리키는 것은 정보 판에도 있다.
-    <header className="@container flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+    // 이름을 가진 영역으로 둔다(«세션 머리줄») — 판·시작 화면처럼 낭독기의 영역 목록에서 바로 간다.
+    <header role="region" aria-label="세션 머리줄" className="@container flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
       <EditableTitle value={title} onSave={onRename} />
       {closed && <span className="flex-none rounded-sm border border-line bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
       {chips && <div className="flex min-w-0 items-center gap-2 @max-md:hidden">{chips}</div>}
@@ -458,7 +462,8 @@ export function PaneToggles<P extends string>({
   panes, open, onToggle,
 }: { panes: ReadonlyArray<{ id: P; label: string }>; open: P | null; onToggle: (p: P | null) => void }) {
   return (
-    <div role="group" className="flex flex-none items-center gap-0.5">
+    // 묶음 이름은 «판» — 안의 버튼이 «{판} 판 열기/닫기» 라 무리 이름까지 길게 읽히지 않게.
+    <div role="group" aria-label="판" className="flex flex-none items-center gap-0.5">
       {panes.map((p) => {
         const on = open === p.id
         return (

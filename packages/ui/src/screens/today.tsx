@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { WAITING_KIND_LABEL } from '@waggle/contracts'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, errorText } from '@/lib/api'
+import { browserTimeZone } from '@/lib/local-date'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { useAuth, getMe } from '@/lib/auth'
@@ -10,12 +11,45 @@ import { OfflineNotice } from '@/components/primitives'
 /**
  * `home` — 홈 (T-19 · R-10 · R-77 · R-78 · R-85).
  *
- * 로그인 후 착지 화면. **섹션 순서가 고정이다 — 기다리는 것이 맨 위**이고,
- * 처리하기 전까지 내려가지 않는다(읽어도 내려가지 않는다).
+ * 로그인 후 착지 화면. **기다리는 것이 맨 위에 못 박혀 있고**, 처리하기 전까지 내려가지
+ * 않는다(읽어도 내려가지 않는다). 나머지(내 이슈 · 오늘 일정)의 차례는 사람이 정한다
+ * (R-132 «대시보드 위젯 구성» — 기획서 §3·§9-3 을 이 규칙으로 고쳤다).
  *
  * **섹션은 서로 독립이다.** 서버가 섹션별 오류를 따로 주므로(`errors[{section}]`)
  * 한 섹션이 죽어도 나머지는 그려진다. 착지 화면이 통째로 죽으면 갈 곳이 없어진다.
+ * 응답이 통째로 실패해도(500) 섹션마다 «불러오지 못했습니다. 다시 시도» 를 세운다 —
+ * 예전에는 오프라인일 때만 표시를 세우고 나머지는 삼켜, 섹션 넷이 아무 말 없이 빈 채로 남았다.
+ *
+ * **«오늘»은 보는 사람의 하루다.** 서버는 UTC 로 돌아서, 시간대를 안 보내면 한국 시각 0~9시에
+ * 오늘 오후 일정이 빠졌다. 브라우저 시간대 이름을 `tz` 로 실어 보낸다.
  */
+
+/** 인라인 처리의 결과 — 그 자리에 남는 글. `stale` 은 남이 먼저 처리해 서버가 줄만 닫은 것. */
+interface Settled { text: string; stale?: boolean }
+
+/**
+ * 다시 받은 «나를 기다리는 것»에 **방금 처리한 줄을 남긴다.**
+ *
+ * 처리하면 서버가 줄을 닫고 스트림으로 알린다 → 화면이 다시 받는다 → 그 줄이 목록에서 빠진다.
+ * 그러면 «처리했습니다»(§9-8 «그 세션에서 결과가 확정 표시»)가 눈 깜짝할 사이에 사라지고,
+ * 키보드로 처리한 사람의 포커스도 같이 사라진다(§8). 이 화면을 떠나기 전까지는 제자리에 둔다.
+ */
+function keepSettled(prev: WaitingItem[] | null, next: WaitingItem[] | null, settled: Record<string, Settled>): WaitingItem[] | null {
+  if (!prev || !next) return next
+  const inNext = new Set(next.map((w) => w.id))
+  const out = [...next]
+  prev.forEach((w, at) => {
+    if (!settled[w.id] || inNext.has(w.id)) return
+    // 앞에 있던 줄 바로 뒤에 끼운다 — 원래 자리 근처.
+    let insert = 0
+    for (let i = at - 1; i >= 0; i--) {
+      const j = out.findIndex((x) => x.id === prev[i]!.id)
+      if (j >= 0) { insert = j + 1; break }
+    }
+    out.splice(insert, 0, w)
+  })
+  return out
+}
 
 interface WaitingItem {
   id: string
@@ -63,7 +97,15 @@ export function Today() {
   const [loading, setLoading] = useState(true)
   const [offline, setOffline] = useState(false)
   /** 인라인 처리 결과 — 그 자리에서 확정 표시한다(수용 기준 8). */
-  const [settled, setSettled] = useState<Record<string, true>>({})
+  const [settled, setSettled] = useState<Record<string, Settled>>({})
+  /** `load` 가 다시 받은 목록에 처리한 줄을 남길 때 읽는다(콜백이 옛 값을 쥐지 않게). */
+  const settledRef = useRef(settled)
+  settledRef.current = settled
+  /** 응답이 통째로 실패했다(오프라인이 아닌데) — 받은 것이 없으면 섹션마다 오류를 세운다. */
+  const [failedAll, setFailedAll] = useState(false)
+  /** 이 줄을 처리했다 — 그 뒤에 포커스를 옮길 곳을 찾는다(§8 «처리 후 포커스가 사라지지 않는다»). */
+  const [focusAfter, setFocusAfter] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   /** 처리하지 못한 건과 이유. 「처리했습니다」와 같은 자리에 반대 사실을 적는다. */
   const [failed, setFailed] = useState<Record<string, string>>({})
   /** 주 열의 순서. 서버가 «나를 기다리는 것»을 맨 앞에 못 박아 준다. */
@@ -93,12 +135,16 @@ export function Today() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await api.get<HomeResponse>('/api/home')
-      setHome(data)
+      const tz = browserTimeZone()
+      const data = await api.get<HomeResponse>(`/api/home${tz ? `?tz=${encodeURIComponent(tz)}` : ''}`)
+      setHome((prev) => ({ ...data, waiting: keepSettled(prev?.waiting ?? null, data.waiting, settledRef.current) }))
       setOffline(false)
+      setFailedAll(false)
     } catch (e) {
-      // 마지막으로 받은 내용을 지우지 않는다 — 저하 상태로 계속 보여 준다
-      if ((e as ApiError).isOffline) setOffline(true)
+      // 마지막으로 받은 내용을 지우지 않는다 — 저하 상태로 계속 보여 준다.
+      // 연결은 됐는데 서버가 실패했으면(500) 받은 것이 없을 때 섹션마다 «불러오지 못했습니다» 를 세운다.
+      if (e instanceof ApiError && e.isOffline) setOffline(true)
+      else setFailedAll(true)
     } finally {
       setLoading(false)
     }
@@ -109,19 +155,50 @@ export function Today() {
   // 「나를 기다리는 것」은 남이 만드는 것이라, 내 화면이 가만히 있으면 영영 안 보인다.
   useStream(['promotion', 'change', 'inbox', 'mention', 'issue'], () => { if (auth.token) void load() })
 
+  /*
+    **처리한 뒤 포커스를 잃지 않는다**(§8 인라인 처리 «다음 항목으로»).
+
+    처리하면 단추 자리가 «처리했습니다» 글로 바뀐다 — 포커스를 받던 단추가 없어져 몸통으로
+    떨어졌다. 키보드로 처리하던 사람은 Tab 을 처음부터 다시 눌러야 했다. 다음 처리 안 한 줄의
+    첫 칸(제목 링크)으로 옮기고, 다음 줄이 없으면 방금 처리한 줄의 결과 글로 옮긴다.
+    사람이 그 사이 다른 곳으로 옮겨 갔으면 건드리지 않는다.
+  */
+  useEffect(() => {
+    if (!focusAfter) return
+    setFocusAfter(null)
+    const list = listRef.current
+    if (!list) return
+    const rows = [...list.querySelectorAll<HTMLElement>('[data-waiting-row]')]
+    const at = rows.findIndex((r) => r.dataset.waitingRow === focusAfter)
+    const here = document.activeElement
+    if (here && here !== document.body && !(at >= 0 && rows[at]!.contains(here))) return
+    const next = rows.slice(at + 1).find((r) => !r.hasAttribute('data-settled'))
+    const target = next?.querySelector<HTMLElement>('a[href], button:not([disabled])') ?? rows[at]?.querySelector<HTMLElement>('[data-result]')
+    target?.focus()
+  }, [focusAfter, settled])
+
   if (!auth.user) return null
 
-  const sectionError = (name: string) => home?.errors.find((e) => e.section === name)
+  /** 응답이 통째로 실패했고 받은 것이 없으면 모든 섹션이 오류다 — 아무 말 없이 빈 채로 두지 않는다. */
+  const sectionError = (name: string) =>
+    home ? home.errors.find((e) => e.section === name) : failedAll ? { message: '불러오지 못했습니다.' } : undefined
+
+  const settle = (id: string, result: Settled) => {
+    setSettled((s) => ({ ...s, [id]: result }))
+    setFailed((f) => { const n = { ...f }; delete n[id]; return n })
+    setFocusAfter(id)
+  }
 
   const approve = async (id: string) => {
     setBusy(id)
     try {
       await api.post(`/api/inbox/${id}/approve`)
-      setSettled((s) => ({ ...s, [id]: true }))
-      setFailed((f) => { const n = { ...f }; delete n[id]; return n })
+      settle(id, { text: '처리했습니다.' })
     } catch (e) {
+      // 남이 먼저 처리했다 — 서버가 줄을 닫았으니 «실패»가 아니라 그 사실을 그 자리에 적는다.
+      if (e instanceof ApiError && e.code === 'already_settled') settle(id, { text: e.text, stale: true })
       // 승인은 **되돌릴 수 없는 쪽**이다. 실패를 삼키면 승인된 줄 알고 넘어간다.
-      setFailed((f) => ({ ...f, [id]: (e as ApiError).message }))
+      else setFailed((f) => ({ ...f, [id]: errorText(e) }))
     } finally { setBusy(null) }
   }
 
@@ -130,14 +207,22 @@ export function Today() {
     setBusy(id)
     try {
       await api.post(`/api/inbox/${id}/reject`, { reason })
-      setSettled((s) => ({ ...s, [id]: true }))
       setRejecting(null); setReason(''); setReasonError(false)
-      setFailed((f) => { const n = { ...f }; delete n[id]; return n })
+      settle(id, { text: '처리했습니다.' })
     } catch (e) {
-      // 사유는 지우지 않는다 — 다시 쓰게 만들지 않는다
-      setFailed((f) => ({ ...f, [id]: (e as ApiError).message }))
+      if (e instanceof ApiError && e.code === 'already_settled') {
+        setRejecting(null); setReason(''); setReasonError(false)
+        settle(id, { text: e.text, stale: true })
+      } else {
+        // 사유는 지우지 않는다 — 다시 쓰게 만들지 않는다
+        setFailed((f) => ({ ...f, [id]: errorText(e) }))
+      }
     } finally { setBusy(null) }
   }
+
+  /** 스프린트를 시작할 수 있는 사람에게만 «스프린트 시작» 을 건넨다 — 권한 밖 컨트롤은 부재(A-13.1). */
+  const canStartSprint = !!me?.permissions?.some((p) => p === '*' || p === 'sprint_manage')
+  const pendingCount = home?.waiting ? home.waiting.filter((w) => !settled[w.id]).length : undefined
 
   const today = new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })
   const allEmpty =
@@ -151,12 +236,14 @@ export function Today() {
   const BLOCKS: Record<string, React.ReactNode> = {
     // 처리 전까지 상단에 남는다 — 서버가 맨 앞에 못 박는 이유다.
     waiting: (
-        <Section title="나를 기다리는 것" count={home?.waiting?.length} error={sectionError('waiting')} onRetry={load} loading={loading && !home}>
+        <Section title="나를 기다리는 것" count={pendingCount} error={sectionError('waiting')} onRetry={load} loading={loading && !home}>
           {home?.waiting && home.waiting.length > 0 && (
-            <div className="overflow-hidden rounded-lg border border-border bg-card" aria-live="polite">
+            <div ref={listRef} className="overflow-hidden rounded-lg border border-border bg-card" aria-live="polite">
               {home.waiting.map((w) => (
                 <div
                   key={w.id}
+                  data-waiting-row={w.id}
+                  data-settled={settled[w.id] ? '' : undefined}
                   className="flex items-center gap-3 border-b border-l-2 border-line border-l-accent-bar px-3 py-2 last:border-b-0"
                 >
                   <span className="flex-none whitespace-nowrap rounded-sm border border-border px-1.5 py-0.5 text-center text-label text-ink-secondary">
@@ -174,8 +261,16 @@ export function Today() {
                   )}
 
                   {settled[w.id] ? (
-                    <span className="flex flex-none items-center gap-1 text-label text-success">
-                      <Icon paths={icons.check} size={14} />처리했습니다
+                    // 포커스를 받을 수 있게 둔다(-1) — 마지막 줄을 처리했을 때 포커스가 여기로 온다.
+                    <span
+                      data-result
+                      tabIndex={-1}
+                      className={cn(
+                        'flex flex-none items-center gap-1 text-label focus:outline-none',
+                        settled[w.id]!.stale ? 'text-ink-secondary' : 'text-success',
+                      )}
+                    >
+                      <Icon paths={settled[w.id]!.stale ? icons.warning : icons.check} size={14} />{settled[w.id]!.text}
                     </span>
                   ) : w.inlineApprovable ? (
                     rejecting === w.id ? (
@@ -191,7 +286,7 @@ export function Today() {
                             reasonError ? 'border-danger' : 'border-border focus:border-accent',
                           )}
                         />
-                        {reasonError && <span className="text-label text-danger">반려 사유를 입력하세요.</span>}
+                        {reasonError && <span className="text-label text-danger">반려 사유를 적어야 합니다.</span>}
                         <button
                           onClick={() => void reject(w.id)}
                           disabled={busy === w.id || offline}
@@ -329,12 +424,16 @@ export function Today() {
                                     type: 'task', title: s.title, description: `일정 «${s.title}» 에서 만들었습니다.`,
                                   })
                                   window.location.hash = `#/issue?key=${made.key}`
-                                } catch (e) { setFailed((f) => ({ ...f, [s.id]: (e as ApiError).message })) }
+                                } catch (e) { setFailed((f) => ({ ...f, [s.id]: errorText(e) })) }
                               }}
                               className="rounded-md border border-border px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
                             >
                               이슈로
                             </button>
+                            {/* 못 만들었으면 그 줄에서 말한다 — 예전에는 사유를 적어 두고 아무 데도 안 그렸다 */}
+                            {failed[s.id] && (
+                              <span className="mt-1 block text-left text-label text-danger">처리하지 못했습니다 — {failed[s.id]}</span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -353,10 +452,11 @@ export function Today() {
       {me && !me.aiConnected && (
         <div className="flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-6 py-2 text-body-sm text-warning">
           <Icon paths={icons.warning} size={15} className="flex-none" />
-          AI가 연결되지 않았습니다. 관리자에게 문의하세요.
+          AI가 연결되지 않았습니다. 관리자에게 문의하세요. 나머지 기능은 정상 동작합니다.
         </div>
       )}
-      {offline && <OfflineNotice />}
+      {/* 홈에서 막히는 것은 인라인 승인·반려다 — 그래서 «처리할 수 있습니다» 까지 말한다(§5·§7) */}
+      {offline && <OfflineNotice then="연결되면 처리할 수 있습니다." />}
 
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-4">
         <div className="flex items-baseline justify-between">
@@ -366,7 +466,7 @@ export function Today() {
 
         {allEmpty && (
           <p className="m-0 rounded-lg border border-border bg-card px-4 py-6 text-center text-body-sm text-ink-secondary">
-            오늘 처리할 것이 없습니다.
+            오늘 처리할 것이 없습니다. <a href="#/issues" className="text-accent-strong underline">이슈 목록</a>
           </p>
         )}
 
@@ -470,6 +570,8 @@ export function Today() {
               ) : (
                 <p className="m-0 rounded-lg border border-border bg-card px-3 py-4 text-body-sm text-ink-secondary">
                   진행 중인 스프린트가 없습니다.
+                  {/* 스프린트는 백로그에서 시작한다 — 시작할 수 있는 사람에게만 길을 건넨다(§5) */}
+                  {canStartSprint && <> <a href="#/backlog" className="text-accent-strong underline">스프린트 시작</a></>}
                 </p>
               ))}
             </Section>
@@ -496,10 +598,12 @@ function Section({
   emptyLink?: { href: string; label: string }
   children?: React.ReactNode
 }) {
+  const headingId = useId()
   return (
-    <section className="flex flex-col gap-2">
+    // 제목으로 이름을 단다 — 화면 낭독기가 «나를 기다리는 것» 영역으로 읽고 그리로 건너뛴다(§8 섹션).
+    <section className="flex flex-col gap-2" aria-labelledby={headingId}>
       <div className="flex items-center gap-2">
-        <h2 className="m-0 text-body-sm font-semibold tracking-[0.06em] text-ink-secondary">{title}</h2>
+        <h2 id={headingId} className="m-0 text-body-sm font-semibold tracking-[0.06em] text-ink-secondary">{title}</h2>
         {count !== undefined && (
           <span className="rounded-sm bg-inset px-1.5 font-mono text-mono-sm text-ink-secondary">{count}</span>
         )}

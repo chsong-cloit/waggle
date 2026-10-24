@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError, withdrawDocReview } from '@/lib/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, ApiError, errorText, withdrawDocReview } from '@/lib/api'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -93,6 +93,31 @@ function StateBadge({ state }: { state: DocState }) {
   )
 }
 
+/**
+ * 누른 뒤 한 줄 — 저장·승인·반려의 결과와 서버가 준 거절 사유.
+ *
+ * **낭독 영역은 비어 있어도 자리에 둔다.** 글과 함께 새로 생기는 영역은 화면 낭독기가 놓친다 —
+ * 되면 `status`(차분히), 안 되면 `alert`(바로). 글이 없으면 높이가 없어 화면은 그대로다.
+ */
+type Note = { tone: 'ok' | 'bad'; text: string }
+
+function NoteLine({ note }: { note: Note | null }) {
+  const line = (tone: Note['tone']) => note?.tone === tone && (
+    <p className={cn(
+      'm-0 border-b border-line px-4 py-2 text-body-sm',
+      tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
+    )}>
+      {note.text}
+    </p>
+  )
+  return (
+    <>
+      <div role="status" className="flex-none">{line('ok')}</div>
+      <div role="alert" className="flex-none">{line('bad')}</div>
+    </>
+  )
+}
+
 export function Knowledge({ docId }: { docId?: string } = {}) {
   const [docs, setDocs] = useState<DocRow[]>([])
   // 알림에서 바로 열 수 있게 한다. 목록만 뜨면 「승인해 주세요」를 눌러 놓고
@@ -105,6 +130,11 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
+  /**
+   * 문서 한 장에서 돌아오며 남긴 한 줄 — 반려하면 그 문서는 작성자만 보는 개인 문서가 되어
+   * 팀장 화면에서 다시 열리지 않는다. 그때 «반려했습니다.» 를 목록에서 이어 말한다.
+   */
+  const [listNote, setListNote] = useState<Note | null>(null)
 
   const me = getMe()
   const canApprove = me?.user.role === 'lead' || me?.user.role === 'admin'
@@ -121,17 +151,26 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
   }, [q])
   const [epicFilter, setEpicFilter] = useState<'all' | 'common' | string>('all')
 
+  /**
+   * 읽기 순번 — **늦게 온 옛 응답은 버린다.** 찾는 말을 치면 그 말로 다시 읽는데, 문서가 많으면 앞서 나간
+   * «전체» 읽기(StrictMode 로 두 번)가 찾기 응답보다 늦게 와서 거른 목록을 전체로 덮었다. 가장 나중에 건 읽기만 그린다.
+   */
+  const listSeq = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++listSeq.current
     setLoading(true); setFailed(null)
     try {
-      setDocs(await api.get<DocRow[]>(term ? `/api/docs?q=${encodeURIComponent(term)}` : '/api/docs'))
+      const rows = await api.get<DocRow[]>(term ? `/api/docs?q=${encodeURIComponent(term)}` : '/api/docs')
+      if (mine !== listSeq.current) return
+      setDocs(rows)
       setOffline(false)
     } catch (e) {
+      if (mine !== listSeq.current) return
       const err = e as ApiError
       setOffline(err.isOffline)
-      setFailed(err.message)
+      setFailed(errorText(err))
     } finally {
-      setLoading(false)
+      if (mine === listSeq.current) setLoading(false)
     }
   }, [term])
 
@@ -161,7 +200,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
         members={members}
         epics={epics}
         offline={offline}
-        onBack={() => { setOpenId(null); void load() }}
+        onBack={(n) => { setListNote(n ?? null); setOpenId(null); void load() }}
       />
     )
   }
@@ -182,6 +221,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
       </header>
 
       {offline && <OfflineNotice />}
+      <NoteLine note={listNote} />
 
       <div className="flex flex-none flex-wrap items-center gap-2 border-b border-line px-4 py-2">
         {([
@@ -261,7 +301,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
                   {/* `max-w-0 w-full` — 맞은 자리 한 줄이 길어도 이 칸만 남는 폭을 쓰고 잘린다.
                       없으면 표가 그 줄 길이로 늘어나 옆 칸들이 세로로 접힌다. */}
                   <td className="w-full max-w-0 px-4 py-1.5">
-                    <button onClick={() => setOpenId(d.id)} className="text-left text-foreground hover:underline">
+                    <button onClick={() => { setListNote(null); setOpenId(d.id) }} className="text-left text-foreground hover:underline">
                       {d.title}
                     </button>
                     {/* 왜 이 문서가 나왔나 — 제목만 늘어놓으면 하나씩 열어 봐야 안다 */}
@@ -290,7 +330,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
         <NewDoc
           epics={epics}
           onCancel={() => setCreating(false)}
-          onCreated={(id) => { setCreating(false); setOpenId(id) }}
+          onCreated={(id) => { setCreating(false); setListNote(null); setOpenId(id) }}
         />
       )}
     </div>
@@ -305,11 +345,11 @@ function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: ()
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 문서">
       <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
         <h2 className="m-0 text-body font-semibold text-foreground">새 문서</h2>
-        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
-        <label className="mt-3 block text-label text-ink-secondary">제목</label>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
-        <label className="mt-2 block text-label text-ink-secondary">소속 에픽</label>
-        <select value={epicId} onChange={(e) => setEpicId(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+        <div role="alert">{err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}</div>
+        <label htmlFor="wg-newdoc-title" className="mt-3 block text-label text-ink-secondary">제목</label>
+        <input id="wg-newdoc-title" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <label htmlFor="wg-newdoc-epic" className="mt-2 block text-label text-ink-secondary">소속 에픽</label>
+        <select id="wg-newdoc-epic" value={epicId} onChange={(e) => setEpicId(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
           <option value="">전체 공통</option>
           {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
         </select>
@@ -322,7 +362,7 @@ function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: ()
               try {
                 const d = await api.post<{ id: string }>('/api/docs', { title: title.trim(), epicId: epicId || undefined })
                 onCreated(d.id)
-              } catch (e) { setErr((e as ApiError).message) }
+              } catch (e) { setErr(errorText(e)) }
             }}
             disabled={!title.trim()}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
@@ -366,7 +406,7 @@ function SnapshotSections({ snapshotId, sections, onError }: {
                   `/api/docs/snapshot/${snapshotId}/section/${encodeURIComponent(sec.anchor)}`,
                 )
                 setOpen(r)
-              } catch (e) { onError((e as ApiError).message) }
+              } catch (e) { onError(errorText(e)) }
             }}
             aria-pressed={open?.anchor === sec.anchor}
             title={sec.summary ?? undefined}
@@ -397,7 +437,8 @@ function DocDetail({
   members: Member[]
   epics: EpicRow[]
   offline: boolean
-  onBack: () => void
+  /** 목록으로 — 문서가 이 사람 눈앞에서 사라졌으면(반려) 남길 한 줄을 함께 넘긴다. */
+  onBack: (note?: Note) => void
 }) {
   const [doc, setDoc] = useState<DocFull | null>(null)
   const [body, setBody] = useState('')
@@ -407,35 +448,84 @@ function DocDetail({
   const [diff, setDiff] = useState<DiffResult | null>(null)
   const [history, setHistory] = useState<HistoryRow[]>([])
   const [attachments, setAttachments] = useState<AttachmentRow[]>([])
-  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
+  /** 올리는 중(저장 → 검토 요청) — 두 번 눌러 같은 판을 두 번 저장하지 않게. */
+  const [promoting, setPromoting] = useState(false)
 
-  const load = useCallback(async () => {
+  /*
+    **고치는 중인 본문은 덮지 않는다.**
+
+    이 화면은 문서를 «뒤에서» 여러 번 다시 읽는다 — AI 요약이 다 될 때까지 4초마다(승인 직후 늘 돈다),
+    요약 «다시 읽기», 첨부 요약 기다리기. 예전에는 읽을 때마다 본문 칸을 서버 값으로 바꿔 넣어서,
+    그사이 치던 글이 말없이 사라졌다. 이제 칸은 «마지막으로 맞춘 본문»과 같을 때(손대지 않았을 때)만 따라간다.
+    사람이 누른 일(저장·수정본 버리기·올리기·승인)은 그 결과로 칸을 맞춘다(`reset`).
+
+    맞춘 판(`version`)도 같이 든다 — 손대는 사이 남이 새 판을 저장했으면, 내 저장은 그 판 위에 덮지 않고
+    서버의 «다른 사람이 먼저 수정했습니다» 로 막힌다.
+  */
+  const bodyRef = useRef(body)
+  bodyRef.current = body
+  const base = useRef<{ body: string; version: number } | null>(null)
+
+  /**
+   * 다시 읽는다 — 문서가 이 사람에게 더는 안 보이면(지워짐·남의 개인 문서가 됨) `'gone'`.
+   * `quiet` 면 못 읽은 사유를 안내 줄에 쓰지 않는다 — 누른 일의 결과를 부르는 쪽이 말한다.
+   */
+  const load = useCallback(async (
+    { reset = false, quiet = false }: { reset?: boolean; quiet?: boolean } = {},
+  ): Promise<'ok' | 'gone' | 'failed'> => {
+    let d: DocFull
     try {
-      const d = await api.get<DocFull>(`/api/docs/${docId}`)
-      setDoc(d)
-      setBody(d.body)
-      const [h, a] = await Promise.allSettled([
-        api.get<HistoryRow[]>(`/api/docs/${docId}/history`),
-        api.get<AttachmentRow[]>(`/api/docs/${docId}/attachments`),
-      ])
-      if (h.status === 'fulfilled') setHistory(h.value)
-      if (a.status === 'fulfilled') setAttachments(a.value)
+      d = await api.get<DocFull>(`/api/docs/${docId}`)
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      // 처음 읽기가 안 되면 «불러오는 중» 에 멈추지 않는다 — 사유를 그 자리에 그린다.
+      if (!quiet) setNote({ tone: 'bad', text: errorText(e) })
+      return e instanceof ApiError && (e.status === 404 || e.status === 403) ? 'gone' : 'failed'
     }
+    const touched = base.current !== null && bodyRef.current !== base.current.body
+    if (reset || !touched) {
+      base.current = { body: d.body, version: d.version }
+      setBody(d.body)
+    }
+    setDoc(d)
+    const [h, a] = await Promise.allSettled([
+      api.get<HistoryRow[]>(`/api/docs/${docId}/history`),
+      api.get<AttachmentRow[]>(`/api/docs/${docId}/attachments`),
+    ])
+    if (h.status === 'fulfilled') setHistory(h.value)
+    if (a.status === 'fulfilled') setAttachments(a.value)
+    return 'ok'
   }, [docId])
+  /** 뒤에서 다시 읽기 — 요약·첨부 기다리기. 고치는 중인 본문은 그대로 둔다. */
+  const refresh = useCallback(async () => { await load() }, [load])
 
   useEffect(() => { void load() }, [load])
   // 요약은 뒤에서 만들어진다 — 다 될 때까지 화면이 한 번씩 더 묻는다.
-  usePendingDigests(attachments, load)
+  usePendingDigests(attachments, refresh)
   useEffect(() => {
     if (view !== 'diff') return
-    void api.get<DiffResult>(`/api/docs/${docId}/diff`).then(setDiff).catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message }))
+    void api.get<DiffResult>(`/api/docs/${docId}/diff`).then(setDiff).catch((e) => setNote({ tone: 'bad', text: errorText(e) }))
   }, [view, docId])
 
-  if (!doc) return <p className="m-0 p-4 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
+  /*
+    아직 한 번도 못 읽었다 — 읽는 중이거나, 읽지 못했다. 못 읽었으면(볼 수 없는·지워진 문서를 알림의 «→» 로
+    연 경우 등) 사유를 말하고 목록으로 돌아갈 길을 둔다. 예전에는 사유를 적어 두고도 그리지 않아 «불러오는 중» 에 멈췄다.
+  */
+  if (!doc) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
+          <button onClick={() => onBack()} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+            ← 팀 문서
+          </button>
+        </header>
+        <NoteLine note={note} />
+        {!note && <p className="m-0 p-4 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
+      </div>
+    )
+  }
 
   const dirty = body !== doc.body
   const author = members.find((m) => m.id === doc.authorId)?.name ?? '—'
@@ -445,30 +535,64 @@ function DocDetail({
   */
   const locked = doc.state === 'review'
 
-  const save = async () => {
+  /**
+   * 칸의 본문을 저장한다 — 고치기 시작한 판을 보낸다(그사이 남이 저장했으면 서버가 덮지 않고 막는다, 위 `base`).
+   * 안 되면 서버가 준 사유를 띄우고 `false` — 칸의 글은 그대로 둔다.
+   */
+  const writeBody = async (): Promise<boolean> => {
     try {
-      await api.patch(`/api/docs/${docId}`, { content: body, version: doc.version })
-      setNote({ tone: 'ok', text: '저장했습니다.' })
-      await load()
+      await api.patch(`/api/docs/${docId}`, { content: body, version: base.current?.version ?? doc.version })
+      return true
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: errorText(e) })
+      return false
+    }
+  }
+
+  const save = async () => {
+    if (!(await writeBody())) return
+    setNote({ tone: 'ok', text: '저장했습니다.' })
+    await load({ reset: true })
+  }
+
+  /*
+    **올리기 전에 저장한다.** 검토로 가는 것은 서버에 저장된 본문이다 — 칸에 친 글을 저장하지 않은 채 «팀에 올리기» ·
+    «변경 승인 요청» 을 누르면, 예전에는 저장된 옛 본문이 검토로 가고 다시 읽기가 칸을 그 값으로 덮어 친 글이 사라졌다.
+    이제 고친 것이 있으면 «저장» 과 같은 길(같은 판)로 먼저 저장하고, 되면 그 글을 올린다.
+    저장이 안 되면 올리지 않는다 — 사유를 띄우고 칸의 글은 그대로 둔다.
+  */
+  const promote = async (ok: string) => {
+    if (promoting) return
+    setPromoting(true)
+    try {
+      if (dirty && !(await writeBody())) return
+      await act('promote', {}, ok)
+    } finally {
+      setPromoting(false)
     }
   }
 
   /*
-    누른 뒤 안내 줄은 한 무늬다 — 되면 `ok` 를, 안 되면 서버가 준 사유를 띄우고 다시 읽는다.
+    누른 뒤 안내 줄은 한 무늬다 — 되면 `ok` 를, 안 되면 서버가 준 사유를 띄우고 **다시 읽는다**
+    (보는 사이 팀장이 먼저 승인했으면 거절당한 «검토 중» 을 그대로 두지 않고 지금 상태로 그린다).
     사유는 `text` 로 꺼낸다: `message` 는 코드별 카탈로그 문구로 덮여 「검토 중인 문서가 아닙니다」 같은
-    사정이 「알 수 없는 오류입니다」 로 뭉개진다.
+    사정이 「알 수 없는 오류입니다」 로 뭉개진다. 다시 읽다 실패해도 거절 사유를 덮지 않는다.
+
+    되고 나서 문서가 이 사람에게 더는 안 보이면 — 팀장이 남의 문서를 반려하면 작성자만 보는 개인 문서가 된다 —
+    목록으로 돌아가 안내를 이어 말한다. 다시 읽기의 404 가 «대상이 사라졌습니다.» 로 안내를 덮지 않게.
   */
   const settle = async (job: () => Promise<unknown>, ok?: string) => {
     try {
       await job()
-      setNote(ok ? { tone: 'ok', text: ok } : null)
-      setRejecting(false); setReason('')
-      await load()
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).text })
+      setNote({ tone: 'bad', text: errorText(e) })
+      await load({ reset: true, quiet: true })
+      return
     }
+    const done: Note | null = ok ? { tone: 'ok', text: ok } : null
+    setNote(done)
+    setRejecting(false); setReason('')
+    if (await load({ reset: true, quiet: true }) === 'gone') onBack(done ?? undefined)
   }
   const act = (path: string, payload?: unknown, ok?: string) => settle(() => api.post(`/api/docs/${docId}/${path}`, payload), ok)
 
@@ -489,7 +613,7 @@ function DocDetail({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
-        <button onClick={onBack} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+        <button onClick={() => onBack()} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
           ← 팀 문서
         </button>
         <h1 className="m-0 min-w-0 truncate text-heading text-foreground" title={doc.title}>{doc.title}</h1>
@@ -498,8 +622,8 @@ function DocDetail({
 
         {doc.state === 'personal' && (
           <button
-            onClick={() => void act('promote', {}, '검토를 요청했습니다.')}
-            disabled={offline}
+            onClick={() => void promote('검토를 요청했습니다.')}
+            disabled={offline || promoting}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
             팀에 올리기
@@ -511,12 +635,13 @@ function DocDetail({
           팀 문서를 고치면 본문과 승인본이 갈라진다. 예전에는 그 차이를 승인으로 보낼
           길이 없어서, 사람이 읽는 글과 AI 가 근거로 읽는 스냅샷이 서로 다른 채로
           영원히 고정됐다. 달라졌을 때만 뜬다 — 같은 것을 다시 올리면 승인자의
-          «나를 기다리는 것» 에 아무 차이 없는 항목이 쌓인다.
+          «나를 기다리는 것» 에 아무 차이 없는 항목이 쌓인다. 견주는 것은 **칸의 글**이다 —
+          저장하지 않은 수정도 누르면 먼저 저장되어 올라간다(`promote`).
         */}
-        {doc.state === 'team' && doc.approvedBody !== null && doc.body !== doc.approvedBody && (
+        {doc.state === 'team' && doc.approvedBody !== null && body !== doc.approvedBody && (
           <button
-            onClick={() => void act('promote', {}, '변경 승인을 요청했습니다.')}
-            disabled={offline}
+            onClick={() => void promote('변경 승인을 요청했습니다.')}
+            disabled={offline || promoting}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
             변경 승인 요청
@@ -546,14 +671,7 @@ function DocDetail({
         )}
       </header>
 
-      {note && (
-        <p className={cn(
-          'm-0 flex-none border-b border-line px-4 py-2 text-body-sm',
-          note.tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
-        )}>
-          {note.text}
-        </p>
-      )}
+      <NoteLine note={note} />
 
       {/* 올리기 전에 무엇이 일어나는지 먼저 말한다 — 누른 뒤에 알게 하지 않는다 */}
       {doc.state === 'review' && canApprove && (
@@ -655,8 +773,8 @@ function DocDetail({
                 {doc.currentSnapshotId && dirty && !locked && (
                   <button
                     onClick={async () => {
-                      try { await api.delete(`/api/docs/${docId}/revision`); await load() }
-                      catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                      try { await api.delete(`/api/docs/${docId}/revision`); await load({ reset: true }) }
+                      catch (e) { setNote({ tone: 'bad', text: errorText(e) }) }
                     }}
                     className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
                   >
@@ -691,7 +809,7 @@ function DocDetail({
             </span>
           </Row>
 
-          {doc.currentSnapshotId && <DocDigestPanel docId={docId} digest={doc.digest} onChanged={load} />}
+          {doc.currentSnapshotId && <DocDigestPanel docId={docId} digest={doc.digest} onChanged={refresh} />}
 
           <div className="mt-3 border-t border-line pt-3">
             <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">첨부</p>
@@ -709,7 +827,7 @@ function DocDetail({
                         <DigestState row={a} />
                       </div>
                       {/* AI 가 이 파일을 무엇으로 알고 있나 — 틀렸으면 여기서 다시 읽힌다. */}
-                      <AttachmentDigestBody row={a} onChanged={load} />
+                      <AttachmentDigestBody row={a} onChanged={refresh} />
                     </li>
                   ))}
                 </ul>
@@ -732,8 +850,8 @@ function DocDetail({
                     let binary = ''
                     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
                     await api.post(`/api/docs/${docId}/attachments`, { filename: f.name, mimeType: f.type || undefined, contentBase64: btoa(binary) })
-                    await load()
-                  } catch (err) { setNote({ tone: 'bad', text: (err as ApiError).message }) }
+                    await refresh()
+                  } catch (err) { setNote({ tone: 'bad', text: errorText(err) }) }
                 }}
               />
               파일 첨부
@@ -907,7 +1025,7 @@ function DocDigestPanel({ docId, digest, onChanged }: { docId: string; digest: D
       await api.post(`/api/docs/${docId}/digest`, {})
       await onChanged()
     } catch (e) {
-      setErr((e as ApiError).message)
+      setErr(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -963,7 +1081,7 @@ function DocDigestPanel({ docId, digest, onChanged }: { docId: string; digest: D
           </button>
         )}
       </div>
-      {err && <p className="m-0 mt-0.5 text-label text-danger">{err}</p>}
+      <div role="alert">{err && <p className="m-0 mt-0.5 text-label text-danger">{err}</p>}</div>
     </div>
   )
 }

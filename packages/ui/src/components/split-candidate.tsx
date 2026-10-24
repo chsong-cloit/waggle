@@ -77,7 +77,8 @@ export function CandidateCard({
 
       {dup && (
         <p className="m-0 mt-1.5 flex items-center gap-1 text-label text-warning">
-          <Icon paths={icons.warning} size={12} />이미 있습니다 · {dup}
+          <Icon paths={icons.warning} size={12} /><span>이미 있음</span><span aria-hidden="true">·</span>
+          <a href={`#/issue?key=${encodeURIComponent(dup)}`} className="font-mono text-mono-sm underline">{dup}</a>
         </p>
       )}
 

@@ -230,6 +230,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
                 <td className="px-2 py-1.5">
                   <button
                     onClick={(e) => { e.stopPropagation(); removeTransition(idx) }}
+                    aria-label={`전이 ${idx + 1} 삭제`}
                     className="rounded-md px-1.5 py-0.5 text-label text-ink-secondary hover:bg-danger-surface hover:text-danger"
                   >
                     삭제

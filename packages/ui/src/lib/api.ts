@@ -74,6 +74,20 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 잡은 오류를 사람에게 보일 문장으로 꺼낸다 — `ApiError` 면 `text`(서버가 적은 사정 `detail` 이 있으면 그것),
+ * 아니면 `Error.message`.
+ *
+ * `(e as ApiError).message` 로 꺼내면 카탈로그에 없는 코드(`no_version` 등)는 «알 수 없는 오류입니다.» 로,
+ * 있는 코드도 «입력을 확인해 주세요.» 로 뭉개진다. 또 `ApiError` 가 아닌 것(응답 해석 실패)에 `.text` 를 쓰면
+ * 빈 줄이 된다 — 그래서 한 곳에서 가른다.
+ */
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) return e.text
+  if (e instanceof Error && e.message) return e.message
+  return String(e)
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = accessTokenGetter()
   let res: Response

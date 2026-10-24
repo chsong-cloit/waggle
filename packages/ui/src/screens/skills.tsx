@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, ApiError } from '@/lib/api'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
@@ -32,10 +32,56 @@ interface Skill {
 
 interface Step {
   title: string
+  /** 받을 값 이름들 — 목록. 옛 편집기가 남긴 판은 객체일 수 있다(`names` 가 둘 다 읽는다). */
   inputs?: unknown
-  grounds?: string[]
+  /** 근거 이름들 — 목록. 옛 판은 객체일 수 있다. */
+  grounds?: unknown
   ask?: string
   check?: string
+  /** 가져온 스킬의 단계 지시문 — 화면은 안 그리고 그대로 돌려보낸다(contracts `SkillStepInput`). */
+  note?: string
+}
+
+/** 단계의 `inputs`·`grounds` 를 이름 목록으로 읽는다 — 목록이든 옛 객체든(서버 `asList` 와 같은 규칙). */
+function names(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x)))
+  if (v && typeof v === 'object') return Object.keys(v as Record<string, unknown>)
+  return []
+}
+
+/** 칸에 친 글 → 이름 목록. 쉼표·가운뎃점으로 나눈다. */
+const splitNames = (raw: string) => raw.split(/[,·]/).map((x) => x.trim()).filter(Boolean)
+
+/**
+ * 저장 직전에 고친 칸을 목록으로 다듬는다. 치는 동안에는 친 글을 한 덩어리로 들고 있다
+ * (쉼표를 치는 순간 빈 이름이 지워져 다음 이름을 못 치는 일이 없게). 글자 목록이 아닌 옛 값은 손대지 않는다.
+ */
+function tidyStep(st: Step): Step {
+  const tidy = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? splitNames(v.join(',')) : v)
+  return { ...st, inputs: tidy(st.inputs), grounds: tidy(st.grounds) }
+}
+
+/**
+ * 저장·실패 안내 한 줄 — 낭독 영역은 비어 있어도 자리에 둔다(글과 함께 생기는 영역은 낭독기가 놓친다).
+ * 되면 `status`, 안 되면 `alert`. 글이 없으면 높이가 없다.
+ */
+type Note = { tone: 'ok' | 'bad'; text: string }
+
+function NoteLine({ note }: { note: Note | null }) {
+  const line = (tone: Note['tone']) => note?.tone === tone && (
+    <p className={cn(
+      'm-0 border-b border-line px-4 py-2 text-body-sm',
+      tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
+    )}>
+      {note.text}
+    </p>
+  )
+  return (
+    <>
+      <div role="status" className="flex-none">{line('ok')}</div>
+      <div role="alert" className="flex-none">{line('bad')}</div>
+    </>
+  )
 }
 
 interface SkillFull extends Skill {
@@ -86,7 +132,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
       setOpenId((cur) => cur ?? list[0]?.id ?? null)
     } catch (e) {
       const err = e as ApiError
-      setOffline(err.isOffline); setFailed(err.message)
+      setOffline(err.isOffline); setFailed(errorText(err))
     }
   }, [])
 
@@ -243,11 +289,11 @@ function NewSkill({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 스킬">
       <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
         <h2 className="m-0 text-body font-semibold text-foreground">새 스킬</h2>
-        {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
-        <label className="mt-3 block text-label text-ink-secondary">이름</label>
-        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="주간 보고" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
-        <label className="mt-2 block text-label text-ink-secondary">설명</label>
-        <input value={descript} onChange={(e) => setDescript(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <div role="alert">{err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}</div>
+        <label htmlFor="wg-newskill-name" className="mt-3 block text-label text-ink-secondary">이름</label>
+        <input id="wg-newskill-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="주간 보고" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <label htmlFor="wg-newskill-desc" className="mt-2 block text-label text-ink-secondary">설명</label>
+        <input id="wg-newskill-desc" value={descript} onChange={(e) => setDescript(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
@@ -256,7 +302,7 @@ function NewSkill({ onCancel, onCreated }: { onCancel: () => void; onCreated: (i
               try {
                 const s = await api.post<{ id: string }>('/api/skills', { name: name.trim(), descript })
                 onCreated(s.id)
-              } catch (e) { setErr((e as ApiError).text) }
+              } catch (e) { setErr(errorText(e)) }
             }}
             disabled={!name.trim()}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
@@ -288,7 +334,7 @@ function VersionHistory({ skillId, versions }: { skillId: string; versions: Arra
     try {
       const r = await api.get<{ steps?: Step[] }>(`/api/skills/${skillId}/versions/${seq}`)
       setSteps(r.steps ?? [])
-    } catch (e) { setErr((e as ApiError).message) }
+    } catch (e) { setErr(errorText(e)) }
   }
 
   return (
@@ -340,7 +386,7 @@ function SkillFiles({ skillId, files }: { skillId: string; files: Array<{ path: 
     try {
       const r = await api.get<{ content: string }>(`/api/skills/${skillId}/file?path=${encodeURIComponent(path)}`)
       setText(r.content)
-    } catch (e) { setErr((e as ApiError).message) }
+    } catch (e) { setErr(errorText(e)) }
   }
 
   return (
@@ -390,17 +436,25 @@ function SkillDetail({
   const [editingBody, setEditingBody] = useState(false)
   const [validation, setValidation] = useState<ValidateResult | null>(null)
   const [test, setTest] = useState<TestResult | null>(null)
-  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  /**
+   * 읽기 순번 — 늦게 온 옛 응답을 버린다. 개발 서버는 StrictMode 라 첫 읽기가 두 번 나가고, 받은 응답으로
+   * 단계·본문을 통째로 다시 채우므로 늦은 첫 응답이 방금 고친 것을 지울 수 있다.
+   */
+  const seq = useRef(0)
 
   const load = useCallback(async () => {
+    const mine = ++seq.current
     try {
       const s = await api.get<SkillFull>(`/api/skills/${skillId}`)
+      if (mine !== seq.current) return
       setSkill(s)
       setSteps(s.currentSteps ?? [])
       setBody(s.currentBody ?? '')
       setEditingBody(false)
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      if (mine !== seq.current) return
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }, [skillId])
 
@@ -430,11 +484,11 @@ function SkillDetail({
 
   const saveVersion = async () => {
     try {
-      await api.post(`/api/skills/${skillId}/versions`, { steps, body })
+      await api.post(`/api/skills/${skillId}/versions`, { steps: steps.map(tidyStep), body })
       setNote({ tone: 'ok', text: '새 버전으로 저장했습니다.' })
       await load(); onChanged()
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).text })
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }
 
@@ -455,8 +509,10 @@ function SkillDetail({
           <>
             <button
               onClick={async () => {
+                // 한 번도 저장하지 않은 스킬은 서버가 판이 없다고 거절한다 — 그 사정을 그대로(카탈로그 밖 코드라
+                // `message` 는 «알 수 없는 오류입니다.» 다).
                 try { setValidation(await api.post<ValidateResult>(`/api/skills/${skillId}/validate`, {})); setTest(null) }
-                catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                catch (e) { setNote({ tone: 'bad', text: errorText(e) }) }
               }}
               disabled={offline}
               className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -466,7 +522,7 @@ function SkillDetail({
             <button
               onClick={async () => {
                 try { setTest(await api.post<TestResult>(`/api/skills/${skillId}/test`, { inputs: {} })); setValidation(null) }
-                catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+                catch (e) { setNote({ tone: 'bad', text: errorText(e) }) }
               }}
               disabled={offline}
               className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -491,7 +547,7 @@ function SkillDetail({
                 await api.post<{ id: string }>(`/api/skills/${skillId}/clone`, {})
                 onChanged()
                 setNote({ tone: 'ok', text: '내 것으로 복제했습니다.' })
-              } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
+              } catch (e) { setNote({ tone: 'bad', text: errorText(e) }) }
             }}
             disabled={offline}
             className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -503,7 +559,7 @@ function SkillDetail({
           <button
             onClick={async () => {
               try { await api.post(`/api/skills/${skillId}/publish`, {}); await load(); onChanged() }
-              catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
+              catch (e) { setNote({ tone: 'bad', text: errorText(e) }) }
             }}
             disabled={offline}
             className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -513,14 +569,7 @@ function SkillDetail({
         )}
       </header>
 
-      {note && (
-        <p className={cn(
-          'm-0 flex-none border-b border-line px-4 py-2 text-body-sm',
-          note.tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
-        )}>
-          {note.text}
-        </p>
-      )}
+      <NoteLine note={note} />
 
       <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         {!canEdit && (
@@ -629,20 +678,31 @@ function SkillDetail({
                     <div className="min-w-0 flex-1">
                       {canEdit
                         ? (
-                          <input
-                            value={s.title ?? ''}
-                            onChange={(e) => setSteps((p) => p.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))}
-                            aria-label={`${i + 1}단계 제목`}
-                            className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
-                          />
+                          <>
+                            <input
+                              value={s.title ?? ''}
+                              onChange={(e) => setSteps((p) => p.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))}
+                              aria-label={`${i + 1}단계 제목`}
+                              className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
+                            />
+                            <StepFields
+                              n={i + 1}
+                              step={s}
+                              onChange={(patch) => setSteps((p) => p.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
+                            />
+                          </>
                         )
-                        : <p className="m-0 text-body-sm text-foreground">{s.title}</p>}
-
-                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-label text-ink-secondary">
-                        <span>근거 — {s.grounds?.length ? s.grounds.join(' · ') : <span className="text-warning">없음</span>}</span>
-                        <span>되묻기 — {s.ask || '없음'}</span>
-                        <span>검사 — {s.check || <span className="text-warning">없음</span>}</span>
-                      </div>
+                        : (
+                          <>
+                            <p className="m-0 text-body-sm text-foreground">{s.title}</p>
+                            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-label text-ink-secondary">
+                              <span>입력 — {names(s.inputs).length ? names(s.inputs).join(' · ') : '없음'}</span>
+                              <span>근거 — {names(s.grounds).length ? names(s.grounds).join(' · ') : <span className="text-warning">없음</span>}</span>
+                              <span>되묻기 — {s.ask || '없음'}</span>
+                              <span>검사 — {s.check || <span className="text-warning">없음</span>}</span>
+                            </div>
+                          </>
+                        )}
                     </div>
                     {canEdit && (
                       <div className="flex flex-none gap-1">
@@ -667,6 +727,12 @@ function SkillDetail({
           </button>
         )}
 
+        {canEdit && steps.length > 0 && (
+          <p className="m-0 mt-2 text-label text-ink-secondary">
+            입력·근거는 쉼표로 나눠 여러 개를 적습니다.
+          </p>
+        )}
+
         {canEdit && (
           <p className="m-0 mt-4 text-body-sm text-ink-secondary">
             저장하면 새 버전이 됩니다.
@@ -682,6 +748,55 @@ function SkillDetail({
         */}
         {(skill.versions?.length ?? 0) > 1 && <VersionHistory skillId={skill.id} versions={skill.versions ?? []} />}
       </div>
+    </div>
+  )
+}
+
+/**
+ * 단계 칸 넷 — **무엇을 입력받고 · 무엇을 근거로 보고 · 어디서 되묻고 · 무엇으로 검사할지**(SURFACES §3.10, 시안 Skill2).
+ *
+ * 전에는 제목만 고칠 수 있고 나머지는 «없음» 글자로만 보였다. «검사» 는 근거와 검사 규칙이 빈 단계를
+ * 틀렸다고 하므로, 화면에서 만든 스킬은 «검사» 를 통과할 길이 없었다.
+ * 칸 이름은 보이는 라벨(«근거»)이고, 낭독은 몇 단계인지까지 붙인다(«1단계 근거») — 단계가 여럿이면 라벨만으로는 어느 단계인지 모른다.
+ */
+function StepFields({ n, step, onChange }: { n: number; step: Step; onChange: (patch: Partial<Step>) => void }) {
+  const id = `wg-step-${n}`
+  const field = 'min-w-0 rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-foreground'
+  const label = 'text-label text-ink-secondary'
+  return (
+    <div className="mt-1.5 grid grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+      <label htmlFor={`${id}-inputs`} className={label}>입력</label>
+      <input
+        id={`${id}-inputs`}
+        aria-label={`${n}단계 입력`}
+        value={names(step.inputs).join(', ')}
+        onChange={(e) => onChange({ inputs: [e.target.value] })}
+        className={field}
+      />
+      <label htmlFor={`${id}-grounds`} className={label}>근거</label>
+      <input
+        id={`${id}-grounds`}
+        aria-label={`${n}단계 근거`}
+        value={names(step.grounds).join(', ')}
+        onChange={(e) => onChange({ grounds: [e.target.value] })}
+        className={field}
+      />
+      <label htmlFor={`${id}-ask`} className={label}>되묻기</label>
+      <input
+        id={`${id}-ask`}
+        aria-label={`${n}단계 되묻기`}
+        value={step.ask ?? ''}
+        onChange={(e) => onChange({ ask: e.target.value })}
+        className={field}
+      />
+      <label htmlFor={`${id}-check`} className={label}>검사</label>
+      <input
+        id={`${id}-check`}
+        aria-label={`${n}단계 검사`}
+        value={step.check ?? ''}
+        onChange={(e) => onChange({ check: e.target.value })}
+        className={field}
+      />
     </div>
   )
 }

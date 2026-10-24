@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { josa } from '@waggle/contracts'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { josa, type SkillDistributionRow } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -7,27 +7,23 @@ import { Icon, icons } from '@/components/icon'
 import { originGroup } from '@/lib/skill-origin'
 
 /**
- * `admin` — 조직 설정(R-117 · R-118). 시안 Org1.
+ * `admin` — 조직 설정(R-117 · R-118). 시안 Org1. 기획서 `docs-v2/06-screens/admin.md`.
  *
  * **전원이 쓸 수 있는 스킬을 배포한다.** 팀원은 실행만 하고 고치지 못한다 —
  * 그래서 무엇이 배포되어 있는지는 관리자가 늘 볼 수 있어야 한다.
+ *
+ * 배포 목록은 `GET /api/skills/distribution`(관리자만)이다. 스킬 목록(`GET /api/skills`)은
+ * «배포된 것 + 내 것» 이라 팀원이 만든 절차가 후보로 올라오지 않았다(§6).
+ * 배포·내리기는 **먼저 확인을 받는다**(§4 #2 · #5) — 전원의 `/이름` 이 생기거나 사라지는 일이다.
  *
  * 사람 목록은 여기서 «누가 있는지»만 말한다. 비활성 계정도 남긴다 —
  * 지우면 과거 이슈의 담당이 «누구»인지 말할 수 없다.
  */
 
-interface Skill {
-  /** 어디서 왔나 — 함께 실려 오는 것과 팀이 만든 것을 표에서 가른다. */
-  origin?: string | null
-  id: string
-  name: string
-  descript: string
-  published: boolean
-  ownerId: string
-  createdAt: string
-}
+type Skill = SkillDistributionRow
 interface Member { id: string; name: string; loginId: string; role: string; active: boolean }
 interface Invite { token: string; expiresAt: string }
+type Note = { tone: 'ok' | 'bad'; text: string }
 
 /**
  * 초대 링크의 주소.
@@ -43,11 +39,38 @@ function inviteUrl(token: string): string {
 
 const ROLE_LABEL: Record<string, string> = { admin: '관리자', lead: '팀장', member: '팀원' }
 
+const thCls = 'px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary'
+
+/**
+ * 저장·실패 안내 한 줄 — 낭독 영역은 비어 있어도 자리에 둔다(글과 함께 생기는 영역은 낭독기가 놓친다).
+ * 되면 `status`, 안 되면 `alert`. 글이 없으면 높이가 없다(`skills.tsx` 와 같은 모양).
+ */
+function NoteLine({ note }: { note: Note | null }) {
+  const line = (tone: Note['tone']) => note?.tone === tone && (
+    <p className={cn(
+      'm-0 border-b border-line px-4 py-2 text-body-sm',
+      tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
+    )}>
+      {note.text}
+    </p>
+  )
+  return (
+    <>
+      <div role="status" className="flex-none">{line('ok')}</div>
+      <div role="alert" className="flex-none">{line('bad')}</div>
+    </>
+  )
+}
+
 export function Admin() {
   const [skills, setSkills] = useState<Skill[]>([])
+  /** 배포 목록 — 로딩 · 받음 · 못 받음 · 서버 끊김(§5). 끊기면 배포·내리기를 잠근다. */
+  const [list, setList] = useState<'loading' | 'ready' | 'failed' | 'offline'>('loading')
   const [members, setMembers] = useState<Member[]>([])
-  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
-  const [preview, setPreview] = useState<{ skill: Skill; steps: Array<{ title: string }> } | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [preview, setPreview] = useState<Skill | null>(null)
+  const [confirm, setConfirm] = useState<{ skill: Skill; publish: boolean } | null>(null)
+  const [acting, setActing] = useState(false)
   const [draft, setDraft] = useState({ loginId: '', name: '', role: 'member' })
   const [issued, setIssued] = useState<{ loginId: string; name: string; url: string; expiresAt: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -57,15 +80,16 @@ export function Admin() {
 
   const load = useCallback(async () => {
     const [s, m] = await Promise.allSettled([
-      api.get<Skill[]>('/api/skills'),
+      api.get<Skill[]>('/api/skills/distribution'),
       api.get<Member[]>('/api/members'),
     ])
-    if (s.status === 'fulfilled') setSkills(s.value)
+    if (s.status === 'fulfilled') { setSkills(s.value); setList('ready') }
+    else setList((s.reason as ApiError).isOffline ? 'offline' : 'failed')
     if (m.status === 'fulfilled') setMembers(m.value)
-    if (s.status === 'rejected') setNote({ tone: 'bad', text: (s.reason as ApiError).message })
   }, [])
 
-  useEffect(() => { void load() }, [load])
+  // 관리자가 아니면 부르지 않는다 — 배포 목록은 관리자만 받는다(받아 봐야 403 이다).
+  useEffect(() => { if (isAdmin) void load() }, [load, isAdmin])
 
   // 권한이 없으면 «있는데 못 쓴다»고 말하지 않는다 — 무엇이 필요한지만 말한다
   if (!isAdmin) {
@@ -77,9 +101,10 @@ export function Admin() {
     )
   }
 
+  const offline = list === 'offline'
   const published = skills.filter((s) => s.published)
   const candidates = skills.filter((s) => !s.published)
-  const nameOf = (id: string) => members.find((m) => m.id === id)?.name ?? '—'
+  const nameOf = (id: string | null) => (id ? members.find((m) => m.id === id)?.name : undefined) ?? '—'
 
   /* ── 팀 계정 ───────────────────────────────────────
    *
@@ -128,14 +153,22 @@ export function Admin() {
     }
   }
 
+  /** 확인 대화상자의 «전원에게 배포» · «내리기». 실패하면 대화상자를 닫고 이유를 한 줄로 남긴다. */
   const act = async (skill: Skill, publish: boolean) => {
+    setActing(true)
     try {
       if (publish) await api.post(`/api/skills/${skill.id}/publish`, {})
       else await api.delete(`/api/skills/${skill.id}/publish`)
       setNote({ tone: 'ok', text: publish ? `«${skill.name}»${josa(skill.name, '을/를')} 전원에게 배포했습니다.` : `«${skill.name}»${josa(skill.name, '을/를')} 내렸습니다.` })
+      if (preview?.id === skill.id) setPreview(null)
       await load()
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      const err = e as ApiError
+      if (err.isOffline) setList('offline')
+      else setNote({ tone: 'bad', text: err.text })
+    } finally {
+      setActing(false)
+      setConfirm(null)
     }
   }
 
@@ -150,115 +183,156 @@ export function Admin() {
         <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">관리자만</span>
       </header>
 
-      {note && (
-        <p className={cn(
-          'm-0 flex-none border-b border-line px-4 py-2 text-body-sm',
-          note.tone === 'ok' ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
-        )}>
-          {note.text}
-        </p>
-      )}
+      <NoteLine note={note} />
 
       <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
         <AiStatus onError={(m) => setNote({ tone: 'bad', text: m })} />
 
-        <section>
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포됨</h2>
-            <span className="font-mono text-mono-sm text-ink-secondary">{published.length}</span>
-            <span className="h-px flex-1 bg-line" />
-          </div>
-          {published.length === 0
-            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">배포된 스킬이 없습니다. 아래에서 선택해 전원에게 배포하세요.</p>
-            : (
-              <table className="mt-2 w-full border-collapse text-body-sm">
-                <thead>
-                  <tr className="border-b border-line text-left">
-                    {['이름', '출처', '만든 사람', '작업'].map((h) => (
-                      <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {published.map((s) => (
-                    <tr key={s.id} className="border-b border-line">
-                      <td className="px-2 py-1.5 text-foreground">{s.name}</td>
-                      {/* 함께 실려 오는 것은 내려도 부팅 때 되살아나지 않는다 — 어느 쪽인지 보여야 누를지 정한다 */}
-                      <td className="px-2 py-1.5 text-ink-secondary">{originGroup(s.origin).label}</td>
-                      <td className="px-2 py-1.5 text-ink-secondary">{nameOf(s.ownerId)}</td>
-                      <td className="px-2 py-1.5">
-                        <button onClick={() => void act(s, false)} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">
-                          내리기
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-        </section>
+        {/* §5 저하 — 서버가 끊기면 배포·내리기를 잠그고 왜인지 말한다. */}
+        {offline && (
+          <p role="status" className="m-0 mb-3 flex items-center gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2 text-body-sm text-warning">
+            <Icon paths={icons.warning} size={15} className="flex-none" />
+            서버에 연결할 수 없어 배포를 바꿀 수 없습니다.
+          </p>
+        )}
 
-        <section className="mt-5">
-          <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포 후보</h2>
-            <span className="font-mono text-mono-sm text-ink-secondary">{candidates.length}</span>
-            <span className="h-px flex-1 bg-line" />
-          </div>
-          {candidates.length === 0
-            ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 후보가 없습니다.</p>
-            : (
-              <table className="mt-2 w-full border-collapse text-body-sm">
-                <thead>
-                  <tr className="border-b border-line text-left">
-                    {['이름', '만든 사람', '작업'].map((h) => (
-                      <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {candidates.map((s) => (
-                    <tr key={s.id} className="border-b border-line">
-                      <td className="px-2 py-1.5 text-foreground">{s.name}</td>
-                      <td className="px-2 py-1.5 text-ink-secondary">{nameOf(s.ownerId)}</td>
-                      <td className="flex gap-1 px-2 py-1.5">
-                        <button
-                          onClick={async () => {
-                            try {
-                              const full = await api.get<{ currentSteps: Array<{ title: string }> }>(`/api/skills/${s.id}`)
-                              setPreview({ skill: s, steps: full.currentSteps ?? [] })
-                            } catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
-                          }}
-                          className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
-                        >
-                          내용 보기
-                        </button>
-                        <button onClick={() => void act(s, true)} className="rounded-md bg-accent px-2.5 py-0.5 text-label font-medium text-accent-fg hover:bg-accent-hover">
-                          전원에게 배포
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-        </section>
+        {list === 'loading' && <div className="h-32 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />}
 
-        {preview && (
-          <div className="mt-3 rounded-lg border border-line bg-panel p-3">
-            <div className="flex items-center gap-2">
-              <span className="text-body-sm font-semibold text-foreground">{preview.skill.name}</span>
-              <div className="flex-1" />
-              <button onClick={() => setPreview(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
-            </div>
-            {preview.skill.descript && <p className="m-0 mt-1 text-body-sm text-ink-secondary">{preview.skill.descript}</p>}
-            {preview.steps.length === 0
-              ? <p className="m-0 mt-2 text-body-sm text-warning">단계가 없어 배포해도 아무 일도 하지 않습니다.</p>
-              : (
-                <ol className="m-0 mt-2 list-decimal pl-5 text-body-sm text-foreground">
-                  {preview.steps.map((st, i) => <li key={i} className="py-0.5">{st.title || '(제목 없음)'}</li>)}
-                </ol>
-              )}
-          </div>
+        {/* §5 오류 — 그 자리에서 다시 부른다. */}
+        {list === 'failed' && (
+          <p role="alert" className="m-0 flex items-center gap-2 rounded-lg border border-border bg-danger-surface px-3 py-2 text-body-sm text-danger">
+            <Icon paths={icons.warning} size={15} className="flex-none" />
+            불러오지 못했습니다.
+            <button onClick={() => { setList('loading'); void load() }} className="underline">다시 시도</button>
+          </p>
+        )}
+
+        {/* §5 empty — 배포된 것도 후보도 없으면 두 칸 대신 한 줄로 말한다. */}
+        {list === 'ready' && skills.length === 0 && (
+          <p className="m-0 text-body-sm text-ink-secondary">아직 배포된 스킬이 없습니다. 팀원이 만든 절차가 여기 후보로 올라옵니다.</p>
+        )}
+
+        {/* 끊긴 뒤에도 받아 둔 목록은 그대로 보인다 — 버튼만 잠긴다 */}
+        {(list === 'ready' || offline) && skills.length > 0 && (
+          <>
+            <section>
+              <div className="flex items-center gap-2">
+                <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포됨</h2>
+                <span className="font-mono text-mono-sm text-ink-secondary">{published.length}</span>
+                <span className="h-px flex-1 bg-line" />
+              </div>
+              {published.length === 0
+                ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">배포된 스킬이 없습니다. 아래에서 선택해 전원에게 배포하세요.</p>
+                : (
+                  <table className="mt-2 w-full border-collapse text-body-sm">
+                    <thead>
+                      <tr className="border-b border-line text-left">
+                        {['이름', '출처', '만든 사람', '배포일', '실행 수', '작업'].map((h) => <th key={h} className={thCls}>{h}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {published.map((s) => (
+                        <tr key={s.id} className="border-b border-line">
+                          <td className="px-2 py-1.5 text-foreground">{s.name}</td>
+                          {/* 함께 실려 오는 것은 내려도 부팅 때 되살아나지 않는다 — 어느 쪽인지 보여야 누를지 정한다 */}
+                          <td className="px-2 py-1.5 text-ink-secondary">{originGroup(s.origin).label}</td>
+                          <td className="px-2 py-1.5 text-ink-secondary">{nameOf(s.ownerId)}</td>
+                          {/* 서버가 아는 배포 시각이 없으면 지어내지 않는다 */}
+                          <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
+                            {s.publishedAt ? new Date(s.publishedAt).toLocaleDateString('ko-KR') : '—'}
+                          </td>
+                          <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{s.runCount}</td>
+                          <td className="px-2 py-1.5">
+                            <button
+                              onClick={() => setConfirm({ skill: s, publish: false })}
+                              disabled={offline || acting}
+                              className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-50"
+                            >
+                              내리기
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+            </section>
+
+            <section className="mt-5">
+              <div className="flex items-center gap-2">
+                <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포 후보</h2>
+                <span className="font-mono text-mono-sm text-ink-secondary">{candidates.length}</span>
+                <span className="h-px flex-1 bg-line" />
+              </div>
+              {candidates.length === 0
+                ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 후보가 없습니다.</p>
+                : (
+                  <table className="mt-2 w-full border-collapse text-body-sm">
+                    <thead>
+                      <tr className="border-b border-line text-left">
+                        {['이름', '만든 사람', '작업'].map((h) => <th key={h} className={thCls}>{h}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {candidates.map((s) => (
+                        <tr key={s.id} className="border-b border-line">
+                          <td className="px-2 py-1.5 text-foreground">{s.name}</td>
+                          <td className="px-2 py-1.5 text-ink-secondary">{nameOf(s.ownerId)}</td>
+                          <td className="flex gap-1 px-2 py-1.5">
+                            {/* 남의 개인 스킬은 스킬 화면에서 열리지 않는다 — 배포 목록이 실어 온 단계 제목을 그 자리에서 펼친다 */}
+                            <button
+                              onClick={() => setPreview(preview?.id === s.id ? null : s)}
+                              aria-expanded={preview?.id === s.id}
+                              className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
+                            >
+                              내용 보기
+                            </button>
+                            <button
+                              onClick={() => setConfirm({ skill: s, publish: true })}
+                              disabled={offline || acting}
+                              className="rounded-md bg-accent px-2.5 py-0.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
+                            >
+                              전원에게 배포
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+            </section>
+
+            {preview && (
+              <div className="mt-3 rounded-lg border border-line bg-panel p-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-body-sm font-semibold text-foreground">{preview.name}</span>
+                  <div className="flex-1" />
+                  <button onClick={() => setPreview(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+                </div>
+                {preview.descript && <p className="m-0 mt-1 text-body-sm text-ink-secondary">{preview.descript}</p>}
+                {preview.steps.length === 0
+                  ? <p className="m-0 mt-2 text-body-sm text-warning">단계가 없어 배포해도 아무 일도 하지 않습니다.</p>
+                  : (
+                    <ol className="m-0 mt-2 list-decimal pl-5 text-body-sm text-foreground">
+                      {preview.steps.map((st, i) => <li key={i} className="py-0.5">{st.title || '(제목 없음)'}</li>)}
+                    </ol>
+                  )}
+              </div>
+            )}
+          </>
+        )}
+
+        {confirm && (
+          <ConfirmDialog
+            title={confirm.skill.name}
+            body={confirm.publish
+              ? '전원 목록에 나타납니다. 팀원은 실행만 할 수 있습니다.'
+              : '목록에서 사라집니다. 이미 이 절차로 만든 산출물의 근거는 그대로 남습니다.'}
+            confirmLabel={confirm.publish ? '전원에게 배포' : '내리기'}
+            busy={acting}
+            onCancel={() => { if (!acting) setConfirm(null) }}
+            onConfirm={() => void act(confirm.skill, confirm.publish)}
+          />
         )}
 
         <section className="mt-6">
@@ -298,23 +372,26 @@ export function Admin() {
             </div>
           )}
 
-          {/* 팀원 추가 — 여기가 없어서 시드가 만든 3명이 전부였다. */}
+          {/* 팀원 추가 — 여기가 없어서 시드가 만든 3명이 전부였다. 칸마다 이름을 단다(자리표시 글자는 이름이 아니다). */}
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-dashed border-line px-3 py-2">
             <input
               value={draft.loginId}
               onChange={(e) => setDraft({ ...draft, loginId: e.target.value })}
               placeholder="아이디 (영소문자)"
+              aria-label="아이디"
               className="w-40 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-foreground"
             />
             <input
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               placeholder="이름"
+              aria-label="이름"
               className="w-32 rounded-md border border-line bg-card px-2 py-1 text-body-sm text-foreground"
             />
             <select
               value={draft.role}
               onChange={(e) => setDraft({ ...draft, role: e.target.value })}
+              aria-label="역할"
               className="rounded-md border border-line bg-card px-2 py-1 text-body-sm text-foreground"
             >
               {Object.entries(ROLE_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
@@ -336,9 +413,7 @@ export function Admin() {
           <table className="mt-2 w-full border-collapse text-body-sm">
             <thead>
               <tr className="border-b border-line text-left">
-                {['이름', '아이디', '역할', '상태', '작업'].map((h) => (
-                  <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
-                ))}
+                {['이름', '아이디', '역할', '상태', '작업'].map((h) => <th key={h} className={thCls}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -350,6 +425,7 @@ export function Admin() {
                     <select
                       value={m.role}
                       onChange={(e) => void patchMember(m, { role: e.target.value })}
+                      aria-label={`${m.name} 역할`}
                       className="rounded-md border border-line bg-card px-1.5 py-0.5 text-body-sm text-foreground"
                     >
                       {Object.entries(ROLE_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
@@ -387,6 +463,64 @@ export function Admin() {
             계정은 삭제할 수 없습니다. 쓰지 않는 계정은 정지하세요.
           </p>
         </section>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 배포·내리기 확인(§4 #2 · #5 · §8 «포커스 트랩 · Esc 취소»).
+ *
+ * 열리면 **«취소»에 포커스**가 간다 — Enter 한 번에 전원의 목록이 바뀌지 않게. Tab 은 대화상자 안에서만
+ * 돌고, Esc · 바깥 누르기는 취소다. 닫히면 열기 전에 있던 자리로 포커스를 돌려놓는다.
+ */
+function ConfirmDialog({ title, body, confirmLabel, busy, onCancel, onConfirm }: {
+  title: string
+  body: string
+  confirmLabel: string
+  busy: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    cancel.current?.focus()
+    return () => { if (before?.isConnected) before.focus() }
+  }, [])
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); onCancel(); return }
+    if (e.key !== 'Tab') return
+    const items = [...(box.current?.querySelectorAll<HTMLElement>('button:not([disabled])') ?? [])]
+    if (items.length === 0) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4" onClick={onCancel}>
+      <div
+        ref={box}
+        role="dialog" aria-modal="true" aria-labelledby="admin-confirm-title" aria-describedby="admin-confirm-body"
+        onKeyDown={onKeyDown}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl border border-line bg-panel p-4"
+      >
+        <h2 id="admin-confirm-title" className="m-0 text-body font-semibold text-foreground">{title}</h2>
+        <p id="admin-confirm-body" className="m-0 mt-2 text-body-sm text-foreground">{body}</p>
+        <div className="mt-3 flex justify-end gap-2">
+          <button ref={cancel} onClick={onCancel} disabled={busy} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-50">
+            취소
+          </button>
+          <button onClick={onConfirm} disabled={busy} className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50">
+            {confirmLabel}
+          </button>
+        </div>
       </div>
     </div>
   )

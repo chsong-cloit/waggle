@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { STEP_STATE_LABEL } from '@waggle/contracts'
+import { STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
 import { desktop, type BrowserPaneActivity, type BrowserPaneState } from '@waggle/contracts/desktop'
-import { api, ApiError, getAccessToken } from '@/lib/api'
+import { api, ApiError, errorText, getAccessToken } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStickToBottom } from '@/lib/stick-to-bottom'
 import { useSlashSkills } from '@/components/slash-skills'
@@ -250,7 +250,7 @@ export function CodeSession() {
       }
     } catch (e) {
       const err = e as ApiError
-      setOffline(err.isOffline); setFailed(err.message)
+      setOffline(err.isOffline); setFailed(errorText(err))
     }
   }, [])
 
@@ -381,7 +381,7 @@ function CodeStart({
     if (!input.trim() || !epicId || busy || offline) return
     setBusy(true); setErr(null)
     try { await onStart(epicId, input.trim(), mode) }
-    catch (e) { setErr((e as ApiError).message); setBusy(false) }
+    catch (e) { setErr(errorText(e)); setBusy(false) }
   }
 
   return (
@@ -405,6 +405,8 @@ function CodeStart({
                 top={(
                   <Picker
                     label="에픽"
+                    // 보이는 글이 «에픽 · …» 로 이미 이름을 말한다 — 낭독이 «에픽 에픽 · …» 이 되지 않게
+                    hideLabel
                     placement="down"
                     display={<>에픽 · {epic?.title ?? ''}</>}
                     options={epics.map((e) => ({ key: e.id, value: e.id, label: e.title, selected: e.id === epicId }))}
@@ -528,7 +530,14 @@ function SessionView({
   const scroll = useStickToBottom<HTMLDivElement, HTMLDivElement>()
   const slash = useSlashSkills({ input, setInput })
 
+  /**
+   * 읽기 순번 — **늦게 온 옛 응답은 버린다.** 읽기는 여러 길로 겹쳐 나간다(StrictMode 의 첫 읽기 두 번 ·
+   * 도는 동안 4초 · 실행이 끝날 때 · 누른 뒤). 순서 보장이 없어서, 앞서 나간 읽기가 늦게 오면 사람이 방금 바꾼
+   * 값(승인 방식·이름·지금 이 이슈)을 옛 값으로 덮었다. 가장 나중에 건 읽기의 답만 그린다.
+   */
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current
     const [s, t, c, i, cp, g, p, pr] = await Promise.allSettled([
       api.get<Session>(`/api/sessions/${sessionId}`),
       api.get<Turn[]>(`/api/sessions/${sessionId}/turns`),
@@ -539,12 +548,13 @@ function SessionView({
       api.get<Process[]>(`/api/sessions/${sessionId}/processes`),
       api.get<Progress>(`/api/sessions/${sessionId}/progress`),
     ])
+    if (mine !== loadSeq.current) return
     if (s.status === 'fulfilled') { setSession(s.value); setMissing(false) }
     else {
       const err = s.reason as ApiError
       // 남의 세션 id 로 들어왔다 — 있는지 없는지를 가르지 않는다.
       if (err?.status === 403 || err?.status === 404) setMissing(true)
-      else if (err?.message) setError(err.message)
+      else if (s.reason) setError(errorText(s.reason))
     }
     if (t.status === 'fulfilled') setTurns(t.value)
     if (c.status === 'fulfilled') setContext(c.value)
@@ -628,7 +638,7 @@ function SessionView({
         onChanged()
         scroll.toBottom()
       } catch (e) {
-        setError((e as ApiError).message)
+        setError(errorText(e))
         setInput(kickoff.input)
       } finally {
         setBusy(false)
@@ -658,7 +668,7 @@ function SessionView({
       onChanged() // 목록의 «도는 중» 표식도 바로 켜지게
       scroll.toBottom()
     } catch (e) {
-      setError((e as ApiError).message)
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -669,7 +679,7 @@ function SessionView({
       await api.patch(`/api/sessions/${sessionId}`, body)
       await load(); onChanged()
     } catch (e) {
-      setError((e as ApiError).message)
+      setError(errorText(e))
     }
   }
 
@@ -681,7 +691,7 @@ function SessionView({
     if (!runningTurn) return
     setStopping(true)
     try { await api.post(`/api/sessions/${sessionId}/turns/${runningTurn.id}/cancel`, {}); await load(); onChanged() }
-    catch (e) { setError((e as ApiError).message) }
+    catch (e) { setError(errorText(e)) }
     finally { setStopping(false) }
   }
 
@@ -691,7 +701,7 @@ function SessionView({
       const r = await api.post<{ done: string[] }>(`/api/sessions/${sessionId}/worktree/exit`, { action })
       setInfo(r.done.join(' · '))
       await load()
-    } catch (e) { setError((e as ApiError).text) }
+    } catch (e) { setError(errorText(e)) }
   }
 
   const openAccess = () => { setInfoView('access'); setPane('info') }
@@ -707,7 +717,7 @@ function SessionView({
       await api.post(`/api/turns/${e.turnId}/edits/${e.artifact.id}/apply`, { excludeLines: [] })
       void reload(e.runId)
       void load()
-    } catch (err) { setError((err as ApiError).message) }
+    } catch (err) { setError(errorText(err)) }
   }
 
   const branch = session.worktreeBranch ?? (git?.reachable ? git.branch : null)
@@ -755,7 +765,7 @@ function SessionView({
                 label: '세션 닫기',
                 onSelect: async () => {
                   try { await api.post(`/api/sessions/${sessionId}/close`, {}); await load(); onChanged() }
-                  catch (e) { setError((e as ApiError).message) }
+                  catch (e) { setError(errorText(e)) }
                 },
               }]}
             />
@@ -936,7 +946,13 @@ function TurnBlock({
   const [probesOff, setProbesOff] = useState(false)
 
   const done = run != null && run.state !== 'running' && run.state !== 'queued'
-  const state = run?.state ?? turn.state
+  /*
+    멈춘 턴은 턴 상태(`cancelled`)로 말한다 — 서버는 멈춘 턴의 실행을 «실패» 로 닫고 이유에 기계 값 `cancelled` 를
+    적는다. 실행 상태를 그대로 그리면 «실패 — cancelled» 가 된다. **이유는 실패에만** 붙인다(문서 세션과 같은 규칙).
+  */
+  const state = turn.state === 'cancelled' ? 'cancelled' : run?.state ?? turn.state
+  // 기록 이름(`llm_format` 등)은 사람 말로 — 표에 없으면 원문 그대로(contracts `runReasonLabel`)
+  const reason = state === 'failed' && run?.terminalReason ? runReasonLabel(run.terminalReason) : null
   const took = run?.startedAt && (!done || (run.endedAt && Date.parse(run.endedAt) - Date.parse(run.startedAt) >= 1000))
 
   return (
@@ -953,7 +969,7 @@ function TurnBlock({
 
         <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
           <RunTag state={state} />
-          {run?.terminalReason && <span className="text-body-sm text-warning">— {run.terminalReason}</span>}
+          {reason && <span className="text-body-sm text-warning">— {reason}</span>}
           {/* 얼마나 붙잡고 있는지 — 「몇 분이나 물고 있는 건지 모르겠다」는 여기서 답한다 */}
           {took && run?.startedAt && (
             <span>이 턴에 걸린 시간 — <Elapsed from={run.startedAt} to={done ? run.endedAt ?? null : null} live={!done} inline /></span>
@@ -967,7 +983,7 @@ function TurnBlock({
               type="button"
               onClick={async () => {
                 try { await api.post(`/api/turns/${turn.id}/probes/stop`, {}); setProbesOff(true); onChanged() }
-                catch (e) { setErr((e as ApiError).message) }
+                catch (e) { setErr(errorText(e)) }
               }}
               disabled={probesOff}
               className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-50"
@@ -1081,7 +1097,7 @@ function ArtifactBlock({
 
   const call = async (path: string, body?: unknown) => {
     try { await api.post(path, body ?? {}); onChanged() }
-    catch (e) { onError((e as ApiError).message) }
+    catch (e) { onError(errorText(e)) }
   }
 
   /*
@@ -1540,7 +1556,7 @@ function ArtifactBlock({
               onClick={async () => {
                 // 거절당했으면 「접음」으로 보이면 안 된다 — `call` 은 오류를 삼키므로 직접 부른다
                 try { await api.post(`/api/turns/${turnId}/verify/stop`, {}); setVerifyOff(true); onChanged() }
-                catch (e) { onError((e as ApiError).message) }
+                catch (e) { onError(errorText(e)) }
               }}
               disabled={verifyOff}
               className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-50"
@@ -1937,7 +1953,7 @@ function TerminalPane({
                     type="button"
                     onClick={async () => {
                       try { await api.post(`/api/sessions/${sessionId}/processes/${x.id}/stop`, {}) }
-                      catch (e) { onError((e as ApiError).message) }
+                      catch (e) { onError(errorText(e)) }
                       onChanged()
                     }}
                     disabled={offline}
@@ -1993,9 +2009,10 @@ function InfoPane({
         {cur
           ? (
             <>
+              {/* 키와 제목 사이를 글자로 띄운다 — 여백만 두면 낭독 이름이 «WGL-1제목» 으로 붙어 읽힌다 */}
               <a href={`#/issue?key=${cur.key}`} className="block no-underline">
-                <span className="font-mono text-mono-sm text-ink-secondary">{cur.key}</span>
-                <span className="ml-1.5 text-body-sm text-foreground hover:underline">{cur.title}</span>
+                <span className="font-mono text-mono-sm text-ink-secondary">{cur.key}</span>{' '}
+                <span className="ml-0.5 text-body-sm text-foreground hover:underline">{cur.title}</span>
               </a>
               {cur.dod.length > 0 && (
                 <p className="m-0 text-label text-ink-secondary">
@@ -2056,16 +2073,18 @@ function InfoPane({
             setIndexNote(null)
             try {
               // **실패를 삼키지 않는다** — 색인이 안 되는 이유를 사람이 알 수 있어야 한다.
-              const r = await api.post<{ state: string; symbolCount: number; fileCount: number; error?: string; truncated?: boolean }>(
+              // 앱이 없으면 서버는 `{ state: 'none', reason }` 으로 왜 못 했는지 말한다(`code-index.service.ts` offline) —
+              // 그 말을 그대로 옮긴다. 앱이 만들다 실패하면 `error` 로 온다.
+              const r = await api.post<{ state: string; symbolCount?: number; fileCount?: number; error?: string; reason?: string; truncated?: boolean }>(
                 `/api/sessions/${session.id}/index/rebuild`, {},
               )
               setIndexNote(
                 r.state === 'ready'
-                  ? `파일 ${r.fileCount}개에서 심볼 ${r.symbolCount}개를 찾았습니다.${r.truncated ? ' (파일 수가 많아 일부만 색인)' : ''}`
-                  : `색인 실패 — ${r.error ?? '원인 미상'}`,
+                  ? `파일 ${r.fileCount ?? 0}개에서 심볼 ${r.symbolCount ?? 0}개를 찾았습니다.${r.truncated ? ' (파일 수가 많아 일부만 색인)' : ''}`
+                  : `색인 실패 — ${r.reason ?? r.error ?? '원인 미상'}`,
               )
             } catch (e) {
-              setIndexNote((e as ApiError).text ?? '색인에 실패했습니다.')
+              setIndexNote(errorText(e))
             } finally {
               setIndexing(false)
               onChanged()
@@ -2230,14 +2249,14 @@ function SymbolLookup({ sessionId }: { sessionId: string }) {
         `/api/sessions/${sessionId}/index/symbols?name=${encodeURIComponent(q.trim())}`,
       )
       setHits(r.symbols ?? [])
-    } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
+    } catch (e) { setErr(errorText(e)) } finally { setBusy(false) }
   }
 
   const askImpact = async (name: string) => {
     setBusy(true); setErr(null)
     try {
       setImpact(await api.get(`/api/sessions/${sessionId}/index/impact?symbolName=${encodeURIComponent(name)}`))
-    } catch (e) { setErr((e as ApiError).message) } finally { setBusy(false) }
+    } catch (e) { setErr(errorText(e)) } finally { setBusy(false) }
   }
 
   return (
@@ -2296,7 +2315,7 @@ function RepoMap({ sessionId }: { sessionId: string }) {
     try {
       const r = await api.get<{ files?: RepoMapFile[] }>(`/api/sessions/${sessionId}/repo-map`)
       setRows(r.files ?? [])
-    } catch (e) { setErr((e as ApiError).message) }
+    } catch (e) { setErr(errorText(e)) }
   }
 
   return (
@@ -2364,7 +2383,7 @@ function AccessPane({
       setPattern('')
       setErr(r.alreadyThere ? `${clean} — 이미 등록된 규칙입니다.` : null)
       await load()
-    } catch (e) { setErr((e as ApiError).message) }
+    } catch (e) { setErr(errorText(e)) }
   }
 
   return (
@@ -2398,7 +2417,7 @@ function AccessPane({
                       type="button"
                       onClick={async () => {
                         try { await api.patch(`/api/grants/${g.id}`, { mode: g.mode === 'write' ? 'read' : 'write' }); onChanged(); await load() }
-                        catch (e) { setErr((e as ApiError).message) }
+                        catch (e) { setErr(errorText(e)) }
                       }}
                       disabled={offline}
                       className="whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -2409,7 +2428,7 @@ function AccessPane({
                       type="button"
                       onClick={async () => {
                         try { await api.delete(`/api/grants/${g.id}`); onChanged(); await load() }
-                        catch (e) { setErr((e as ApiError).message) }
+                        catch (e) { setErr(errorText(e)) }
                       }}
                       disabled={offline}
                       className="whitespace-nowrap rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -2447,7 +2466,7 @@ function AccessPane({
                   path: newPath.trim(), mode: newTier === 'work' ? 'write' : 'read', tier: newTier,
                 })
                 setNewPath(''); setErr(null); onChanged(); await load()
-              } catch (e) { setErr((e as ApiError).message) }
+              } catch (e) { setErr(errorText(e)) }
             }}
             disabled={offline}
             className="rounded-md border border-line px-2.5 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -2470,7 +2489,7 @@ function AccessPane({
                     type="button"
                     onClick={async () => {
                       try { await api.delete('/api/grants/exclusions', { id: x.id }); await load() }
-                      catch (e) { setErr((e as ApiError).message) }
+                      catch (e) { setErr(errorText(e)) }
                     }}
                     aria-label={`${x.pattern} 제외 해제`}
                     className="rounded p-0.5 text-ink-secondary hover:text-foreground"
@@ -2546,7 +2565,7 @@ function FilesPane({ sessionId }: { sessionId: string }) {
         const list = Array.isArray(r) ? r : r.tree ?? []
         setTree(list.map((x) => (typeof x === 'string' ? x : x.path)))
       })
-      .catch((e) => setErr((e as ApiError).message))
+      .catch((e) => setErr(errorText(e)))
   }, [sessionId])
 
   const shown = (tree ?? []).filter((p) => !q.trim() || p.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 400)
@@ -2575,7 +2594,7 @@ function FilesPane({ sessionId }: { sessionId: string }) {
                     try {
                       const r = await api.get<{ text?: string; content?: string }>(`/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`)
                       setOpen({ path, text: r.text ?? r.content ?? '' })
-                    } catch (e) { setErr((e as ApiError).message) }
+                    } catch (e) { setErr(errorText(e)) }
                   }}
                   className={cn(
                     'block w-full truncate rounded px-2 py-0.5 text-left font-mono text-mono-sm hover:bg-inset',

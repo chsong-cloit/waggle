@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -7,7 +7,7 @@ import type { StatusCategory } from '@waggle/contracts'
 import { WorkflowEditor } from '@/screens/workflow-editor'
 import {
   TypesTab, FieldsTab, ScreensTab, BoardTab,
-  PermissionsTab, NotificationsTab, AutomationTab, ComponentsTab,
+  PermissionsTab, NotificationsTab, AutomationTab, ComponentsTab, LiveRegion,
 } from '@/screens/settings-tabs'
 import { McpServers } from '@/screens/mcp-servers'
 
@@ -23,8 +23,13 @@ import { McpServers } from '@/screens/mcp-servers'
  * 상태 삭제 시 «이동 대상»은 저장 페이로드의 `moveTo`(지우는 상태 → 남는 상태)로 보낸다.
  * 이슈가 남은 상태를 옮길 곳 없이 지우는 저장은 서버도 거절한다.
  *
- * 그리지 않는 것 (서버가 주지 않는다 — DESIGN-BACKEND-XREF):
- *   · 키 접두사 편집 — `PATCH /projects/:id` 가 `key` 를 받지 않는다. 생성 시에만 정해진다
+ * 그리지 않는 것:
+ *   · 키 접두사 편집 — **읽기 전용이다**(기획서 §4 #2). 키를 바꾸면 이미 붙은 이슈 키(`WGL-142`)가
+ *     전부 바뀌어 커밋 메시지·문서·대화에 적힌 키가 한꺼번에 끊긴다. `PATCH /projects/:id` 도 `key` 를
+ *     받지 않는다 — 생성 때만 정한다(«새 프로젝트 만들기» 가 «키는 나중에 바꿀 수 없습니다.» 라고 말한다).
+ *
+ * 팀원은 레일에서 이 항목이 숨고, 주소로 열면 §5 «권한 없음» 한 줄만 본다 — 편집 컨트롤을 그려 놓고
+ * 누를 때마다 서버의 403 을 받게 하지 않는다(«있는데 못 쓴다»). 서버도 같은 판정으로 막는다(A-13.1).
  */
 
 type Tab =
@@ -39,7 +44,7 @@ type Tab =
  * 여는 사람에게 하는 말이 아니다 — 읽어도 무엇을 눌러야 할지 모른다.
  */
 const TAB: Array<{ id: Tab; label: string; desc: string }> = [
-  { id: 'general', label: '일반', desc: '프로젝트 이름과 이슈 키 형식을 정합니다.' },
+  { id: 'general', label: '일반', desc: '프로젝트의 이름과 이슈 키 형식을 정합니다.' },
   { id: 'statuses', label: '상태', desc: '이슈가 놓일 자리를 정합니다. 여기서 정한 것이 보드의 열이 됩니다.' },
   { id: 'workflow', label: '워크플로', desc: '어느 상태에서 어느 상태로 옮길 수 있는지 정합니다.' },
   { id: 'types', label: '이슈 타입', desc: '스토리·태스크·버그 같은 이슈 종류를 정합니다.' },
@@ -71,16 +76,51 @@ interface Impact {
 export function ProjectSettings() {
   const me = getMe()
   const [tab, setTab] = useState<Tab>('general')
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
   if (!me) return null
+
+  // §5 권한 없음 — 팀원은 레일에서 이 항목이 숨는다. 주소로 들어왔을 때만 이 한 줄을 본다.
+  if (me.user.role !== 'lead' && me.user.role !== 'admin') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2">
+        <p className="m-0 text-body text-foreground">이 화면은 팀장 이상만 볼 수 있습니다.</p>
+      </div>
+    )
+  }
+
+  /**
+   * 탭 목록은 `tablist` 다(§8) — ↑/↓ 로 옮기고 Home/End 로 끝으로 간다. 옮기면 바로 그 탭이 열린다.
+   * Tab 키는 목록에서 한 번만 멈추고(고른 탭) 본문으로 넘어간다 — 열두 탭을 Tab 으로 다 지나야 본문에
+   * 닿으면 키보드로는 쓰기 어렵다.
+   */
+  const onTabKey = (e: React.KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const last = TAB.length - 1
+    const next = e.key === 'ArrowDown' ? (i === last ? 0 : i + 1)
+      : e.key === 'ArrowUp' ? (i === 0 ? last : i - 1)
+        : e.key === 'Home' ? 0
+          : e.key === 'End' ? last
+            : null
+    if (next === null) return
+    e.preventDefault()
+    setTab(TAB[next].id)
+    tabRefs.current[next]?.focus()
+  }
+  const current = TAB.find((t) => t.id === tab)!
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <nav aria-label="설정 탭" className="w-44 flex-none border-r border-border bg-panel p-2">
-        {TAB.map((t) => (
+      <div role="tablist" aria-label="설정 탭" aria-orientation="vertical" className="w-44 flex-none border-r border-border bg-panel p-2">
+        {TAB.map((t, i) => (
           <button
             key={t.id}
+            ref={(el) => { tabRefs.current[i] = el }}
+            role="tab"
+            id={`ps-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls="ps-panel"
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
-            aria-current={tab === t.id ? 'page' : undefined}
+            onKeyDown={(e) => onTabKey(e, i)}
             className={cn(
               'block w-full rounded-md px-2 py-1.5 text-left text-body-sm transition-colors',
               tab === t.id ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
@@ -89,14 +129,14 @@ export function ProjectSettings() {
             {t.label}
           </button>
         ))}
-      </nav>
+      </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+      <div role="tabpanel" id="ps-panel" aria-labelledby={`ps-tab-${tab}`} className="min-h-0 min-w-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-4">
           <div>
             <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">프로젝트 설정</p>
-            <h1 className="m-0 mt-1 text-heading text-foreground">{TAB.find((t) => t.id === tab)!.label}</h1>
-            <p className="m-0 mt-1 text-body-sm text-ink-secondary">{TAB.find((t) => t.id === tab)!.desc}</p>
+            <h1 className="m-0 mt-1 text-heading text-foreground">{current.label}</h1>
+            <p className="m-0 mt-1 text-body-sm text-ink-secondary">{current.desc}</p>
           </div>
           <TabBody tab={tab} projectId={me.projectId} />
         </div>
@@ -137,16 +177,17 @@ function TabBody({ tab, projectId }: { tab: Tab; projectId: string }) {
   }
 }
 
-/** 서버가 끊겼을 때 — 편집을 잠그고 왜인지 말한다. */
+/** 서버가 끊겼을 때 — 편집을 잠그고 왜인지, 지금 보이는 값이 무엇인지 말한다(§5 · §7 저하 배너). */
 function OfflineBanner() {
   return (
-    <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2 text-body-sm text-warning">
+    <p role="status" className="m-0 flex items-center gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2 text-body-sm text-warning">
       <Icon paths={icons.warning} size={15} className="flex-none" />
-      서버에 연결할 수 없어 설정을 바꿀 수 없습니다.
+      서버에 연결할 수 없어 설정을 바꿀 수 없습니다. 지금 값은 마지막으로 저장된 내용입니다.
     </p>
   )
 }
 
+/** 저장 실패 한 줄 — `alert` 낭독 영역 안에 그린다(`LiveRegion`). */
 function SaveError() {
   return (
     <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-danger-surface px-3 py-2 text-body-sm text-danger">
@@ -190,10 +231,14 @@ function GeneralTab({ projectId }: { projectId: string }) {
     return offline ? <OfflineBanner /> : <div className="h-40 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />
   }
 
+  const dirty = name !== project.name || description !== project.description
+  /** 저장하지 않은 고침을 저장된 값으로 되돌린다(§3 «되돌리기 · 저장»). */
+  const revert = () => { setName(project.name); setDescription(project.description); setFailed(false); setSaved(false) }
+
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">
       {offline && <OfflineBanner />}
-      {failed && <SaveError />}
+      <LiveRegion role="alert">{failed && <SaveError />}</LiveRegion>
 
       <div>
         <label htmlFor="ps-name" className="mb-1 block text-label text-ink-secondary">이름</label>
@@ -205,11 +250,12 @@ function GeneralTab({ projectId }: { projectId: string }) {
 
       <div>
         <label htmlFor="ps-key" className="mb-1 block text-label text-ink-secondary">키 접두사</label>
+        {/* 읽기 전용(§4 #2) — 바꾸면 이미 붙은 이슈 키가 전부 바뀐다. 생성 때만 정한다. */}
         <input
-          id="ps-key" value={project.key} readOnly aria-readonly
+          id="ps-key" value={project.key} readOnly aria-readonly aria-describedby="ps-key-help"
           className="w-full rounded-md border border-border bg-inset px-3 py-2 font-mono text-body text-ink-secondary"
         />
-        <p className="m-0 mt-1 text-caption text-ink-secondary">
+        <p id="ps-key-help" className="m-0 mt-1 text-caption text-ink-secondary">
           이슈에 <span className="font-mono">{project.key}-142</span> 형식의 이름이 붙습니다.
         </p>
       </div>
@@ -224,16 +270,24 @@ function GeneralTab({ projectId }: { projectId: string }) {
 
       <div className="flex items-center gap-3">
         <button
+          type="button" onClick={revert} disabled={saving || offline || !dirty}
+          className="rounded-md border border-border px-4 py-2 text-body text-foreground hover:bg-inset disabled:opacity-50"
+        >
+          되돌리기
+        </button>
+        <button
           type="submit" disabled={saving || offline || !name.trim()}
           className="rounded-md bg-accent px-4 py-2 text-body font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
         >
           {saving ? '저장 중' : '저장'}
         </button>
-        {saved && (
-          <span className="flex items-center gap-1 text-label text-success">
-            <Icon paths={icons.check} size={14} />저장했습니다.
-          </span>
-        )}
+        <LiveRegion role="status">
+          {saved && (
+            <span className="flex items-center gap-1 text-label text-success">
+              <Icon paths={icons.check} size={14} />저장했습니다.
+            </span>
+          )}
+        </LiveRegion>
       </div>
 
       <NewProject />
@@ -273,8 +327,8 @@ function NewProject() {
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-4">
       <p className="m-0 text-label text-ink-secondary">새 프로젝트</p>
-      {err && <p className="m-0 text-body-sm text-danger">{err}</p>}
-      {made && <p className="m-0 text-body-sm text-success">«{made}» 를 만들었습니다. 바로 쓸 수 있습니다.</p>}
+      <LiveRegion role="alert">{err && <p className="m-0 text-body-sm text-danger">{err}</p>}</LiveRegion>
+      <LiveRegion role="status">{made && <p className="m-0 text-body-sm text-success">«{made}» 를 만들었습니다. 바로 쓸 수 있습니다.</p>}</LiveRegion>
       <div className="flex gap-2">
         <input
           value={name} onChange={(e) => setName(e.target.value)} placeholder="프로젝트 이름"
@@ -413,10 +467,13 @@ function StatusesTab({ projectId }: { projectId: string }) {
     return offline ? <OfflineBanner /> : <div className="h-40 animate-w-pulse rounded-lg border border-border bg-card" aria-hidden="true" />
   }
 
+  /** 저장하지 않은 고침을 저장된 값으로 되돌린다(§4 #14). 고른 «옮길 곳»도 같이 버린다. */
+  const revert = () => { setRows(saved); setMoveTo({}); setOk(false); setFailed(false) }
+
   return (
     <div className="flex flex-col gap-4">
       {offline && <OfflineBanner />}
-      {failed && <SaveError />}
+      <LiveRegion role="alert">{failed && <SaveError />}</LiveRegion>
 
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         {rows.map((r, i) => (
@@ -465,6 +522,7 @@ function StatusesTab({ projectId }: { projectId: string }) {
 
             <button
               onClick={() => remove(i)} disabled={offline}
+              aria-label={`${r.name} 삭제`}
               className="flex-none rounded-md px-1.5 py-1 text-label text-danger hover:bg-danger-surface disabled:opacity-30"
             >삭제</button>
           </div>
@@ -508,33 +566,45 @@ function StatusesTab({ projectId }: { projectId: string }) {
         >
           상태 추가
         </button>
-        <p className="m-0 mt-2 text-caption text-ink-secondary">«완료»로 분류한 상태에 들어가면 끝난 것으로 봅니다.</p>
+        <p className="m-0 mt-2 text-caption text-ink-secondary">완료 판정은 상태 이름이 아니라 범주로 합니다.</p>
       </div>
 
       {noDone && (
         <p className="m-0 flex items-center gap-2 rounded-lg border border-border bg-danger-surface px-3 py-2 text-body-sm text-danger">
           <Icon paths={icons.warning} size={15} className="flex-none" />
-          «완료»로 분류한 상태가 최소 하나 있어야 합니다.
+          완료 범주인 상태가 최소 하나 있어야 합니다.
         </p>
       )}
 
-      {/* 저장이 무엇을 바꾸는지 저장 «전»에 말한다 */}
-      {impact && (
-        <div aria-live="polite" className="rounded-lg border border-border bg-panel px-3 py-2">
-          <p className="m-0 text-body-sm text-foreground">
-            저장하면 보드의 열이 {impact.columnsBefore} → {impact.columnsAfter}개가 됩니다.
-          </p>
-          {/* 옮길 곳을 고른 이슈는 갈 곳이 생긴 것이다 — 아직 못 고른 것만 센다 */}
-          {unresolvedIssues > 0 && (
-            <p className="m-0 mt-1 flex items-center gap-1 text-body-sm text-danger">
-              <Icon paths={icons.warning} size={14} className="flex-none" />
-              이슈 {unresolvedIssues}건이 갈 곳이 없어집니다.
+      {/*
+        저장이 무엇을 바꾸는지 저장 «전»에 말한다 — 편집할 때마다 다시 낭독한다(§8).
+        낭독 영역은 비어 있어도 자리에 둔다(글과 함께 생기는 영역은 낭독기가 놓친다). 비면 흐름에서 빠진다.
+      */}
+      <div aria-live="polite" className={impact ? 'rounded-lg border border-border bg-panel px-3 py-2' : 'absolute'}>
+        {impact && (
+          <>
+            <p className="m-0 text-body-sm text-foreground">
+              저장하면 보드의 열이 {impact.columnsBefore} → {impact.columnsAfter}개가 됩니다.
             </p>
-          )}
-        </div>
-      )}
+            {/* 옮길 곳을 고른 이슈는 갈 곳이 생긴 것이다 — 아직 못 고른 것만 센다 */}
+            {unresolvedIssues > 0 && (
+              <p className="m-0 mt-1 flex items-center gap-1 text-body-sm text-danger">
+                <Icon paths={icons.warning} size={14} className="flex-none" />
+                이슈 {unresolvedIssues}건이 갈 곳이 없어집니다.
+              </p>
+            )}
+          </>
+        )}
+      </div>
 
       <div className="flex items-center gap-3">
+        <button
+          onClick={revert}
+          disabled={saving || offline || !dirty}
+          className="rounded-md border border-border px-4 py-2 text-body text-foreground hover:bg-inset disabled:opacity-50"
+        >
+          되돌리기
+        </button>
         <button
           onClick={() => void save()}
           disabled={saving || offline || noDone || !dirty || version === null || unresolved.length > 0 || countsUnknown}
@@ -542,12 +612,14 @@ function StatusesTab({ projectId }: { projectId: string }) {
         >
           {saving ? '저장 중' : '저장'}
         </button>
-        {ok && (
-          <span className="flex items-center gap-1 text-label text-success">
-            <Icon paths={icons.check} size={14} />저장했습니다.
-            <a href="#/board" className="ml-1 text-accent-strong underline">보드에서 확인</a>
-          </span>
-        )}
+        <LiveRegion role="status">
+          {ok && (
+            <span className="flex items-center gap-1 text-label text-success">
+              <Icon paths={icons.check} size={14} />저장했습니다.
+              <a href="#/board" className="ml-1 text-accent-strong underline">보드에서 확인</a>
+            </span>
+          )}
+        </LiveRegion>
       </div>
     </div>
   )

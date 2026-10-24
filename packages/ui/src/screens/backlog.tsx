@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SIZES, josa } from '@waggle/contracts'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
@@ -109,6 +109,13 @@ function axisValue(axis: Axis, v: string): unknown {
   return axis === 'size' ? Number(v) : v
 }
 
+/**
+ * 스프린트를 만들고·시작하고·고치고·지우고·종료할 수 있나 — 권한 스킴의 `sprint_manage`(기본 팀장·관리자, A-13.1).
+ * 서버가 막는 표와 같은 `/me` 의 `permissions` 다. 못 하는 사람에게 단추를 보이면 눌러 봐야 거절이다.
+ * 담기·빼기·순위는 이슈 편집이라 그대로 둔다.
+ */
+const canManageSprints = (): boolean => !!getMe()?.permissions?.some((p) => p === '*' || p === 'sprint_manage')
+
 const STATE_LABEL: Record<string, string> = { planned: '계획', active: '진행 중', closed: '종료' }
 
 /** 진행 중 → 계획(시작이 가까운 순). 백로그는 언제나 맨 아래다. */
@@ -130,7 +137,13 @@ export function Backlog() {
   const [overRow, setOverRow] = useState<string | null>(null)
 
   const [loading, setLoading] = useState(true)
-  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
+  /**
+   * 안내 줄. `load` 가 쓴 것(목록을 못 받았다)과 사람이 한 일의 결과를 가른다 — 다시 읽기가 성공하면
+   * **자기가 쓴 실패만** 지운다. 남이 낸 `issue`·`sprint` 이벤트마다 다시 읽으므로, 예전처럼 다 지우면
+   * 방금 한 일의 결과·막힌 이유가 닫기를 누르기 전에 사라졌다.
+   */
+  const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string; from?: 'load' } | null>(null)
+  const sprintManager = canManageSprints()
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<Sprint | null>(null)
@@ -157,7 +170,7 @@ export function Backlog() {
         open.map(async (s) => [s.id, await api.get<Row[]>(`/api/sprints/${s.id}/issues`)] as const),
       )
       setBySprint(Object.fromEntries(entries))
-      setOffline(false); setNote(null)
+      setOffline(false); setNote((n) => (n?.from === 'load' ? null : n))
 
       // 포인트는 있으면 보여 주고 없으면 넘어간다 — 목록이 이것 때문에 막히지 않는다
       const got = await Promise.all(
@@ -173,7 +186,7 @@ export function Backlog() {
     } catch (e) {
       const err = e as ApiError
       setOffline(err.isOffline)
-      setNote({ tone: 'bad', text: err.message })
+      setNote({ tone: 'bad', text: err.message, from: 'load' })
     } finally {
       setLoading(false)
     }
@@ -208,13 +221,12 @@ export function Backlog() {
       )
       const where = to === BACKLOG ? '백로그' : sprints.find((s) => s.id === to)?.name ?? '스프린트'
       setPicked(new Set())
-      // 다시 읽은 **다음에** 말한다 — load 가 알림을 지우므로 순서가 뒤바뀌면 결과가 사라진다
       await load()
       setNote(r.skipped.length === 0
         ? { tone: 'ok', text: `${r.succeeded.length}건을 «${where}»${josa(where, '으로/로')} 옮겼습니다.` }
         : { tone: 'bad', text: r.skipped.map((s) => `${s.key} — ${s.reason}`).join(' / ') })
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }
 
@@ -233,7 +245,6 @@ export function Backlog() {
         '/api/issues/bulk-update', { ids: rows.map((x) => x.id), patch: { [axis]: axisValue(axis, value) } },
       )
       setPicked(new Set())
-      // 다시 읽은 **다음에** 말한다 — load 가 알림을 지우므로 순서가 뒤바뀌면 결과가 사라진다
       await load()
       const done = `${r.succeeded.length}건의 ${axisLabel}${josa(axisLabel, '을/를')} «${valueLabel}»${josa(valueLabel, '으로/로')} 바꿨습니다.`
       const why = r.skipped.map((x) => `${x.key} ${x.reason}`).join(' / ')
@@ -244,7 +255,7 @@ export function Backlog() {
           ? { tone: 'bad', text: `바꾸지 못했습니다 — ${why}` }
           : { tone: 'bad', text: `${done} ${r.skipped.length}건은 안 됐습니다 — ${why}` })
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }
 
@@ -265,7 +276,7 @@ export function Backlog() {
       await api.post('/api/backlog/reorder', { items: next.map((r, i) => ({ id: r.id, order: i + 1 })) })
     } catch (e) {
       setRowsOf(gid, rows)
-      setNote({ tone: 'bad', text: `순서를 저장하지 못했습니다 — ${(e as ApiError).message}` })
+      setNote({ tone: 'bad', text: `순서를 저장하지 못했습니다 — ${errorText(e)}` })
     }
   }
 
@@ -275,7 +286,7 @@ export function Backlog() {
       await load()
       setNote({ tone: 'ok', text: ok })
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }
 
@@ -285,9 +296,9 @@ export function Backlog() {
       const r = await api.delete<{ movedToBacklog: number }>(`/api/sprints/${sprint.id}`)
       setConfirmDelete(null)
       await load()
-      setNote({ tone: 'ok', text: `«${sprint.name}»을 지웠습니다. 담겨 있던 ${r.movedToBacklog}건은 백로그로 돌아갔습니다.` })
+      setNote({ tone: 'ok', text: `«${sprint.name}»${josa(sprint.name, '을/를')} 지웠습니다. 담겨 있던 ${r.movedToBacklog}건은 백로그로 돌아갔습니다.` })
     } catch (e) {
-      setNote({ tone: 'bad', text: (e as ApiError).message })
+      setNote({ tone: 'bad', text: errorText(e) })
     }
   }
 
@@ -309,13 +320,15 @@ export function Backlog() {
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">백로그</h1>
         <div className="flex-1" />
-        <button
-          onClick={() => setCreating(true)}
-          disabled={offline}
-          className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-        >
-          스프린트 만들기
-        </button>
+        {sprintManager && (
+          <button
+            onClick={() => setCreating(true)}
+            disabled={offline}
+            className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+          >
+            스프린트 만들기
+          </button>
+        )}
       </header>
 
       {offline && <OfflineNotice />}
@@ -397,7 +410,7 @@ export function Backlog() {
                 )}
                 <div className="flex-1" />
 
-                {!isBacklog && g.sprint!.state === 'planned' && (
+                {!isBacklog && g.sprint!.state === 'planned' && sprintManager && (
                   confirmDelete === g.id ? (
                     <>
                       {/* 지우기 전에 **무슨 일이 일어나는지** 먼저 말한다 */}
@@ -422,7 +435,7 @@ export function Backlog() {
                         </span>
                       )}
                       <button
-                        onClick={() => void act(`/api/sprints/${g.sprint!.id}/start`, `«${g.sprint!.name}»을 시작했습니다.`)}
+                        onClick={() => void act(`/api/sprints/${g.sprint!.id}/start`, `«${g.sprint!.name}»${josa(g.sprint!.name, '을/를')} 시작했습니다.`)}
                         disabled={offline || hasActive || g.rows.length === 0}
                         className="rounded-md bg-accent px-2.5 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
                       >
@@ -448,9 +461,11 @@ export function Backlog() {
                     <a href="#/board" className="rounded-md border border-line px-2.5 py-1 text-label text-foreground no-underline hover:bg-inset">
                       보드로
                     </a>
-                    <a href="#/board?close=1" className="rounded-md bg-accent px-2.5 py-1 text-label font-medium text-accent-fg no-underline hover:bg-accent-hover">
-                      스프린트 종료
-                    </a>
+                    {sprintManager && (
+                      <a href="#/board?close=1" className="rounded-md bg-accent px-2.5 py-1 text-label font-medium text-accent-fg no-underline hover:bg-accent-hover">
+                        스프린트 종료
+                      </a>
+                    )}
                   </>
                 )}
               </div>
@@ -904,7 +919,8 @@ function SprintDialog({
       else await api.post('/api/sprints', { name: name.trim(), goal, startsOn, endsOn })
       onDone()
     } catch (e) {
-      setErr((e as ApiError).message)
+      // 거절 사유를 그대로 — `message` 는 403 을 «이 화면을 볼 권한이 없습니다.»로 뭉갠다
+      setErr(errorText(e))
     } finally {
       setBusy(false)
     }

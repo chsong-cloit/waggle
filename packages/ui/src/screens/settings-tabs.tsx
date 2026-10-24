@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { TYPE_LABEL, type PermissionAction, type RuleSetField, type RuleTriggerKind } from '@waggle/contracts'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  NOTIFICATION_EVENTS, NOTIFICATION_RECIPIENTS, TYPE_LABEL,
+  type NotificationEvent, type NotificationRecipient, type PermissionAction, type RuleSetField, type RuleTriggerKind,
+} from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { Icon, icons } from '@/components/icon'
@@ -24,18 +27,42 @@ function useMembers(): Member[] {
   return members
 }
 
-/** 저장 결과를 한 줄로. 성공은 조용히 사라지고, 실패는 남는다. */
+/**
+ * 낭독 영역 — **비어 있어도 자리에 둔다**(글과 함께 생기는 영역은 낭독기가 놓친다, `skills.tsx` 와 같은 규칙).
+ * 비었을 때는 흐름에서 빠져(`absolute`) 세로 틈을 만들지 않는다. 되면 `status`, 안 되면 `alert`.
+ */
+export function LiveRegion({ role, children }: { role: 'status' | 'alert'; children: ReactNode }) {
+  return <div role={role} className={children ? undefined : 'absolute'}>{children}</div>
+}
+
+/** 저장 결과를 한 줄로. 성공은 조용히 사라지고, 실패는 남는다. 둘 다 낭독 영역 안에 그린다. */
 function Note({ note }: { note: { tone: 'ok' | 'bad'; text: string } | null }) {
-  if (!note) return null
-  return (
+  const line = (tone: 'ok' | 'bad') => note?.tone === tone && (
     <p className={cn(
       'm-0 flex items-center gap-2 rounded-lg border px-3 py-2 text-body-sm',
-      note.tone === 'ok' ? 'border-line bg-inset text-foreground' : 'border-border bg-danger-surface text-danger',
+      tone === 'ok' ? 'border-line bg-inset text-foreground' : 'border-border bg-danger-surface text-danger',
     )}>
-      {note.tone === 'bad' && <Icon paths={icons.warning} size={14} className="flex-none" />}
+      {tone === 'bad' && <Icon paths={icons.warning} size={14} className="flex-none" />}
       {note.text}
     </p>
   )
+  return (
+    <>
+      <LiveRegion role="status">{line('ok')}</LiveRegion>
+      <LiveRegion role="alert">{line('bad')}</LiveRegion>
+    </>
+  )
+}
+
+/**
+ * 줄의 이름 — 마지막으로 **저장된** 이름이다. 줄마다 같은 «삭제»·«이름» 이 서면 낭독으로는 어느 줄인지
+ * 모른다. 그런데 고치는 중인 값을 이름에 붙이면 칸의 이름이 글자를 칠 때마다 바뀐다 — 그래서 저장된 값.
+ */
+function useSavedNames(): [Record<string, string>, (rows: Array<{ id: string; name: string }>) => void, (id: string, name: string) => void] {
+  const [names, setNames] = useState<Record<string, string>>({})
+  const reset = useCallback((rows: Array<{ id: string; name: string }>) => setNames(Object.fromEntries(rows.map((r) => [r.id, r.name]))), [])
+  const put = useCallback((id: string, name: string) => setNames((n) => ({ ...n, [id]: name })), [])
+  return [names, reset, put]
 }
 
 // ═══════════════════════════ 이슈 타입 (Set5) ═══════════════════════════
@@ -51,10 +78,12 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState({ key: '', name: '', level: 'standard' })
+  const [names, resetNames] = useSavedNames()
 
   const load = useCallback(async () => {
     const t = await api.get<TypeDef[]>(`/api/projects/${projectId}/issue-types`)
     setTypes(t)
+    resetNames(t)
     // 사용 건수 — 타입을 끌 수 있는지 판단하는 근거이자 화면에 그대로 뜨는 숫자다
     const entries = await Promise.all(t.map(async (d) => {
       try {
@@ -66,7 +95,7 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
       } catch { return [d.key, 0] as const }
     }))
     setCounts(Object.fromEntries(entries))
-  }, [projectId])
+  }, [projectId, resetNames])
 
   useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message })) }, [load])
 
@@ -134,6 +163,7 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
                 <button
                   onClick={() => void patch(t, { active: !t.active })}
                   disabled={locked}
+                  aria-label={`${names[t.id] ?? t.name} ${t.active ? '끄기' : '켜기'}`}
                   className={btnCls}
                 >
                   {t.active ? '끄기' : '켜기'}
@@ -157,7 +187,8 @@ export function TypesTab({ projectId, locked }: { projectId: string; locked: boo
             </label>
             <label>
               <span className="block text-label text-ink-secondary">레벨</span>
-              <select value={draft.level} onChange={(e) => setDraft({ ...draft, level: e.target.value })} className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+              {/* 이름을 따로 단다 — 감싼 라벨만 두면 고른 값까지 이름에 붙는다(«레벨 이슈»). */}
+              <select value={draft.level} onChange={(e) => setDraft({ ...draft, level: e.target.value })} aria-label="레벨" className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
                 <option value="standard">{LEVEL_LABEL.standard}</option>
                 <option value="subtask">{LEVEL_LABEL.subtask}</option>
               </select>
@@ -198,14 +229,15 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState({ name: '', kind: 'text', required: false, appliesTo: [] as string[], options: '' })
+  const [names, resetNames, putName] = useSavedNames()
 
   const load = useCallback(async () => {
     const [f, t] = await Promise.all([
       api.get<FieldDef[]>(`/api/projects/${projectId}/custom-fields`),
       api.get<TypeDef[]>(`/api/projects/${projectId}/issue-types`),
     ])
-    setFields(f); setTypes(t)
-  }, [projectId])
+    setFields(f); setTypes(t); resetNames(f)
+  }, [projectId, resetNames])
 
   useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message })) }, [load])
 
@@ -222,7 +254,9 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
               </tr>
             </thead>
             <tbody>
-              {fields.map((f) => (
+              {fields.map((f) => {
+                const n = names[f.id] ?? f.name
+                return (
                 <tr key={f.id} className="border-b border-line">
                   <td className="px-2 py-1.5">
                     <input
@@ -230,10 +264,10 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
                       disabled={locked}
                       onChange={(e) => setFields((p) => p.map((x) => (x.id === f.id ? { ...x, name: e.target.value } : x)))}
                       onBlur={async () => {
-                        try { await api.patch(`/api/projects/${projectId}/custom-fields/${f.id}`, { name: f.name }) }
+                        try { await api.patch(`/api/projects/${projectId}/custom-fields/${f.id}`, { name: f.name }); putName(f.id, f.name) }
                         catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }); await load() }
                       }}
-                      aria-label="필드 이름"
+                      aria-label={`${n} 이름`}
                       className={inputCls}
                     />
                   </td>
@@ -250,7 +284,7 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
                         try { await api.patch(`/api/projects/${projectId}/custom-fields/${f.id}`, { required: e.target.checked }); await load() }
                         catch (err) { setNote({ tone: 'bad', text: (err as ApiError).message }) }
                       }}
-                      aria-label={`${f.name} 필수`}
+                      aria-label={`${n} 필수`}
                     />
                   </td>
                   <td className="px-2 py-1.5">
@@ -260,13 +294,15 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
                         catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
                       }}
                       disabled={locked}
+                      aria-label={`${n} 삭제`}
                       className={btnCls}
                     >
                       삭제
                     </button>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         )}
@@ -281,7 +317,8 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
               </label>
               <label>
                 <span className="block text-label text-ink-secondary">타입</span>
-                <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+                {/* 이름을 따로 단다 — 감싼 라벨만 두면 고른 값까지 이름에 붙는다(«타입 텍스트»). */}
+                <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })} aria-label="타입" className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
                   {FIELD_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
                 </select>
               </label>
@@ -441,6 +478,7 @@ export function ScreensTab({ projectId, locked }: { projectId: string; locked: b
                     checked={!!r.hidden}
                     disabled={locked}
                     onChange={(e) => setRows((p) => p.map((x, j) => (j === i ? { ...x, hidden: e.target.checked } : x)))}
+                    aria-label={`${r.label} 숨김`}
                   />
                   숨김
                 </label>
@@ -679,21 +717,28 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
 
 // ═══════════════════════════ 알림 (Set10) ═══════════════════════════
 
-const NOTI_EVENTS = [
-  { id: 'issue.created', label: '이슈 생성' },
-  { id: 'issue.transitioned', label: '상태 전이' },
-  { id: 'issue.commented', label: '코멘트' },
-  { id: 'issue.assigned', label: '담당 변경' },
-  { id: 'issue.due', label: '마감 임박' },
-  { id: 'doc.promotion_requested', label: '문서 승격 요청' },
-  { id: 'doc.promoted', label: '문서 승격 결과' },
-  { id: 'run.finished', label: '실행 완료 · 되묻기' },
-] as const
+/**
+ * 표의 줄·칸은 **contracts 의 목록**(`NOTIFICATION_EVENTS` · `NOTIFICATION_RECIPIENTS`)이다 — 화면은 이름표만 단다.
+ * 예전에는 화면이 이벤트 이름을 따로 들고(`issue.assigned` …) 프로젝트 생성·시드는 다른 이름(`assigned` …)을
+ * 넣어서, 시드 프로젝트의 «담당 변경 — 담당자» 가 켜져 있는데 표에서는 꺼져 보였다. 옛 이름은 서버가 읽을 때 접는다.
+ * `Record` 라 목록에 이벤트가 늘면 이름표를 안 단 채로는 빌드가 안 된다.
+ */
+const NOTI_LABEL: Record<NotificationEvent, string> = {
+  'issue.created': '이슈 생성',
+  'issue.transitioned': '상태 전이',
+  'issue.commented': '코멘트',
+  'issue.assigned': '담당 변경',
+  'issue.due': '마감 임박',
+  'doc.promotion_requested': '문서 승격 요청',
+  'doc.promoted': '문서 승격 결과',
+  'run.finished': '실행 완료 · 되묻기',
+}
+const NOTI_EVENTS = NOTIFICATION_EVENTS.map((id) => ({ id, label: NOTI_LABEL[id] }))
 
-const RECIPIENTS = [
-  { id: 'assignee', label: '담당자' }, { id: 'reporter', label: '보고자' }, { id: 'watchers', label: '지켜보는 사람' },
-  { id: 'mentioned', label: '멘션된 사람' }, { id: 'lead', label: '팀장' },
-] as const
+const RECIPIENT_LABEL: Record<NotificationRecipient, string> = {
+  assignee: '담당자', reporter: '보고자', watchers: '지켜보는 사람', mentioned: '멘션된 사람', lead: '팀장',
+}
+const RECIPIENTS = NOTIFICATION_RECIPIENTS.map((id) => ({ id, label: RECIPIENT_LABEL[id] }))
 
 export function NotificationsTab({ projectId, locked }: { projectId: string; locked: boolean }) {
   const [routes, setRoutes] = useState<Record<string, string[]>>({})
@@ -846,7 +891,7 @@ function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel:
           만들기
         </button>
       </div>
-      {err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}
+      <LiveRegion role="alert">{err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}</LiveRegion>
 
       <div className="mt-2 grid grid-cols-[6rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
         <label htmlFor="rule-name" className="text-label text-ink-secondary">이름</label>
@@ -953,6 +998,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                               try { setHistory({ rule: r, rows: await api.get<RuleRun[]>(`/api/rules/${r.id}/executions`) }) }
                               catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                             }}
+                            aria-label={`${r.name} 실행 이력 ${r._count?.executions ?? 0}건`}
                             className="text-ink-secondary underline-offset-2 hover:text-foreground hover:underline"
                           >
                             {r._count?.executions ?? 0}
@@ -966,6 +1012,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                           try { setDry({ rule: r, result: await api.post<DryRun>(`/api/rules/${r.id}/dry-run`) }) }
                           catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                         }}
+                        aria-label={`${r.name} 시험 실행`}
                         className={btnCls}
                       >
                         시험 실행
@@ -976,6 +1023,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                           catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                         }}
                         disabled={locked}
+                        aria-label={`${r.name} ${r.enabled ? '끄기' : '켜기'}`}
                         className={btnCls}
                       >
                         {r.enabled ? '끄기' : '켜기'}
@@ -986,6 +1034,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
                           catch (e) { setNote({ tone: 'bad', text: (e as ApiError).text }) }
                         }}
                         disabled={locked}
+                        aria-label={`${r.name} 삭제`}
                         className={btnCls}
                       >
                         삭제
@@ -1078,16 +1127,19 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState({ name: '', descript: '', defaultAssignee: '' })
+  const [names, resetNames, putName] = useSavedNames()
 
   const load = useCallback(async () => {
-    setRows(await api.get<ComponentRow[]>(`/api/projects/${projectId}/components`))
-  }, [projectId])
+    const r = await api.get<ComponentRow[]>(`/api/projects/${projectId}/components`)
+    setRows(r); resetNames(r)
+  }, [projectId, resetNames])
 
   useEffect(() => { void load().catch((e) => setNote({ tone: 'bad', text: (e as ApiError).message })) }, [load])
 
   const patch = async (c: ComponentRow, body: Record<string, unknown>) => {
     try {
       await api.patch(`/api/projects/${projectId}/components/${c.id}`, body)
+      if (typeof body.name === 'string') putName(c.id, body.name)
       setNote(null)
     } catch (e) {
       setNote({ tone: 'bad', text: (e as ApiError).message })
@@ -1108,7 +1160,9 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
               </tr>
             </thead>
             <tbody>
-              {rows.map((c) => (
+              {rows.map((c) => {
+                const n = names[c.id] ?? c.name
+                return (
                 <tr key={c.id} className="border-b border-line">
                   <td className="px-2 py-1.5">
                     <input
@@ -1116,7 +1170,7 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
                       disabled={locked}
                       onChange={(e) => setRows((p) => p.map((x) => (x.id === c.id ? { ...x, name: e.target.value } : x)))}
                       onBlur={() => void patch(c, { name: c.name })}
-                      aria-label="컴포넌트 이름"
+                      aria-label={`${n} 이름`}
                       className={inputCls}
                     />
                   </td>
@@ -1126,7 +1180,7 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
                       disabled={locked}
                       onChange={(e) => setRows((p) => p.map((x) => (x.id === c.id ? { ...x, descript: e.target.value } : x)))}
                       onBlur={() => void patch(c, { descript: c.descript })}
-                      aria-label="설명"
+                      aria-label={`${n} 설명`}
                       className={inputCls}
                     />
                   </td>
@@ -1139,7 +1193,7 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
                         setRows((p) => p.map((x) => (x.id === c.id ? { ...x, defaultAssignee: v } : x)))
                         void patch(c, { defaultAssignee: v })
                       }}
-                      aria-label="기본 담당"
+                      aria-label={`${n} 기본 담당`}
                       className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
                     >
                       <option value="">없음</option>
@@ -1153,13 +1207,15 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
                         catch (e) { setNote({ tone: 'bad', text: (e as ApiError).message }) }
                       }}
                       disabled={locked}
+                      aria-label={`${n} 삭제`}
                       className={btnCls}
                     >
                       삭제
                     </button>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         )}
@@ -1177,7 +1233,8 @@ export function ComponentsTab({ projectId, locked }: { projectId: string; locked
             </label>
             <label>
               <span className="block text-label text-ink-secondary">기본 담당</span>
-              <select value={draft.defaultAssignee} onChange={(e) => setDraft({ ...draft, defaultAssignee: e.target.value })} className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
+              {/* 이름을 따로 단다 — 감싼 라벨만 두면 고른 값까지 이름에 붙는다(«기본 담당 없음»). */}
+              <select value={draft.defaultAssignee} onChange={(e) => setDraft({ ...draft, defaultAssignee: e.target.value })} aria-label="기본 담당" className="rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
                 <option value="">없음</option>
                 {members.filter((m) => m.active).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>

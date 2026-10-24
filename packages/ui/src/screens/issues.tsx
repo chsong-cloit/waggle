@@ -64,8 +64,12 @@ const COLUMNS = [
 ] as const
 type ColumnId = (typeof COLUMNS)[number]['id']
 
+/**
+ * 정렬 — 방향은 서버가 키마다 정한다(`issue-order.ts`: 우선순위 최고→최저 · 마감 급한 것부터 · 최근 변경 방금 고친 것부터 · 키 발급 차례).
+ * «우선순위»를 «순위»라 부르지 않는다 — 백로그의 순위(사람이 정한 차례)와 다른 축이다.
+ */
 const SORTS = [
-  { id: 'priority', label: '순위' },
+  { id: 'priority', label: '우선순위' },
   { id: 'dueOn', label: '마감' },
   { id: 'updatedAt', label: '최근 변경' },
   { id: 'key', label: '키' },
@@ -73,8 +77,15 @@ const SORTS = [
 
 const COLS_KEY = 'waggle.issues.columns'
 
+/** 권한 스킴의 행위를 이 사람이 하나 — `/me` 의 `permissions`(서버가 막는 표와 같은 것, A-13.1). */
+const may = (action: string): boolean => !!getMe()?.permissions?.some((p) => p === '*' || p === action)
+
 export function Issues() {
-  const [node, setNode] = useState<QueryGroup>(EMPTY)
+  // `#/issues?epic=<id>` — 에픽 화면의 진척 링크가 그 에픽으로 걸러 연다.
+  const [node, setNode] = useState<QueryGroup>(() => {
+    const epic = new URLSearchParams(window.location.hash.split('?')[1] || '').get('epic')
+    return epic ? { ...EMPTY, nodes: [{ kind: 'cond', field: 'epic', op: '=', values: [epic] }] } : EMPTY
+  })
   const [mode, setMode] = useState<'chips' | 'text' | 'nl'>('chips')
 
   const [items, setItems] = useState<IssueRow[]>([])
@@ -112,7 +123,13 @@ export function Issues() {
   const memberName = useCallback((id: string | null) => members.find((m) => m.id === id)?.name ?? null, [members])
   const statusOf = useCallback((id: string | null) => statuses.find((s) => s.id === id) ?? null, [statuses])
 
+  /**
+   * **늦게 온 옛 응답이 새 조건의 결과를 덮지 않게** 요청마다 번호를 붙인다(판의 `load` 와 같은 무늬).
+   * 조건을 빨리 두 번 바꾸면 먼저 나간 질의가 뒤에 도착해, 칩은 둘인데 표는 칩 하나일 때의 결과가 됐다.
+   */
+  const seq = useRef(0)
   const run = useCallback(async (q: QueryGroup, orderBy: string) => {
+    const mine = ++seq.current
     setLoading(true)
     setFailed(null)
     try {
@@ -121,17 +138,28 @@ export function Issues() {
         orderBy,
         limit: 100,
       })
+      if (mine !== seq.current) return
       setItems(data.items)
+      /*
+        선택은 **지금 보이는 줄로 좁힌다.** 조건을 바꾼 순간에만 비우면, 새 결과가 오기 전(옛 줄이 아직 보일 때)
+        «이 목록 전체 선택»으로 고른 옛 줄이 새 결과 뒤에도 남아 «100건을 삭제합니다»가 안 보이는 줄에 걸렸다.
+      */
+      const visible = new Set(data.items.map((i) => i.id))
+      setSelected((prev) => {
+        const next = new Set([...prev].filter((id) => visible.has(id)))
+        return next.size === prev.size ? prev : next
+      })
       setTotal(data.total)
       setGrandTotal(data.grandTotal)
       setNotices(data.notices ?? [])
       setOffline(false)
     } catch (e) {
+      if (mine !== seq.current) return
       const err = e as ApiError
       setOffline(err.isOffline)
       setFailed(err.message)
     } finally {
-      setLoading(false)
+      if (mine === seq.current) setLoading(false)
     }
   }, [])
 
@@ -409,6 +437,7 @@ export function Issues() {
           sprints={sprints}
           members={members}
           disabled={offline}
+          canDelete={may('issue_delete')}
           onApply={async (patch, label) => {
             const ids = [...selected]
             const keyOf = new Map(items.map((i) => [i.id, i.key]))
@@ -681,10 +710,12 @@ function NaturalMode({ onApply, disabled }: { onApply: (n: QueryGroup) => void; 
     }
   }
 
+  /** 읽지 못하는 초안은 **말없이 지나가지 않는다** — 아무 일도 안 일어나면 사람은 단추가 고장 난 줄 안다. */
   const apply = () => {
     if (!draft) return
     const r = parseQuery(draft.text)
-    if (r.node) onApply(r.node)
+    if (r.node && r.errors.length === 0 && r.node.nodes.length > 0) onApply(r.node)
+    else { setDraft(null); setReason('조건을 만들지 못했습니다. 문장을 바꿔 다시 시도하세요.') }
   }
 
   return (
@@ -1048,11 +1079,13 @@ const BULK_AXES = [
 type BulkAxis = (typeof BULK_AXES)[number]['id']
 
 function BulkBar({
-  count, statuses, epics, sprints, members, disabled, onApply, onCancel,
+  count, statuses, epics, sprints, members, disabled, canDelete, onApply, onCancel,
 }: {
   count: number
   statuses: Status[]; epics: EpicRow[]; sprints: SprintRow[]; members: Member[]
   disabled: boolean
+  /** 권한 스킴의 «이슈 삭제» — 없으면 단추를 그리지 않는다(눌러 봐야 서버가 거절한다). */
+  canDelete: boolean
   onApply: (patch: Record<string, unknown>, label: string) => Promise<void>
   onCancel: () => void
 }) {
@@ -1096,7 +1129,7 @@ function BulkBar({
     <div className="flex flex-none flex-wrap items-center gap-2 border-t border-border bg-panel px-4 py-2">
       <span className="text-body-sm font-semibold text-foreground">{count}건 선택됨</span>
       <span className="h-4 w-px bg-line" />
-      {BULK_AXES.map((a) => (
+      {BULK_AXES.filter((a) => a.id !== 'deleted' || canDelete).map((a) => (
         <button
           key={a.id}
           onClick={() => { setAxis(a.id === axis ? null : a.id); setValue('__none__') }}
@@ -1225,6 +1258,7 @@ function NewIssue({
   const [made, setMade] = useState<{ key: string; title: string } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const titleRef = useRef<HTMLInputElement>(null)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1250,6 +1284,11 @@ function NewIssue({
       }
     } catch (e2) {
       setErr((e2 as ApiError).message)
+      /*
+        보내는 동안 «만들기»가 꺼지며 거기 있던 포커스가 창 밖(body)으로 빠진다. 창의 Escape 는 창 요소의
+        `onKeyDown` 이라 그대로면 실패를 읽고 Escape 를 쳐도 안 닫히고, Tab 은 창 뒤 화면부터 돈다 — 제목 칸으로 돌려놓는다.
+      */
+      titleRef.current?.focus()
     } finally {
       setBusy(false)
     }
@@ -1300,7 +1339,7 @@ function NewIssue({
         <label className="flex flex-col gap-1">
           <span className="text-label text-ink-secondary">제목</span>
           <input
-            autoFocus value={title} onChange={(e) => setTitle(e.target.value)}
+            ref={titleRef} autoFocus value={title} onChange={(e) => setTitle(e.target.value)}
             className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground focus:border-accent focus:outline-none"
           />
         </label>

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useAuth, login as doLogin, acceptInvite } from '@/lib/auth'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { useAuth, login as doLogin, acceptInvite, logout } from '@/lib/auth'
 import { ApiError } from '@/lib/api'
 import { Icon, icons } from '@/components/icon'
 
@@ -37,7 +38,8 @@ function noticeOf(err: ApiError): Notice {
       return {
         tone: 'warning',
         head: '연결 실패',
-        body: '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
+        // 기획서 §5 저하 · §7 — 기다려도 안 되면 누구에게 갈지까지 말한다(세 문장).
+        body: '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요. 계속되면 관리자에게 문의하세요.',
       }
     case 'invalid_credentials':
       return { tone: 'danger', head: '인증 오류', body: '아이디 또는 비밀번호가 올바르지 않습니다.' }
@@ -78,12 +80,24 @@ export function Entry() {
   const [shown, setShown] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  /** 자격 증명 오류 뒤 비밀번호 칸으로 갈 차례 — 칸이 다시 켜진 뒤에 옮긴다. */
+  const [refocusPw, setRefocusPw] = useState(false)
   const pwRef = useRef<HTMLInputElement>(null)
 
   // 부팅 중 세션 확인이 실패했으면 그 사유를 그대로 띄운다 (만료·서버 정지)
   useEffect(() => {
     if (auth.error) setNotice(noticeOf(auth.error))
   }, [auth.error])
+
+  /*
+    보내는 동안 칸은 `disabled` 다 — 꺼진 칸은 포커스를 받지 않는다. 그래서 catch 안에서 바로
+    `focus()` 하면 아무 일도 없다. 보내기가 끝나 칸이 다시 그려진 뒤에 옮긴다.
+  */
+  useEffect(() => {
+    if (submitting || !refocusPw) return
+    setRefocusPw(false)
+    pwRef.current?.focus()
+  }, [submitting, refocusPw])
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -100,7 +114,7 @@ export function Entry() {
       // 아이디는 남긴다(다시 칠 필요가 없다). 서버 무응답이면 둘 다 유지한다.
       if (err.code === 'invalid_credentials') {
         setPassword('')
-        pwRef.current?.focus()
+        setRefocusPw(true)
       }
     } finally {
       setSubmitting(false)
@@ -205,6 +219,93 @@ export function Entry() {
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * 상단 «로그아웃» — 누르면 **먼저 묻는다**(기획서 §7 «확인 다이얼로그»).
+ *
+ * 로그아웃하면 이 기기의 세션과 캐시가 지워진다(§4-6 · §9-10). 버튼 하나에 바로 걸어 두면
+ * 잘못 누른 한 번에 쓰던 화면을 잃는다. 문구는 §7 두 줄 그대로다.
+ *
+ * 키보드 — 열리면 포커스가 «취소»에 선다(지우는 쪽이 아닌 버튼). Tab 은 창 안에서 돈다.
+ * Esc·«취소»는 아무것도 하지 않고 닫고, 포커스를 «로그아웃» 버튼으로 돌려준다.
+ * 창은 `body` 로 띄운다 — 상단은 끌어 옮기는 자리(`drag-region`)라 그 안에 두면 앱에서 눌리지 않는다.
+ */
+export function LogoutButton({ className }: { className?: string }) {
+  const [asking, setAsking] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => { if (asking) cancelRef.current?.focus() }, [asking])
+
+  const close = () => {
+    setAsking(false)
+    trigger.current?.focus()
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!leaving) close(); return }
+    if (e.key !== 'Tab') return
+    const items = Array.from(box.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
+    if (items.length === 0) return
+    const at = items.indexOf(document.activeElement as HTMLButtonElement)
+    const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === items.length - 1 ? 0 : at + 1)
+    e.preventDefault()
+    items[next]?.focus()
+  }
+
+  const confirm = async () => {
+    setLeaving(true)
+    // 서버에 알리지 못해도 이 기기의 세션은 지운다(`auth.ts` logout) — 셸이 로그인 화면으로 바뀐다.
+    try { await logout() } finally { setLeaving(false) }
+  }
+
+  return (
+    <>
+      <button ref={trigger} type="button" onClick={() => setAsking(true)} className={className}>
+        로그아웃
+      </button>
+      {asking && createPortal(
+        <div className="no-drag fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4">
+          <div
+            ref={box}
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="로그아웃"
+            aria-describedby="wg-logout-desc"
+            onKeyDown={onKeyDown}
+            className="w-full max-w-sm rounded-xl border border-line bg-panel p-4"
+          >
+            <p id="wg-logout-desc" className="m-0 text-body-sm text-foreground">
+              로그아웃하면 이 기기에 저장된 내용이 지워집니다.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                ref={cancelRef}
+                type="button"
+                onClick={close}
+                disabled={leaving}
+                className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirm()}
+                disabled={leaving}
+                className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+              >
+                로그아웃
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   )
 }
 

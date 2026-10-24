@@ -3,6 +3,7 @@ import { PRIORITY_LABEL, TYPE_LABEL } from '@waggle/contracts'
 import { cn } from '@/lib/cn'
 import { color, type ColorRef } from '@/lib/tokens'
 import { Icon, icons } from '@/components/icon'
+import { localYmd } from '@/lib/local-date'
 /** 필터 칩 데이터 — 화면 전용 형태다. */
 interface FilterChipData {
   label: string
@@ -16,12 +17,17 @@ interface FilterChipData {
  * 문구가 셋으로 갈라졌고(«처리할 수 있습니다» · «옮길 수 있습니다» · 없음),
  * 마크업도 갈라졌다 — 어디는 `<p>` 에 `px-4`·아이콘 14, 어디는 `<div>` 에
  * `px-6`·아이콘 15. 같은 상태를 화면마다 다르게 그리면 그건 다른 상태로 읽힌다.
+ *
+ * 첫 문장은 모든 화면이 같다. **그 화면에서 막힌 일**이 있으면 `then` 으로 한 문장을 덧붙인다 —
+ * 홈은 인라인 승인·반려가 막히므로 «연결되면 처리할 수 있습니다.»(today §5·§7). 읽기만 하는 화면
+ * (실행 이력 등)에 «처리할 수 있습니다»를 붙이면 처리할 것이 없는데 처리하라고 말하게 된다 —
+ * 그래서 기본값은 첫 문장뿐이다(epics §5 도 첫 문장까지).
  */
-export function OfflineNotice() {
+export function OfflineNotice({ then }: { then?: string } = {}) {
   return (
     <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
       <Icon paths={icons.warning} size={14} className="flex-none" />
-      오프라인 — 마지막으로 받은 내용입니다.
+      {then ? `오프라인 — 마지막으로 받은 내용입니다. ${then}` : '오프라인 — 마지막으로 받은 내용입니다.'}
     </p>
   )
 }
@@ -217,8 +223,7 @@ export function StatusPill({
  * 오전 9시까지 «어제»를 오늘이라고 말한다. 그 시간대에 어제 마감이 지남으로 안 잡혔다.
  */
 function todayLocal(): string {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return localYmd(new Date())
 }
 
 /**

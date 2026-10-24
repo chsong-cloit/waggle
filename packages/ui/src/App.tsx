@@ -10,9 +10,9 @@ import { ThemeSwitch } from '@/components/theme-switch'
 import { SearchBox } from '@/components/search-box'
 import { NotificationBell } from '@/components/notification-bell'
 import { ScreenBoundary } from '@/components/screen-boundary'
-import { useAuth, bootstrap, logout, getMe } from '@/lib/auth'
+import { useAuth, bootstrap, getMe } from '@/lib/auth'
 
-import { Entry } from '@/screens/entry'
+import { Entry, LogoutButton } from '@/screens/entry'
 import { Today } from '@/screens/today'
 import { Epics } from '@/screens/epics'
 import { Issues } from '@/screens/issues'
@@ -310,12 +310,8 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
             </span>
             <span className="text-label text-ink-secondary">{auth.user.name}</span>
           </span>
-          <button
-            onClick={() => void logout()}
-            className="no-drag rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
-          >
-            로그아웃
-          </button>
+          {/* 누르면 먼저 묻는다(entry 기획서 §7 확인 다이얼로그) — 창은 `entry.tsx` 가 쥔다 */}
+          <LogoutButton className="no-drag rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground" />
         </header>
 
         {/* min-w-0 이 없으면 본문의 긴 줄이 셸 전체를 밀어내 폭이 끝없이 늘어난다 */}

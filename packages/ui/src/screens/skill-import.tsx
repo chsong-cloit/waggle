@@ -9,7 +9,7 @@ import {
   type SkillImportOutcome,
   type SkillImportResult,
 } from '@waggle/contracts'
-import { api, ApiError } from '@/lib/api'
+import { api, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 
 /**
@@ -38,6 +38,9 @@ type Phase =
 
 const utf8 = new TextEncoder()
 
+/** 미리 보기·가져오기가 서버에 함께 보내는 옵션. */
+interface ImportOptions { scope: 'mine' | 'common'; replace: boolean }
+
 export function SkillImport({
   isAdmin, onClose, onImported,
 }: { isAdmin: boolean; onClose: () => void; onImported: (firstId: string | null) => void }) {
@@ -48,14 +51,20 @@ export function SkillImport({
   const [err, setErr] = useState<string | null>(null)
   const folderInput = useRef<HTMLInputElement>(null)
   const filesInput = useRef<HTMLInputElement>(null)
+  /** 미리 보기 순번 — 옵션을 잇달아 바꾸면 늦게 온 앞 물음의 답이 뒤 물음의 답을 덮지 않게. */
+  const previewSeq = useRef(0)
 
-  const run = async (picked: Picked, dryRun: boolean) => {
+  /*
+    옵션은 **부르는 쪽이 넘긴다.** 예전에는 이 함수가 렌더 때의 `scope`·`replace` 를 쥐고 있어서, 미리 보기 중에
+    «같은 이름이 있으면 새 버전으로 얹기» 를 켜고 곧바로 다시 물으면 바꾸기 전 옵션(«건너뜀»)으로 물었다.
+  */
+  const run = async (picked: Picked, dryRun: boolean, opts: ImportOptions) => {
     const chunks = chunk(picked.files)
     const merged: SkillImportResult = { dryRun, skills: [], problems: [] }
     for (let i = 0; i < chunks.length; i++) {
       if (!dryRun) setPhase({ kind: 'importing', done: i, total: chunks.length })
       const r = await api.post<SkillImportResult>('/api/skills/import', {
-        files: chunks[i], source: picked.source, scope, onConflict: replace ? 'replace' : 'skip', dryRun,
+        files: chunks[i], source: picked.source, scope: opts.scope, onConflict: opts.replace ? 'replace' : 'skip', dryRun,
       })
       merged.skills.push(...r.skills)
       merged.problems.push(...r.problems)
@@ -69,33 +78,36 @@ export function SkillImport({
     return merged
   }
 
-  const preview = async (picked: Picked) => {
+  const preview = async (picked: Picked, opts: ImportOptions = { scope, replace }) => {
     setErr(null)
     if (picked.files.length === 0) {
       setPhase({ kind: 'pick' })
       setErr('스킬로 읽을 파일이 없습니다.')
       return
     }
+    const mine = ++previewSeq.current
     try {
       setPhase({ kind: 'reading' })
-      setPhase({ kind: 'preview', picked, result: await run(picked, true) })
+      const result = await run(picked, true, opts)
+      if (mine === previewSeq.current) setPhase({ kind: 'preview', picked, result })
     } catch (e) {
+      if (mine !== previewSeq.current) return
       setPhase({ kind: 'pick' })
-      setErr((e as ApiError).text)
+      setErr(errorText(e))
     }
   }
 
   const commit = async (picked: Picked) => {
     setErr(null)
     try {
-      const result = await run(picked, false)
+      const result = await run(picked, false, { scope, replace })
       setPhase({ kind: 'done', result })
       onImported(result.skills.find((s) => s.action !== 'skip' && s.id)?.id ?? null)
     } catch (e) {
       // 앞 묶음은 이미 들어갔을 수 있다 — 목록을 다시 읽게 하고, 무엇이 실패했는지 말한다
       onImported(null)
       setPhase({ kind: 'pick' })
-      setErr(`가져오는 도중 멈췄습니다 — ${(e as ApiError).text}`)
+      setErr(`가져오는 도중 멈췄습니다 — ${errorText(e)}`)
     }
   }
 
@@ -121,7 +133,9 @@ export function SkillImport({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {err && <p className="m-0 mb-3 rounded-md border border-danger bg-danger-surface px-3 py-2 text-body-sm text-danger">{err}</p>}
+          <div role="alert">
+            {err && <p className="m-0 mb-3 rounded-md border border-danger bg-danger-surface px-3 py-2 text-body-sm text-danger">{err}</p>}
+          </div>
 
           {(phase.kind === 'pick' || phase.kind === 'reading') && (
             <>
@@ -156,8 +170,9 @@ export function SkillImport({
                 />
               </div>
 
-              <label className="mt-4 block text-label text-ink-secondary">붙여넣기</label>
+              <label htmlFor="wg-skill-paste" className="mt-4 block text-label text-ink-secondary">붙여넣기</label>
               <textarea
+                id="wg-skill-paste"
                 value={paste}
                 onChange={(e) => setPaste(e.target.value)}
                 rows={6}
@@ -186,7 +201,7 @@ export function SkillImport({
                 <p className="m-0 text-body-sm text-foreground">
                   <span className="font-semibold">{phase.picked.source}</span> — 새로 {c.create}개 · 새 버전 {c.update}개 · 건너뜀 {c.skip}개
                 </p>
-                <Options isAdmin={isAdmin} scope={scope} setScope={setScope} replace={replace} setReplace={setReplace} onChange={() => void preview(phase.picked)} />
+                <Options isAdmin={isAdmin} scope={scope} setScope={setScope} replace={replace} setReplace={setReplace} onChange={(next) => void preview(phase.picked, next)} />
                 <OutcomeTable skills={phase.result.skills} />
                 <Problems problems={phase.result.problems} skipped={phase.picked.skipped} />
               </>
@@ -243,8 +258,8 @@ function Options({
   setScope: (s: 'mine' | 'common') => void
   replace: boolean
   setReplace: (v: boolean) => void
-  /** 미리 보기 중이면 바꾼 옵션으로 다시 물어본다 — 겹침 판정이 옵션에 달려 있다. */
-  onChange?: () => void
+  /** 미리 보기 중이면 바꾼 옵션으로 다시 물어본다 — 겹침 판정이 옵션에 달려 있다. 바뀐 값을 그대로 넘긴다. */
+  onChange?: (next: ImportOptions) => void
 }) {
   return (
     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm text-foreground">
@@ -254,14 +269,14 @@ function Options({
           <legend className="sr-only">어디로</legend>
           {(['mine', 'common'] as const).map((s) => (
             <label key={s} className="flex items-center gap-1.5">
-              <input type="radio" name="skill-import-scope" checked={scope === s} onChange={() => { setScope(s); queueMicrotask(() => onChange?.()) }} />
+              <input type="radio" name="skill-import-scope" checked={scope === s} onChange={() => { setScope(s); onChange?.({ scope: s, replace }) }} />
               {s === 'mine' ? '내 것으로' : '공통으로 (전원에게 배포)'}
             </label>
           ))}
         </fieldset>
       )}
       <label className="flex items-center gap-1.5">
-        <input type="checkbox" checked={replace} onChange={(e) => { setReplace(e.target.checked); queueMicrotask(() => onChange?.()) }} />
+        <input type="checkbox" checked={replace} onChange={(e) => { setReplace(e.target.checked); onChange?.({ scope, replace: e.target.checked }) }} />
         같은 이름이 있으면 새 버전으로 얹기
       </label>
     </div>

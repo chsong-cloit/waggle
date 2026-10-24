@@ -1,5 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
-import { GROUND_KIND_LABEL, RUN_KIND_LABEL, RUN_STATE_LABEL, STEP_STATE_LABEL, type AuditAction } from '@waggle/contracts'
+import { useEffect, useId, useState } from 'react'
+import {
+  DOC_GROUND_KINDS, GROUND_KIND_LABEL, RUN_KIND_LABEL, RUN_STATE_LABEL, STEP_STATE_LABEL, runReasonLabel,
+  type AuditAction, type GroundCompare, type GroundVersion, type RunArtifactGrounds,
+} from '@waggle/contracts'
 import { api, ApiError, blobUrl } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -16,7 +19,8 @@ import { OfflineNotice } from '@/components/primitives'
  * 「지금 문서」를 보여 주면 그 실행이 실제로 읽은 것과 다른 것을 보게 된다.
  */
 
-interface RunRow { id: string; kind: string; state: string; actorId: string; startedAt: string; endedAt: string | null }
+/** `originTitle` — 무엇에 대한 실행인가(에픽 제목 · 이슈 키 · 스프린트 이름 · 세션 제목). 모르면 `null`. */
+interface RunRow { id: string; kind: string; state: string; actorId: string; startedAt: string; endedAt: string | null; originTitle: string | null }
 interface Ground { id: string; kind: string; refId: string; quote: string }
 interface Artifact { id: string; kind: string; payload: Record<string, unknown>; accepted: boolean; grounds: Ground[] }
 interface Step { id: string; seq: number; kind: string; label: string; state: string; detail: unknown }
@@ -119,6 +123,33 @@ const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'grant.revoked': '로컬 폴더 승인 철회',
 }
 
+/**
+ * «기간» 거르개 — 시안의 «기간 ▾». 오늘부터 거슬러 센다(끝은 늘 지금이라 `to` 는 보내지 않는다).
+ * AI 실행 목록과 전체 기록에 함께 걸린다 — 서버는 둘 다 `from`·`to` 를 받는다.
+ */
+const PERIODS = [['', '기간 전체'], ['1', '오늘'], ['7', '최근 7일'], ['30', '최근 30일']] as const
+type Period = (typeof PERIODS)[number][0]
+
+/** 고른 기간의 시작 — 그날 0시(이 컴퓨터 시각) 기준. 부를 때마다 센다(«오늘» 이 자정을 넘겨도 맞게). */
+function periodFrom(period: Period): string | null {
+  if (!period) return null
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  d.setDate(d.getDate() - (Number(period) - 1))
+  return d.toISOString()
+}
+
+/** 화면의 시각 표기는 하나다 — 목록 · 상세 · 전체 기록 · 승인본. */
+function when(iso: string): string {
+  return new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+/** 실행 한 건의 이름 — «종류 · 대상». 대상을 모르면 종류만(지어내지 않는다). */
+function runName(kind: string, originTitle: string | null | undefined): string {
+  const label = RUN_KIND_LABEL[kind] ?? kind
+  return originTitle ? `${label} · ${originTitle}` : label
+}
+
 /** 모르는 이름(목록에서 빠진 옛 기록)은 **원문 그대로** 둔다 — 이름표를 지어내지 않는다. */
 function auditActionLabel(action: string): string {
   if (Object.hasOwn(AUDIT_ACTION_LABEL, action)) return AUDIT_ACTION_LABEL[action as AuditAction]
@@ -130,9 +161,13 @@ export function Trace() {
   const [runs, setRuns] = useState<RunRow[]>([])
   const [audit, setAudit] = useState<AuditRow[]>([])
   const [members, setMembers] = useState<Member[]>([])
-  const [selected, setSelected] = useState<string | null>(null)
+  // `#/trace?run=<id>` — 근거 패널의 «이 값을 만든 실행» 이 그 실행을 연 채로 보낸다.
+  const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(window.location.hash.split('?')[1] || '').get('run'))
   const [actor, setActor] = useState('')
+  /** «행위» 는 보기마다 다른 표다 — AI 실행은 실행 종류, 전체 기록은 감사 행위. 고른 값도 따로 둔다. */
   const [kind, setKind] = useState('')
+  const [action, setAction] = useState('')
+  const [period, setPeriod] = useState<Period>('')
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [auditDenied, setAuditDenied] = useState(false)
@@ -140,30 +175,48 @@ export function Trace() {
   const me = getMe()
   const canSeeAll = me?.user.role === 'lead' || me?.user.role === 'admin'
 
-  const load = useCallback(async () => {
-    try {
-      const q = new URLSearchParams()
-      if (actor) q.set('actorId', actor)
-      if (kind) q.set('kind', kind)
-      const list = await api.get<RunRow[]>(`/api/runs${q.toString() ? `?${q}` : ''}`)
-      setRuns(list)
-      setSelected((cur) => cur ?? list[0]?.id ?? null)
-      setOffline(false); setFailed(null)
-    } catch (e) {
-      const err = e as ApiError
-      setOffline(err.isOffline); setFailed(err.message)
-    }
-  }, [actor, kind])
+  /*
+    거르개를 빨리 바꾸면 앞 요청의 답이 뒤 요청의 답보다 늦게 올 수 있다 — 그러면 고른 것과
+    다른 목록이 남는다. 그래서 바뀐 뒤에 온 앞 답은 버린다(`alive`).
+  */
+  useEffect(() => {
+    let alive = true
+    const q = new URLSearchParams()
+    if (actor) q.set('actorId', actor)
+    if (kind) q.set('kind', kind)
+    const from = periodFrom(period)
+    if (from) q.set('from', from)
+    api.get<RunRow[]>(`/api/runs${q.toString() ? `?${q}` : ''}`)
+      .then((list) => {
+        if (!alive) return
+        setRuns(list)
+        setSelected((cur) => cur ?? list[0]?.id ?? null)
+        setOffline(false); setFailed(null)
+      })
+      .catch((e) => {
+        if (!alive) return
+        const err = e as ApiError
+        setOffline(err.isOffline); setFailed(err.message)
+      })
+    return () => { alive = false }
+  }, [actor, kind, period])
 
-  useEffect(() => { void load() }, [load])
   useEffect(() => { void api.get<Member[]>('/api/members').then(setMembers).catch(() => undefined) }, [])
 
+  /* 전체 기록에도 머리의 거르개가 그대로 걸린다 — 사람(`actor`) · 행위(`action`) · 기간(`from`). */
   useEffect(() => {
     if (view !== 'audit') return
-    void api.get<AuditRow[]>('/api/audit')
-      .then((r) => { setAudit(r); setAuditDenied(false) })
-      .catch((e) => { setAuditDenied((e as ApiError).code === 'forbidden'); setFailed((e as ApiError).message) })
-  }, [view])
+    let alive = true
+    const q = new URLSearchParams()
+    if (actor) q.set('actor', actor)
+    if (action) q.set('action', action)
+    const from = periodFrom(period)
+    if (from) q.set('from', from)
+    api.get<AuditRow[]>(`/api/audit${q.toString() ? `?${q}` : ''}`)
+      .then((r) => { if (alive) { setAudit(r); setAuditDenied(false) } })
+      .catch((e) => { if (alive) { setAuditDenied((e as ApiError).code === 'forbidden'); setFailed((e as ApiError).message) } })
+    return () => { alive = false }
+  }, [view, actor, action, period])
 
   const nameOf = (id: string | null) => members.find((m) => m.id === id)?.name ?? '—'
 
@@ -172,6 +225,10 @@ export function Trace() {
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 flex-none text-heading text-foreground">실행 이력</h1>
         <div className="flex-1" />
+        {/* 순서는 시안 그대로 — 기간 · 사람 · 행위. */}
+        <select value={period} onChange={(e) => setPeriod(e.target.value as Period)} aria-label="기간" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
+          {PERIODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
         {/* 사람으로 거르는 것은 **전체 조회**다 — 팀장·관리자만. 팀원의 목록은 서버가 제 실행만 준다. */}
         {canSeeAll && (
           <select value={actor} onChange={(e) => setActor(e.target.value)} aria-label="사람" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
@@ -179,10 +236,19 @@ export function Trace() {
             {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
         )}
-        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="행위" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
-          <option value="">행위 전체</option>
-          {Object.entries(RUN_KIND_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+        {view === 'audit'
+          ? (
+            <select value={action} onChange={(e) => setAction(e.target.value)} aria-label="행위" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
+              <option value="">행위 전체</option>
+              {Object.entries(AUDIT_ACTION_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          )
+          : (
+            <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="행위" className="rounded-md border border-line bg-canvas px-2 py-1 text-label text-foreground">
+              <option value="">행위 전체</option>
+              {Object.entries(RUN_KIND_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          )}
         {canSeeAll && (
           <div className="flex gap-1" role="group" aria-label="보기">
             {([['runs', 'AI 실행'], ['audit', '전체 기록']] as const).map(([id, label]) => (
@@ -223,9 +289,7 @@ export function Trace() {
                     <tbody>
                       {audit.map((a) => (
                         <tr key={a.id} className="border-b border-line">
-                          <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
-                            {new Date(a.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          </td>
+                          <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{when(a.createdAt)}</td>
                           <td className="px-2 py-1.5">
                             <span className="text-foreground">{nameOf(a.actorId)}</span>
                             {a.actorKind === 'ai' && <span className="ml-1.5 rounded-sm bg-ai-surface px-1.5 py-0.5 text-label text-ai">AI</span>}
@@ -249,20 +313,21 @@ export function Trace() {
                   <ul className="m-0 list-none">
                     {runs.map((r) => (
                       <li key={r.id}>
+                        {/* 이름은 두 줄을 이어서 — «종류 · 대상 시각 · 상태». 줄끼리 붙어 읽히지 않게 `aria-labelledby` 로 잇는다. */}
                         <button
                           onClick={() => setSelected(r.id)}
                           aria-current={selected === r.id ? 'page' : undefined}
+                          aria-labelledby={`run-${r.id}-name run-${r.id}-meta`}
                           className={cn(
                             'flex w-full flex-col items-start gap-0.5 border-b border-line px-4 py-2 text-left',
                             selected === r.id ? 'bg-inset' : 'hover:bg-inset',
                           )}
                         >
-                          <span className={cn('text-body-sm', selected === r.id ? 'font-semibold text-foreground' : 'text-foreground')}>
-                            {RUN_KIND_LABEL[r.kind] ?? r.kind}
+                          <span id={`run-${r.id}-name`} className={cn('w-full truncate text-body-sm', selected === r.id ? 'font-semibold text-foreground' : 'text-foreground')}>
+                            {runName(r.kind, r.originTitle)}
                           </span>
-                          <span className="font-mono text-mono-sm text-ink-secondary">
-                            {new Date(r.startedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                            {' · '}{RUN_STATE_LABEL[r.state] ?? r.state}
+                          <span id={`run-${r.id}-meta`} className="font-mono text-mono-sm text-ink-secondary">
+                            {when(r.startedAt)}{' · '}{RUN_STATE_LABEL[r.state] ?? r.state}
                           </span>
                         </button>
                       </li>
@@ -272,7 +337,9 @@ export function Trace() {
             </div>
 
             <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
-              {selected ? <RunView runId={selected} nameOf={nameOf} /> : <p className="m-0 text-body-sm text-ink-secondary">실행을 고르세요.</p>}
+              {selected
+                ? <RunView runId={selected} originTitle={runs.find((r) => r.id === selected)?.originTitle ?? null} nameOf={nameOf} />
+                : <p className="m-0 text-body-sm text-ink-secondary">실행을 고르세요.</p>}
             </div>
           </div>
         )}
@@ -280,17 +347,32 @@ export function Trace() {
   )
 }
 
-function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null) => string }) {
+function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: string | null; nameOf: (id: string | null) => string }) {
   const [run, setRun] = useState<RunDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [openStep, setOpenStep] = useState<string | null>(null)
-  const [compare, setCompare] = useState<{ ground: Ground; then: string; now: string } | null>(null)
+  const [compare, setCompare] = useState<GroundCompare | null>(null)
+  const [compareErr, setCompareErr] = useState<string | null>(null)
   const [image, setImage] = useState<{ groundId: string; label: string } | null>(null)
 
   useEffect(() => {
-    setRun(null); setErr(null); setCompare(null); setImage(null)
+    setRun(null); setErr(null); setCompare(null); setCompareErr(null); setImage(null)
     void api.get<RunDetail>(`/api/runs/${runId}`).then(setRun).catch((e) => setErr((e as ApiError).message))
   }, [runId])
+
+  /** 그 근거의 그때 판과 지금 판 — 서버가 산출물 단위로 주므로 그 가운데 이 근거를 고른다. */
+  const openCompare = async (g: Ground) => {
+    const artifactId = run?.artifacts.find((a) => a.grounds.some((x) => x.id === g.id))?.id
+    if (!artifactId) return
+    try {
+      const r = await api.get<RunArtifactGrounds>(`/api/runs/${runId}/grounds/${artifactId}`)
+      setCompare(r.grounds.find((x) => x.id === g.id) ?? null)
+      setCompareErr(null)
+    } catch (e) {
+      setCompare(null)
+      setCompareErr((e as ApiError).message)
+    }
+  }
 
   if (err) return <p className="m-0 text-body-sm text-danger">{err}</p>
   if (!run) return <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
@@ -303,14 +385,15 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
   return (
     <>
       <div className="flex items-baseline gap-2">
-        <h2 className="m-0 text-body font-semibold text-foreground">{RUN_KIND_LABEL[run.kind] ?? run.kind}</h2>
+        <h2 className="m-0 text-body font-semibold text-foreground">{runName(run.kind, originTitle)}</h2>
         <span className="font-mono text-mono-sm text-ink-secondary">
-          {new Date(run.startedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+          {when(run.startedAt)}
           {' · '}{nameOf(run.actorId)}
           {seconds ? ` · ${seconds}초` : ''}
         </span>
       </div>
-      {run.terminalReason && <p className="m-0 mt-1 text-body-sm text-warning">{run.terminalReason}</p>}
+      {/* 끝난 까닭 — 기록 이름(`llm_format` 등)은 사람 말로, 이미 사람 말인 것은 그대로(contracts `RUN_REASON_LABEL`). */}
+      {run.terminalReason && <p className="m-0 mt-1 text-body-sm text-warning">{runReasonLabel(run.terminalReason)}</p>}
 
       {/* 그때 실린 문서 스냅샷 — 지금 문서가 아니라 그때 읽은 판 */}
       <Section title="그때 실린 근거">
@@ -341,19 +424,16 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
                     >
                       첨부 열기
                     </a>
-                  ) : (
+                  ) : DOC_GROUND_KINDS.includes(g.kind) ? (
+                    /* «승인 당시» 가 있는 것은 승인본을 읽은 근거뿐이다 — 직접 입력·이슈에는 대조할 판이 없다. */
                     <button
-                      onClick={async () => {
-                        try {
-                          const r = await api.get<{ then?: string; now?: string; body?: string }>(`/api/runs/${runId}/grounds/${run.artifacts.find((a) => a.grounds.some((x) => x.id === g.id))?.id ?? ''}`)
-                          setCompare({ ground: g, then: r.then ?? r.body ?? '', now: r.now ?? '' })
-                        } catch (e) { setErr((e as ApiError).message) }
-                      }}
+                      onClick={() => void openCompare(g)}
+                      aria-expanded={compare?.id === g.id}
                       className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset"
                     >
                       승인 당시 원문
                     </button>
-                  )}
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -362,26 +442,8 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
 
       {image && <GroundImage groundId={image.groundId} label={image.label} onClose={() => setImage(null)} />}
 
-      {compare && (
-        <div className="mt-2 rounded-lg border border-line bg-panel p-3">
-          <div className="flex items-center gap-2">
-            <span className="text-body-sm font-semibold text-foreground">{compare.ground.quote || compare.ground.refId}</span>
-            <span className="text-label text-ink-secondary">이 실행이 읽은 내용</span>
-            <div className="flex-1" />
-            <button onClick={() => setCompare(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
-          </div>
-          <div className="mt-2 grid grid-cols-2 gap-3">
-            <div>
-              <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인 당시</p>
-              <pre className="m-0 mt-1 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">{compare.then || '내용이 없습니다.'}</pre>
-            </div>
-            <div>
-              <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">지금</p>
-              <pre className="m-0 mt-1 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">{compare.now || '지금 판을 가져오지 못했습니다.'}</pre>
-            </div>
-          </div>
-        </div>
-      )}
+      {compareErr && <p className="m-0 mt-2 text-body-sm text-danger">{compareErr}</p>}
+      {compare && <GroundCompareView ground={compare} onClose={() => setCompare(null)} />}
 
       {/* 그때의 스킬 — 스킬은 계속 바뀌므로 «그때 v3» 을 가리켜야 한다 */}
       <Section title="그때의 스킬">
@@ -458,11 +520,56 @@ function RunView({ runId, nameOf }: { runId: string; nameOf: (id: string | null)
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/**
+ * «이 실행이 읽은 내용» — 승인 당시 판과 지금 판을 나란히(시안 Trace2).
+ *
+ * 지금 판이 없을 때 **왜 없는지**를 적는다. 「가져오지 못했다」 고 하면 다시 눌러 볼 일로 읽히는데,
+ * 실제로는 문서가 삭제됐거나 그 절이 지금 판에 없는 것이다 — 그것 자체가 대조의 답이다.
+ */
+function GroundCompareView({ ground, onClose }: { ground: GroundCompare; onClose: () => void }) {
+  const titleId = useId()
+  const heading = ground.then?.heading ?? ground.now?.heading ?? null
+  const title = ground.docTitle ? (heading ? `${ground.docTitle} · ${heading}` : ground.docTitle) : (ground.quote || ground.refId)
+  const nowEmpty = ground.nowMissing === 'section' ? '지금 승인본에는 이 절이 없습니다.' : '지금은 승인본이 없습니다.'
   return (
-    <section className="mt-4">
+    <section aria-labelledby={titleId} className="mt-2 rounded-lg border border-line bg-panel p-3">
       <div className="flex items-center gap-2">
-        <h3 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{title}</h3>
+        <span className="min-w-0 truncate text-body-sm font-semibold text-foreground">{title}</span>
+        <span id={titleId} className="flex-none text-label text-ink-secondary">이 실행이 읽은 내용</span>
+        <div className="flex-1" />
+        <button onClick={onClose} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-3">
+        <VersionBox label="승인 당시" version={ground.then} empty="내용이 없습니다." />
+        <VersionBox label="지금" version={ground.now} empty={nowEmpty} />
+      </div>
+    </section>
+  )
+}
+
+/** 판 하나 — 칸의 이름은 머리 글자(«승인 당시» · «지금»), 곁에 그 판이 승인된 시각. */
+function VersionBox({ label, version, empty }: { label: string; version: GroundVersion | null; empty: string }) {
+  const labelId = useId()
+  return (
+    <figure aria-labelledby={labelId} className="m-0 min-w-0">
+      <figcaption className="flex items-baseline gap-2">
+        <span id={labelId} className="text-label uppercase tracking-[0.06em] text-ink-secondary">{label}</span>
+        {version && <span className="font-mono text-mono-sm text-ink-secondary">{when(version.approvedAt)} 승인본</span>}
+      </figcaption>
+      <pre className="m-0 mt-1 overflow-x-auto whitespace-pre-wrap rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">
+        {version?.body || (version ? '내용이 없습니다.' : empty)}
+      </pre>
+    </figure>
+  )
+}
+
+/** 실행 상세의 절 — 머리(`h3`)가 곧 그 절의 이름이다(`region`). */
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  const id = useId()
+  return (
+    <section aria-labelledby={id} className="mt-4">
+      <div className="flex items-center gap-2">
+        <h3 id={id} className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{title}</h3>
         <span className="h-px flex-1 bg-line" />
       </div>
       <div className="mt-1.5">{children}</div>

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError } from '@/lib/api'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import type { ReportExport, ReportExportInput } from '@waggle/contracts'
+import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
@@ -13,6 +14,10 @@ import { OfflineNotice } from '@/components/primitives'
  *
  * 회고 초안은 **평가·해석을 쓰지 않는다**(시안 Flow3).
  * 「속도가 느렸다」가 아니라 「8일차에 이슈 5건이 추가되었다」까지다.
+ *
+ * 지표 요청에는 **프로젝트를 늘 싣는다**(`projectId`) — 비워 보내면 서버가 프로젝트 구분 없이 셌다.
+ * 스프린트를 바꾸면 **앞 스프린트의 늦은 응답은 버린다**(`seq`) — 안 버리면 고른 칸은 B 인데
+ * 표와 그래프는 A 의 숫자를 그린다.
  */
 
 interface Sprint { id: string; name: string; state: string; startsOn: string; endsOn: string }
@@ -86,6 +91,12 @@ export function Flow() {
   const [offline, setOffline] = useState(false)
 
   const projectId = getMe()?.projectId ?? ''
+  /** 지표 요청 순번 — 마지막으로 보낸 것의 답만 그린다. */
+  const seq = useRef(0)
+  /** 지금 고른 스프린트 — 늦게 온 회고 초안·그날 사건이 다른 스프린트 위에 앉지 않게 견준다. */
+  const current = useRef(sprintId)
+  current.current = sprintId
+  const tabsId = useId()
 
   useEffect(() => {
     void api.get<Sprint[]>('/api/sprints')
@@ -98,14 +109,18 @@ export function Flow() {
 
   const load = useCallback(async () => {
     if (!projectId) return
-    const q = sprintId ? `?sprintId=${sprintId}` : ''
+    const mine = ++seq.current
+    const p = `projectId=${encodeURIComponent(projectId)}`
+    const q = sprintId ? `?${p}&sprintId=${encodeURIComponent(sprintId)}` : `?${p}`
     const [b, t, e, c, sp] = await Promise.allSettled([
       api.get<Burndown>(`/api/reports/burndown${q}`),
       api.get<Throughput>(`/api/reports/throughput${q}`),
-      api.get<EpicReport>('/api/reports/epic'),
+      api.get<EpicReport>(`/api/reports/epic?${p}`),
       api.get<Cfd>(`/api/reports/cfd${q}`),
-      api.get<SprintCompare>('/api/reports/sprint'),
+      api.get<SprintCompare>(`/api/reports/sprint?${p}`),
     ])
+    // 그 사이 스프린트를 바꿨다 — 이 답은 앞 스프린트의 것이다. 그리지 않는다.
+    if (mine !== seq.current) return
     void api.get<Array<{ id: string; name: string }>>(`/api/projects/${projectId}/statuses`)
       .then(setStatuses).catch(() => undefined)
     if (b.status === 'fulfilled') setBurndown(b.value)
@@ -136,12 +151,15 @@ export function Flow() {
         <button
           onClick={async () => {
             try {
-              const r = await api.post<{ csv: string }>(`/api/reports/${tab}/export`, { sprintId })
-              const url = URL.createObjectURL(new Blob([`﻿${r.csv}`], { type: 'text/csv;charset=utf-8' }))
+              // 본문은 지표 조회와 같은 이름의 칸이다(contracts `ReportExportInput`) — 고른 스프린트가 파일에도 실린다.
+              const body: ReportExportInput = { projectId, ...(sprintId ? { sprintId } : {}) }
+              const r = await api.post<ReportExport>(`/api/reports/${tab}/export`, body)
+              // 앞의 BOM — 엑셀이 한글을 깨뜨리지 않고 UTF-8 로 읽는다.
+              const url = URL.createObjectURL(new Blob([`\uFEFF${r.csv}`], { type: 'text/csv;charset=utf-8' }))
               const a = document.createElement('a')
               a.href = url; a.download = `${tab}.csv`; a.click()
               URL.revokeObjectURL(url)
-            } catch (e) { setFailed((e as ApiError).message) }
+            } catch (e) { setFailed(errorText(e)) }
           }}
           disabled={offline}
           className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -151,8 +169,11 @@ export function Flow() {
         <button
           onClick={async () => {
             if (!sprintId) return
-            try { setRetro(await api.post<RetroDraft>('/api/reports/retro-draft', { sprintId })) }
-            catch (e) { setFailed((e as ApiError).message) }
+            const asked = sprintId
+            try {
+              const draft = await api.post<RetroDraft>('/api/reports/retro-draft', { projectId, sprintId: asked })
+              if (current.current === asked) setRetro(draft)
+            } catch (e) { setFailed(errorText(e)) }
           }}
           disabled={offline || !sprintId}
           className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
@@ -164,12 +185,20 @@ export function Flow() {
       {offline && <OfflineNotice />}
       {failed && !offline && <p className="m-0 flex-none border-b border-line bg-danger-surface px-4 py-2 text-body-sm text-danger">{failed}</p>}
 
-      <nav className="flex flex-none gap-1 border-b border-border px-4" aria-label="지표">
+      {/*
+        **탭이다** — 탭 목록 · 탭 · 탭 패널. 예전에는 «이동»(nav) 안의 단추에 «현재 쪽»(`aria-current`)을
+        달아서 화면 낭독기가 쪽 이동으로 읽었다. 탭 사이는 ←→(Home·End)로 옮기고, Tab 은 패널로 간다.
+      */}
+      <div role="tablist" aria-label="지표" className="flex flex-none gap-1 border-b border-border px-4" onKeyDown={(e) => onTabKey(e, tab, setTab)}>
         {TABS.map((t) => (
           <button
             key={t.id}
+            id={`${tabsId}-${t.id}`}
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`${tabsId}-panel`}
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
-            aria-current={tab === t.id ? 'page' : undefined}
             className={cn(
               'border-b-2 px-3 py-2 text-body-sm',
               tab === t.id ? 'border-b-accent-bar font-semibold text-foreground' : 'border-b-transparent text-ink-secondary hover:text-foreground',
@@ -178,14 +207,19 @@ export function Flow() {
             {t.label}
           </button>
         ))}
-      </nav>
+      </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4">
+      <div
+        id={`${tabsId}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${tabsId}-${tab}`}
+        className="min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4"
+      >
         {/* 회고 초안 — 사실만 */}
         {retro && (
-          <section className="mb-4 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
+          <section aria-labelledby={`${tabsId}-retro`} className="mb-4 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
             <div className="flex items-center gap-2">
-              <span className="text-body-sm font-semibold text-foreground">회고 초안 — {retro.sprintName}</span>
+              <h2 id={`${tabsId}-retro`} className="m-0 text-body-sm font-semibold text-foreground">회고 초안 — {retro.sprintName}</h2>
               <div className="flex-1" />
               <button
                 onClick={async () => {
@@ -195,7 +229,7 @@ export function Flow() {
                       content: retro.facts.map((f) => `- ${f.text} (근거 · ${f.ground})`).join('\n'),
                     })
                     setRetro(null)
-                  } catch (e) { setFailed((e as ApiError).message) }
+                  } catch (e) { setFailed(errorText(e)) }
                 }}
                 className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-panel"
               >
@@ -230,8 +264,11 @@ export function Flow() {
           <BurndownChart
             data={burndown}
             onPick={async (date) => {
-              try { setDayEvents({ date, rows: await api.get<DayEvent[]>(`/api/reports/events?on=${date}`) }) }
-              catch (e) { setFailed((e as ApiError).message) }
+              const asked = sprintId
+              try {
+                const rows = await api.get<DayEvent[]>(`/api/reports/events?projectId=${encodeURIComponent(projectId)}&on=${date}`)
+                if (current.current === asked) setDayEvents({ date, rows })
+              } catch (e) { setFailed(errorText(e)) }
             }}
           />
         )}
@@ -246,9 +283,9 @@ export function Flow() {
 
         {/* 지표 점 → 그날 있었던 일 */}
         {dayEvents && (
-          <section className="mt-4 rounded-lg border border-line bg-panel p-3">
+          <section aria-labelledby={`${tabsId}-day`} className="mt-4 rounded-lg border border-line bg-panel p-3">
             <div className="flex items-center gap-2">
-              <span className="text-body-sm font-semibold text-foreground">{dayEvents.date}에 있었던 일</span>
+              <h2 id={`${tabsId}-day`} className="m-0 text-body-sm font-semibold text-foreground">{dayEvents.date}에 있었던 일</h2>
               <div className="flex-1" />
               <button onClick={() => setDayEvents(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
             </div>
@@ -282,6 +319,21 @@ export function Flow() {
       </div>
     </div>
   )
+}
+
+/** 탭 목록의 ←→ · Home · End — 옮긴 탭을 고르고 그리로 포커스를 옮긴다(자동 활성). */
+function onTabKey(e: KeyboardEvent<HTMLDivElement>, tab: TabId, setTab: (t: TabId) => void) {
+  const at = TABS.findIndex((t) => t.id === tab)
+  const to = e.key === 'ArrowRight' ? (at + 1) % TABS.length
+    : e.key === 'ArrowLeft' ? (at - 1 + TABS.length) % TABS.length
+    : e.key === 'Home' ? 0
+    : e.key === 'End' ? TABS.length - 1
+    : -1
+  if (to < 0) return
+  e.preventDefault()
+  setTab(TABS[to]!.id)
+  const list = e.currentTarget
+  requestAnimationFrame(() => list.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus())
 }
 
 /** 점을 누르면 그날로 간다 — 블랙박스 금지. */

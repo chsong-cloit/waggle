@@ -78,6 +78,9 @@ type SectionId = 'body' | 'children' | 'links' | 'attachments' | 'comments' | 'a
 /** 붙박이 이정표 높이(px). 절로 데려갈 때 이만큼 위를 남긴다 — 안 남기면 절의 머리가 이정표에 가린다. */
 const NAV_HEIGHT = 48
 
+/** 권한 스킴의 행위를 이 사람이 하나 — `/me` 의 `permissions`(서버가 막는 표와 같은 것, A-13.1). */
+const may = (action: string): boolean => !!getMe()?.permissions?.some((p) => p === '*' || p === action)
+
 const LINK_KIND_LABEL: Record<string, string> = {
   blocks: '이것을 막음', blocked_by: '이것에 막힘', relates: '관련', duplicates: '중복', duplicated_by: '중복됨',
 }
@@ -143,8 +146,15 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
 
   useEffect(() => { void load() }, [load])
 
-  // 남이 이 이슈를 건드리면 따라간다 — 낡은 값 위에 저장해 충돌을 만들지 않게.
-  useStream(['issue'], () => { void load() })
+  // 남이 이 이슈(또는 그 하위)를 건드리면 따라간다 — 낡은 값 위에 저장해 충돌을 만들지 않게.
+  // 이제 제목·담당 같은 고치기도 이벤트를 내므로, 남의 이슈가 바뀔 때마다 이 한 장을 통째로 다시 읽지 않는다.
+  const current = useRef<Issue | null>(null)
+  current.current = issue
+  useStream(['issue'], (e) => {
+    const id = (e.data as { id?: string } | null)?.id
+    const cur = current.current
+    if (!id || !cur || id === cur.id || cur.parentId === id || cur.children.some((c) => c.id === id)) void load()
+  })
 
   /**
    * 지금 읽고 있는 절을 이정표가 따라간다. 절 목록을 의존성으로 넘기지 않고
@@ -161,7 +171,16 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8
       // 이정표 바로 아래 한 줄을 기준선으로 삼는다 — 데려간 절이 곧바로 켜지도록 이정표 높이와 같은 수를 쓴다
       const line = box.scrollTop + NAV_HEIGHT + 12
-      const cur = atBottom ? secs[secs.length - 1] : (secs.filter((el) => el.offsetTop <= line).pop() ?? secs[0])
+      if (!atBottom) pinned.current = null
+      /*
+        단, **방금 누른 이정표가 화면 안에 있으면 그것이 «지금»이다.** 짧은 이슈에서 «코멘트»를 누르면 화면이
+        바닥에 닿는데, 바닥 규칙이 그걸 «활동»으로 덮어써 누른 것과 켜진 것이 달랐다.
+      */
+      const pin = pinned.current ? secs.find((el) => el.dataset.section === pinned.current) : undefined
+      const pinVisible = !!pin && pin.offsetTop >= box.scrollTop && pin.offsetTop < box.scrollTop + box.clientHeight
+      const cur = atBottom
+        ? (pinVisible ? pin! : secs[secs.length - 1])
+        : (secs.filter((el) => el.offsetTop <= line).pop() ?? secs[0])
       setActive(cur.dataset.section as SectionId)
     }
     onScroll()
@@ -178,7 +197,10 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
     scrollRef.current?.scrollTo({ top: Math.max(0, el.offsetTop - NAV_HEIGHT) })
   }, [])
 
+  /** 이정표로 데려간 절 — 바닥에 닿아도 그 절을 «지금»으로 둔다(사람이 스스로 위로 올리면 풀린다). */
+  const pinned = useRef<SectionId | null>(null)
   const jumpTo = useCallback((id: SectionId) => {
+    pinned.current = id
     const el = scrollRef.current?.querySelector<HTMLElement>(`[data-section="${id}"]`)
     if (el) scrollToEl(el)
     setActive(id)
@@ -262,7 +284,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
         <TypeBadge type={issue.type} />
         {isEpic && (
           <a
-            href="#/epics"
+            href={`#/epics?epic=${issue.id}`}
             className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary no-underline hover:bg-inset hover:text-foreground"
           >
             에픽 화면에서 열기 — 기간·AI·하위 이슈는 거기서
@@ -466,7 +488,8 @@ function Breadcrumb({ issue }: { issue: Issue }) {
     <nav aria-label="계층" className="flex flex-wrap items-center gap-1 px-4 pt-3 text-label text-ink-secondary">
       {issue.epic && (
         <>
-          <a href="#/epics" className="rounded px-1 py-0.5 text-ink-secondary no-underline hover:bg-inset hover:text-foreground">
+          {/* 에픽 화면은 `?epic=` 으로 그 에픽을 골라 연다 — 목록 첫머리에 떨궈 놓으면 거기서 다시 찾아야 한다 */}
+          <a href={`#/epics?epic=${issue.epic.id}`} className="rounded px-1 py-0.5 text-ink-secondary no-underline hover:bg-inset hover:text-foreground">
             에픽 · {issue.epic.title}
           </a>
           <Icon paths={icons.chevronRight} size={10} className="flex-none" />
@@ -493,15 +516,23 @@ function Breadcrumb({ issue }: { issue: Issue }) {
 
 function TitleField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
   const [draft, setDraft] = useState(value)
+  /**
+   * Escape 는 **버린다.** `setDraft(value)` 뒤 곧바로 `blur()` 하면 `onBlur` 가 아직 안 바뀐 `draft`(친 글)로 저장해,
+   * 칸은 원래 제목인데 서버에는 버린 글이 남았다. 버린다는 표시를 따로 들고 간다.
+   */
+  const discard = useRef(false)
   useEffect(() => { setDraft(value) }, [value])
   return (
     <input
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => { if (draft.trim() && draft !== value) onSave(draft.trim()) }}
+      onBlur={() => {
+        if (discard.current) { discard.current = false; return }
+        if (draft.trim() && draft !== value) onSave(draft.trim())
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-        if (e.key === 'Escape') { setDraft(value); (e.target as HTMLInputElement).blur() }
+        if (e.key === 'Escape') { discard.current = true; setDraft(value); (e.target as HTMLInputElement).blur() }
       }}
       aria-label="제목"
       className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-heading text-foreground hover:border-line focus:border-line focus:bg-canvas"
@@ -515,7 +546,22 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
   const [desc, setDesc] = useState(issue.description)
   const [aiBusy, setAiBusy] = useState(false)
   const [aiNote, setAiNote] = useState<string | null>(null)
+  const descRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { setDesc(issue.description) }, [issue.description])
+
+  /*
+    **칸에 든 글이 저장된 글과 다르면 «저장 안 됨»을 말하고, 화면을 떠날 때 저장한다.**
+    «AI로 채우기» 초안은 칸에 들어갈 뿐이라, 사람이 칸을 한 번 거쳐 떠나야 저장됐다 — 건드리지 않고 다른 화면으로
+    가면 말없이 사라졌다. 초안을 넣자마자 저장하지 않는 것은 A-11 때문이다(공유 상태는 사람이 확정한다):
+    사람이 읽고 고칠 자리(칸)로 포커스를 옮기고, 이 칸의 저장 규칙(«떠나면 저장»)을 그대로 따른다.
+  */
+  const unsaved = desc !== issue.description
+  const pending = useRef<{ desc: string; saved: string; save: (d: string) => void }>({ desc, saved: issue.description, save: () => {} })
+  pending.current = { desc, saved: issue.description, save: (d) => { void onPatch({ description: d }); markUsed(d) } }
+  useEffect(() => () => {
+    const p = pending.current
+    if (p.desc !== p.saved) p.save(p.desc)
+  }, [])
 
   /**
    * 방금 받은 초안 — **저장될 때 「썼다」를 남기려고** 들고 있는다.
@@ -534,11 +580,13 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
       }>(`/api/issues/${issue.id}/draft`, { fields: ['description'] })
       const d = r.drafts?.find((x) => x.field === 'description')
       if (!d) setAiNote('AI가 연결되지 않았습니다. 관리자에게 문의하세요.')
-      else if (d.reason === 'no_grounds') setAiNote('근거 없음 — 이 팀에 아직 공유된 문서가 없습니다.')
+      // 이 초안의 근거는 상위 에픽과 같은 에픽의 이슈다(팀 문서가 아니다) — 에픽에 안 들어 있으면 읽을 것이 없다
+      else if (d.reason === 'no_grounds') setAiNote('근거 없음 — 이 이슈가 에픽에 들어 있지 않아 읽을 것이 없습니다.')
       else if (d.reason) setAiNote('초안을 만들지 못했습니다.')
       else if (d.text) {
         setDesc(d.text)
         setAiDraft(r.runId && d.artifactId ? { runId: r.runId, artifactId: d.artifactId, text: d.text } : null)
+        descRef.current?.focus()
       }
     } catch (e) {
       setAiNote((e as ApiError).message)
@@ -568,6 +616,7 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
       <section>
         <div className="flex items-center gap-2">
           <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">설명</h2>
+          {unsaved && <span className="text-label text-warning" aria-live="polite">저장 안 됨</span>}
           <span className="h-px flex-1 bg-line" />
           {/* 에픽 설명 AI는 에픽 화면(팀 문서 근거)이 정본 — 여기 것은 형제 이슈 기반이라 에픽엔 근거가 성립하지 않는다 */}
           {issue.level !== 'epic' && (
@@ -582,6 +631,7 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
         </div>
         {aiNote && <p className="m-0 mt-1 text-body-sm text-warning">{aiNote}</p>}
         <textarea
+          ref={descRef}
           value={desc}
           onChange={(e) => setDesc(e.target.value)}
           onBlur={() => { if (desc !== issue.description) { void onPatch({ description: desc }); markUsed(desc) } }}
@@ -1177,8 +1227,11 @@ function ChildrenSection({
           >
             <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
               <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
+              {/* 0건이면 «아직»이 아니라 끝난 것이다 — 머리가 왜 비었는지를 말한다(에픽 쪼개기와 같은 절차) */}
               <p className="m-0 min-w-0 flex-1 truncate text-body-sm text-foreground">
-                <b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.
+                {split.candidates.length > 0
+                  ? <><b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.</>
+                  : splitEmptyReason(split.reason)}
               </p>
               <button
                 type="button"
@@ -1190,9 +1243,6 @@ function ChildrenSection({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-              {split.candidates.length === 0 && (
-                <p className="m-0 text-body-sm text-ink-secondary">{splitEmptyReason(split.reason)}</p>
-              )}
               {split.candidates.map((c, i) => (
                 <CandidateCard
                   key={i}
@@ -1367,8 +1417,11 @@ const FIELD_LABEL: Record<string, string> = {
   title: '제목', description: '설명', priority: '우선순위', size: '크기',
   sprintId: '스프린트', epicId: '에픽', dueOn: '종료 예정', startsOn: '시작 예정',
   dod: '완료 조건', labels: '라벨', archived: '보관', bulk_update: '일괄 편집',
-  transition_override: '예외 전이', comment: '코멘트',
+  transition_override: '예외 전이', comment: '코멘트', created: '만듦', parentId: '부모 이슈', type: '타입',
 }
+
+/** 값 없이 «무엇이 있었다»만 적는 기록 — `created` 의 `after` 는 키·제목 묶음이라 «비어 있음 → 변경»으로 찍혔다. */
+const EVENT_ONLY = new Set(['created'])
 
 const ACTOR_STYLE: Record<string, { label: string; cls: string }> = {
   human: { label: '사람', cls: 'bg-inset text-ink-secondary' },
@@ -1405,6 +1458,9 @@ function ActivitySection({ activities, members, statuses, epics, sprints }: {
       case 'assignee': case 'assigneeId': return members.find((x) => x.id === v)?.name ?? null
       case 'epicId': return epics.find((x) => x.id === v)?.title ?? null
       case 'sprintId': return sprints.find((x) => x.id === v)?.name ?? null
+      // 우선순위·타입은 저장 값(`normal`·`task`)이다 — 화면 다른 곳과 같은 이름표로 적는다
+      case 'priority': return PRIORITY_LABEL[v] ?? null
+      case 'type': return TYPE_LABEL[v] ?? null
       default: return null
     }
   }
@@ -1461,7 +1517,7 @@ function ActivitySection({ activities, members, statuses, epics, sprints }: {
                       {FIELD_LABEL[a.field] ?? a.field}
                       {a.field === 'transition_override'
                         ? <span className="text-ink-secondary"> — 사유: {(a.after as { reason?: string })?.reason ?? '없음'}</span>
-                        : (a.before !== undefined || a.after !== undefined) && (
+                        : !EVENT_ONLY.has(a.field) && (a.before !== undefined || a.after !== undefined) && (
                           <span className="text-ink-secondary">
                             : {show(a.field, a.before)} → {show(a.field, a.after)}
                           </span>
@@ -2050,6 +2106,7 @@ function IssueActions({ issue }: { issue: Issue }) {
   const [votes, setVotes] = useState<number | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [confirmKey, setConfirmKey] = useState<string | null>(null)
+  const canDelete = may('issue_delete')
 
   useEffect(() => {
     void api.get<Array<{ id: string; name: string }>>(`/api/issues/${issue.id}/watchers`)
@@ -2092,7 +2149,8 @@ function IssueActions({ issue }: { issue: Issue }) {
         >
           복제
         </button>
-        <button
+        {/* 보관·삭제는 권한 스킴의 «이슈 삭제»다(둘 다 목록에서 빼는 일) — 못 하는 사람에게는 그리지 않는다 */}
+        {canDelete && <button
           onClick={async () => {
             try { await api.post(`/api/issues/${issue.id}/archive`, {}); window.location.hash = '/issues' }
             catch (e) { setErr((e as ApiError).text) }
@@ -2100,13 +2158,13 @@ function IssueActions({ issue }: { issue: Issue }) {
           className="rounded-md border border-line px-2 py-1 text-label text-ink-secondary hover:bg-inset"
         >
           보관
-        </button>
-        <button
+        </button>}
+        {canDelete && <button
           onClick={() => setConfirmKey('')}
           className="rounded-md border border-line px-2 py-1 text-label text-danger hover:bg-inset"
         >
           삭제
-        </button>
+        </button>}
       </div>
 
       {confirmKey !== null && (

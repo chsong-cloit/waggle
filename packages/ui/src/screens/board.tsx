@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { josa } from '@waggle/contracts'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { getMe } from '@/lib/auth'
@@ -42,6 +42,12 @@ interface EpicRow { id: string; title: string }
 interface Check { type: string; label: string; ok: boolean; message: string; goTo?: { kind: string; ref: string } }
 interface Deny { card: Card; to: string; toName: string; total: number; failedCount: number; checks: Check[] }
 
+/**
+ * 스프린트를 시작·종료할 수 있나 — 권한 스킴의 `sprint_manage`(기본 팀장·관리자, A-13.1).
+ * 서버가 막는 표와 같은 `/me` 의 `permissions` 를 읽는다. 못 하는 사람에게 «스프린트 종료»를 보여 주면 눌러 봐야 거절이다.
+ */
+const canManageSprints = (): boolean => !!getMe()?.permissions?.some((p) => p === '*' || p === 'sprint_manage')
+
 const SWIMLANE_OPTIONS = [
   { id: 'epic', label: '에픽' },
   { id: 'assignee', label: '담당' },
@@ -74,6 +80,13 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
   const [over, setOver] = useState<string | null>(null)
   const [closing, setClosing] = useState(false)
   const [planning, setPlanning] = useState(false)
+  /**
+   * «담았습니다. 되돌리기»(10초) — **판이 들고 있는다.** 창 안에 두면 담기가 끝나 창이 내려갈 때 안내도 같이
+   * 사라져, 10초 되돌리기를 약속하고 보여 주지 못했다(R-108).
+   */
+  const [planUndo, setPlanUndo] = useState<string | null>(null)
+  const [planUndoErr, setPlanUndoErr] = useState<string | null>(null)
+  const sprintManager = canManageSprints()
 
   /**
    * 목록에서 «스프린트 종료»로 들어온 경우 — 종료 창을 바로 연다.
@@ -84,7 +97,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
    */
   useEffect(() => {
     if (!openClose) return
-    setClosing(true)
+    if (canManageSprints()) setClosing(true)
     window.history.replaceState(null, '', '#/board')
   }, [openClose])
 
@@ -222,7 +235,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
         >
           AI로 스토리 짜기
         </button>
-        {data?.sprint?.state === 'active' && (
+        {data?.sprint?.state === 'active' && sprintManager && (
           <button onClick={() => setClosing(true)} className="flex-none whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-body-sm text-foreground hover:bg-inset">
             스프린트 종료
           </button>
@@ -400,8 +413,33 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
           sprintName={active?.name ?? ''}
           members={members}
           onCancel={() => setPlanning(false)}
-          onCommitted={() => { setPlanning(false); void load(sprintId) }}
+          onCommitted={(undoToken) => {
+            setPlanning(false)
+            void load(sprintId)
+            setPlanUndoErr(null)
+            setPlanUndo(undoToken)
+            window.setTimeout(() => setPlanUndo((t) => (t === undoToken ? null : t)), 10_000)
+          }}
         />
+      )}
+
+      {planUndo && (
+        <div
+          className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
+          role="status" aria-live="polite"
+        >
+          담았습니다.
+          <button
+            onClick={async () => {
+              try { await api.post('/api/sprints/plan/undo', { undoToken: planUndo }); setPlanUndo(null); void load(sprintId) }
+              catch (e) { setPlanUndoErr(errorText(e)) }
+            }}
+            className="text-accent-strong underline"
+          >
+            되돌리기
+          </button>
+          {planUndoErr && <span className="text-danger">{planUndoErr}</span>}
+        </div>
       )}
     </div>
   )
@@ -447,14 +485,14 @@ function PlanSprint({
   sprintName: string
   members: Member[]
   onCancel: () => void
-  onCommitted: () => void
+  /** 담기가 끝났다 — 되돌리기 표(10초)는 판이 들고 띄운다(이 창은 곧 내려간다). */
+  onCommitted: (undoToken: string) => void
 }) {
   const [instruction, setInstruction] = useState('')
   const [candidates, setCandidates] = useState<PlanCandidate[] | null>(null)
   const [picked, setPicked] = useState<Set<number>>(new Set())
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [undoToken, setUndoToken] = useState<string | null>(null)
   /** 이 후보를 낸 실행 — 만들 때 같이 보내 되짚기에 «반영됨»을 남긴다. */
   const [runId, setRunId] = useState<string | null>(null)
 
@@ -485,10 +523,8 @@ function PlanSprint({
       const res = await api.post<{ items: unknown[]; undoToken: string }>(
         `/api/sprints/${sprintId}/plan/commit`, { items, runId },
       )
-      setUndoToken(res.undoToken)
       setCandidates(null)
-      onCommitted()
-      window.setTimeout(() => setUndoToken(null), 10_000)
+      onCommitted(res.undoToken)
     } catch (e) {
       setErr((e as ApiError).text)
     } finally { setBusy(false) }
@@ -657,24 +693,6 @@ function PlanSprint({
         )}
       </div>
 
-      {undoToken && (
-        <div
-          className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border-strong bg-card px-4 py-2.5 text-body-sm text-foreground shadow-lg"
-          role="status" aria-live="polite"
-          onClick={(e) => e.stopPropagation()}
-        >
-          담았습니다.
-          <button
-            onClick={async () => {
-              try { await api.post('/api/sprints/plan/undo', { undoToken }); setUndoToken(null); onCommitted() }
-              catch (e) { setErr((e as ApiError).text) }
-            }}
-            className="text-accent-strong underline"
-          >
-            되돌리기
-          </button>
-        </div>
-      )}
     </div>
   )
 }
@@ -1002,7 +1020,8 @@ function CloseSprint({
                 })
                 onClosed()
               } catch (e) {
-                setErr((e as ApiError).message)
+                // 거절 사유를 그대로 — `message` 는 403 을 «이 화면을 볼 권한이 없습니다.»로 뭉갠다
+                setErr(errorText(e))
               } finally {
                 setBusy(false)
               }
