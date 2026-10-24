@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { PrismaService } from '../../prisma.service.js'
 import { PUBLISHED_DOC_WHERE } from '../llm/grounding.js'
+import { knownTimeZone, runtimeTimeZone, zonedDay } from './zoned-day.js'
 
 /**
  * 홈 서비스 — `today` 화면(R-10 · R-11 · R-77~R-81 · R-85).
@@ -14,8 +15,14 @@ export class HomeService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /api/home` — 5섹션 + errors[] */
-  async getHome(userId: string): Promise<{
+  /**
+   * `GET /api/home?tz=` — 5섹션 + errors[]
+   *
+   * `tz` 는 화면을 보는 사람의 시간대 이름이다(브라우저가 실어 보낸다). «오늘 일정»과 «마감 지남»은
+   * 그 사람의 하루로 자른다 — 서버 시계(UTC)의 자정으로 자르면 한국 시각 0~9시에 오늘 오후가 빠진다.
+   * 모르는 이름이거나 없으면 이 런타임의 기본 시간대로 본다.
+   */
+  async getHome(userId: string, tz?: string): Promise<{
     waiting: unknown[] | null
     myIssues: unknown[] | null
     schedule: unknown[] | null
@@ -25,6 +32,8 @@ export class HomeService {
     errors: Array<{ section: string; code: string; message: string }>
   }> {
     const errors: Array<{ section: string; code: string; message: string }> = []
+    const zone = knownTimeZone(tz) ?? runtimeTimeZone()
+    const today = zonedDay(new Date(), zone)
     let waiting: unknown[] | null = null
     let myIssues: unknown[] | null = null
     let schedule: unknown[] | null = null
@@ -41,7 +50,7 @@ export class HomeService {
 
     // ② 내 이슈 — 담당된 이슈
     try {
-      myIssues = await this.getMyIssues(userId)
+      myIssues = await this.getMyIssues(userId, today.ymd)
     } catch (e) {
       errors.push({ section: 'myIssues', code: 'unreachable', message: '내 이슈를 불러오지 못했습니다.' })
       this.logger.warn(`홈 myIssues 섹션 실패: ${String(e)}`)
@@ -49,7 +58,7 @@ export class HomeService {
 
     // ③ 일정 — 팀 일정
     try {
-      schedule = await this.getSchedule()
+      schedule = await this.getSchedule(today.end)
     } catch (e) {
       errors.push({ section: 'schedule', code: 'unreachable', message: '일정을 불러오지 못했습니다.' })
       this.logger.warn(`홈 schedule 섹션 실패: ${String(e)}`)
@@ -109,7 +118,8 @@ export class HomeService {
     }))
   }
 
-  private async getMyIssues(userId: string) {
+  /** `today` — 보는 사람의 시간대로 센 오늘(`YYYY-MM-DD`). 마감일이 그보다 앞이면 지난 것이다. */
+  private async getMyIssues(userId: string, today: string) {
     const issues = await this.prisma.issue.findMany({
       where: { assigneeId: userId, archived: false },
       orderBy: { updatedAt: 'desc' },
@@ -134,7 +144,6 @@ export class HomeService {
     const statusMap = new Map(statuses.map((s) => [s.id, s.name]))
     const epicMap = new Map(epics.map((e) => [e.id, e.title]))
 
-    const now = new Date()
     return issues.map((i) => ({
       id: i.id,
       key: i.key,
@@ -143,16 +152,17 @@ export class HomeService {
       epicTitle: i.epicId ? (epicMap.get(i.epicId) ?? null) : null,
       startsOn: i.startsOn ? i.startsOn.toISOString().slice(0, 10) : null,
       dueOn: i.dueOn ? i.dueOn.toISOString().slice(0, 10) : null,
-      overdue: i.dueOn ? i.dueOn < now : false,
+      /*
+        마감일은 날짜다 — **오늘이 마감이면 아직 안 지났다.** 예전에는 «그날 0시(UTC) < 지금»으로 재서
+        마감 당일 아침부터 «마감 지남»이 떴다. 목록·판의 마감 칩(`DueChip`)과 같은 셈이다(날짜끼리 견준다).
+      */
+      overdue: i.dueOn ? i.dueOn.toISOString().slice(0, 10) < today : false,
     }))
   }
 
-  private async getSchedule() {
+  /** 지금부터 **보는 사람의 오늘 끝**(`dayEnd`, 다음 날 0시)까지. */
+  private async getSchedule(dayEnd: Date) {
     const now = new Date()
-    const dayEnd = new Date(now)
-    dayEnd.setDate(dayEnd.getDate() + 1)
-    dayEnd.setHours(0, 0, 0, 0)
-
     const events = await this.prisma.calendarEvent.findMany({
       where: { startsAt: { gte: now, lt: dayEnd } },
       orderBy: { startsAt: 'asc' },

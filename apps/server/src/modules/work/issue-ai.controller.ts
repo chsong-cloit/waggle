@@ -2,6 +2,9 @@ import { Controller, Get, Post, Body, Param, Req, HttpCode } from '@nestjs/commo
 import type { FastifyRequest } from 'fastify'
 import { IssueAiService } from './issue-ai.service.js'
 import type { SplitItem } from './split-prompt.js'
+import { AuthService } from '../auth/auth.service.js'
+import { PrismaService } from '../../prisma.service.js'
+import { assertMay } from './issue-permission.js'
 
 /**
  * 이슈 AI 컨트롤러 — «AI로 하위 이슈 쪼개기».
@@ -11,7 +14,11 @@ import type { SplitItem } from './split-prompt.js'
  */
 @Controller('api')
 export class IssueAiController {
-  constructor(private readonly issueAi: IssueAiService) {}
+  constructor(
+    private readonly issueAi: IssueAiService,
+    private readonly auth: AuthService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /** `GET /api/issues/:id/split/eligibility` — 근거 0건 판정 */
   @Get('issues/:id/split/eligibility')
@@ -36,6 +43,9 @@ export class IssueAiController {
     @Param('id') id: string,
     @Body() body: { items: SplitItem[]; runId?: string },
   ) {
+    // 고른 후보를 만드는 것은 이슈를 만드는 일이다 — 손으로 등록하는 길과 같은 스킴 칸(`issue_create`, A-13.1).
+    const parent = await this.prisma.issue.findUnique({ where: { id }, select: { projectId: true } })
+    await assertMay(this.auth, (req as any).userId as string, 'issue_create', parent?.projectId)
     return this.issueAi.createPicked(id, body.items ?? [], (req as any).userId as string, body.runId)
   }
 

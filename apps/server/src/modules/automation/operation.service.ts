@@ -1,11 +1,14 @@
 import { ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import {
+  DEFAULT_NOTIFICATION_ROUTES,
   RULE_CONDITION_FIELDS,
   StoredRule,
   describeRuleIssues,
+  normalizeNotificationRoutes,
   normalizePermissionGrants,
   ruleConditionsHold,
+  sameNotificationRoutes,
   type PermissionGrants,
   type RuleInput,
   type RulePatch,
@@ -90,38 +93,46 @@ export class OperationService {
 
   // ===== 알림 스킴 (T-B2) =====
 
-  /** `GET /api/projects/:id/notification-scheme` — 알림 스킴 */
+  /**
+   * `GET /api/projects/:id/notification-scheme` — 알림 스킴.
+   *
+   * 이벤트 이름은 contracts 한 벌(`NOTIFICATION_EVENTS`)이다. 옛 이름(`assigned` · `comment_added` …)으로
+   * 저장된 행은 **읽는 김에 고쳐 적는다** — 권한 스킴과 같은 방식이다. 고쳐 적지 않으면 표는 맞게 보여도
+   * 같은 행을 읽는 다른 자리(`/me/notifications`)가 옛 이름을 계속 본다.
+   * 스킴이 없으면 «새 프로젝트» 와 같은 기본 표(`DEFAULT_NOTIFICATION_ROUTES`)로 만든다.
+   */
   async getNotificationScheme(projectId: string) {
+    await this.mustHaveProject(projectId)
     let scheme = await this.prisma.notificationScheme.findUnique({ where: { projectId } })
     if (!scheme) {
       scheme = await this.prisma.notificationScheme.create({
-        data: {
-          id: ulid(),
-          projectId,
-          routes: {
-            'issue.assigned': ['assignee'],
-            'issue.transitioned': ['assignee', 'reporter', 'watchers'],
-            'issue.commented': ['assignee', 'reporter', 'watchers'],
-            'doc.promoted': ['lead', 'admin'],
-          } as any,
-        },
+        data: { id: ulid(), projectId, routes: normalizeNotificationRoutes(DEFAULT_NOTIFICATION_ROUTES) as never },
       })
     }
-    return scheme
+    const routes = normalizeNotificationRoutes(scheme.routes)
+    if (sameNotificationRoutes(routes, scheme.routes)) return scheme
+    return this.prisma.notificationScheme.update({ where: { projectId }, data: { routes: routes as never } })
   }
 
-  /** `PUT /api/projects/:id/notification-scheme` — 알림 스킴 저장 */
+  /**
+   * `POST /api/projects/:id/notification-scheme` — 알림 스킴 저장.
+   *
+   * 받은 표를 **같은 함수로 접어서** 적는다 — 모르는 이벤트·모르는 받는 사람은 남지 않고, 옛 이름은
+   * 지금 이름으로 옮겨진다. 읽는 쪽과 적는 쪽이 다른 기준이면 그 차이는 화면에서 안 보인다.
+   */
   async putNotificationScheme(projectId: string, role: string, rules: Record<string, string[]>) {
     this.guard(role)
+    await this.mustHaveProject(projectId)
+    const routes = normalizeNotificationRoutes(rules)
     const existing = await this.prisma.notificationScheme.findUnique({ where: { projectId } })
     return this.prisma.$transaction(async (tx) => {
       const saved = existing
-        ? await tx.notificationScheme.update({ where: { projectId }, data: { routes: rules as any } })
-        : await tx.notificationScheme.create({ data: { id: ulid(), projectId, routes: rules as any } })
+        ? await tx.notificationScheme.update({ where: { projectId }, data: { routes: routes as never } })
+        : await tx.notificationScheme.create({ data: { id: ulid(), projectId, routes: routes as never } })
       await this.audit.record({
         action: 'notification_scheme.saved', actorKind: 'human',
         targetKind: 'project', targetId: projectId,
-        detail: { routes: rules },
+        detail: { routes },
       }, tx)
       return saved
     })

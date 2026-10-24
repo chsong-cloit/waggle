@@ -173,16 +173,16 @@ async function main(): Promise<void> {
   })
   console.log('✓ 권한 스킴 생성')
 
-  // ── 알림 스킴 (기본: 멘션·할당 → 담당자, 상태 변경 → 워치)
+  // ── 알림 스킴 — contracts `DEFAULT_NOTIFICATION_ROUTES` 와 같은 표(시드는 contracts 를 import 하지 않는다).
+  //    예전 이름(`assigned` · `comment_added` …)은 알림 탭 표와 갈라져 있었다 — 서버가 읽을 때 접는다.
   await prisma.notificationScheme.create({
     data: {
       id: ulid(),
       projectId,
       routes: {
-        mentioned: ['assignee'],
-        assigned: ['assignee'],
-        transitioned: ['watchers'],
-        comment_added: ['watchers', 'assignee'],
+        'issue.assigned': ['assignee'],
+        'issue.transitioned': ['watchers'],
+        'issue.commented': ['assignee', 'watchers'],
       },
     },
   })

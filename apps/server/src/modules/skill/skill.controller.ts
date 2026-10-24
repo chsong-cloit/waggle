@@ -34,6 +34,16 @@ export class SkillController {
     return this.skills.import(userId, user?.role ?? 'member', body)
   }
 
+  /**
+   * 조직 설정의 배포 화면 — **관리자만.** 팀원이 만든 스킬까지 후보로 준다(`SkillService.distribution`).
+   * `:id` 라우트보다 먼저 선언한다.
+   */
+  @Get('distribution')
+  async distribution(@Req() req: FastifyRequest) {
+    const user = await this.skills.getUserRole((req as any).userId as string)
+    return this.skills.distribution(user?.role ?? 'member')
+  }
+
   @Get(':id')
   async get(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.skills.get(id, (req as any).userId as string)

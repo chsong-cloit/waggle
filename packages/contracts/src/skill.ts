@@ -77,3 +77,29 @@ export const SkillDraftRequest = z
   .object({ artifactIds: z.array(z.string().min(1).max(64)).min(1).max(50) })
   .strict()
 export type SkillDraftRequest = z.infer<typeof SkillDraftRequest>
+
+/**
+ * `GET /api/skills/distribution` 한 줄 — 조직 설정(관리자 전용)의 «배포됨 · 배포 후보».
+ *
+ * 스킬 목록(`GET /api/skills`)은 «배포된 것 + **내** 것» 이라, 관리자의 후보가 관리자 자신이 만든
+ * 스킬뿐이었다 — 팀원이 만든 절차가 후보로 올라오지 않았다(기획서 admin §6). 이 목록은 **전부**를 준다.
+ *
+ * - `publishedAt` — 마지막 «스킬 배포» 기록 시각. 함께 실려 와 처음부터 공통인 스킬(주인 없음)은 만든 시각.
+ *   둘 다 없으면 `null` — 화면은 «—» 로 그린다(지어내지 않는다).
+ * - `runCount` — 그 스킬로 돈 실행 수(`Run.skillVersionId` 가 그 스킬의 어느 판이든). 지난 판이 돈 것도 센다.
+ * - `steps` — 최신 판 단계의 제목만. «내용 보기» 가 쓴다(관리자는 남의 개인 스킬 상세를 못 연다).
+ */
+export const SkillDistributionRow = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    descript: z.string(),
+    published: z.boolean(),
+    ownerId: z.string().nullable(),
+    origin: z.string().nullable(),
+    publishedAt: z.string().nullable(),
+    runCount: z.number().int().nonnegative(),
+    steps: z.array(z.object({ title: z.string() }).strict()),
+  })
+  .strict()
+export type SkillDistributionRow = z.infer<typeof SkillDistributionRow>

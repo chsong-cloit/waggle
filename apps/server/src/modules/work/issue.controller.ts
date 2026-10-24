@@ -11,7 +11,8 @@ import { QueryService } from './query.service.js'
 import { SavedFilterService } from './saved-filter.service.js'
 import { SprintService } from './sprint.service.js'
 import { currentProjectId } from '../../current-project.js'
-import { assertLeadOrAdmin } from './guards.js'
+import { AuthService } from '../auth/auth.service.js'
+import { assertMay, bulkActions, type WorkAction } from './issue-permission.js'
 import { downloadDisposition } from './work-rules.js'
 
 
@@ -31,6 +32,8 @@ export class IssueController {
     private readonly filters: SavedFilterService,
     private readonly sprints: SprintService,
     private readonly prisma: PrismaService,
+    /** 권한 스킴 판정 — `/me` 의 `permissions` 와 같은 함수(`AuthService.can`, A-13.1). */
+    private readonly auth: AuthService,
   ) {}
 
   private projectId(): Promise<string> {
@@ -41,15 +44,35 @@ export class IssueController {
     return (req as any).userId as string
   }
 
-  /** 스프린트를 만들고·시작하고·닫고·고치고·지우는 것은 팀장·관리자만. */
+  /**
+   * **이슈 쓰기는 권한 스킴을 지난다**(A-13.1) — 행위별 표(`issue_create` · `issue_edit` · `issue_delete` ·
+   * `issue_transition` · `comment_create` · `sprint_manage`)를 화면과 같은 함수로 읽는다.
+   *
+   * 예전에는 스프린트만 역할(팀장·관리자)로 막고 나머지는 열려 있었다 — 권한 탭에서 «이슈 삭제»를
+   * 팀장·관리자로 좁혀도 팀원 토큰의 `DELETE` 가 그대로 지나갔다. 표는 **그 이슈의 프로젝트** 것을 본다.
+   */
+  private async may(req: FastifyRequest, action: WorkAction, issueId?: string): Promise<void> {
+    const projectId = issueId
+      ? (await this.prisma.issue.findUnique({ where: { id: issueId }, select: { projectId: true } }))?.projectId
+      : undefined
+    await assertMay(this.auth, this.actorId(req), action, projectId ?? await this.projectId())
+  }
+
+  /** 스프린트를 만들고·시작하고·닫고·고치고·지우는 것 — 스킴의 `sprint_manage`(기본 팀장·관리자). */
   private sprintManager(req: FastifyRequest): Promise<void> {
-    return assertLeadOrAdmin(this.prisma, this.actorId(req), '스프린트는 팀장·관리자만 관리할 수 있습니다.')
+    return this.may(req, 'sprint_manage')
+  }
+
+  /** 첨부 id 로 오는 길 — 이슈 첨부면 그 이슈. */
+  private async issueOfAttachment(id: string): Promise<string | undefined> {
+    return (await this.prisma.attachment.findUnique({ where: { id }, select: { issueId: true } }))?.issueId ?? undefined
   }
 
   // ===== 이슈 CRUD =====
 
   @Post('issues')
   async create(@Req() req: FastifyRequest, @Body() body: any) {
+    await this.may(req, 'issue_create', body?.parentId || undefined)
     const pid = await this.projectId()
     // 하위 등록도 일반 등록과 **같은 칸**을 받는다 — 타입만 서버가 subtask로 고정한다(R-38)
     if (body.parentId) {
@@ -92,36 +115,44 @@ export class IssueController {
   @HttpCode(200)
   @Post('issues/bulk-update')
   async bulkUpdate(@Req() req: FastifyRequest, @Body() body: { ids: string[]; patch: Record<string, unknown> }) {
+    // 한 건이라도 못 하는 행위면 통째로 거절한다 — «성공 0 · 제외 N» 으로 흩어 말하면 왜인지가 줄마다 같아 읽히지 않는다.
+    for (const action of bulkActions(body?.patch)) await this.may(req, action)
     return this.issues.bulkUpdate(body.ids, body.patch, this.actorId(req))
   }
 
   @Patch('issues/:id')
   async patch(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    await this.may(req, 'issue_edit', id)
     return this.issues.patch(id, body, this.actorId(req))
   }
 
   @Post('issues/:id/clone')
   async clone(@Req() req: FastifyRequest, @Param('id') id: string) {
+    await this.may(req, 'issue_create', id)
     return this.issues.clone(id, this.actorId(req))
   }
 
   @HttpCode(200)
   @Post('issues/:id/archive')
   async archive(@Req() req: FastifyRequest, @Param('id') id: string) {
+    // 보관도 목록에서 사라지게 하는 일이다(삭제와 같은 `archived`) — 지우지 못하는 사람이 보관으로 비켜 가지 않게.
+    await this.may(req, 'issue_delete', id)
     await this.issues.archive(id, this.actorId(req))
     return { ok: true }
   }
 
   @Delete('issues/:id')
   async remove(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { subtaskAction: 'detach' | 'delete'; confirmKey: string }) {
+    await this.may(req, 'issue_delete', id)
     await this.issues.remove(id, body?.subtaskAction, body?.confirmKey, this.actorId(req))
     return { ok: true }
   }
 
   @HttpCode(200)
   @Post('issues/:id/reorder-children')
-  async reorderChildren(@Param('id') id: string, @Body() body: { order: string[] }) {
-    return this.issues.reorderChildren(id, body.order)
+  async reorderChildren(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { order: string[] }) {
+    await this.may(req, 'issue_edit', id)
+    return this.issues.reorderChildren(id, body.order, this.actorId(req))
   }
 
   @Get('issues/:id/activity')
@@ -139,6 +170,7 @@ export class IssueController {
   @HttpCode(200)
   @Post('issues/:id/transition')
   async transition(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    await this.may(req, 'issue_transition', id)
     return this.transitions.transition(id, body, this.actorId(req))
   }
 
@@ -168,12 +200,13 @@ export class IssueController {
 
   @Post('issues/:id/comments')
   async createComment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { body: string; mentions?: string[] }) {
+    await this.may(req, 'comment_create', id)
     return this.comments.create(id, this.actorId(req), body.body, body.mentions ?? [])
   }
 
   @Patch('comments/:id')
-  async updateComment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { body: string }) {
-    return this.comments.update(id, this.actorId(req), body.body)
+  async updateComment(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { body: string; mentions?: string[] }) {
+    return this.comments.update(id, this.actorId(req), body.body, body.mentions)
   }
 
   @Delete('comments/:id')
@@ -195,11 +228,15 @@ export class IssueController {
     @Param('id') id: string,
     @Body() body: { filename: string; mimeType?: string; contentBase64: string },
   ) {
+    await this.may(req, 'issue_edit', id)
     return this.attachments.upload(id, this.actorId(req), body)
   }
 
   @Delete('attachments/:id')
   async removeAttachment(@Req() req: FastifyRequest, @Param('id') id: string) {
+    const issueId = await this.issueOfAttachment(id)
+    // 이슈에 붙은 첨부만 이슈 편집이다 — 문서 첨부는 그 서비스의 «볼 수 있는 사람» 규칙이 맡는다.
+    if (issueId) await this.may(req, 'issue_edit', issueId)
     await this.attachments.remove(id, this.actorId(req))
     return { ok: true }
   }
@@ -225,12 +262,14 @@ export class IssueController {
   }
 
   @Post('issues/:id/links')
-  async addLink(@Param('id') id: string, @Body() body: { type: string; targetId: string }) {
+  async addLink(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { type: string; targetId: string }) {
+    await this.may(req, 'issue_edit', id)
     return this.extensions.addLink(id, body.type, body.targetId)
   }
 
   @Delete('issues/:id/links')
-  async removeLink(@Param('id') id: string, @Body() body: { type: string; targetId: string }) {
+  async removeLink(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { type: string; targetId: string }) {
+    await this.may(req, 'issue_edit', id)
     await this.extensions.removeLink(id, body.type, body.targetId)
     return { ok: true }
   }
@@ -369,7 +408,7 @@ export class IssueController {
 
   @Post('issues/query/draft')
   async queryDraft(@Req() req: FastifyRequest, @Body() body: { prompt: string }) {
-    return this.queries.draft(body.prompt, (req as any).userId as string)
+    return this.queries.draft(await this.projectId(), body?.prompt ?? '', (req as any).userId as string)
   }
 
   @Post('issues/export')
@@ -414,7 +453,8 @@ export class IssueController {
   }
 
   @Post('backlog/reorder')
-  async reorderBacklog(@Body() body: { items: Array<{ id: string; order: number }> }) {
+  async reorderBacklog(@Req() req: FastifyRequest, @Body() body: { items: Array<{ id: string; order: number }> }) {
+    await this.may(req, 'issue_edit')
     return this.sprints.reorderBacklog(body.items)
   }
 

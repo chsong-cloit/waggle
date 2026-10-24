@@ -32,12 +32,34 @@ export class CommentService {
     }))
   }
 
+  /**
+   * 멘션 — **서버가 본문에서 다시 읽는다.**
+   *
+   * 화면은 팀원 목록으로 `@이름` 을 찾아 id 를 보낸다. 그런데 목록이 오기 전에 남기면 보낸 칸이 비어
+   * 멘션이 **말없이 빠졌다** — 본문에는 `@팀장` 이 있는데 그 사람에게는 알림이 안 갔다. 보낸 id(활성 사람만)와
+   * 본문의 `@이름`(긴 이름부터 — «김민»이 «김민수»를 먼저 집지 않게)을 합친다.
+   */
+  private async resolveMentions(body: string, given: string[] = []): Promise<string[]> {
+    const users = await this.prisma.user.findMany({ where: { active: true }, select: { id: true, name: true } })
+    const ids = new Set(given.filter((id) => users.some((u) => u.id === id)))
+    let rest = body ?? ''
+    for (const u of [...users].filter((x) => x.name).sort((a, b) => b.name.length - a.name.length)) {
+      const tag = `@${u.name}`
+      if (rest.includes(tag)) {
+        ids.add(u.id)
+        rest = rest.split(tag).join(' ')
+      }
+    }
+    return [...ids]
+  }
+
   /** `POST /api/issues/:id/comments` */
-  async create(issueId: string, authorId: string, body: string, mentions: string[] = []) {
+  async create(issueId: string, authorId: string, body: string, given: string[] = []) {
     const issue = await this.prisma.issue.findUnique({ where: { id: issueId } })
     if (!issue || issue.archived) {
       throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     }
+    const mentions = await this.resolveMentions(body, given)
 
     const comment = await this.prisma.comment.create({
       data: {
@@ -83,7 +105,7 @@ export class CommentService {
   }
 
   /** `PATCH /api/comments/:id` — 본인만 */
-  async update(commentId: string, authorId: string, body: string) {
+  async update(commentId: string, authorId: string, body: string, given: string[] = []) {
     const comment = await this.prisma.comment.findUnique({ where: { id: commentId } })
     if (!comment) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (comment.authorId !== authorId) {
@@ -92,7 +114,8 @@ export class CommentService {
 
     const updated = await this.prisma.comment.update({
       where: { id: commentId },
-      data: { body, editedAt: new Date() },
+      // 고친 본문의 멘션으로 다시 적는다 — 새로 부른 사람에게 알림을 다시 보내지는 않는다(고칠 때마다 울리지 않게).
+      data: { body, editedAt: new Date(), mentions: await this.resolveMentions(body, given) },
     })
 
     return {

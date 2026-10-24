@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { parseQuery, formatQuery, findField, josa, type QueryNode, type QueryCond, type QueryError } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
+import { draftSystemPrompt, readDraft } from './query-draft.js'
 
 /**
  * 질의 서비스 — `issues` 화면(R-24~R-25, R-122).
@@ -169,38 +170,47 @@ export class QueryService {
     return { where: walk(node) ?? {}, notices }
   }
 
-  /** `POST /api/issues/query/draft` — 자연어 → 조건 AI 초안 */
-  async draft(prompt: string, userId: string) {
+  /**
+   * `POST /api/issues/query/draft` — 자연어 → 조건 AI 초안.
+   *
+   * 모델에게 **계약의 조건식**으로 받고 계약 파서로 읽는다(`query-draft.ts`). 돌려주는 `text` 는
+   * 화면이 «적용»할 때 그대로 `parseQuery` 하는 글이다 — 서버가 읽지 못한 답은 초안으로 내보내지 않는다.
+   * 상태·스프린트·에픽 이름은 **이 프로젝트의 것**만 싣는다.
+   */
+  async draft(projectId: string, prompt: string, userId: string) {
     const runs = new RunService(this.prisma)
     if (!(await runs.checkAiAvailable())) {
-      return { runId: null, where: {}, text: '', explain: [], reason: 'ai_unavailable' }
+      return { runId: null, q: null, text: '', explain: [], reason: 'ai_unavailable' }
     }
 
-    // 상태 목록을 컨텍스트로 제공
-    const statuses = await this.prisma.status.findMany({ select: { id: true, name: true, category: true } })
-    const statusList = statuses.map((s) => `${s.name}(${s.category})`).join(', ')
+    const [statuses, sprints, epics] = await Promise.all([
+      this.prisma.status.findMany({ where: { projectId }, select: { name: true }, orderBy: { order: 'asc' } }),
+      this.prisma.sprint.findMany({ where: { projectId, state: { not: 'closed' } }, select: { name: true } }),
+      this.prisma.issue.findMany({ where: { projectId, level: 'epic', archived: false }, select: { title: true } }),
+    ])
+    const systemPrompt = draftSystemPrompt({
+      statuses: statuses.map((s) => s.name),
+      sprints: sprints.map((s) => s.name),
+      epics: epics.map((e) => e.title),
+    })
 
     const runId = await runs.createRun({ kind: 'query_draft', originKind: 'session', originId: userId, actorId: userId, input: { prompt } as any })
 
-    const systemPrompt = `당신은 Jira 질의 언어 전문가입니다. 자연어를 조건 JSON으로 변환하세요.
-사용 가능한 상태: ${statusList}
-출력 형식: {"where": {...}, "explain": [{"phrase": "...", "expr": "..."}]}
-- statusId는 상태 id 목록으로, assigneeId는 "me"로, level은 "epic"|"standard"|"subtask"로.
-- JSON만 출력하세요.`
-
+    let raw = ''
     try {
-      const raw = await runs.callLlm(userId, `자연어: "${prompt}"`, systemPrompt)
-      const parsed = JSON.parse(raw)
-      const where = parsed.where ?? {}
-      const explain = parsed.explain ?? []
-      const text = Object.entries(where).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(' AND ')
-      await runs.createArtifact(runId, 'query', { where, text, explain } as any, [{ kind: 'text', refId: prompt, quote: prompt }])
-      await runs.completeRun(runId)
-      return { runId, where, text, explain }
+      raw = await runs.callLlm(userId, `자연어: "${prompt}"`, systemPrompt)
     } catch {
-      await runs.failRun(runId, 'llm_parse_error')
-      return { runId, where: {}, text: '', explain: [], reason: 'llm_error' }
+      await runs.failRun(runId, 'llm_error')
+      return { runId, q: null, text: '', explain: [], reason: 'llm_error' }
     }
+    const read = readDraft(raw)
+    if (!read.ok) {
+      await runs.failRun(runId, 'llm_parse_error')
+      return { runId, q: null, text: '', explain: [], reason: 'unparsable' }
+    }
+    await runs.createArtifact(runId, 'query', { q: read.node, text: read.text, explain: read.explain } as any, [{ kind: 'text', refId: prompt, quote: prompt }])
+    await runs.completeRun(runId)
+    return { runId, q: read.node, text: read.text, explain: read.explain }
   }
 
   /** `POST /api/issues/export` — CSV 내보내기 */

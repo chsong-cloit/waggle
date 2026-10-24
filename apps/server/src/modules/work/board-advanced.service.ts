@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, NotFoundException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 
@@ -31,14 +31,26 @@ export class BoardAdvancedService {
     })
   }
 
-  /** `PATCH /api/projects/:id/custom-fields/:fieldId` — 커스텀 필드 수정 */
-  async updateCustomField(_projectId: string, fieldId: string, body: { name?: string; required?: boolean }) {
-    return this.prisma.customFieldDef.update({ where: { id: fieldId }, data: body })
+  /**
+   * `PATCH /api/projects/:id/custom-fields/:fieldId` — 커스텀 필드 수정.
+   *
+   * **이 프로젝트의 필드만** 고친다. 없거나 다른 프로젝트의 것이면 404 `target_gone` —
+   * 예전에는 `update` 가 P2025 를 던져 500 이었고, 주소의 프로젝트를 보지 않았다.
+   * 바꿀 수 있는 칸은 이름·필수 둘이다 — 본문을 통째로 넘기면 `projectId` 까지 바뀐다.
+   */
+  async updateCustomField(projectId: string, fieldId: string, body: { name?: string; required?: boolean }) {
+    const data: { name?: string; required?: boolean } = {}
+    if (typeof body?.name === 'string') data.name = body.name
+    if (typeof body?.required === 'boolean') data.required = body.required
+    const r = await this.prisma.customFieldDef.updateMany({ where: { id: fieldId, projectId }, data })
+    if (r.count === 0) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    return this.prisma.customFieldDef.findUniqueOrThrow({ where: { id: fieldId } })
   }
 
-  /** `DELETE /api/projects/:id/custom-fields/:fieldId` — 커스텀 필드 삭제 */
-  async removeCustomField(_projectId: string, fieldId: string) {
-    await this.prisma.customFieldDef.delete({ where: { id: fieldId } })
+  /** `DELETE /api/projects/:id/custom-fields/:fieldId` — 커스텀 필드 삭제. 없는 id 는 404 `target_gone`. */
+  async removeCustomField(projectId: string, fieldId: string) {
+    const r = await this.prisma.customFieldDef.deleteMany({ where: { id: fieldId, projectId } })
+    if (r.count === 0) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     return { id: fieldId }
   }
 

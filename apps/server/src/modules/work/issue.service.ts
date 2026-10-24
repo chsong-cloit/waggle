@@ -5,6 +5,8 @@ import { canBeChildOf, Priority, TYPE_LEVEL, type IssueType } from '@waggle/cont
 import { RunService } from '../llm/run.service.js'
 import { TransitionService } from './transition.service.js'
 import { RuleRunnerService } from '../automation/rule-runner.service.js'
+import { SseService } from '../inbox/sse.service.js'
+import { issueOrder, sortByPriority } from './issue-order.js'
 
 /**
  * 부모를 잃은 하위 이슈가 서는 타입.
@@ -29,7 +31,20 @@ export class IssueService {
     private readonly prisma: PrismaService,
     private readonly transitions: TransitionService,
     private readonly rules: RuleRunnerService,
+    private readonly sse: SseService,
   ) {}
+
+  /**
+   * **이슈가 바뀌면 남의 화면도 따라온다**(A-16) — 상태 전이가 내던 `issue` 이벤트를 쓰기 경로 전부가 낸다.
+   *
+   * 예전에는 전이만 냈다(`transition.service.ts`). 제목·담당·설명을 남이 고치면 이슈 한 장·판·백로그가
+   * 새로 고칠 때까지 옛 값을 들고 있었고, 그 위에서 고치면 409 «다른 사람이 먼저 수정했습니다»를 맞았다.
+   * 모양은 전이 때와 **같다**(`{ id, statusId }` — additive-only). 트랜잭션 밖에서 보내고, 실패해도 쓰기를 되돌리지 않는다.
+   * 쓴 본인은 자기 화면에서 결과를 이미 보므로 뺀다.
+   */
+  private changed(issue: { id: string; statusId: string | null }, actorId: string): Promise<void> {
+    return this.sse.broadcast('issue', { id: issue.id, statusId: issue.statusId }, actorId)
+  }
 
   /** `POST /api/issues` — 이슈 생성 */
   async create(projectId: string, actorId: string, body: {
@@ -121,6 +136,7 @@ export class IssueService {
     // 규칙이 이 순간을 기다린다(R-24). 기다리지 않는다 — 규칙 셋이 도는 동안
     // 생성 응답이 멈춰 있으면 사람은 제품이 느려진 줄 안다.
     this.rules.fire({ kind: 'issue.created', issueId: id, projectId })
+    await this.changed(issue, actorId)
 
     return this.toDto(issue)
   }
@@ -213,6 +229,7 @@ export class IssueService {
 
     // 하위 이슈도 이슈 한 건이다 — «이슈가 생기면» 규칙은 어느 길로 만들었든 같이 돈다.
     this.rules.fire({ kind: 'issue.created', issueId: id, projectId: project.id })
+    await this.changed(issue, actorId)
 
     return this.toDto(issue)
   }
@@ -293,6 +310,8 @@ export class IssueService {
     })
     // 다 들어간 **뒤에** 규칙을 물린다 — 트랜잭션 안에서 부르면 아직 없는 이슈를 규칙이 찾는다.
     for (const c of made) this.rules.fire({ kind: 'issue.created', issueId: c.id, projectId: project.id })
+    // 부모 한 장이 «하위 n건»을 다시 그려야 한다 — 부모 id 로 한 번 알린다.
+    await this.changed(parent, actorId)
     return made
   }
 
@@ -324,6 +343,20 @@ export class IssueService {
       `parentId` 만 주던 때에는 키도 제목도 모르니 화면이 위를 그릴 수 없었고,
       하위 이슈는 한 장에 갇혀 계층이 어디서 끊겼는지 알 수 없었다.
     */
+    return {
+      ...this.toDto(issue),
+      ...(await this.hierarchyOf(issue)),
+      // 날짜는 이슈 본체와 **같은 모양**으로 내보낸다 — 한쪽만 ISO 시각이면 화면이 두 갈래로 갈린다
+      children: children.map((c) => ({ ...c, dueOn: c.dueOn ? c.dueOn.toISOString().slice(0, 10) : null })),
+    }
+  }
+
+  /**
+   * 위로 가는 길 — 부모 이슈와 상위 에픽(계층 줄이 그린다).
+   * 한 장 읽기와 **고치기 응답이 같은 것을** 준다 — 고치기 응답에 이게 없으면 상위 에픽을 바꿔도
+   * 계층 줄이 새로 고칠 때까지 옛 에픽을 말했다.
+   */
+  private async hierarchyOf(issue: { id: string; parentId: string | null; epicId: string | null }) {
     const parent = issue.parentId
       ? await this.prisma.issue.findUnique({
           where: { id: issue.parentId },
@@ -336,14 +369,7 @@ export class IssueService {
           select: { id: true, key: true, title: true },
         })
       : null
-
-    return {
-      ...this.toDto(issue),
-      parent: parent ? { ...parent, type: parent.typeKey } : null,
-      epic,
-      // 날짜는 이슈 본체와 **같은 모양**으로 내보낸다 — 한쪽만 ISO 시각이면 화면이 두 갈래로 갈린다
-      children: children.map((c) => ({ ...c, dueOn: c.dueOn ? c.dueOn.toISOString().slice(0, 10) : null })),
-    }
+    return { parent: parent ? { ...parent, type: parent.typeKey } : null, epic }
   }
 
   /** `POST /api/issues/query` — 조건 목록 조회 */
@@ -368,12 +394,16 @@ export class IssueService {
     // grandTotal — «전체 24건 중 4건»의 앞 숫자. 조건이 걸러낸 건지
     // 애초에 없는 건지를 화면이 구별할 수 있어야 한다(시안 Issues5).
     const [items, total, grandTotal] = await Promise.all([
-      this.prisma.issue.findMany({
-        where: where as any,
-        orderBy: body.orderBy ? { [body.orderBy]: 'asc' } : { createdAt: 'desc' },
-        take: limit,
-        ...(body.cursor ? { skip: 1, cursor: { id: body.cursor } } : {}),
-      }),
+      body.orderBy === 'priority'
+        ? this.byPriority(where, limit, body.cursor)
+        : this.prisma.issue.findMany({
+            where: where as any,
+            // 정렬 키마다 **방향과 뜻**이 있다(`issue-order.ts`) — 예전에는 무엇이든 `asc` 라
+            // «최근 변경»이 가장 오래전에 바뀐 것부터 섰다.
+            orderBy: issueOrder(body.orderBy) as any,
+            take: limit,
+            ...(body.cursor ? { skip: 1, cursor: { id: body.cursor } } : {}),
+          }),
       this.prisma.issue.count({ where: where as any }),
       this.prisma.issue.count({ where: { projectId, archived: false, level: { not: 'epic' } } }),
     ])
@@ -384,6 +414,24 @@ export class IssueService {
       grandTotal,
       nextCursor: items.length === limit ? items[items.length - 1].id : null,
     }
+  }
+
+  /**
+   * 우선순위 정렬 — 값은 글자(`highest`…)라 데이터베이스가 줄 세우면 알파벳 순(high → highest → … → normal)이 된다.
+   * 정의된 차례(contracts `Priority`)로 세우려고 맞는 줄의 id·우선순위만 읽어 여기서 세우고, 그 쪽만 다시 읽는다.
+   * 한 프로젝트의 이슈 수(수천)에서 가벼운 읽기다.
+   */
+  private async byPriority(where: Record<string, unknown>, limit: number, cursor?: string) {
+    const keys = await this.prisma.issue.findMany({
+      where: where as any,
+      select: { id: true, priority: true, createdAt: true },
+    })
+    const sorted = sortByPriority(keys)
+    const from = cursor ? sorted.findIndex((k) => k.id === cursor) + 1 : 0
+    const ids = sorted.slice(Math.max(0, from), Math.max(0, from) + limit).map((k) => k.id)
+    const rows = await this.prisma.issue.findMany({ where: { id: { in: ids } } })
+    const byId = new Map(rows.map((x) => [x.id, x]))
+    return ids.map((id) => byId.get(id)).filter((x): x is NonNullable<typeof x> => !!x)
   }
 
   /** `PATCH /api/issues/:id` — 전 필드 편집 (낙관적 잠금) */
@@ -479,7 +527,7 @@ export class IssueService {
     }
 
     if (changes.length === 0) {
-      return this.toDto(issue)
+      return { ...this.toDto(issue), ...(await this.hierarchyOf(issue)) }
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -512,7 +560,8 @@ export class IssueService {
       return tx.issue.findUniqueOrThrow({ where: { id } })
     })
 
-    return this.toDto(updated)
+    await this.changed(updated, actorId)
+    return { ...this.toDto(updated), ...(await this.hierarchyOf(updated)) }
   }
 
   /** `POST /api/issues/:id/clone` — 복제 */
@@ -581,6 +630,7 @@ export class IssueService {
       },
     })
     this.rules.fire({ kind: 'issue.created', issueId: newId, projectId: issue.projectId })
+    await this.changed(cloned, actorId)
 
     return this.toDto(cloned)
   }
@@ -604,6 +654,7 @@ export class IssueService {
         field: 'archived',
       },
     })
+    await this.changed(issue, actorId)
   }
 
   /**
@@ -674,6 +725,9 @@ export class IssueService {
         data: { id: ulid(), issueId: id, actorKind: 'human', actorId, field: 'archived', after: true as any },
       })
     })
+    await this.changed(issue, actorId)
+    // 부모를 지우면 하위(떼어 냈거나 같이 지운 것)의 화면도 바뀐다
+    for (const c of children) await this.changed({ id: c.id, statusId: null }, actorId)
   }
 
   /**
@@ -683,7 +737,7 @@ export class IssueService {
    * 새로고침하면 순서가 돌아왔다. 저장하지 않으면서 성공을 반환하는 것이
    * 저장 실패보다 나쁘다. 지금은 백로그와 같은 `rank` 에 적는다.
    */
-  async reorderChildren(id: string, order: string[]) {
+  async reorderChildren(id: string, order: string[], actorId?: string) {
     if (!Array.isArray(order) || order.length === 0) return { order: [] as string[] }
 
     // 남의 자식을 섞어 보내도 이 부모의 것만 다시 매긴다
@@ -697,6 +751,10 @@ export class IssueService {
     await this.prisma.$transaction(
       kept.map((childId, i) => this.prisma.issue.update({ where: { id: childId }, data: { rank: i + 1 } })),
     )
+    if (kept.length > 0 && actorId) {
+      const parent = await this.prisma.issue.findUnique({ where: { id }, select: { id: true, statusId: true } })
+      if (parent) await this.changed(parent, actorId)
+    }
     return { order: kept }
   }
 
@@ -736,6 +794,7 @@ export class IssueService {
           await this.prisma.activity.create({
             data: { id: ulid(), issueId: id, actorKind: 'human', actorId, field: 'archived', after: true as any },
           })
+          await this.changed(issue, actorId)
           succeeded.push(id)
           continue
         }
@@ -810,6 +869,8 @@ export class IssueService {
             },
           })
         })
+        // 상태만 바꿨으면 전이가 이미 알렸다 — 다른 칸이 바뀐 때만 낸다.
+        if (Object.keys(data).length > 1 || epicMoved) await this.changed({ id, statusId: issue.statusId }, actorId)
         succeeded.push(id)
       } catch {
         skipped.push({ id, key: '', reason: '알 수 없는 이유로 처리하지 못했습니다.' })

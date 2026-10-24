@@ -2,6 +2,8 @@ import { Injectable, NotFoundException, ConflictException, UnprocessableEntityEx
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RuleRunnerService } from '../automation/rule-runner.service.js'
+import { docScopeWhere } from '../llm/grounding.js'
+import { DATE_ORDER_MESSAGE, datesOutOfOrder, epicProgress, isIsoDay } from './epic-rules.js'
 
 /**
  * 에픽 서비스 — `epics` 화면(R-12 · R-13 · R-14).
@@ -156,6 +158,32 @@ export class EpicService {
      * 보냈고, 여기서 안 거르니 그대로 저장돼 이슈 화면이 백지로 죽었다.
      * 문자열이 오면 항목 하나로 감싸 준다 — 데이터를 버리지 않되 모양은 지킨다.
      */
+    /*
+      **기간은 순서를 지킨다**(기획서 §7 「종료일이 시작일보다 앞설 수 없습니다.」).
+      한쪽만 보내도 저장된 다른 쪽과 대조한다 — 화면은 칸을 하나씩 떠나며 저장하므로
+      «종료만» 오는 요청이 대부분이다. 예전에는 순서를 안 봐서 거꾸로 된 기간이 200 으로 앉았고,
+      시간축은 폭이 음수인 막대를 그렸다. 날짜 꼴이 아닌 값은 Prisma 에서 500 이 되므로 여기서 거른다.
+    */
+    for (const [k, v] of [['startsOn', body.startsOn], ['endsOn', body.endsOn]] as const) {
+      if (v !== undefined && v !== null && v !== '' && (typeof v !== 'string' || !isIsoDay(v))) {
+        throw new UnprocessableEntityException({
+          code: 'validation_failed',
+          message: '날짜 형식이 올바르지 않습니다.',
+          detail: `${k === 'startsOn' ? '시작' : '종료'}일은 YYYY-MM-DD 로 적어야 합니다.`,
+        })
+      }
+    }
+    const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null)
+    const nextStart = body.startsOn !== undefined ? (body.startsOn || null) : day(epic.epicStartsOn)
+    const nextEnd = body.endsOn !== undefined ? (body.endsOn || null) : day(epic.epicEndsOn)
+    if (datesOutOfOrder(nextStart, nextEnd)) {
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: DATE_ORDER_MESSAGE,
+        detail: DATE_ORDER_MESSAGE,
+      })
+    }
+
     let dod = body.dod
     if (dod !== undefined && !Array.isArray(dod)) {
       if (typeof dod === 'string' && (dod as string).trim()) {
@@ -330,12 +358,14 @@ export class EpicService {
       deps,
     }
 
+    const releaseMarkers = await this.releaseMarkers(epic)
+
     if (children.length === 0) {
       return {
         ...base,
         progress: null, // 하위 0건은 «없음» — 0%로 안 그려진다
         delay: false,
-        releaseMarkers: [],
+        releaseMarkers,
       }
     }
 
@@ -346,17 +376,12 @@ export class EpicService {
       : []
     const doneStatusIds = new Set(statuses.filter((s) => s.category === 'done').map((s) => s.id))
 
-    const total = children.length
-    const done = children.filter((c: any) => c.statusId && doneStatusIds.has(c.statusId)).length
-    const sizeTotal = children.reduce((sum: number, c: any) => sum + (c.size ?? 0), 0)
-    const sizeDone = children.filter((c: any) => c.statusId && doneStatusIds.has(c.statusId)).reduce((sum: number, c: any) => sum + (c.size ?? 0), 0)
-
-    const progress = {
-      done,
-      total,
-      size: sizeTotal > 0 ? Math.round((sizeDone / sizeTotal) * 100) : 0,
-      category: done === total ? 'done' : done > 0 ? 'doing' : 'todo',
-    }
+    // 건수·크기 두 기준을 함께 낸다 — 화면이 기준을 바꿔도 다시 묻지 않는다(§4-9).
+    const progress = epicProgress(children.map((c: any) => ({
+      size: c.size ?? null,
+      done: !!c.statusId && doneStatusIds.has(c.statusId),
+    })))
+    const { done, total } = progress
 
     // 지연 판정 — 경과율 − 진척 > 25%p
     let delay = false
@@ -373,26 +398,50 @@ export class EpicService {
       }
     }
 
-    // 릴리스 마커 — 에픽 기간 내 릴리스
-    const releaseMarkers: Array<{ id: string; name: string; date: string }> = []
-    if (epic.epicStartsOn && epic.epicEndsOn) {
-      const releases = await this.prisma.releaseVersion.findMany({
-        where: {
-          projectId: epic.projectId,
-          releasedAt: { gte: epic.epicStartsOn, lte: epic.epicEndsOn },
-        },
-        select: { id: true, name: true, releasedAt: true },
-      })
-      releaseMarkers.push(...releases.map((r) => ({
-        id: r.id,
-        name: r.name,
-        date: r.releasedAt ? r.releasedAt.toISOString().slice(0, 10) : '',
-      })))
-    }
-
     // **버전을 함께 준다.** 없으면 화면이 낙관적 잠금을 걸 수 없어
     // 어떤 편집이든 «다른 사람이 먼저 고쳤습니다» 로 튕긴다.
     return { ...base, progress, delay, releaseMarkers }
+  }
+
+  /**
+   * 릴리스 마커 — 에픽 기간 안에 **예정일**(`dueOn`)이 있는 릴리스. 이미 낸 것은 낸 날로 잰다.
+   *
+   * 예전에는 낸 날(`releasedAt`)만 봐서 계획 중인 릴리스는 마커가 될 수 없었다 — 기획서 §4-13 은
+   * «릴리스 예정일»이다. 또 하위 이슈가 없는 에픽은 마커를 아예 안 셌다(하위 유무와 상관없는 사실이다).
+   */
+  private async releaseMarkers(epic: any): Promise<Array<{ id: string; name: string; date: string }>> {
+    if (!epic.epicStartsOn || !epic.epicEndsOn) return []
+    const within = { gte: epic.epicStartsOn, lte: epic.epicEndsOn }
+    const releases = await this.prisma.releaseVersion.findMany({
+      where: { projectId: epic.projectId, OR: [{ dueOn: within }, { dueOn: null, releasedAt: within }] },
+      select: { id: true, name: true, dueOn: true, releasedAt: true },
+    })
+    return releases
+      .map((r) => ({ id: r.id, name: r.name, date: (r.dueOn ?? r.releasedAt)?.toISOString().slice(0, 10) ?? '' }))
+      .filter((r) => r.date !== '')
+  }
+
+  /**
+   * `GET /api/epics/:id/docs` — «이 에픽의 문서»(기획서 §4-31, `knowledge` 역방향).
+   *
+   * 범위는 AI 가 이 에픽에서 읽는 것과 **같은 한 벌**(`docScopeWhere` — 이 에픽 + 전체 공통의 승인본)이다.
+   * 여기서 따로 조건을 적으면 «목록에는 있는데 AI 는 안 읽는» 문서가 생기고, 그 차이는 화면에서 설명되지 않는다.
+   * 승인본이 없는 개인 문서는 나오지 않는다 — 제목도 남의 것이다.
+   */
+  async docs(epicId: string): Promise<Array<{ id: string; title: string; scope: 'epic' | 'common'; updatedAt: string }>> {
+    const epic = await this.prisma.issue.findUnique({ where: { id: epicId }, select: { level: true } })
+    if (!epic || epic.level !== 'epic') {
+      throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+    }
+    const rows = await this.prisma.doc.findMany({
+      where: docScopeWhere(epicId) as never,
+      select: { id: true, title: true, epicId: true, updatedAt: true },
+      orderBy: { updatedAt: 'desc' },
+    })
+    // 이 에픽의 것이 먼저, 전체 공통이 뒤 — 같은 갈래 안에서는 최근에 고친 것부터.
+    return rows
+      .map((d) => ({ id: d.id, title: d.title, scope: (d.epicId ? 'epic' : 'common') as 'epic' | 'common', updatedAt: d.updatedAt.toISOString() }))
+      .sort((a, b) => Number(a.scope === 'common') - Number(b.scope === 'common'))
   }
 
   /** 다음 이슈 키 생성 — WGL-142 */

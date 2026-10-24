@@ -56,6 +56,7 @@ export const ErrorCode = z.enum([
   'target_gone',          // 대상이 사라졌습니다.
   'validation_failed',    // 입력을 확인해 주세요.
   'tool_failed',          // MCP 도구가 실패했습니다 — 사유는 detail 로.
+  'already_settled',      // 이미 처리된 요청입니다. (남이 먼저 승인·반려했다 — 줄은 서버가 닫았다)
 ])
 export type ErrorCode = z.infer<typeof ErrorCode>
 
@@ -77,6 +78,7 @@ export const ERROR_MESSAGE: Readonly<Record<ErrorCode, string>> = Object.freeze(
   target_gone: '대상이 사라졌습니다.',
   validation_failed: '입력을 확인해 주세요.',
   tool_failed: 'MCP 도구가 답하지 못했습니다.',
+  already_settled: '이미 처리된 요청입니다.',
 })
 
 export const ApiError = z

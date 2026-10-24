@@ -64,7 +64,8 @@ export class InboxService {
     if (!reason || reason.trim().length === 0) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '반려 사유를 입력해 주세요.',
+        // 화면(`today` §7 «반려 사유 필수»)과 같은 문장 — 화면이 먼저 막지만, 주소로 부르면 여기서 막힌다.
+        message: '반려 사유를 적어야 합니다.',
       })
     }
 

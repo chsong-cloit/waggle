@@ -7,6 +7,8 @@ import { AttachmentService } from './attachment.service.js'
 import { RunService } from '../llm/run.service.js'
 import { PrismaService } from '../../prisma.service.js'
 import { resolveGround, IMAGE_KIND } from '../llm/grounding.js'
+import { AuthService } from '../auth/auth.service.js'
+import { assertMay } from './issue-permission.js'
 
 /**
  * 없는 것과 **볼 수 없는 것**은 같은 404 다 — 남의 실행이 있다는 사실도 새지 않게
@@ -27,6 +29,8 @@ export class EpicAiController {
     private readonly runs: RunService,
     private readonly prisma: PrismaService,
     private readonly attachments: AttachmentService,
+    /** 권한 스킴 판정 — `/me` 의 `permissions` 와 같은 함수(A-13.1). */
+    private readonly auth: AuthService,
   ) {}
 
   /** `GET /api/epics/:id/draft/eligibility` — 팀 문서 0건 판정 */
@@ -74,6 +78,9 @@ export class EpicAiController {
     },
   ) {
     const actorId = (req as any).userId as string
+    // 고른 후보를 만드는 것은 이슈를 만드는 일이다 — 손으로 등록하는 길과 같은 칸(`issue_create`), 그 에픽의 프로젝트 표.
+    const epic = await this.prisma.issue.findUnique({ where: { id: body?.epicId ?? '' }, select: { projectId: true } })
+    await assertMay(this.auth, actorId, 'issue_create', epic?.projectId)
     return this.epicAi.bulkCreate(body.epicId, body.items, body.runId, actorId)
   }
 
@@ -81,6 +88,8 @@ export class EpicAiController {
   @Post('issues/bulk/undo')
   @HttpCode(204)
   async undo(@Req() req: FastifyRequest, @Body() body: { undoToken: string }) {
+    // 되돌리기는 방금 만든 것을 거두는 «만들기»의 끝이다 — 만들 수 있던 사람만, 만든 그 사람만(서비스가 본다).
+    await assertMay(this.auth, (req as any).userId as string, 'issue_create')
     await this.epicAi.undo(body.undoToken, (req as any).userId as string)
   }
 

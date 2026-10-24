@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException } from '@nestjs/common'
 import { ulid } from 'ulid'
-import type { SkillImportOutcome, SkillImportRequest, SkillImportResult, SkillStepInput } from '@waggle/contracts'
+import type { SkillDistributionRow, SkillImportOutcome, SkillImportRequest, SkillImportResult, SkillStepInput } from '@waggle/contracts'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
 import { AuditService } from '../safety/audit.service.js'
@@ -284,6 +284,79 @@ export class SkillService {
         detail: { name: skill.name, ownerId: skill.ownerId, publishedBy: skill.publishedBy },
       }, tx)
       return out
+    })
+  }
+
+  /**
+   * `GET /api/skills/distribution` — 조직 설정의 배포 화면(관리자만).
+   *
+   * 목록(`list`)은 «배포된 것 + 내 것» 이라 관리자에게 **팀원이 만든 절차**가 후보로 올라오지 않았다
+   * (기획서 admin §6 «배포 후보 = 개인 소유 중 공유 가능한 것»). 여기는 전부를 준다 — 내려서 주인 없이
+   * 남은 함께 실려 온 스킬도 다시 배포할 수 있게 후보에 선다.
+   *
+   * 남의 개인 스킬의 **본문·프롬프트는 주지 않는다** — 배포를 정하는 데 필요한 이름·설명·단계 제목만.
+   * 상세(`get`)의 «남의 개인 스킬은 없는 것이다» 규칙(`canSee`)은 그대로다.
+   */
+  async distribution(userRole: string): Promise<SkillDistributionRow[]> {
+    if (userRole !== 'admin') throw new ForbiddenException({ code: 'forbidden', message: '관리자만 볼 수 있습니다.' })
+    const skills = await this.prisma.skill.findMany({
+      select: { id: true, name: true, descript: true, published: true, ownerId: true, origin: true, createdAt: true },
+      orderBy: { name: 'asc' },
+    })
+    if (skills.length === 0) return []
+    const ids = skills.map((s) => s.id)
+
+    // 판 — 실행 수는 모든 판을 세고, 단계 제목은 최신 판(`get` 과 같은 기준: seq 가 가장 큰 것)에서 꺼낸다.
+    const versions = await this.prisma.skillVersion.findMany({
+      where: { skillId: { in: ids } },
+      select: { id: true, skillId: true, seq: true },
+    })
+    const skillOfVersion = new Map(versions.map((v) => [v.id, v.skillId]))
+    const latestOf = new Map<string, { id: string; seq: number }>()
+    for (const v of versions) {
+      const cur = latestOf.get(v.skillId)
+      if (!cur || v.seq > cur.seq) latestOf.set(v.skillId, { id: v.id, seq: v.seq })
+    }
+    const latest = latestOf.size === 0 ? [] : await this.prisma.skillVersion.findMany({
+      where: { id: { in: [...latestOf.values()].map((v) => v.id) } },
+      select: { skillId: true, steps: true },
+    })
+    const stepsOf = new Map(latest.map((v) => [v.skillId, stepList(v.steps).map((st) => ({ title: typeof st.title === 'string' ? st.title : '' }))]))
+
+    // 실행 수 — 실행 이력이 가리키는 판(`Run.skillVersionId`)을 스킬로 모은다.
+    const runs = versions.length === 0 ? [] : await this.prisma.run.groupBy({
+      by: ['skillVersionId'],
+      where: { skillVersionId: { in: versions.map((v) => v.id) } },
+      _count: { _all: true },
+    })
+    const runCount = new Map<string, number>()
+    for (const r of runs) {
+      const skillId = r.skillVersionId ? skillOfVersion.get(r.skillVersionId) : undefined
+      if (skillId) runCount.set(skillId, (runCount.get(skillId) ?? 0) + r._count._all)
+    }
+
+    // 배포일 — 마지막 «스킬 배포» 기록. 기록이 없고 주인도 없으면(함께 실려 와 처음부터 공통) 만든 시각.
+    const publishedIds = skills.filter((s) => s.published).map((s) => s.id)
+    const publishedLog = publishedIds.length === 0 ? [] : await this.prisma.auditEvent.groupBy({
+      by: ['targetId'],
+      where: { action: 'skill.published', targetKind: 'skill', targetId: { in: publishedIds } },
+      _max: { createdAt: true },
+    })
+    const publishedAtOf = new Map(publishedLog.map((p) => [p.targetId, p._max.createdAt]))
+
+    return skills.map((s) => {
+      const at = s.published ? (publishedAtOf.get(s.id) ?? (s.ownerId === null ? s.createdAt : null)) : null
+      return {
+        id: s.id,
+        name: s.name,
+        descript: s.descript,
+        published: s.published,
+        ownerId: s.ownerId,
+        origin: s.origin,
+        publishedAt: at ? at.toISOString() : null,
+        runCount: runCount.get(s.id) ?? 0,
+        steps: stepsOf.get(s.id) ?? [],
+      }
     })
   }
 

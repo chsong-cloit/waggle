@@ -7,8 +7,8 @@ import bcrypt from 'bcryptjs'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
-import type { User, Landing } from '@waggle/contracts'
-import { normalizePermissionGrants } from '@waggle/contracts'
+import type { User, Landing, PermissionAction } from '@waggle/contracts'
+import { normalizePermissionGrants, DEFAULT_PERMISSION_GRANTS } from '@waggle/contracts'
 import { currentProjectId } from '../../current-project.js'
 import { AuditService } from '../safety/audit.service.js'
 import { LoginThrottle } from './login-throttle.js'
@@ -291,16 +291,33 @@ export class AuthService {
     }
   }
 
-  /** 권한 스킴에서 역할에 따른 허용 행위 목록 */
-  private async resolvePermissions(_userId: string, role: string): Promise<string[]> {
+  /**
+   * **이 사람이 이 행위를 할 수 있나** — 권한 스킴으로 판정한다(A-13.1).
+   *
+   * `/me` 의 `permissions` 와 **같은 함수**(`resolvePermissions`)로 읽는다. 화면이 버튼을 감추는 근거와
+   * 서버가 막는 근거가 다른 표를 보면, 버튼은 없는데 주소로는 되거나 그 반대가 된다.
+   * 역할·활성 상태는 요청마다 DB 에서 읽는다(세션에 실어 두면 역할을 내려도 옛 역할로 한다).
+   */
+  async can(userId: string | undefined, action: PermissionAction, projectId?: string): Promise<boolean> {
+    if (!userId) return false
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true, active: true } })
+    if (!user?.active) return false
+    const perms = await this.resolvePermissions(userId, user.role, projectId)
+    return perms.includes('*') || perms.includes(action)
+  }
+
+  /** 권한 스킴에서 역할에 따른 허용 행위 목록. `projectId` 가 없으면 「현재 프로젝트」의 표다. */
+  private async resolvePermissions(_userId: string, role: string, forProject?: string): Promise<string[]> {
     // 「현재 프로젝트」의 표를 읽는다 — 조건 없는 findFirst 는 아무 프로젝트의 표나 집었다.
-    const projectId = await currentProjectId(this.prisma)
+    const projectId = forProject || await currentProjectId(this.prisma)
     const scheme = projectId ? await this.prisma.permissionScheme.findUnique({ where: { projectId } }) : null
     if (!scheme) {
-      // 스킴이 없으면 역할 기본값
+      // 스킴이 없으면 역할 기본값 — 스킴 기본표(`DEFAULT_PERMISSION_GRANTS`)와 같은 출처다. 따로 적어 두면
+      // 어긋난다(실제로 팀장에게 «릴리스 관리» 가 빠져 있었다).
       if (role === 'admin') return ['*']
-      if (role === 'lead') return ['issue_create', 'issue_edit', 'issue_transition', 'sprint_manage', 'workflow_edit']
-      return ['issue_create', 'issue_edit', 'issue_transition']
+      return Object.entries(DEFAULT_PERMISSION_GRANTS)
+        .filter(([, roles]) => (roles as readonly string[]).includes(role))
+        .map(([action]) => action)
     }
 
     // 옛 모양(역할 → 점형 행위)으로 저장된 표도 있다 — 권한 탭이 고쳐 쓰기 전까지는

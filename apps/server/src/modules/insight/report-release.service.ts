@@ -1,7 +1,9 @@
-import { Injectable, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common'
+import { BadRequestException, Injectable, NotFoundException, ConflictException, ForbiddenException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { josa } from '@waggle/contracts'
+import { periodRange } from './period.js'
+import { reportTable, toCsv } from './report-csv.js'
 
 /**
  * 리포트·릴리스 서비스 — T-A1~T-A5(R-66~R-72).
@@ -22,14 +24,26 @@ export class ReportReleaseService {
     })
   }
 
+  /**
+   * 그 릴리스가 속한 프로젝트 — 릴리스 id 로 오는 길의 권한 판정(`release_manage`)이 그 프로젝트의 표를 본다.
+   * 없는 릴리스는 404 — 권한 판정 전에 없다고 말한다.
+   */
+  async releaseProjectId(releaseId: string): Promise<string> {
+    const r = await this.prisma.releaseVersion.findUnique({ where: { id: releaseId }, select: { projectId: true } })
+    if (!r) throw new NotFoundException({ code: 'target_gone', message: '릴리스를 찾을 수 없습니다.' })
+    return r.projectId
+  }
+
   /** `POST /api/projects/:id/releases` — 릴리스 생성 */
-  async createRelease(projectId: string, body: { name: string; dueOn?: string; notes?: string }) {
+  async createRelease(projectId: string, body: { name?: string; dueOn?: string; notes?: string }) {
+    const name = typeof body?.name === 'string' ? body.name.trim() : ''
+    if (!name) throw new UnprocessableEntityException({ code: 'validation_failed', message: '릴리스 이름을 입력하세요.' })
     try {
       return await this.prisma.releaseVersion.create({
         data: {
           id: ulid(),
           projectId,
-          name: body.name,
+          name,
           dueOn: body.dueOn ? new Date(body.dueOn) : null,
           notes: body.notes ?? '',
         },
@@ -100,7 +114,8 @@ export class ReportReleaseService {
     if (kind === 'epic') return this.epicProgress(projectId, params.epicId)
     if (kind === 'version') return this.versionBurndown(projectId)
     if (kind === 'sprint') return this.sprintComparison(projectId)
-    throw new Error(`알 수 없는 리포트 종류: ${kind}`)
+    // 고칠 수 있는 입력 실수다 — 500(서버 고장)으로 보이지 않게 422 로 말한다.
+    throw new UnprocessableEntityException({ code: 'validation_failed', message: `알 수 없는 리포트 종류입니다: ${kind}` })
   }
 
   /**
@@ -188,9 +203,12 @@ export class ReportReleaseService {
    *
    * 문장마다 근거가 붙는다 — 근거 없는 문장은 만들지 않는다.
    */
-  async retroDraft(_projectId: string, sprintId: string, _userId: string) {
-    const sprint = await this.prisma.sprint.findUnique({ where: { id: sprintId } })
-    if (!sprint) throw new NotFoundException({ code: 'target_gone', message: '스프린트를 찾을 수 없습니다.' })
+  async retroDraft(projectId: string, sprintId: string, _userId: string) {
+    // 고른 프로젝트의 스프린트만 — 다른 프로젝트의 스프린트 id 로 그 팀의 회고를 읽지 않게.
+    const sprint = sprintId ? await this.prisma.sprint.findUnique({ where: { id: sprintId } }) : null
+    if (!sprint || (projectId && sprint.projectId !== projectId)) {
+      throw new NotFoundException({ code: 'target_gone', message: '스프린트를 찾을 수 없습니다.' })
+    }
 
     const [issues, doneStatuses] = await Promise.all([
       this.prisma.issue.findMany({
@@ -275,12 +293,16 @@ export class ReportReleaseService {
     }
   }
 
-  /** `POST /api/reports/:kind/export` — 지표 내보내기 (CSV) */
-  async exportReport(projectId: string, kind: string, _params: any) {
-    const data = await this.getReport(projectId, kind, _params)
-    // CSV 변환 (단순화)
-    const csv = this.toCsv(data)
-    return { kind, csv }
+  /**
+   * `POST /api/reports/:kind/export` — 지표 내보내기 (CSV).
+   *
+   * **화면의 표와 같은 열**로 낸다(`reportTable`). 예전에는 배열만 CSV 로 바꾸고 객체는
+   * `JSON.stringify` 했는데, 지표 응답은 전부 객체라 «.csv» 이름으로 JSON 한 줄이 내려갔다 —
+   * 표 프로그램에서 열면 칸 하나였다. 엑셀이 한글을 읽게 하는 BOM 은 화면이 파일로 만들 때 붙인다.
+   */
+  async exportReport(projectId: string, kind: string, params: { sprintId?: string; epicId?: string; componentId?: string }) {
+    const data = await this.getReport(projectId, kind, params)
+    return { kind, csv: toCsv(reportTable(data)) }
   }
 
 
@@ -326,18 +348,17 @@ export class ReportReleaseService {
       throw new ForbiddenException({ code: 'forbidden', message: '팀장 이상만 조회할 수 있습니다.' })
     }
 
+    const period = periodRange(params.from, params.to)
+    if (!period) throw new BadRequestException({ code: 'validation_failed', message: '기간을 날짜로 읽을 수 없습니다.' })
     const where: any = {}
-    if (params.from || params.to) {
-      where.createdAt = {}
-      if (params.from) where.createdAt.gte = new Date(params.from)
-      if (params.to) where.createdAt.lte = new Date(params.to)
-    }
+    if (period.range) where.createdAt = period.range
     if (params.actor) where.actorId = params.actor
     if (params.action) where.action = params.action
 
     return this.prisma.auditEvent.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      // 같은 시각이면 id 로 — 한 트랜잭션에서 적힌 기록은 시각이 같다.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 200,
       select: { id: true, actorKind: true, actorId: true, action: true, targetKind: true, targetId: true, detail: true, createdAt: true },
     })
@@ -572,17 +593,6 @@ export class ReportReleaseService {
       }
     }))
     return { kind: 'sprint', sprints }
-  }
-
-  private toCsv(data: any): string {
-    if (Array.isArray(data)) {
-      if (data.length === 0) return ''
-      const keys = Object.keys(data[0])
-      const header = keys.join(',')
-      const rows = data.map((row) => keys.map((k) => String(row[k] ?? '')).join(','))
-      return [header, ...rows].join('\n')
-    }
-    return JSON.stringify(data)
   }
 
 }

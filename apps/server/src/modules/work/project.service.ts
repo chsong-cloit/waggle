@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, ConflictException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
-import { DEFAULT_PERMISSION_GRANTS, PROJECT_KEY_RE } from '@waggle/contracts'
+import { DEFAULT_NOTIFICATION_ROUTES, DEFAULT_PERMISSION_GRANTS, PROJECT_KEY_RE } from '@waggle/contracts'
 import { AuditService } from '../safety/audit.service.js'
 
 /**
@@ -185,15 +185,14 @@ export class ProjectService {
             ),
           },
         })
+        // 알림 스킴도 contracts 의 표 하나에서 — 예전에는 여기만 `assigned`·`comment_added` 같은 옛 이름을 넣어서
+        // 알림 탭 표(`issue.assigned` …)에서 꺼져 보였다(UI 시험 2026-10-24).
         await tx.notificationScheme.create({
           data: {
             id: ulid(), projectId,
-            routes: {
-              mentioned: ['assignee'],
-              assigned: ['assignee'],
-              transitioned: ['watchers'],
-              comment_added: ['watchers', 'assignee'],
-            },
+            routes: Object.fromEntries(
+              Object.entries(DEFAULT_NOTIFICATION_ROUTES).map(([event, who]) => [event, [...who]]),
+            ),
           },
         })
         await this.audit.record({
@@ -252,8 +251,9 @@ export class ProjectService {
    * `PATCH /api/projects/:id/issue-types/:typeId` — 이름·아이콘·사용 여부.
    * **쓰이고 있는 타입은 끄지 못한다.** 끄면 그 이슈들이 무슨 타입인지 말할 수 없다.
    */
-  async patchIssueType(typeId: string, body: { name?: string; icon?: string; active?: boolean; level?: string }) {
-    const def = await this.prisma.issueTypeDef.findUnique({ where: { id: typeId } })
+  async patchIssueType(projectId: string, typeId: string, body: { name?: string; icon?: string; active?: boolean; level?: string }) {
+    // 이 프로젝트의 타입만 찾는다 — 주소의 프로젝트와 다른 프로젝트의 타입을 고치지 않는다.
+    const def = await this.prisma.issueTypeDef.findFirst({ where: { id: typeId, projectId } })
     if (!def) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
     if (body.active === false) {
@@ -281,8 +281,15 @@ export class ProjectService {
     })
   }
 
+  /** 이 프로젝트의 컴포넌트인가 — 없거나 다른 프로젝트의 것이면 404 `target_gone`. */
+  private async mustHaveComponent(projectId: string, componentId: string): Promise<void> {
+    const c = await this.prisma.component.findFirst({ where: { id: componentId, projectId }, select: { id: true } })
+    if (!c) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
+  }
+
   /** `PATCH /api/projects/:id/components/:componentId` */
-  async patchComponent(componentId: string, body: { name?: string; descript?: string; defaultAssignee?: string | null }) {
+  async patchComponent(projectId: string, componentId: string, body: { name?: string; descript?: string; defaultAssignee?: string | null }) {
+    await this.mustHaveComponent(projectId, componentId)
     try {
       return await this.prisma.component.update({
         where: { id: componentId },
@@ -299,8 +306,12 @@ export class ProjectService {
   /**
    * `DELETE /api/projects/:id/components/:componentId`
    * 붙어 있는 이슈가 있으면 지우지 않는다 — 이슈의 «어느 구획인지»가 조용히 사라진다.
+   *
+   * 없는 id 는 404 `target_gone` 이다. 예전에는 `delete` 가 P2025 를 던져 500 으로 떨어졌다 —
+   * 두 사람이 같은 컴포넌트를 거의 같이 지우면 늦은 쪽이 «서버에서 처리하지 못했습니다» 를 봤다.
    */
-  async removeComponent(componentId: string) {
+  async removeComponent(projectId: string, componentId: string) {
+    await this.mustHaveComponent(projectId, componentId)
     const used = await this.prisma.issueComponent.count({ where: { componentId } })
     if (used > 0) {
       throw new UnprocessableEntityException({
@@ -309,7 +320,9 @@ export class ProjectService {
         detail: `이 컴포넌트를 쓰는 이슈가 ${used}건 있습니다. 먼저 떼어 내야 지울 수 있습니다.`,
       })
     }
-    await this.prisma.component.delete({ where: { id: componentId } })
+    // 확인과 삭제 사이에 남이 먼저 지웠으면 0 건이다 — 그것도 «대상이 사라졌습니다».
+    const r = await this.prisma.component.deleteMany({ where: { id: componentId, projectId } })
+    if (r.count === 0) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     return { id: componentId }
   }
 

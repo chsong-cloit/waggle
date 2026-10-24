@@ -1,7 +1,8 @@
-import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { josa } from '@waggle/contracts'
+import { canEditEvent, EVENT_EDIT_DENIED } from './event-access.js'
 
 /** 하루 — 날짜만 받은 구간 끝을 «그날 끝까지»로 넓힐 때 쓴다. */
 const DAY_MS = 86_400_000
@@ -35,8 +36,14 @@ function isSynthetic(id: string): boolean {
 export class CalendarService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /api/calendar?from=&to=` — 캘린더 이벤트 */
-  async list(params: { from?: string; to?: string }) {
+  /**
+   * `GET /api/calendar?from=&to=` — 캘린더 이벤트.
+   *
+   * `from`·`to` 는 날짜(`YYYY-MM-DD`, UTC 로 읽는다) 또는 시각(ISO)이다. 화면은 **보는 사람의
+   * 하루 경계**를 시각으로 보낸다 — 날짜로 보내면 서버가 UTC 자정으로 잘라 한국 오전 일정이 앞 칸에 빠진다.
+   * 팀 일정마다 `canEdit`(이 사람이 고칠 수 있나)을 붙인다 — 화면이 규칙을 따로 짓지 않게.
+   */
+  async list(params: { from?: string; to?: string; userId?: string }) {
     const from = params.from ? parseWhen(params.from, '시작 날짜').at : null
     const toParsed = params.to ? parseWhen(params.to, '끝 날짜') : null
     // 날짜만 온 끝은 **그날 끝까지**다 — 0시로 자르면 마지막 날 낮 일정이 빠진다.
@@ -55,17 +62,26 @@ export class CalendarService {
     if (from) and.push({ OR: [{ endsAt: { gte: from } }, { endsAt: null, startsAt: { gte: from } }] })
     const where = and.length > 0 ? { AND: and } : {}
 
-    const [events, sprints, issues] = await Promise.all([
+    const [events, sprints, issues, actor] = await Promise.all([
       this.prisma.calendarEvent.findMany({ where, orderBy: { startsAt: 'asc' } }),
       // T-C2: 스프린트 이벤트 자동 등록
       this.prisma.sprint.findMany({
         where: { state: { in: ['active', 'planned'] } },
       }),
-      // T-C3: 이슈 기간 레이어
-      this.prisma.issue.findMany({
-        where: { archived: false, OR: [{ startsOn: { not: null } }, { dueOn: { not: null } }] },
-        select: { id: true, key: true, title: true, startsOn: true, dueOn: true },
-      }),
+      /*
+        T-C3: **내** 이슈 기간 레이어 — 담당 = 나.
+
+        겹 이름이 «내 이슈 기간»(SURFACES §3.16 «내 이슈 마감 레이어»)인데 예전에는 기간이 있는
+        이슈를 **전부** 줬다. 팀이 커지면 남의 이슈로 칸이 넘쳐(«+N건») 내 이슈가 가려졌다.
+        누가 보는지 모르면 «내 것»을 고를 수 없다 — 사람이 없으면 이 겹은 비어 있다.
+      */
+      params.userId
+        ? this.prisma.issue.findMany({
+            where: { archived: false, assigneeId: params.userId, OR: [{ startsOn: { not: null } }, { dueOn: { not: null } }] },
+            select: { id: true, key: true, title: true, startsOn: true, dueOn: true },
+          })
+        : Promise.resolve([]),
+      this.actor(params.userId),
     ])
 
     // 스프린트를 캘린더 이벤트로 변환
@@ -84,12 +100,14 @@ export class CalendarService {
       kind: 'issue',
       title: i.key,
       subtitle: i.title,
-      startsAt: i.startsOn,
+      // 마감만 있는 이슈도 그 날에 선다 — 시작이 비었다고 `null` 로 내면 «내 이슈 마감 레이어»에서 사라진다.
+      startsAt: i.startsOn ?? i.dueOn,
       endsAt: i.dueOn ?? i.startsOn,
       source: 'auto',
     }))
 
-    return [...events, ...sprintEvents, ...issueEvents]
+    const teamEvents = events.map((e) => ({ ...e, canEdit: canEditEvent(e, actor) }))
+    return [...teamEvents, ...sprintEvents, ...issueEvents]
   }
 
   /** `POST /api/calendar/events` — 캘린더 이벤트 생성 */
@@ -115,9 +133,10 @@ export class CalendarService {
     })
   }
 
-  /** `PATCH /api/calendar/events/:id` — 캘린더 이벤트 수정 */
-  async updateEvent(id: string, body: { title?: string; startsAt?: string; endsAt?: string; description?: string }) {
+  /** `PATCH /api/calendar/events/:id` — 캘린더 이벤트 수정 (만든 사람 · 팀장 · 관리자) */
+  async updateEvent(id: string, body: { title?: string; startsAt?: string; endsAt?: string; description?: string }, actorId?: string) {
     const existing = await this.stored(id)
+    await this.assertCanEdit(existing, actorId)
 
     const data: Record<string, unknown> = {}
     if (body.title !== undefined) {
@@ -138,18 +157,18 @@ export class CalendarService {
     return this.prisma.calendarEvent.update({ where: { id }, data })
   }
 
-  /** `DELETE /api/calendar/events/:id` — 캘린더 이벤트 삭제 */
-  async removeEvent(id: string) {
-    await this.stored(id)
+  /** `DELETE /api/calendar/events/:id` — 캘린더 이벤트 삭제 (만든 사람 · 팀장 · 관리자) */
+  async removeEvent(id: string, actorId?: string) {
+    await this.assertCanEdit(await this.stored(id), actorId)
     await this.prisma.calendarEvent.delete({ where: { id } })
     return { id }
   }
 
   // ===== P8: 캘린더 추가 =====
 
-  /** `POST /api/calendar/events/:id/links` — 일정↔이슈 연결 */
-  async linkIssue(eventId: string, issueId: string) {
-    await this.stored(eventId)
+  /** `POST /api/calendar/events/:id/links` — 일정↔이슈 연결. 일정을 고치는 일이다 — 같은 사람만. */
+  async linkIssue(eventId: string, issueId: string, actorId?: string) {
+    await this.assertCanEdit(await this.stored(eventId), actorId)
     // 없는 이슈에 잇는 연결은 이슈 상세의 «관련 일정»에 영영 안 뜨는 줄이 된다.
     const issue = typeof issueId === 'string' && issueId
       ? await this.prisma.issue.findUnique({ where: { id: issueId }, select: { archived: true } })
@@ -169,6 +188,21 @@ export class CalendarService {
       if (e?.code === 'P2002') throw new ConflictException({ code: 'conflict', message: '이미 연결된 이슈입니다.' })
       throw e
     }
+  }
+
+  /**
+   * 요청한 사람 — 역할은 **요청마다 DB 에서** 읽는다. 세션에 실어 두면 역할을 내려도 다시
+   * 로그인할 때까지 옛 역할로 남의 일정을 고친다(`work/guards.ts` 의 `assertLeadOrAdmin` 과 같은 방식).
+   */
+  private async actor(userId?: string): Promise<{ id: string; role: string | null } | null> {
+    if (!userId) return null
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true, active: true } })
+    return user?.active ? { id: user.id, role: user.role } : null
+  }
+
+  private async assertCanEdit(event: { createdBy: string | null }, actorId?: string): Promise<void> {
+    if (canEditEvent(event, await this.actor(actorId))) return
+    throw new ForbiddenException({ code: 'forbidden', message: EVENT_EDIT_DENIED })
   }
 
   /**

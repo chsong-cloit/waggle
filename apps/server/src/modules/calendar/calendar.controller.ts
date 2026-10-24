@@ -8,8 +8,8 @@ export class CalendarController {
   constructor(private readonly svc: CalendarService) {}
 
   @Get('calendar')
-  async list(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.svc.list({ from, to })
+  async list(@Req() req: FastifyRequest, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.svc.list({ from, to, userId: (req as any).userId as string })
   }
 
   @Post('calendar/events')
@@ -17,21 +17,22 @@ export class CalendarController {
     return this.svc.createEvent(body, (req as any).userId as string)
   }
 
+  /** 만든 사람 · 팀장 · 관리자만 — 아니면 403 (`CalendarService.canEditEvent`) */
   @Patch('calendar/events/:id')
-  async updateEvent(@Param('id') id: string, @Body() body: any) {
-    return this.svc.updateEvent(id, body ?? {})
+  async updateEvent(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    return this.svc.updateEvent(id, body ?? {}, (req as any).userId as string)
   }
 
   @Delete('calendar/events/:id')
-  async removeEvent(@Param('id') id: string) {
-    return this.svc.removeEvent(id)
+  async removeEvent(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.svc.removeEvent(id, (req as any).userId as string)
   }
 
   // ===== P8: 캘린더 추가 =====
 
   @Post('calendar/events/:id/links')
-  async linkEvent(@Param('id') id: string, @Body() body: { issueId: string }) {
-    return this.svc.linkIssue(id, body?.issueId)
+  async linkEvent(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { issueId: string }) {
+    return this.svc.linkIssue(id, body?.issueId, (req as any).userId as string)
   }
 
 }

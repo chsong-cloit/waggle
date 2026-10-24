@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common'
-import { ulid } from 'ulid'
+import { monotonicFactory, ulid } from 'ulid'
 import { createHash } from 'node:crypto'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
@@ -28,6 +28,15 @@ type RunWriter = Pick<PrismaService, 'run'>
 
 /** 같은 실행에 단계를 동시에 적으면 `(runId, seq)` 가 겹친다 — 몇 번까지 다시 셀지. */
 const STEP_SEQ_RETRIES = 3
+
+/**
+ * 산출물·근거 id — **같은 밀리초 안에서도 만든 순서대로 커진다.**
+ *
+ * 실행 상세는 산출물을 «만든 시각, 같으면 id» 로, 근거를 id 로 줄 세운다(`getRun`). 근거는 한
+ * 산출물의 것이 한 번에(같은 밀리초에) 만들어지고, 보통 `ulid()` 는 같은 밀리초 안의 순서를
+ * 지키지 않는다 — 그러면 id 순서는 만든 순서가 아니게 된다. 단조 생성기는 그 순서를 지킨다.
+ */
+const orderedId = monotonicFactory()
 
 /**
  * AI 실행 렀 — Run → RunStep → Artifact + Provenance(근거 필수).
@@ -220,9 +229,9 @@ export class RunService {
       throw new Error(`근거 없는 산출물은 저장하지 않는다(A-12) — kind=${kind}`)
     }
 
-    const artifactId = ulid()
+    const artifactId = orderedId()
     const rows = grounds.map((g) => ({
-      id: ulid(),
+      id: orderedId(),
       artifactId,
       kind: g.kind,
       refId: g.refId,
@@ -260,7 +269,15 @@ export class RunService {
       where: { id: runId },
       include: {
         steps: { orderBy: { seq: 'asc' } },
-        artifacts: { include: { grounds: true } },
+        /*
+          **만든 순서로.** 순서를 정하지 않으면 DB 가 읽은 차례대로 오고, 그 차례는 빈자리에 따라
+          바뀐다 — 문서 세션에서 나중에 누른 격리 실행 결과가 답 **위에** 서곤 했다. 시각이 같으면
+          id 로 가른다(`createArtifact` 의 id 는 만든 순서대로 커진다). 근거도 같은 이유로 id 순.
+        */
+        artifacts: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          include: { grounds: { orderBy: { id: 'asc' } } },
+        },
       },
     })
     if (!run) return null
@@ -643,7 +660,8 @@ export class RunService {
   async runImages(runId: string, limit: number): Promise<VisionImage[]> {
     const artifacts = await this.prisma.artifact.findMany({
       where: { runId, kind: 'sandbox_result' },
-      orderBy: { id: 'desc' },
+      // 최근 것부터 — 실행 상세와 같은 기준(만든 시각, 같으면 id)을 거꾸로.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })
     const out: VisionImage[] = []
     for (const artifact of artifacts) {

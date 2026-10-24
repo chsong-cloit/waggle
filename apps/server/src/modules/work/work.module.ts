@@ -29,6 +29,8 @@ import { AutomationModule } from '../automation/automation.module.js'
 import { StorageModule } from '../storage/storage.module.js'
 // 첨부를 붙일 때 한 번 읽어 요약을 적어 둔다 — 읽는 규칙은 거기 한 곳에 있다.
 import { AttachmentModule } from '../attachment/attachment.module.js'
+// 이슈·코멘트·스프린트 쓰기는 권한 스킴을 지난다 — `/me` 와 같은 함수(`AuthService.can`, A-13.1).
+import { AuthModule } from '../auth/auth.module.js'
 
 /**
  * v2 work 모듈 — 프로젝트·이슈·스프린트·에픽.
@@ -39,7 +41,7 @@ import { AttachmentModule } from '../attachment/attachment.module.js'
  * 3순위: 이슈 CRUD·전이·코멘트·첨부·링크·질의·저장조건·스프린트.
  */
 @Module({
-  imports: [LlmModule, InboxModule, StorageModule, AttachmentModule, AutomationModule],
+  imports: [LlmModule, InboxModule, StorageModule, AttachmentModule, AutomationModule, AuthModule],
   controllers: [
     ProjectController, EpicController, EpicAiController,
     SprintAiController, IssueController, IssueAiController, BoardAdvancedController,

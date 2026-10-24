@@ -1,6 +1,9 @@
 import { Controller, Post, Body, Param, Req, HttpCode } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
 import { SprintAiService } from './sprint-ai.service.js'
+import { AuthService } from '../auth/auth.service.js'
+import { PrismaService } from '../../prisma.service.js'
+import { assertMay } from './issue-permission.js'
 
 /**
  * 스프린트 AI 컨트롤러 — «스토리 짜기».
@@ -9,7 +12,11 @@ import { SprintAiService } from './sprint-ai.service.js'
  */
 @Controller('api')
 export class SprintAiController {
-  constructor(private readonly sprintAi: SprintAiService) {}
+  constructor(
+    private readonly sprintAi: SprintAiService,
+    private readonly auth: AuthService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /** `POST /api/sprints/:id/plan` — 스토리 후보 (생성 안 함) */
   @HttpCode(200)
@@ -31,6 +38,9 @@ export class SprintAiController {
     @Body() body: { items: Array<Record<string, any>>; runId?: string },
   ) {
     const actorId = (req as any).userId as string
+    // 담는 것은 이슈를 만드는 일이다 — 손으로 만드는 길과 같은 스킴 칸(`issue_create`)을 본다(A-13.1).
+    const sprint = await this.prisma.sprint.findUnique({ where: { id }, select: { projectId: true } })
+    await assertMay(this.auth, actorId, 'issue_create', sprint?.projectId)
     return this.sprintAi.commit(id, actorId, (body.items ?? []) as any, body.runId)
   }
 

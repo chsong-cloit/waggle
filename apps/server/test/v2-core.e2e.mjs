@@ -576,6 +576,24 @@ console.log('\n⑬ 첨부 펼치기')
     check(labels.some((l) => l.startsWith('이슈')), '이슈를 무엇을 실었는지 실행 단계에 남는다', JSON.stringify(labels))
     check(labels.some((l) => /^첨부 \d+건/.test(l)), '첨부를 무엇을 실었는지 실행 단계에 남는다', JSON.stringify(labels))
 
+    // 산출물은 **만든 순서**다 — 답 다음에, 사람이 누른 격리 실행 결과가 누른 차례대로.
+    // 순서를 정하지 않던 때는 DB 가 읽은 차례로 와서 격리 실행 결과가 답 위에 서곤 했다(4번 중 3번).
+    // 한 번 맞는 것으로는 모자라 몇 번 다시 읽는다 — 그때그때 다른 순서가 바로 그 결함이었다.
+    const sandboxed = []
+    for (const n of [1, 2]) {
+      const r = await call(tokens.member, 'POST', `/api/runs/${turn.body.runId}/sandbox`, { code: `print("order-${n}")` })
+      sandboxed.push(r.status)
+    }
+    check(sandboxed.every((x) => x === 200 || x === 201), '격리 실행을 두 번 누른다', `받은 것: ${sandboxed.join(', ')}`)
+    const shapes = []
+    for (let i = 0; i < 3; i++) {
+      const again = await call(tokens.member, 'GET', `/api/runs/${turn.body.runId}`)
+      shapes.push(JSON.stringify((again.body?.artifacts ?? []).map((a) =>
+        a.kind === 'sandbox_result' ? `sandbox:${String(a.payload?.stdout ?? '').trim()}` : a.kind)))
+    }
+    const expected = JSON.stringify(['note', 'sandbox:order-1', 'sandbox:order-2'])
+    check(shapes.every((x) => x === expected), '산출물은 만든 순서다 — 답 · 격리 실행 1 · 격리 실행 2 (몇 번 읽어도 같다)', shapes.join(' / '))
+
     // 목록 — 어느 에픽의 세션인지 이름까지 온다(세션마다 에픽을 따로 묻지 않게)
     const list = await call(tokens.member, 'GET', '/api/doc-sessions')
     const row = (list.body ?? []).find?.((s) => s.id === session.body.id)
@@ -830,6 +848,293 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   check(afterRevoke.status === 401, '끊은 토큰은 바로 401', `받은 것: ${afterRevoke.status}`)
   await call(tokens.member, 'DELETE', `/api/me/access-tokens/${readTok?.id}`)
   await call(tokens.lead, 'DELETE', `/api/me/access-tokens/${leadTok?.id}`)
+}
+
+/* ── ⑯ 프로젝트 설정 쓰기 — 팀원은 403 (A-13.1) ─────────────────────────── */
+
+console.log('\n⑯ 프로젝트 설정 쓰기 권한')
+
+{
+  /*
+   * 상태·워크플로·일반만 막혀 있고, 이슈 타입·컴포넌트·화면 배치·보드 설정·사용자 정의 필드는 팀원 토큰으로
+   * 지나갔다(UI 시험 2026-10-24 — 팀원 토큰으로 이슈 타입이 실제로 만들어졌다). 경로마다 403 을 본다.
+   * 보내는 본문은 **막히지 않아도 바뀌는 것이 없게** 고른다 — 빈 고치기 · 없는 id · 틀린 판 · 지금 배치 그대로.
+   * 소스 쪽 짝은 `settings-guard.unit.ts`.
+   */
+  const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
+  const none = '01ZZZZZZZZZZZZZZZZZZZZZZZZ'
+  const types = (await call(tokens.member, 'GET', `/api/projects/${pid}/issue-types`)).body ?? []
+  const typeKey = types[0]?.key ?? 'task'
+  const layout = (await call(tokens.member, 'GET', `/api/projects/${pid}/screens/${typeKey}`)).body?.layout ?? []
+  const project = (await call(tokens.member, 'GET', `/api/projects/${pid}`)).body
+  const statuses = (await call(tokens.member, 'GET', `/api/projects/${pid}/statuses`)).body ?? []
+  const wf = (await call(tokens.member, 'GET', `/api/projects/${pid}/workflow`)).body
+  const probes = [
+    ['POST', '/api/projects', { name: '팀원 프로젝트', key: 'GNO' }],
+    ['PATCH', `/api/projects/${pid}`, { name: project?.name, version: -1 }],
+    ['PUT', `/api/projects/${pid}/statuses`, { statuses, version: -1 }],
+    ['PUT', `/api/projects/${pid}/workflow`, { transitions: wf?.transitions ?? [] }],
+    ['POST', `/api/projects/${pid}/issue-types`, { key: `e2eno${stamp}`.slice(0, 16), name: '팀원 타입' }],
+    ['PATCH', `/api/projects/${pid}/issue-types/${types[0]?.id ?? none}`, {}],
+    ['POST', `/api/projects/${pid}/components`, { name: `팀원 컴포넌트 ${stamp}` }],
+    ['PATCH', `/api/projects/${pid}/components/${none}`, { name: '거절' }],
+    ['DELETE', `/api/projects/${pid}/components/${none}`, undefined],
+    ['PUT', `/api/projects/${pid}/screens/${typeKey}`, { layout }],
+    ['PUT', `/api/projects/${pid}/board-config`, { swimlaneBy: 'epic', wipLimits: {}, quickFilters: [], cardFields: [], version: -1 }],
+    ['POST', `/api/projects/${pid}/custom-fields`, { name: `팀원 필드 ${stamp}`, kind: 'text' }],
+    ['PATCH', `/api/projects/${pid}/custom-fields/${none}`, { name: '거절' }],
+    ['DELETE', `/api/projects/${pid}/custom-fields/${none}`, undefined],
+  ]
+  const open = []
+  for (const [method, path, body] of probes) {
+    const r = await call(tokens.member, method, path, body)
+    if (r.status !== 403 || r.body?.detail !== '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.') open.push(`${method} ${path.replace(pid, ':id')} → ${r.status}`)
+  }
+  check(open.length === 0, `팀원은 프로젝트 설정 쓰기 ${probes.length}곳 모두 403 — 같은 문구`, open.join(' · '))
+
+  // 없는 id 를 고치거나 지우면 500 이 아니라 404 target_gone (팀장 토큰)
+  const gone = []
+  for (const [method, path, body] of [
+    ['DELETE', `/api/projects/${pid}/components/${none}`, undefined],
+    ['PATCH', `/api/projects/${pid}/components/${none}`, { name: '없음' }],
+    ['DELETE', `/api/projects/${pid}/custom-fields/${none}`, undefined],
+    ['PATCH', `/api/projects/${pid}/custom-fields/${none}`, { name: '없음' }],
+    ['PATCH', `/api/projects/${pid}/issue-types/${none}`, {}],
+  ]) {
+    const r = await call(tokens.lead, method, path, body)
+    if (r.status !== 404 || r.body?.code !== 'target_gone') gone.push(`${method} ${path.replace(pid, ':id')} → ${r.status} ${r.body?.code}`)
+  }
+  check(gone.length === 0, '없는 컴포넌트 · 필드 · 타입을 고치거나 지우면 404 target_gone', gone.join(' · '))
+
+  // 알림 스킴 — 읽으면 contracts 의 이벤트 이름으로만 온다(옛 이름은 읽을 때 접힌다)
+  const scheme = await call(tokens.lead, 'GET', `/api/projects/${pid}/notification-scheme`)
+  const keys = Object.keys(scheme.body?.routes ?? {})
+  check(
+    scheme.status === 200 && keys.every((k) => /^(issue|doc|run)\./.test(k)),
+    '알림 스킴은 «issue.assigned» 같은 지금 이름으로만 온다 — 옛 이름(assigned · comment_added) 없음',
+    `받은 것: ${keys.join(' ')}`,
+  )
+
+  // 조직 설정의 배포 화면 — 관리자에게는 팀원이 만든 스킬도 후보로 온다. 관리자만.
+  const mine = await call(tokens.member, 'POST', '/api/skills', { name: `팀원 후보 ${stamp}` })
+  const dist = await call(tokens.admin, 'GET', '/api/skills/distribution')
+  check(
+    dist.status === 200 && (dist.body ?? []).some?.((s) => s.id === mine.body?.id && s.published === false && typeof s.runCount === 'number' && s.publishedAt === null),
+    '관리자의 배포 목록에 팀원이 만든 스킬이 후보로 온다 (실행 수 · 배포일 칸 포함)',
+    `받은 것: ${dist.status}`,
+  )
+  for (const who of ['lead', 'member']) {
+    const r = await call(tokens[who], 'GET', '/api/skills/distribution')
+    check(r.status === 403, `${who} 는 배포 목록을 못 본다`, `받은 것: ${r.status}`)
+  }
+  if (mine.body?.id) await call(tokens.member, 'DELETE', `/api/skills/${mine.body.id}`)
+}
+
+/* ── ⑰ 홈 · 캘린더 · 리포트 · 릴리스 (UI 시험이 잡은 결함) ───────────────────── */
+
+console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
+
+{
+  const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
+  const tag = `${stamp}-${Math.random().toString(36).slice(2, 8)}`
+  const ymdIn = (at, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+
+  // ── 남이 먼저 처리한 요청 — 422 already_settled (계약 ErrorCode · 카탈로그 문구 + 서버 사유)
+  const d = await call(tokens.member, 'POST', '/api/docs', { title: `E2E 이미 처리 ${tag}`, content: `본문 ${tag}` })
+  await call(tokens.member, 'POST', `/api/docs/${d.body?.id}/promote`)
+  const leadItem = ((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).find?.((i) => i.refId === d.body?.id)
+  await call(tokens.admin, 'POST', `/api/docs/${d.body?.id}/approve`)
+  const late = await call(tokens.lead, 'POST', `/api/inbox/${leadItem?.id}/approve`)
+  check(
+    late.status === 422 && late.body?.code === 'already_settled' && late.body?.message === '이미 처리된 요청입니다.'
+      && late.body?.detail === '이미 처리된 요청입니다. 목록에서 정리했습니다.',
+    '남이 먼저 처리한 요청을 승인하면 422 already_settled — «알 수 없는 오류» 가 아니라 계약 문구 + 서버 사유',
+    `받은 것: ${late.status} ${JSON.stringify(late.body)}`,
+  )
+
+  // ── 홈 «오늘» 은 보는 사람의 시간대로 자른다 (`?tz=`)
+  // UTC+14 의 자정은 매일 UTC 10:00, UTC−12 의 자정은 UTC 12:00 — 둘 중 먼저 오는 자정 30분 뒤의 일정은
+  // 그 시간대에는 «내일»이고 다른 시간대에는 «오늘»이다.
+  const nextUtc = (h) => { const t = new Date(); t.setUTCHours(h, 0, 0, 0); if (t <= new Date()) t.setUTCDate(t.getUTCDate() + 1); return t }
+  const east = { tz: 'Etc/GMT-14', at: nextUtc(10) }
+  const west = { tz: 'Etc/GMT+12', at: nextUtc(12) }
+  const [first, other] = east.at < west.at ? [east, west] : [west, east]
+  const ev = await call(tokens.member, 'POST', '/api/calendar/events', { title: `E2E 자정 뒤 ${tag}`, startsAt: new Date(first.at.getTime() + 30 * 60_000).toISOString() })
+  const inSchedule = async (tz) => ((await call(tokens.member, 'GET', `/api/home?tz=${encodeURIComponent(tz)}`)).body?.schedule ?? []).some((x) => x.id === ev.body?.id)
+  check(
+    !(await inSchedule(first.tz)) && (await inSchedule(other.tz)),
+    `홈 «오늘 일정» 은 tz 의 하루로 자른다 — ${first.tz} 에는 내일, ${other.tz} 에는 오늘`,
+  )
+  const unknownTz = await call(tokens.member, 'GET', '/api/home?tz=Mars/Olympus')
+  check(unknownTz.status === 200 && Array.isArray(unknownTz.body?.schedule), '모르는 시간대 이름이면 런타임 기본값으로 — 500 이 아니다', `받은 것: ${unknownTz.status}`)
+  await call(tokens.member, 'DELETE', `/api/calendar/events/${ev.body?.id}`)
+
+  // ── 마감 당일은 «마감 지남» 이 아니다 (보는 사람의 날짜끼리 견준다)
+  const memberId = (await call(tokens.member, 'GET', '/api/me')).body?.user?.id
+  const seoulToday = ymdIn(new Date(), 'Asia/Seoul')
+  const dueToday = await call(tokens.lead, 'POST', '/api/issues', { type: 'task', title: `E2E 오늘 마감 ${tag}`, assigneeId: memberId })
+  const cur = await call(tokens.lead, 'GET', `/api/issues/${dueToday.body?.id}`)
+  await call(tokens.lead, 'PATCH', `/api/issues/${dueToday.body?.id}`, { dueOn: seoulToday, version: cur.body?.version })
+  const row = ((await call(tokens.member, 'GET', '/api/home?tz=Asia/Seoul')).body?.myIssues ?? []).find((i) => i.id === dueToday.body?.id)
+  check(row && row.dueOn === seoulToday && row.overdue === false, '마감이 오늘(그 사람의 날짜)이면 «마감 지남» 이 아니다', JSON.stringify(row))
+
+  // ── 캘린더 — 만든 사람 · 팀장 · 관리자만 고친다 / «내 이슈 기간» 은 담당 = 나
+  const day = '2033-11-17'
+  const leadEv = await call(tokens.lead, 'POST', '/api/calendar/events', { title: `E2E 팀장 일정 ${tag}`, startsAt: `${day}T05:00:00.000Z` })
+  const memberEv = await call(tokens.member, 'POST', '/api/calendar/events', { title: `E2E 팀원 일정 ${tag}`, startsAt: `${day}T06:00:00.000Z` })
+  const denied = await call(tokens.member, 'PATCH', `/api/calendar/events/${leadEv.body?.id}`, { title: '가로채기' })
+  const deniedDel = await call(tokens.member, 'DELETE', `/api/calendar/events/${leadEv.body?.id}`)
+  check(
+    denied.status === 403 && denied.body?.detail === '일정은 만든 사람과 팀장·관리자만 고칠 수 있습니다.' && deniedDel.status === 403,
+    '팀원은 남이 만든 일정을 고치지도 지우지도 못한다 (403)',
+    `받은 것: ${denied.status} ${deniedDel.status}`,
+  )
+  const byLead = await call(tokens.lead, 'PATCH', `/api/calendar/events/${memberEv.body?.id}`, { title: `E2E 팀장이 고침 ${tag}` })
+  check(byLead.status === 200, '팀장은 팀원이 만든 일정도 고친다', `받은 것: ${byLead.status}`)
+  const leadUser = (await call(tokens.lead, 'GET', '/api/me')).body?.user?.id
+  const theirs = await call(tokens.lead, 'POST', '/api/issues', { type: 'task', title: `E2E 남의 기간 ${tag}`, assigneeId: leadUser })
+  const tv = await call(tokens.lead, 'GET', `/api/issues/${theirs.body?.id}`)
+  await call(tokens.lead, 'PATCH', `/api/issues/${theirs.body?.id}`, { startsOn: day, dueOn: day, version: tv.body?.version })
+  const listOf = async (who) => (await call(tokens[who], 'GET', `/api/calendar?from=${day}&to=${day}`)).body ?? []
+  const memberList = await listOf('member')
+  const leadList = await listOf('lead')
+  check(
+    memberList.find((x) => x.id === leadEv.body?.id)?.canEdit === false && memberList.find((x) => x.id === memberEv.body?.id)?.canEdit === true,
+    '캘린더 목록의 팀 일정마다 canEdit — 팀원에게 남의 일정은 false, 제 일정은 true',
+  )
+  check(
+    !memberList.some((x) => x.id === `issue:${theirs.body?.id}`) && leadList.some((x) => x.id === `issue:${theirs.body?.id}`),
+    '«내 이슈 기간» 겹은 담당 = 나 — 남에게 맡긴 이슈는 내 달력에 없다',
+  )
+  check((await call(tokens.member, 'DELETE', `/api/calendar/events/${memberEv.body?.id}`)).status === 200, '만든 사람은 제 일정을 지운다')
+  await call(tokens.lead, 'DELETE', `/api/calendar/events/${leadEv.body?.id}`)
+  for (const id of [theirs.body?.id, dueToday.body?.id]) await call(tokens.lead, 'POST', `/api/issues/${id}/archive`)
+
+  // ── 리포트 — 내보내기는 고른 스프린트의 표(CSV), 프로젝트 범위
+  const utcDay = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+  const sprint = await call(tokens.lead, 'POST', '/api/sprints', { name: `E2E 내보내기 ${tag}`, startsOn: utcDay(-2), endsOn: utcDay(5) })
+  const inSprint = await call(tokens.lead, 'POST', '/api/issues', { type: 'task', title: `E2E 내보내기 이슈 ${tag}`, sprintId: sprint.body?.id })
+  const exported = await call(tokens.member, 'POST', '/api/reports/burndown/export', { projectId: pid, sprintId: sprint.body?.id })
+  const lines = String(exported.body?.csv ?? '').split(/\r?\n/)
+  check(
+    exported.status === 201 || exported.status === 200
+      ? lines[0] === '일차,날짜,담긴 양,남은 양' && lines.some((l) => l.startsWith(`1,${utcDay(-2)},`))
+      : false,
+    '내보낸 CSV 는 화면 표의 열 이름이 첫 줄이고, 고른 스프린트의 날짜가 들어 있다 — JSON 이 아니다',
+    `받은 것: ${exported.status} ${lines.slice(0, 2).join(' / ')}`,
+  )
+  const oldShape = await call(tokens.member, 'POST', '/api/reports/burndown/export', { projectId: pid, params: { sprintId: sprint.body?.id } })
+  check(oldShape.status === 422, '내보내기 본문은 contracts ReportExportInput 하나 — 옛 모양(params)은 422', `받은 것: ${oldShape.status}`)
+  const noProject = await call(tokens.member, 'GET', `/api/reports/burndown?sprintId=${sprint.body?.id}`)
+  const withProject = await call(tokens.member, 'GET', `/api/reports/burndown?projectId=${pid}&sprintId=${sprint.body?.id}`)
+  check(
+    noProject.status === 200 && JSON.stringify(noProject.body?.points) === JSON.stringify(withProject.body?.points),
+    '지표 요청에 projectId 가 없으면 «지금 프로젝트» 로 센다 — 프로젝트 구분 없이 세지 않는다',
+  )
+  await call(tokens.lead, 'POST', `/api/issues/${inSprint.body?.id}/archive`)
+  await call(tokens.lead, 'DELETE', `/api/sprints/${sprint.body?.id}`)
+
+  // ── 릴리스 — 권한 스킴 release_manage (기본 팀장·관리자)
+  const relName = `E2E 릴리스 ${tag}`
+  const byMember = await call(tokens.member, 'POST', `/api/projects/${pid}/releases`, { name: relName })
+  check(
+    byMember.status === 403 && byMember.body?.detail === '릴리스는 팀장·관리자만 관리할 수 있습니다.',
+    '팀원은 릴리스를 만들지 못한다 (403 — release_manage)',
+    `받은 것: ${byMember.status} ${JSON.stringify(byMember.body)}`,
+  )
+  const rel = await call(tokens.lead, 'POST', `/api/projects/${pid}/releases`, { name: relName })
+  check(rel.status === 201 || rel.status === 200, '팀장은 릴리스를 만든다', `받은 것: ${rel.status}`)
+  const dup = await call(tokens.lead, 'POST', `/api/projects/${pid}/releases`, { name: relName })
+  check(dup.status === 409 && dup.body?.detail === '같은 이름의 릴리스가 있습니다.', '같은 이름이면 409 — 사유는 detail «같은 이름의 릴리스가 있습니다.»', `받은 것: ${dup.status} ${JSON.stringify(dup.body)}`)
+  const memberPatch = await call(tokens.member, 'PATCH', `/api/releases/${rel.body?.id}`, { notes: '가로채기' })
+  const memberRelease = await call(tokens.member, 'POST', `/api/releases/${rel.body?.id}/release`, {})
+  check(memberPatch.status === 403 && memberRelease.status === 403, '팀원은 릴리스를 고치지도 내보내지도 못한다 (403)', `받은 것: ${memberPatch.status} ${memberRelease.status}`)
+  const memberRead = await call(tokens.member, 'GET', `/api/projects/${pid}/releases`)
+  check(memberRead.status === 200 && (memberRead.body ?? []).some?.((r) => r.id === rel.body?.id), '팀원도 릴리스 목록은 읽는다')
+}
+
+/* ── ⑰ 이슈 쓰기 — 권한 스킴을 지난다 (A-13.1) ──────────────────────────── */
+
+console.log('\n⑰ 이슈 쓰기 권한 스킴')
+
+{
+  /*
+   * 권한 탭에서 «이슈 삭제»를 팀장·관리자로 좁혀도 팀원 토큰의 삭제가 지나갔다 — 이슈 경로가 스킴을 읽지 않았다.
+   * 표를 잠깐 좁히고(팀장 이상), 팀원의 삭제·일괄 삭제·보관이 403 인지, 팀장은 지워지는지 본다. 끝나면 기본(전원)으로 돌린다.
+   * 소스 쪽 짝은 `issue-permission.unit.ts`.
+   */
+  const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
+  const DENIED = '이 프로젝트에서 이슈를 지울 권한이 없습니다.'
+  const narrowed = await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_delete: ['admin', 'lead'] } })
+  check(narrowed.status === 200 || narrowed.status === 201, '팀장이 «이슈 삭제»를 팀장·관리자로 좁힌다', `받은 것: ${narrowed.status}`)
+  try {
+    const it = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `권한 삭제 ${stamp}` })).body
+    const del = await call(tokens.member, 'DELETE', `/api/issues/${it?.id}`, { subtaskAction: 'detach', confirmKey: 'DELETE' })
+    check(del.status === 403 && del.body?.detail === DENIED, '팀원은 이슈를 못 지운다 — 403 · 사유', `받은 것: ${del.status} ${JSON.stringify(del.body)}`)
+    const bulk = await call(tokens.member, 'POST', '/api/issues/bulk-update', { ids: [it?.id], patch: { deleted: true } })
+    check(bulk.status === 403 && bulk.body?.detail === DENIED, '팀원은 일괄 삭제도 못 한다 — 403', `받은 것: ${bulk.status}`)
+    const arch = await call(tokens.member, 'POST', `/api/issues/${it?.id}/archive`)
+    check(arch.status === 403, '팀원은 보관으로 비켜 가지 못한다 — 403', `받은 것: ${arch.status}`)
+    const still = await call(tokens.member, 'GET', `/api/issues/${it?.key}`)
+    check(still.status === 200, '거절된 이슈는 그대로 있다', `받은 것: ${still.status}`)
+    const meNow = await call(tokens.member, 'GET', '/api/me')
+    check(!(meNow.body?.permissions ?? []).includes('issue_delete'), '팀원의 /me 권한에서 «이슈 삭제»가 빠진다 — 화면과 같은 표', `받은 것: ${meNow.body?.permissions}`)
+    const edit = await call(tokens.member, 'PATCH', `/api/issues/${it?.id}`, { title: `권한 고침 ${stamp}`, version: still.body?.version })
+    check(edit.status === 200, '좁히지 않은 «이슈 편집»은 그대로 된다', `받은 것: ${edit.status}`)
+    const byLead = await call(tokens.lead, 'DELETE', `/api/issues/${it?.id}`, { subtaskAction: 'detach', confirmKey: 'DELETE' })
+    check(byLead.status === 200, '팀장은 지운다', `받은 것: ${byLead.status}`)
+    const sprint = await call(tokens.member, 'POST', '/api/sprints', { name: `팀원 스프린트 ${stamp}`, goal: '', startsOn: '2026-01-05', endsOn: '2026-01-16' })
+    check(sprint.status === 403 && sprint.body?.detail === '스프린트는 팀장·관리자만 관리할 수 있습니다.', '팀원은 스프린트를 못 만든다 — 스킴의 «스프린트 관리»', `받은 것: ${sprint.status}`)
+  } finally {
+    await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_delete: ['admin', 'lead', 'member'] } })
+  }
+}
+
+{
+  /*
+   * 에픽 — 기간 순서 · 이 에픽의 문서 · 쪼개기 중복(키 · 만들 때 거절).
+   * 예전에는 종료일이 시작일보다 앞서도 200 이었고, 중복 판정은 ULID 를 실었고, 겹치는 후보도 그대로 만들어졌다.
+   * 소스 쪽 짝은 `epic-rules.unit.ts`.
+   */
+  const epic = (await call(tokens.member, 'POST', '/api/epics', { title: `E2E 에픽 규칙 ${stamp}` })).body
+  const list = async () => (await call(tokens.member, 'GET', '/api/epics')).body?.find((e) => e.id === epic?.id)
+  const v0 = (await list())?.version
+  const ok = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { startsOn: '2026-03-02', endsOn: '2026-03-20', version: v0 })
+  check(ok.status === 200, '에픽 기간을 순서대로 주면 저장된다', `받은 것: ${ok.status}`)
+  const back = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { endsOn: '2026-02-27', version: ok.body?.version })
+  check(back.status === 422 && back.body?.detail === '종료일이 시작일보다 앞설 수 없습니다.', '종료일만 시작일 앞으로 보내도 422 · 사유', `받은 것: ${back.status} ${JSON.stringify(back.body)}`)
+  check((await list())?.endsOn === '2026-03-20', '거절된 종료일은 저장되지 않는다')
+  const bad = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { startsOn: '2026-13-40', version: ok.body?.version })
+  check(bad.status === 422, '날짜 꼴이 아닌 값은 500 이 아니라 422', `받은 것: ${bad.status}`)
+
+  const docs = await call(tokens.member, 'GET', `/api/epics/${epic?.id}/docs`)
+  check(docs.status === 200 && Array.isArray(docs.body) && docs.body.every((d) => d.scope === 'epic' || d.scope === 'common'), '«이 에픽의 문서» — 이 에픽 · 전체 공통의 승인본 목록', `받은 것: ${docs.status}`)
+
+  const child = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `E2E 겹침 ${stamp}`, epicId: epic?.id })).body
+  const dd = await call(tokens.member, 'POST', `/api/epics/${epic?.id}/split/dedupe`, { candidates: [{ title: ` E2E 겹침 ${stamp} ` }, { title: `E2E 새것 ${stamp}` }] })
+  check(dd.body?.candidates?.[0]?.duplicateOf === child?.key && !dd.body?.candidates?.[1]?.duplicateOf, '중복 재판정은 ULID 가 아니라 이슈 키를 싣는다', `받은 것: ${JSON.stringify(dd.body)}`)
+  const twice = await call(tokens.member, 'POST', '/api/issues/bulk', {
+    epicId: epic?.id, runId: '', items: [{ title: `E2E 새것 ${stamp}`, dod: [], size: null, type: 'task' }, { title: `E2E 겹침 ${stamp}`, dod: [], size: null, type: 'task' }],
+  })
+  check(twice.status === 422 && String(twice.body?.detail ?? '').includes(child?.key), '이미 있는 제목을 고른 일괄 만들기는 422 — 겹친 키를 말한다', `받은 것: ${twice.status} ${JSON.stringify(twice.body)}`)
+  const none = (await call(tokens.member, 'POST', '/api/issues/query', { q: { kind: 'group', join: 'and', nodes: [{ kind: 'cond', field: 'text', op: '~', values: [`E2E 새것 ${stamp}`] }] }, limit: 100 })).body?.items ?? []
+  check(!none.some((i) => i.title === `E2E 새것 ${stamp}`), '거절되면 한 건도 만들지 않는다 — 일부만 서지 않는다')
+
+  // 에픽 쓰기도 권한 스킴을 지난다 — «이슈 편집»·«이슈 만들기»를 팀장 이상으로 좁히면 팀원의 에픽 고치기·일괄 만들기가 403
+  const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
+  const narrowed = await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_edit: ['admin', 'lead'], issue_create: ['admin', 'lead'] } })
+  check(narrowed.status === 200 || narrowed.status === 201, '팀장이 «이슈 편집»·«이슈 만들기»를 좁힌다', `받은 것: ${narrowed.status}`)
+  try {
+    const cur = await list()
+    const edit = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { goal: '좁힌 뒤', version: cur?.version })
+    check(edit.status === 403, '팀원은 에픽을 못 고친다 — 403', `받은 것: ${edit.status}`)
+    const made = await call(tokens.member, 'POST', '/api/epics', { title: `좁힌 뒤 에픽 ${stamp}` })
+    check(made.status === 403, '팀원은 에픽을 못 만든다 — 403', `받은 것: ${made.status}`)
+    const bulk = await call(tokens.member, 'POST', '/api/issues/bulk', { epicId: epic?.id, runId: '', items: [{ title: `좁힌 뒤 ${stamp}`, dod: [], size: null, type: 'task' }] })
+    check(bulk.status === 403, '팀원은 쪼개기 일괄 만들기도 못 한다 — 403', `받은 것: ${bulk.status}`)
+  } finally {
+    await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_edit: ['admin', 'lead', 'member'], issue_create: ['admin', 'lead', 'member'] } })
+  }
 }
 
 done('v2-core')

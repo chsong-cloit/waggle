@@ -4,7 +4,7 @@ import { PrismaService } from '../../prisma.service.js'
 import { ProjectService } from './project.service.js'
 import { StatusService } from './status.service.js'
 import { WorkflowService } from './workflow.service.js'
-import { assertLeadOrAdmin } from './guards.js'
+import { assertLeadOrAdmin, PROJECT_SETTINGS_DENIED } from './guards.js'
 import type { StatusCategory } from '@waggle/contracts'
 
 /**
@@ -23,7 +23,7 @@ export class ProjectController {
 
   /** 이 프로젝트가 «어떻게 굴러가는지»를 바꾸는 쓰기 — 팀장·관리자만. */
   private leadOnly(req: FastifyRequest): Promise<void> {
-    return assertLeadOrAdmin(this.prisma, (req as any).userId as string, '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.')
+    return assertLeadOrAdmin(this.prisma, (req as any).userId as string, PROJECT_SETTINGS_DENIED)
   }
 
   /** `POST /api/projects` — 새 프로젝트 (기본 상태 3개 자동) */
@@ -101,6 +101,10 @@ export class ProjectController {
   }
 
   // ===== P3: 프로젝트 설정 추가 라우트 =====
+  //
+  // 읽기는 열어 두고 **쓰기는 전부 `leadOnly` 를 먼저 지난다** — 위의 상태·워크플로·일반과 같은 검사다.
+  // 예전에는 이 묶음에 검사가 없어 팀원 토큰으로 이슈 타입이 만들어졌다(UI 시험 2026-10-24).
+  // 고치기·지우기는 `:id` 프로젝트 안의 것만 찾는다 — 다른 프로젝트의 id 를 넣으면 «대상이 사라졌습니다».
 
   /** `GET /api/projects/:id/issue-types` — 이슈 타입 목록 */
   @Get('projects/:id/issue-types')
@@ -108,27 +112,35 @@ export class ProjectController {
     return this.projectSvc.listIssueTypes(id)
   }
 
-  /** `GET /api/projects/:id/screens/:typeId` — 화면 배치 조회 */
+  /** `POST /api/projects/:id/issue-types` — 타입 추가 */
   @Post('projects/:id/issue-types')
-  async createIssueType(@Param('id') id: string, @Body() body: { key: string; name: string; level?: string; icon?: string }) {
+  async createIssueType(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { key: string; name: string; level?: string; icon?: string }) {
+    await this.leadOnly(req)
     return this.projectSvc.createIssueType(id, body)
   }
 
+  /** `PATCH /api/projects/:id/issue-types/:typeId` — 이름·아이콘·켜짐·레벨 */
   @Patch('projects/:id/issue-types/:typeId')
-  async patchIssueType(@Param('typeId') typeId: string, @Body() body: { name?: string; icon?: string; active?: boolean; level?: string }) {
-    return this.projectSvc.patchIssueType(typeId, body)
+  async patchIssueType(@Req() req: FastifyRequest, @Param('id') id: string, @Param('typeId') typeId: string, @Body() body: { name?: string; icon?: string; active?: boolean; level?: string }) {
+    await this.leadOnly(req)
+    return this.projectSvc.patchIssueType(id, typeId, body)
   }
 
+  /** `PATCH /api/projects/:id/components/:componentId` — 컴포넌트 고치기 */
   @Patch('projects/:id/components/:componentId')
-  async patchComponent(@Param('componentId') componentId: string, @Body() body: { name?: string; descript?: string; defaultAssignee?: string | null }) {
-    return this.projectSvc.patchComponent(componentId, body)
+  async patchComponent(@Req() req: FastifyRequest, @Param('id') id: string, @Param('componentId') componentId: string, @Body() body: { name?: string; descript?: string; defaultAssignee?: string | null }) {
+    await this.leadOnly(req)
+    return this.projectSvc.patchComponent(id, componentId, body)
   }
 
+  /** `DELETE /api/projects/:id/components/:componentId` — 컴포넌트 삭제 */
   @Delete('projects/:id/components/:componentId')
-  async removeComponent(@Param('componentId') componentId: string) {
-    return this.projectSvc.removeComponent(componentId)
+  async removeComponent(@Req() req: FastifyRequest, @Param('id') id: string, @Param('componentId') componentId: string) {
+    await this.leadOnly(req)
+    return this.projectSvc.removeComponent(id, componentId)
   }
 
+  /** `GET /api/projects/:id/screens/:typeId` — 화면 배치 조회 */
   @Get('projects/:id/screens/:typeId')
   async getScreen(@Param('id') id: string, @Param('typeId') typeId: string) {
     return this.projectSvc.getScreen(id, typeId)
@@ -136,7 +148,8 @@ export class ProjectController {
 
   /** `PUT /api/projects/:id/screens/:typeId` — 화면 배치 저장 */
   @Put('projects/:id/screens/:typeId')
-  async putScreen(@Param('id') id: string, @Param('typeId') typeId: string, @Body() body: { layout: unknown[] }) {
+  async putScreen(@Req() req: FastifyRequest, @Param('id') id: string, @Param('typeId') typeId: string, @Body() body: { layout: unknown[] }) {
+    await this.leadOnly(req)
     return this.projectSvc.putScreen(id, typeId, body.layout)
   }
 
@@ -148,7 +161,8 @@ export class ProjectController {
 
   /** `PUT /api/projects/:id/board-config` — 보드 설정 저장 */
   @Put('projects/:id/board-config')
-  async putBoardConfig(@Param('id') id: string, @Body() body: any) {
+  async putBoardConfig(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: any) {
+    await this.leadOnly(req)
     return this.projectSvc.putBoardConfig(id, body)
   }
 
@@ -160,7 +174,8 @@ export class ProjectController {
 
   /** `POST /api/projects/:id/components` — 컴포넌트 생성 */
   @Post('projects/:id/components')
-  async createComponent(@Param('id') id: string, @Body() body: { name: string; descript?: string; defaultAssignee?: string }) {
+  async createComponent(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { name: string; descript?: string; defaultAssignee?: string }) {
+    await this.leadOnly(req)
     return this.projectSvc.createComponent(id, body)
   }
 }

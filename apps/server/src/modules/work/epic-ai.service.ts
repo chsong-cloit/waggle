@@ -32,6 +32,7 @@ import {
   type DraftField,
 } from './draft-prompt.js'
 import { echoesInstruction, tooSimilar } from './echo-guard.js'
+import { findDuplicate, sameTitle } from './epic-rules.js'
 
 /** 쪼개기로 만든 것을 되돌릴 수 있는 시간 — 화면의 «되돌리기» 토스트와 같은 10초. */
 const UNDO_TTL_MS = 10_000
@@ -374,12 +375,13 @@ JSON 만 출력하세요.
       // 후보가 같아야 «그때 것 보기»가 성립한다.
       const normalized = cited.map(({ c, cites }) => {
         const item = normalizeSplitItem(c)
-        const dup = existingChildren.find((e) => e.title === item.title)
+        const dup = findDuplicate(item.title, existingChildren)
         return {
           candidate: {
             ...item,
             type: typeof c.type === 'string' ? c.type : 'story',
-            ...(dup ? { duplicateOf: dup.id } : {}),
+            // **키를 싣는다** — 사람이 읽고 `#/issue?key=` 로 여는 것은 키다. ULID 는 읽을 수도 열 수도 없다.
+            ...(dup ? { duplicateOf: dup.key } : {}),
           },
           cites,
         }
@@ -423,15 +425,15 @@ JSON 만 출력하세요.
   }> {
     const existingChildren = await this.prisma.issue.findMany({
       where: { epicId, archived: false, level: { not: 'epic' } },
-      select: { id: true, title: true },
+      select: { id: true, key: true, title: true },
     })
 
     return {
       candidates: candidates.map((c) => {
-        const dup = existingChildren.find((e) => e.title === c.title)
+        const dup = findDuplicate(c.title ?? '', existingChildren)
         return {
           title: c.title,
-          ...(dup ? { duplicateOf: dup.id } : {}),
+          ...(dup ? { duplicateOf: dup.key } : {}),
         }
       }),
     }
@@ -469,6 +471,27 @@ JSON 만 출력하세요.
     }
     if (items.some((i) => typeof i?.title !== 'string' || i.title.trim() === '')) {
       throw new UnprocessableEntityException({ code: 'validation_failed', message: '제목이 빈 후보가 있습니다.' })
+    }
+
+    /*
+      **이미 있는 것과 같은 제목은 만들지 않는다**(기획서 §9-12). 화면은 겹치는 후보의 체크를 풀지만,
+      재판정 답이 늦거나 API 를 직접 부르면 그대로 지나가 같은 이슈가 둘 선다 — 마지막 문은 서버다.
+      고른 것끼리 같은 제목도 막는다. 일부만 만들지 않는다: N건을 골랐으면 N건이거나 0건이다.
+    */
+    const existingChildren = await this.prisma.issue.findMany({
+      where: { epicId, archived: false, level: { not: 'epic' } },
+      select: { key: true, title: true },
+    })
+    const clash = items
+      .map((i, n) => ({ title: i.title, dup: findDuplicate(i.title, existingChildren), twin: items.slice(0, n).some((o) => sameTitle(o.title, i.title)) }))
+      .filter((x) => x.dup || x.twin)
+    if (clash.length > 0) {
+      const what = clash.map((x) => (x.dup ? `«${x.title.trim()}»(${x.dup.key})` : `«${x.title.trim()}»`)).join(', ')
+      throw new UnprocessableEntityException({
+        code: 'validation_failed',
+        message: '이미 있는 이슈와 제목이 같은 후보가 있습니다.',
+        detail: `이미 있는 이슈와 제목이 같은 후보가 있습니다 — ${what}`,
+      })
     }
 
     const project = await this.prisma.project.findUnique({ where: { id: epic.projectId } })

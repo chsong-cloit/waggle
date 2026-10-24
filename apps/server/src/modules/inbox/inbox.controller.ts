@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Req, Res, Headers } from '@nestjs/common'
+import { Controller, Get, Post, Body, Param, Query, Req, Res, Headers } from '@nestjs/common'
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import { HomeService } from './home.service.js'
 import { InboxService, type InboxRow, type Settle } from './inbox.service.js'
@@ -51,11 +51,11 @@ export class InboxController {
     }
   }
 
-  /** `GET /api/home` — 홈 4섹션 */
+  /** `GET /api/home?tz=Asia/Seoul` — 홈 섹션. `tz` 는 보는 사람의 시간대(«오늘»을 그 사람의 하루로 자른다). */
   @Get('home')
-  async home(@Req() req: FastifyRequest) {
+  async home(@Req() req: FastifyRequest, @Query('tz') tz?: string) {
     const userId = (req as any).userId as string
-    return this.homeSvc.getHome(userId)
+    return this.homeSvc.getHome(userId, tz)
   }
 
   /** `GET /api/inbox` — 대기 항목 */
