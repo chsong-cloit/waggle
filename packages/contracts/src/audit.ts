@@ -33,7 +33,7 @@ export type AuditActorKind = z.infer<typeof AuditActorKind>
  */
 export const AuditTargetKind = z.enum([
   'doc', 'skill', 'mcp_server', 'user', 'access_token', 'project', 'rule', 'run', 'artifact',
-  'issue', 'grant', 'session', 'repo', 'convention', 'messenger',
+  'issue', 'grant', 'session', 'repo', 'convention', 'messenger', 'error_source',
 ])
 export type AuditTargetKind = z.infer<typeof AuditTargetKind>
 
@@ -168,6 +168,14 @@ export const AUDIT_ACTION_TARGET = {
   'messenger.connected': 'messenger',     // 채팅방을 걸었다
   'messenger.updated': 'messenger',       // 이름 · 주소 · 보낼 일 · 켜고 끔을 바꿨다 — `detail.changed`
   'messenger.disconnected': 'messenger',  // 연결을 해제했다
+
+  // ── 오류 추적 연동 (`error-source/error-source.service.ts`) — R-146. 웹훅 비밀 값은 싣지 않는다.
+  'error_source.connected': 'error_source',     // 오류 추적 도구를 걸었다
+  'error_source.updated': 'error_source',       // 이름 · 받을 수준 · 켜고 끔 · 비밀 값을 바꿨다 — `detail.changed`
+  'error_source.disconnected': 'error_source',  // 연결을 해제했다 — 세운 이슈는 남는다
+  // 도구가 알린 오류로 버그 이슈를 세웠다. 행위자는 `system`, `detail.via: 'error_source'` · 어느 도구 · 어느 오류 묶음.
+  // 쓰기는 `work` 의 이슈 서비스가 하므로 그 **전에** 적는다. 오류 메시지 본문은 싣지 않는다(비밀이 섞일 수 있다).
+  'error_source.issue_created': 'error_source',
 
   // ── 로컬 폴더 승인 (`code-session/code-session.service.ts`) — 경로·권한만
   'grant.created': 'grant',          // 승인 · 새 세션이 앞 세션의 승인을 물려받은 것도

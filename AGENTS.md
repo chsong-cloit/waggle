@@ -85,6 +85,7 @@ apps/
 | `agent` | 에이전트 루프·도구 레지스트리·승인 훅 | 골격 |
 | `jobs` | 잡 큐 (pg-boss) — worker 실행·재시작 복구 | 구현 |
 | `messenger` | 채팅방(Slack · Teams)에 소식 올리기 — 나가기만 한다 | 구현 |
+| `error-source` | 오류 추적 도구(Sentry · 직접 보내기)의 오류 → 버그 이슈 — 받기만 한다 | 구현 |
 | `sandbox` | 격리 실행 (네트워크 차단) — 코드 실행 · **첨부에서 글 뽑기** | 구현 |
 | `code-index` | 코드 인덱스 (별도 모듈) | 골격 |
 | `grant` | 로컬 접근 승인·제외 경로 | 골격 |
@@ -482,6 +483,24 @@ docs-v2/
   (`LOCAL_CARD_KINDS`)가 전부 처리되고 사람이 실행한 것이 하나라도 있으면, 서버가 「승인한 것을 처리했습니다. 결과를 확인하고
   이어서 진행하세요.」 턴을 연다(계획 승인과 같은 방식). 전부 건너뛰었거나, 도는 턴이 있거나, 그 턴이 제대로 끝나지 않았으면 열지 않는다.
   코멘트·상태 이동·완료 조건은 기다리지 않는다 — 그건 턴이 끝날 때 저절로 반영된다(위 `settleShared`).
+
+## 오류 추적 연동
+
+- **오류 묶음 하나가 버그 이슈 하나다**(R-146 · T-17). 모듈 `error-source` — 프로젝트 설정 «오류 추적» 탭에서 팀장·관리자가
+  Sentry 나 «직접 보내기» 를 건다(세 개까지). **받기만 한다** — 도구가 `POST /api/hooks/errors/:hookId` 를 부르고(`@Public` · 서명 필수),
+  Waggle 은 도구를 부르지도 쓰지도 않는다(A-17).
+- **무엇을 받는지는 `error-source/ingest.ts` 하나**(DB 없음, 단위 시험 `error-ingest.unit.ts`) — 서명(받은 바이트 그대로의 HMAC-SHA256:
+  Sentry 는 `Sentry-Hook-Signature`, 직접 보내기는 `x-waggle-signature: sha256=…`) · 도구별 본문 → `ErrorEvent` · 수준.
+  **묶는 것은 도구다**(Sentry 의 issue id · fingerprint) — Waggle 이 메시지를 견주지 않는다. 묶음 id 가 없으면 받지 않는다.
+- **이슈는 `IssueService.create(…, by)` 가 세운다** — 자동화 규칙 · 채팅방 소식이 똑같이 돈다. `by: { label }` 을 주면 활동 이력의
+  행위자가 `system` 과 그 이름이고 알림은 전원에게 간다. 보고자 칸에는 그 도구를 건 사람(없으면 관리자).
+  같은 묶음의 웹훅 둘이 나란히 와도 이슈는 하나다 — 묶음 줄(`error_group`)을 **먼저** 잡는다(유일 키).
+- **끝낸 이슈를 다시 열지 않는다.** «완료» 범주의 이슈에 같은 오류가 또 오면 `regressedAt` 을 세우고 담당자에게 «변경 확인» 한 줄(하루에 한 번까지).
+- 새 이슈는 도구 하나당 한 시간에 20건까지(`MAX_ERROR_ISSUES_PER_HOUR`) — 넘으면 `lastError` 에 사유가 남는다.
+- **비밀 값**: Sentry 는 Sentry 가 만든 Client Secret 을 사람이 넣고(되돌려주지 않는다), 직접 보내기는 Waggle 이 만들어 한 번 준다
+  (`ErrorSourceCreated.hookSecret` — 사람이 넣은 것이면 `null`). 봉투는 `ERROR_HOOK_BOX`. 감사 기록에 오류 메시지 본문은 싣지 않는다.
+- 이슈 한 장의 «오류» 절(`GET /api/issues/:id/errors`)은 오류로 선 이슈에만 있다. 연결을 해제하면 절은 사라지고 이슈는 남는다.
+- ⚠ 실제 Sentry 로 확인하지 않았다(시험은 서명한 본문을 보내는 흉내).
 
 ## 메신저 연동
 

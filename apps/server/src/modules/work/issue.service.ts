@@ -46,7 +46,13 @@ export class IssueService {
     return this.sse.broadcast('issue', { id: issue.id, statusId: issue.statusId }, actorId)
   }
 
-  /** `POST /api/issues` — 이슈 생성 */
+  /**
+   * `POST /api/issues` — 이슈 생성
+   *
+   * `by` — 사람이 아니라 **바깥의 사건**이 세운 이슈다(오류 추적 도구가 알린 오류 · R-146). 활동 이력에 `system` 과
+   * 그 이름으로 남고, 화면 알림은 전원에게 간다(«쓴 본인» 이 없다). `actorId` 는 보고자 칸에 들어갈 사람이다 —
+   * 이슈는 보고자가 있어야 서므로, 그 도구를 건 사람을 적는다.
+   */
   async create(projectId: string, actorId: string, body: {
     type: string
     title: string
@@ -55,7 +61,7 @@ export class IssueService {
     epicId?: string | null
     sprintId?: string | null
     statusId?: string
-  }) {
+  }, by?: { label: string }) {
     const project = await this.prisma.project.findUnique({ where: { id: projectId } })
     if (!project) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
 
@@ -121,13 +127,14 @@ export class IssueService {
       },
     })
 
-    // 활동 이력 — 생성
+    // 활동 이력 — 생성. 바깥의 사건이 세웠으면 사람이 한 것처럼 남기지 않는다
     await this.prisma.activity.create({
       data: {
         id: ulid(),
         issueId: id,
-        actorKind: 'human',
-        actorId,
+        actorKind: by ? 'system' : 'human',
+        actorId: by ? null : actorId,
+        ...(by ? { actorLabel: by.label } : {}),
         field: 'created',
         after: { key: issue.key, title: issue.title },
       },
@@ -136,7 +143,8 @@ export class IssueService {
     // 규칙이 이 순간을 기다린다(R-24). 기다리지 않는다 — 규칙 셋이 도는 동안
     // 생성 응답이 멈춰 있으면 사람은 제품이 느려진 줄 안다.
     this.rules.fire({ kind: 'issue.created', issueId: id, projectId })
-    await this.changed(issue, actorId)
+    if (by) await this.sse.broadcast('issue', { id: issue.id, statusId: issue.statusId })
+    else await this.changed(issue, actorId)
 
     return this.toDto(issue)
   }

@@ -1153,6 +1153,28 @@ export const llmKey = { source: 'default', value: 'chsong-waggle', masked: 'chso
  * 프로젝트 설정 «코드 저장소» 탭 — 연결 둘. 하나는 방금 맞췄고, 하나는 토큰이 거절돼 사유가 서 있다
  * (못 맞춘 줄이 어떻게 보이는지가 이 탭에서 가장 자주 보게 될 «이상한 상태» 다).
  */
+/** 오류 추적 연동(R-146) — 받기만 한다. 비밀 값은 만들 때 한 번만 내려온다. */
+export const errorSources = [
+  {
+    id: 'es-1', provider: 'sentry', name: '운영 Sentry', hookPath: '/api/hooks/errors/pr3v13w-h00k-1d',
+    minLevel: 'error', enabled: true, groups: 7,
+    lastEventAt: '2026-11-10T22:41:00.000Z', lastError: null, createdAt: '2026-11-02T01:00:00.000Z',
+  },
+]
+
+/** 이슈 한 장의 «오류» 절 — 이 이슈가 된 오류 묶음. */
+export const issueErrors = {
+  errors: [
+    {
+      id: 'eg-1', source: { name: '운영 Sentry', provider: 'sentry' },
+      title: "TypeError: Cannot read properties of undefined (reading 'quote')", level: 'error',
+      culprit: 'ContextPanel(packages/ui/src/screens/code-session.tsx)', environment: 'production',
+      url: 'https://sentry.example/issues/4501/', count: 14,
+      firstSeenAt: '2026-11-08T03:12:00.000Z', lastSeenAt: '2026-11-10T22:41:00.000Z', regressedAt: null,
+    },
+  ],
+}
+
 /** 메신저 연동(R-145) — 주소는 내려오지 않는다(호스트와 끝 네 글자뿐). */
 export const messengerChannels = [
   {

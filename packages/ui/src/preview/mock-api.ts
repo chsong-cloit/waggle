@@ -59,6 +59,13 @@ const ROUTES: MockRoute[] = [
   ]],
   ['GET', /^\/api\/projects\/[^/]+\/mcp-servers$/, () => f.mcpServers],
   // 프로젝트 설정 «코드 저장소» 탭 · 이슈 한 장 «개발» 절 (F-16)
+  // 오류 추적 연동(R-146) — 프로젝트 설정 «오류 추적» 탭 · 이슈 한 장의 «오류» 절
+  ['GET', /^\/api\/projects\/[^/]+\/error-sources$/, () => f.errorSources],
+  ['POST', /^\/api\/projects\/[^/]+\/error-sources$/, () => ({ ...f.errorSources[0], id: 'es-new', hookSecret: null })],
+  ['PATCH', /^\/api\/error-sources\/[^/]+$/, () => f.errorSources[0]],
+  ['DELETE', /^\/api\/error-sources\/[^/]+$/, () => ({ id: 'es-1' })],
+  ['POST', /^\/api\/error-sources\/[^/]+\/hook-secret$/, () => ({ ...f.errorSources[0], hookSecret: null })],
+  ['GET', /^\/api\/issues\/[^/]+\/errors$/, () => f.issueErrors],
   // 메신저 연동(R-145) — 프로젝트 설정 «알림» 탭의 «채팅방으로 보내기»
   ['GET', /^\/api\/projects\/[^/]+\/messenger-channels$/, () => f.messengerChannels],
   ['POST', /^\/api\/projects\/[^/]+\/messenger-channels$/, () => f.messengerChannels[0]],

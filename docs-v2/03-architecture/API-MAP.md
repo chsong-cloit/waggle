@@ -223,6 +223,13 @@ created: 2026-08-19
 | «팀 문서에 비춰 보기» (R-139) | `POST /api/issues/:id/code-refs/:refId/review` | 동기 — `CodeReview`(`findings[]` 에 근거 필수 · `dropped` · `reason` · `partial` · `outdated` · `runId`). PR 이 아니면 `422`, 호스트가 변경을 안 주면 `422` + 사유, AI 미연결 `503 ai_unavailable`. 결과는 `code-refs` 의 그 줄 `review` 에도 실린다 |
 | (화면 없음 — 호스트가 부른다) | `POST /api/hooks/repo/:hookId` | **로그인 없이** 받는다. GitHub 은 `X-Hub-Signature-256`(HMAC), GitLab 은 `X-Gitlab-Token` 으로 확인 — 틀리면 `401`. 모르는 사건은 `{ ignored: true }` |
 
+### 5-2. «오류» 절 — 오류 추적 도구에서 온 것 (R-146)
+
+| 컨트롤 | 메서드 · 경로 | 응답 · 게이트 |
+|---|---|---|
+| «오류» 절 | `GET /api/issues/:id/errors` | `{ errors[{ id, source{ name, provider }, title, level, culprit, environment, url, count, firstSeenAt, lastSeenAt, regressedAt }] }` — 비었으면 화면은 절을 그리지 않는다 |
+| (화면 없음 — 도구가 부른다) | `POST /api/hooks/errors/:hookId` | **로그인 없이** 받는다. Sentry 는 `Sentry-Hook-Signature`(HMAC-SHA256 16진수), 직접 보내기는 `x-waggle-signature: sha256=…`. 서명이 틀리면 `401`. `{ ignored, issueKey? }` — 이슈로 세울 일이 아니면 `ignored: true` |
+
 ## 6. 보드 — 화면 `board`
 
 | 컨트롤 | 메서드 · 경로 | 비고 |
@@ -415,6 +422,9 @@ created: 2026-08-19
 | 자동화 이력 | `GET /api/rules/:id/executions` | |
 | 컴포넌트 | `GET/POST/PATCH/DELETE /api/projects/:id/components` | |
 | 조직 — 공통 스킬 | `GET /api/skills?scope=team` · `POST /api/skills/:id/publish` | **관리자만** |
+| 오류 추적 (R-146) | `GET/POST /api/projects/:id/error-sources` `{ provider, name, minLevel, secret? }` | **팀장·관리자만.** `sentry` 는 `secret`(Client Secret) 필수 — 되돌려주지 않는다. `generic` 은 Waggle 이 만든 `hookSecret` 을 **한 번** 돌려준다. 세 개 초과 `422` |
+| 오류 추적 — 고치기 · 해제 | `PATCH /api/error-sources/:id` `{ name?, minLevel?, enabled? }` · `DELETE …` | 해제해도 이미 만든 이슈는 남는다 |
+| 오류 추적 — 비밀 값 | `POST /api/error-sources/:id/hook-secret` `{ secret? }` | `sentry` 는 새 `secret` 필수(`422`), `generic` 은 새 값을 만들어 한 번 돌려준다 |
 | 코드 저장소 (R-134) | `GET/POST /api/projects/:id/repos` · `PATCH/DELETE /api/repos/:id` | **팀장·관리자만**. 연결 전에 저장소에 닿는지 확인 — 못 닿으면 `422` + 사유. 응답에 토큰이 없다. `hookSecret` 은 만든 응답에만 |
 | 코드 저장소 — 옮길 상태 (R-136) | `PATCH /api/repos/:id` `{ onOpen, onMerge }` | `{ kind: 'auto' \| 'off' \| 'status', statusId }` — 고른 상태가 이 프로젝트 것이 아니면 `422` |
 | 코드 저장소 — 확인 · 맞추기 (R-137) | `POST /api/repos/:id/probe` · `POST /api/repos/:id/sync` | 맞추기는 잡 큐(`repo.sync`)에 넣고 돌아온다 — 결과는 목록의 `syncState` · `syncedAt` · `lastError` |

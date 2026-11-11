@@ -806,6 +806,59 @@ model DocStale {
   @@map("doc_stale")
 }
 
+// ─────────────────────────────────────────── error source (R-146)
+
+/// 프로젝트에 건 오류 추적 도구 — Sentry · 직접 보내기. **받기만 한다** — Waggle 은 도구를 부르지 않는다.
+model ErrorSource {
+  id          String    @id
+  projectId   String    @map("project_id")
+  /// `sentry` | `generic`
+  provider    String
+  name        String
+  /// 웹훅 주소의 끝 — 추측할 수 없는 값이고 연결 id 와 다르다
+  hookId      String    @unique @map("hook_id")
+  /// 웹훅 서명을 보는 비밀 값 — 봉투(`secret-box`)
+  hookSecret  String    @map("hook_secret")
+  /// 이 아래 수준은 받지 않는다 — `warning` | `error` | `fatal`
+  minLevel    String    @default("error") @map("min_level")
+  enabled     Boolean   @default(true)
+  lastEventAt DateTime? @map("last_event_at")
+  lastError   String?   @map("last_error")
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  groups ErrorGroup[]
+
+  @@index([projectId])
+  @@map("error_source")
+}
+
+/// 도구의 오류 묶음 하나 ↔ 이슈 하나. 같은 오류가 또 오면 이 줄의 횟수와 마지막 때만 바뀐다.
+model ErrorGroup {
+  id          String    @id
+  sourceId    String    @map("source_id")
+  /// 도구가 그 묶음을 부르는 값(Sentry 의 issue id · 직접 보내기의 fingerprint)
+  externalId  String    @map("external_id")
+  issueId     String    @map("issue_id")
+  title       String
+  level       String
+  culprit     String?
+  environment String?
+  url         String?
+  count       Int       @default(1)
+  firstSeenAt DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at")
+  /// 이슈를 끝낸 뒤에 다시 난 때
+  regressedAt DateTime? @map("regressed_at")
+
+  source ErrorSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, externalId])
+  @@index([issueId])
+  @@map("error_group")
+}
+
 // ─────────────────────────────────────────── messenger (R-145)
 
 /// 프로젝트에 건 채팅방 — Slack · Teams 의 수신 웹훅. **나가기만 한다** — 채팅방을 읽지 않는다.

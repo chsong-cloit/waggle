@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PRIORITY_LABEL, RUN_KIND_LABEL, SIZES, TYPE_LABEL, josa, type IssueCodeRefs } from '@waggle/contracts'
+import { PRIORITY_LABEL, RUN_KIND_LABEL, SIZES, TYPE_LABEL, josa, type IssueCodeRefs, type IssueErrorView, type IssueErrors } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
@@ -9,6 +9,7 @@ import { TypeBadge } from '@/components/primitives'
 import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
 import { AttachmentLink } from '@/components/attachment-link'
 import { CodeRefsSection } from '@/components/code-refs'
+import { IssueErrorsSection } from '@/components/issue-errors'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 
 /**
@@ -75,7 +76,7 @@ interface AiSummary {
 interface TransitionCheck { type: string; label: string; ok: boolean; message: string; goTo?: { kind: string; ref: string } }
 interface DenyDetail { from: string; to: string; total: number; failedCount: number; checks: TransitionCheck[] }
 
-type SectionId = 'body' | 'children' | 'links' | 'dev' | 'attachments' | 'comments' | 'activity'
+type SectionId = 'body' | 'children' | 'links' | 'dev' | 'errors' | 'attachments' | 'comments' | 'activity'
 
 /** 붙박이 이정표 높이(px). 절로 데려갈 때 이만큼 위를 남긴다 — 안 남기면 절의 머리가 이정표에 가린다. */
 const NAV_HEIGHT = 48
@@ -96,6 +97,8 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const [attachments, setAttachments] = useState<AttachmentRow[]>([])
   /** 코드 저장소에서 붙은 것(F-16). 못 읽었으면 `null` — 절을 그리지 않는다. */
   const [codeRefs, setCodeRefs] = useState<IssueCodeRefs | null>(null)
+  /** 이 이슈가 된 오류 묶음(R-146) — 오류 추적 도구가 세운 이슈에만 있다 */
+  const [errors, setErrors] = useState<IssueErrorView[]>([])
   const [transitions, setTransitions] = useState<TransitionOption[]>([])
   const [statuses, setStatuses] = useState<StatusRow[]>([])
   const [members, setMembers] = useState<Member[]>([])
@@ -119,7 +122,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       setIssue(data)
       setOffline(false)
       const projectId = me?.projectId
-      const [c, a, t, s, l, at, mem, ep, sp, cr] = await Promise.allSettled([
+      const [c, a, t, s, l, at, mem, ep, sp, cr, er] = await Promise.allSettled([
         api.get<Comment[]>(`/api/issues/${data.id}/comments`),
         api.get<Activity[]>(`/api/issues/${data.id}/activity`),
         api.get<TransitionOption[]>(`/api/issues/${data.id}/transitions`),
@@ -130,6 +133,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
         api.get<EpicRow[]>('/api/epics'),
         api.get<SprintRow[]>('/api/sprints'),
         api.get<IssueCodeRefs>(`/api/issues/${data.id}/code-refs`),
+        api.get<IssueErrors>(`/api/issues/${data.id}/errors`),
       ])
       if (c.status === 'fulfilled') setComments(c.value)
       if (a.status === 'fulfilled') setActivities(a.value)
@@ -141,6 +145,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       if (ep.status === 'fulfilled') setEpics(ep.value)
       if (sp.status === 'fulfilled') setSprints(sp.value)
       setCodeRefs(cr.status === 'fulfilled' ? cr.value : null)
+      setErrors(er.status === 'fulfilled' ? er.value.errors : [])
     } catch (e) {
       const err = e as ApiError
       setOffline(err.isOffline)
@@ -284,6 +289,8 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
     ...(isEpic ? [] : [{ id: 'children' as SectionId, label: '하위 이슈', count: issue.children.length }]),
     { id: 'links', label: '링크', count: links.length },
     ...(showDev ? [{ id: 'dev' as SectionId, label: '개발', count: codeRefs.refs.length }] : []),
+    // «오류» 절 — 오류 추적 도구가 세운 이슈에만 있다(없는 것을 빈 절로 세워 두지 않는다)
+    ...(errors.length > 0 ? [{ id: 'errors' as SectionId, label: '오류', count: errors.length }] : []),
     { id: 'attachments', label: '첨부', count: attachments.length },
     { id: 'comments', label: '코멘트', count: comments.length },
     { id: 'activity', label: '활동', count: activities.length },
@@ -428,6 +435,12 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
                   issueId={issue.id} refs={codeRefs.refs}
                   onChanged={async () => setCodeRefs(await api.get<IssueCodeRefs>(`/api/issues/${issue.id}/code-refs`))}
                 />
+              </Section>
+            )}
+
+            {errors.length > 0 && (
+              <Section id="errors" title="오류" count={String(errors.length)}>
+                <IssueErrorsSection errors={errors} />
               </Section>
             )}
 

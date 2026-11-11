@@ -13,6 +13,7 @@ import { McpServers } from '@/screens/mcp-servers'
 import { CodeRepos } from '@/screens/code-repos'
 import { TeamConventions } from '@/screens/team-conventions'
 import { MessengerChannels } from '@/screens/messenger-channels'
+import { ErrorSources } from '@/screens/error-sources'
 
 /**
  * `project-settings` — 프로젝트 설정 (T-1A · R-7 · R-83). 시안 Set1~Set12.
@@ -37,7 +38,7 @@ import { MessengerChannels } from '@/screens/messenger-channels'
 
 type Tab =
   | 'general' | 'statuses' | 'workflow' | 'types' | 'fields'
-  | 'screens' | 'board' | 'permissions' | 'notifications' | 'automation' | 'components' | 'mcp' | 'repos' | 'conventions'
+  | 'screens' | 'board' | 'permissions' | 'notifications' | 'automation' | 'components' | 'mcp' | 'repos' | 'conventions' | 'errors'
 
 /**
  * 탭 설명은 **여기서 무엇을 하는지** 한 줄로만 말한다.
@@ -61,6 +62,7 @@ const TAB: Array<{ id: Tab; label: string; desc: string }> = [
   { id: 'mcp', label: 'MCP', desc: '팀의 코딩 세션이 함께 쓰는 바깥 도구입니다.' },
   { id: 'repos', label: '코드 저장소', desc: '이 프로젝트의 코드가 있는 저장소입니다. 브랜치·커밋·PR 이 이슈에 붙습니다.' },
   { id: 'conventions', label: '팀 컨벤션', desc: '이 프로젝트의 코딩 세션이 늘 따르는 규칙입니다. 한 줄씩 적습니다.' },
+  { id: 'errors', label: '오류 추적', desc: '오류 추적 도구가 알린 오류가 버그 이슈가 됩니다. 같은 오류는 이슈 하나입니다.' },
 ]
 
 const CATEGORY: Array<{ id: StatusCategory; label: string }> = [
@@ -188,6 +190,7 @@ function TabBody({ tab, projectId }: { tab: Tab; projectId: string }) {
     case 'mcp': return <McpServers scope="project" projectId={projectId} locked={locked} />
     case 'repos': return <CodeRepos projectId={projectId} locked={locked} />
     case 'conventions': return <TeamConventions projectId={projectId} locked={locked} />
+    case 'errors': return <ErrorSources projectId={projectId} locked={locked} />
   }
 }
 
