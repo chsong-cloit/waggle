@@ -12,6 +12,7 @@ import {
 import { McpServers } from '@/screens/mcp-servers'
 import { CodeRepos } from '@/screens/code-repos'
 import { TeamConventions } from '@/screens/team-conventions'
+import { MessengerChannels } from '@/screens/messenger-channels'
 
 /**
  * `project-settings` — 프로젝트 설정 (T-1A · R-7 · R-83). 시안 Set1~Set12.
@@ -175,7 +176,13 @@ function TabBody({ tab, projectId }: { tab: Tab; projectId: string }) {
     case 'screens': return <ScreensTab projectId={projectId} locked={locked} />
     case 'board': return <BoardTab projectId={projectId} locked={locked} />
     case 'permissions': return <PermissionsTab projectId={projectId} locked={locked} />
-    case 'notifications': return <NotificationsTab projectId={projectId} locked={locked} />
+    // 위의 표는 «누구의 홈에 가는가», 아래는 «어느 채팅방에 올라가는가» 다(R-145)
+    case 'notifications': return (
+      <>
+        <NotificationsTab projectId={projectId} locked={locked} />
+        <MessengerChannels projectId={projectId} locked={locked} />
+      </>
+    )
     case 'automation': return <AutomationTab projectId={projectId} locked={locked} />
     case 'components': return <ComponentsTab projectId={projectId} locked={locked} />
     case 'mcp': return <McpServers scope="project" projectId={projectId} locked={locked} />

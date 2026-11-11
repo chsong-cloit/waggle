@@ -88,6 +88,20 @@ export class RuleRunnerService implements OnModuleInit {
   fire(event: RuleEvent): void {
     const outer = RuleRunnerService.inside.getStore()
     this.jobs.post('automation.rule', { event, blockedBy: outer?.ruleId ?? null })
+    // 같은 사건을 듣는 다른 모듈 — 하나가 넘어져도 나머지와 부르는 쪽은 그대로 간다
+    for (const listen of this.listeners) {
+      try { listen(event) } catch (e) { this.logger.warn(`사건을 듣던 쪽이 실패했습니다(${event.kind}): ${String(e)}`) }
+    }
+  }
+
+  private readonly listeners: Array<(event: RuleEvent) => void> = []
+
+  /**
+   * 이슈가 생기고 옮겨지는 순간을 **다른 모듈도 듣는다**(A-1 핸들러 역전) — 메신저 연동이 여기 붙는다.
+   * 듣는 쪽은 기다리지 않는 일만 한다(줄에 넣기) — 여기는 이슈를 만든 요청 안이다.
+   */
+  subscribe(listener: (event: RuleEvent) => void): void {
+    this.listeners.push(listener)
   }
 
   /** worker 의 처리기 — `blockedBy` 가 있으면 자동화가 일으킨 사건이다(루프 차단). */

@@ -77,6 +77,8 @@ services:
       # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
       LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
+      # 사람이 브라우저로 여는 Waggle 의 주소. 채팅방에 올리는 줄(메신저 연동)의 링크가 이걸로 만들어진다 — 비우면 링크 없이 나간다.
+      APP_URL: ${APP_URL:-}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
       # 첨부의 **내용**이 놓이는 곳. DB 에는 해시만 남는다 — pg_dump 가 첨부 용량을 따라
       # 커지지 않게 하려는 것이다. 볼륨이라 앱을 다시 배포해도 파일은 그대로 있다.
@@ -136,6 +138,8 @@ services:
       # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
       LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
+      # 사람이 브라우저로 여는 Waggle 의 주소. 채팅방에 올리는 줄(메신저 연동)의 링크가 이걸로 만들어진다 — 비우면 링크 없이 나간다.
+      APP_URL: ${APP_URL:-}
       SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8100}
       # 첨부의 **내용**이 놓이는 곳. DB 에는 해시만 남는다 — pg_dump 가 첨부 용량을 따라
       # 커지지 않게 하려는 것이다. 볼륨이라 앱을 다시 배포해도 파일은 그대로 있다.

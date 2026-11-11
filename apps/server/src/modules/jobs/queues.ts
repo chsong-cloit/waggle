@@ -1,4 +1,5 @@
 import type { RuleEvent } from '../automation/rule-runner.service.js'
+import type { MessengerJob } from '../messenger/messenger.service.js'
 
 /**
  * 잡 큐 목록 — **worker 가 무엇을 돌리는지는 이 표가 전부다**(A-2).
@@ -53,6 +54,11 @@ export interface JobPayloads {
   'automation.rule': { event: RuleEvent; blockedBy: string | null }
   /** 코드 저장소 하나를 끌어온다(`RepoSyncService.sync`). 키: 연결 id — 같은 저장소를 겹쳐 끌어오지 않는다. */
   'repo.sync': { connectionId: string }
+  /**
+   * 채팅방에 올리기(`MessengerService.deliver`). 키 없음. `channelId` 가 없으면 사건 하나다 — worker 가
+   * 그 일을 고른 채팅방마다 나눠 다시 넣는다. 있으면 그 채팅방에 보낼 한 줄이다.
+   */
+  'messenger.post': MessengerJob
 }
 
 export type QueueName = keyof JobPayloads
@@ -125,6 +131,19 @@ export const QUEUES: Record<QueueName, QueueSpec> = {
     policy: 'exclusive',
     retryLimit: 0,
     expireInSeconds: 15 * 60,
+    deleteAfterSeconds: KEEP,
+    concurrency: 2,
+  },
+  /*
+    채팅방에 올리기 — **다시 해 본다.** 채팅방이 잠깐 안 받은 것은 조금 뒤에 받는다. 같은 줄이 두 번 올라갈 수는
+    있지만(보냈는데 답을 못 받은 경우) 채팅방의 글 한 줄이라 해가 없다. 사건을 나누는 잡은 던지지 않으므로 다시 돌지 않는다.
+  */
+  'messenger.post': {
+    policy: 'standard',
+    retryLimit: 2,
+    retryDelay: 20,
+    retryBackoff: true,
+    expireInSeconds: 2 * 60,
     deleteAfterSeconds: KEEP,
     concurrency: 2,
   },

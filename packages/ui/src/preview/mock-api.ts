@@ -59,6 +59,12 @@ const ROUTES: MockRoute[] = [
   ]],
   ['GET', /^\/api\/projects\/[^/]+\/mcp-servers$/, () => f.mcpServers],
   // 프로젝트 설정 «코드 저장소» 탭 · 이슈 한 장 «개발» 절 (F-16)
+  // 메신저 연동(R-145) — 프로젝트 설정 «알림» 탭의 «채팅방으로 보내기»
+  ['GET', /^\/api\/projects\/[^/]+\/messenger-channels$/, () => f.messengerChannels],
+  ['POST', /^\/api\/projects\/[^/]+\/messenger-channels$/, () => f.messengerChannels[0]],
+  ['PATCH', /^\/api\/messenger-channels\/[^/]+$/, () => f.messengerChannels[0]],
+  ['DELETE', /^\/api\/messenger-channels\/[^/]+$/, () => ({ id: 'mc-1' })],
+  ['POST', /^\/api\/messenger-channels\/[^/]+\/test$/, () => ({ ok: true, message: null })],
   // 팀 컨벤션(R-144) — 프로젝트 설정 탭 · 내 설정 «컨벤션 후보»
   ['GET', /^\/api\/projects\/[^/]+\/conventions$/, () => f.projectConventions],
   ['POST', /^\/api\/projects\/[^/]+\/conventions$/, () => f.projectConventions.rules[0]],

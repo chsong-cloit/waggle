@@ -20,6 +20,7 @@ import { CodeSessionModule } from './modules/code-session/code-session.module.js
 import { GrantModule } from './modules/grant/grant.module.js'
 import { VerifyModule } from './modules/verify/verify.module.js'
 import { ConventionModule } from './modules/convention/convention.module.js'
+import { MessengerModule } from './modules/messenger/messenger.module.js'
 import { AutomationModule } from './modules/automation/automation.module.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { BrokerModule } from './modules/broker/broker.module.js'
@@ -77,6 +78,8 @@ import { AttachmentModule } from './modules/attachment/attachment.module.js'
     VerifyModule,
     ConventionModule,
     AutomationModule,
+    // 채팅방(Slack · Teams)으로 나가는 알림 — 나가기만 한다
+    MessengerModule,
     // 운영 표면 — 도메인이 아니다.
     HealthModule,
   ],

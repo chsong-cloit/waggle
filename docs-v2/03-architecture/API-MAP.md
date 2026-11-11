@@ -407,6 +407,9 @@ created: 2026-08-19
 | 보드 | `GET/PUT /api/projects/:id/board-config` | |
 | 권한 | `GET/PUT /api/projects/:id/permissions` | **면역 행위는 페이로드에 존재하지 않는다** |
 | 알림 | `GET/PUT /api/projects/:id/notifications` | |
+| 알림 › 채팅방으로 보내기 (R-145) | `GET/POST /api/projects/:id/messenger-channels` `{ provider, name, url, events[] }` | 팀장·관리자(403). `[{ id, provider, name, urlHint, events, enabled, lastOkAt, lastError }]` — **주소는 내려가지 않는다.** 루프백·링크 로컬·메타데이터 주소 `422` · 다섯 개 초과 `422` |
+| 채팅방 고치기 · 해제 | `PATCH /api/messenger-channels/:id` `{ name?, url?, events?, enabled? }` · `DELETE …` | 감사 `messenger.updated`(`changed`) · `messenger.disconnected` — 주소는 싣지 않는다 |
+| 시험 메시지 보내기 | `POST /api/messenger-channels/:id/test` | `{ ok, message }` — api 가 그 자리에서 보내 본다. 못 보내도 200 이고 사유가 온다 |
 | 자동화 | `GET/POST/PATCH /api/projects/:id/rules` | 초안은 `enabled:false` 강제 |
 | 자동화 시험 | `POST /api/rules/:id/dry-run` | 영향만 반환 |
 | 자동화 이력 | `GET /api/rules/:id/executions` | |

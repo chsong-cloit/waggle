@@ -33,7 +33,7 @@ export type AuditActorKind = z.infer<typeof AuditActorKind>
  */
 export const AuditTargetKind = z.enum([
   'doc', 'skill', 'mcp_server', 'user', 'access_token', 'project', 'rule', 'run', 'artifact',
-  'issue', 'grant', 'session', 'repo', 'convention',
+  'issue', 'grant', 'session', 'repo', 'convention', 'messenger',
 ])
 export type AuditTargetKind = z.infer<typeof AuditTargetKind>
 
@@ -162,6 +162,12 @@ export const AUDIT_ACTION_TARGET = {
   'convention.proposed': 'convention',  // 팀원이 되풀이한 정정을 다듬어 팀에 제안했다 — 대상은 후보 id
   'convention.accepted': 'convention',  // 제안된 후보를 받아들여 컨벤션이 됐다 — `detail.candidateId`
   'convention.declined': 'convention',  // 제안된 후보를 받지 않았다 — 대상은 후보 id
+
+  // ── 메신저 연동 (`messenger/messenger.service.ts`) — R-145. **웹훅 주소는 싣지 않는다**(그 자체가 비밀이다) —
+  //    어느 메신저 · 채팅방 이름 · 호스트 · 무엇을 보내는지만.
+  'messenger.connected': 'messenger',     // 채팅방을 걸었다
+  'messenger.updated': 'messenger',       // 이름 · 주소 · 보낼 일 · 켜고 끔을 바꿨다 — `detail.changed`
+  'messenger.disconnected': 'messenger',  // 연결을 해제했다
 
   // ── 로컬 폴더 승인 (`code-session/code-session.service.ts`) — 경로·권한만
   'grant.created': 'grant',          // 승인 · 새 세션이 앞 세션의 승인을 물려받은 것도

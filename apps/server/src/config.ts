@@ -86,6 +86,16 @@ const schema = z.object({
    */
   MCP_SERVERS: z.string().default('[]'),
 
+  /**
+   * 사람이 브라우저로 여는 Waggle 의 주소 — `https://waggle.example.com`.
+   *
+   * 채팅방에 올리는 줄(메신저 연동)이 이슈로 가는 링크를 이걸로 만든다. 비워 두면 링크 없이 글자만 나간다 —
+   * 서버는 자기가 바깥에서 어떤 주소로 불리는지 스스로 알 수 없다(A-18: 배포가 정한다).
+   */
+  APP_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
+  /** 채팅방 웹훅 호출 하나의 상한. */
+  MESSENGER_TIMEOUT_MS: z.coerce.number().int().positive().default(8_000),
+
   /** 코드 저장소 호스트(GitHub · GitLab) 호출 하나의 상한. */
   REPO_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
   /**

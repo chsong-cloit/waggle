@@ -806,6 +806,31 @@ model DocStale {
   @@map("doc_stale")
 }
 
+// ─────────────────────────────────────────── messenger (R-145)
+
+/// 프로젝트에 건 채팅방 — Slack · Teams 의 수신 웹훅. **나가기만 한다** — 채팅방을 읽지 않는다.
+model MessengerChannel {
+  id        String    @id
+  projectId String    @map("project_id")
+  /// `slack` | `teams`
+  provider  String
+  /// 사람이 붙인 이름 — «#dev-waggle»
+  name      String
+  /// 수신 웹훅 주소 — 봉투(`secret-box`). 그 자체가 비밀이다
+  url       String
+  /// 올릴 일 — `issue.created` | `issue.transitioned` | `issue.done` | `standup`
+  events    String[]  @default([])
+  enabled   Boolean   @default(true)
+  lastOkAt  DateTime? @map("last_ok_at")
+  lastError String?   @map("last_error")
+  createdBy String?   @map("created_by")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([projectId])
+  @@map("messenger_channel")
+}
+
 // ─────────────────────────────────────────── repo (F-16)
 
 /// 프로젝트에 연결한 코드 저장소 — GitHub · GitLab. **읽기만 한다**(A-17).

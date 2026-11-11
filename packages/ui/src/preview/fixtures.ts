@@ -1153,6 +1153,20 @@ export const llmKey = { source: 'default', value: 'chsong-waggle', masked: 'chso
  * 프로젝트 설정 «코드 저장소» 탭 — 연결 둘. 하나는 방금 맞췄고, 하나는 토큰이 거절돼 사유가 서 있다
  * (못 맞춘 줄이 어떻게 보이는지가 이 탭에서 가장 자주 보게 될 «이상한 상태» 다).
  */
+/** 메신저 연동(R-145) — 주소는 내려오지 않는다(호스트와 끝 네 글자뿐). */
+export const messengerChannels = [
+  {
+    id: 'mc-1', provider: 'slack', name: '#dev-waggle', urlHint: 'hooks.slack.com/****x9Qz',
+    events: ['issue.created', 'issue.done', 'standup'], enabled: true,
+    lastOkAt: '2026-11-10T08:12:00.000Z', lastError: null, createdAt: '2026-11-04T01:00:00.000Z',
+  },
+  {
+    id: 'mc-2', provider: 'teams', name: '개발 › 일반', urlHint: 'prod-12.koreacentral.logic.azure.com/****a1b2',
+    events: ['issue.transitioned'], enabled: true,
+    lastOkAt: null, lastError: '채팅방의 웹훅을 찾지 못했습니다 (HTTP 404) — 주소가 바뀌었거나 지워졌습니다.', createdAt: '2026-11-09T05:30:00.000Z',
+  },
+]
+
 /** 팀 컨벤션(R-144) — 프로젝트 설정 «팀 컨벤션» 탭. 후보는 제안한 사람이 다듬은 문장과 세션 수뿐이다. */
 export const projectConventions = {
   rules: [
