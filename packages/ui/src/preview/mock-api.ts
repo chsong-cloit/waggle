@@ -218,6 +218,11 @@ const ROUTES: MockRoute[] = [
 
   ['GET', /^\/api\/saved-filters$/, () => f.savedFilters],
   ['GET', /^\/api\/search\/recent$/, () => []],
+  // «새 이슈» 의 비슷한 이슈 — 열린 것 하나와 끝난 것 하나(R-142)
+  ['GET', /^\/api\/search\/similar-issues$/, () => [
+    { id: 'i-88', key: 'WGL-88', title: '로그인 오류가 사파리에서만 난다', status: '진행 중', done: false },
+    { id: 'i-41', key: 'WGL-41', title: '로그인 오류 문구', status: '완료', done: true },
+  ]],
 
   ['GET', /^\/api\/projects\/[^/]+\/statuses$/, () => f.statuses],
   ['PUT', /^\/api\/projects\/[^/]+\/statuses$/, () => ({ version: 7 })],

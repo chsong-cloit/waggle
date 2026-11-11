@@ -107,9 +107,10 @@ created: 2026-08-19
 
 | 컨트롤 | 메서드 · 경로 | 요청 | 응답 | 비고 |
 |---|---|---|---|---|
-| 검색 입력 (`/`) | `GET /api/search?q=&types=&cursor=` | — | `{ groups[{ type, items[], nextCursor }] }` | 유형 — `epic` `issue` `doc` `skill` |
+| 검색 입력 (`/`) | `GET /api/search?q=&types=&cursor=` | — | `{ groups[{ type, items[], nextCursor, partial }] }` | 유형 — `epic` `issue` `doc` `skill`. **낱말로 나눠 찾고 점수로 줄 세운다**(R-141). 줄마다 `match: { field, text }`(제목 말고 다른 자리에서 맞았을 때 화면이 보인다 — `field`: `title` · `description` · `summary` · `keywords` · `heading` · `body`). `partial` — 전부 맞은 것이 없어 일부 맞은 것을 냈다 |
 | 이슈 키 직행 | 같은 API | `q=WGL-142` | `{ redirect:{ type:"issue", id } }` | 키 형식이면 바로 이동 |
 | 최근 검색 | `GET /api/search/recent` | — | `{ items[] }` | 개인 · 최근 N건 자동 갱신 (삭제 컨트롤 없음) |
+| «새 이슈» 의 비슷한 이슈 (R-142) | `GET /api/search/similar-issues?title=&exceptId=` | — | `[{ id, key, title, status, done }]` | 다섯 건까지 · 열린 것 먼저. 낱말이 하나뿐이면 빈 목록 |
 
 **권한 범위** — 남의 세션·남의 개인 문서는 결과에 **포함되지 않는다**(서버가 거른다).
 

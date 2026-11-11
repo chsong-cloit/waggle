@@ -1,5 +1,6 @@
 import type { PrismaService } from '../../prisma.service.js'
 import { visibleDocWhere } from '../llm/grounding.js'
+import { wordsOf } from '../llm/doc-context.js'
 
 /**
  * 팀 문서 검색 — **제목만 보지 않는다.**
@@ -8,6 +9,9 @@ import { visibleDocWhere } from '../llm/grounding.js'
  * 있었는데」를 찾을 길이 없었다. 이제 네 자리를 본다:
  *  · 제목 · 본문(사람이 화면에서 보는 그 글)
  *  · 승인할 때 적어 둔 **요약 · 핵심어 · 절 제목**(지금 승인본의 것만)
+ *
+ * **낱말로 나눠 찾는다**(2026-11-11). 「롤백 기준」 은 그 두 낱말이 붙어 있지 않아도 — 제목에 «롤백», 본문에 «기준» 이어도 —
+ * 찾는다. 낱말은 전부 맞아야 한다(문서는 길어서, 하나만 맞아도 내면 거의 전부가 나온다). 검색어가 통째로 든 문서가 앞선다.
  *
  * 어디서 맞았는지를 같이 돌려준다(`match`) — 결과에 제목만 늘어놓으면 왜 이 문서가 나왔는지
  * 몰라 하나씩 열어 봐야 한다.
@@ -49,7 +53,10 @@ export async function searchDocs(
 ): Promise<DocHit[]> {
   const term = q.trim()
   if (!term) return []
-  const contains = { contains: term, mode: 'insensitive' as const }
+  // 낱말이 둘 이상이면 낱말마다 따로 맞춘다(전부 맞아야 한다). 하나면 친 그대로 — 조사가 붙은 채로도 찾는다
+  const words = wordsOf(term, 6)
+  const parts = words.length > 1 ? words : [term]
+  const has = (p: string) => ({ contains: p, mode: 'insensitive' as const })
 
   const scope: Record<string, unknown>[] = [visibleDocWhere(userId)]
   if (opts.epicId !== undefined) scope.push({ epicId: opts.epicId })
@@ -67,40 +74,51 @@ export async function searchDocs(
     select: { currentSnapshotId: true },
   })
   const currentIds = current.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
-  const snaps = currentIds.length > 0
-    ? await prisma.docSnapshot.findMany({
+  // 낱말마다 — 그 낱말이 지금 게시본의 색인(요약·핵심어·절 제목)에 든 게시본
+  const indexed = await Promise.all(parts.map(async (p) => (currentIds.length > 0
+    ? (await prisma.docSnapshot.findMany({
         where: {
           id: { in: currentIds },
           OR: [
-            { summary: contains },
-            { keywords: contains },
-            { sections: { some: { OR: [{ heading: contains }, { summary: contains }] } } },
+            { summary: has(p) },
+            { keywords: has(p) },
+            { sections: { some: { OR: [{ heading: has(p) }, { summary: has(p) }] } } },
           ],
         },
         select: { id: true },
-      })
-    : []
+      })).map((x) => x.id)
+    : [])))
 
-  const docs = await prisma.doc.findMany({
+  const found = await prisma.doc.findMany({
     where: {
       AND: [
         ...scope,
-        {
+        // 낱말 전부가 — 제목이든 본문이든 색인이든 — 어딘가에는 있어야 한다
+        ...parts.map((p, i) => ({
           OR: [
-            { title: contains },
-            { body: contains },
-            ...(snaps.length > 0 ? [{ currentSnapshotId: { in: snaps.map((s) => s.id) } }] : []),
+            { title: has(p) },
+            { body: has(p) },
+            ...(indexed[i]!.length > 0 ? [{ currentSnapshotId: { in: indexed[i]! } }] : []),
           ],
-        },
+        })),
       ],
     },
     orderBy: { updatedAt: 'desc' },
-    take: opts.take,
+    // 통째로 맞은 문서를 앞세우려면 자르기 전에 넉넉히 읽어야 한다
+    take: Math.max(opts.take, 60),
     select: {
       id: true, title: true, state: true, epicId: true, authorId: true, version: true,
       currentSnapshotId: true, updatedAt: true, body: true,
     },
   })
+  // 검색어가 통째로 든 문서(제목 → 본문)가 앞선다. 그 안에서는 최근에 바뀐 것부터(읽어 온 차례 그대로)
+  const lower = term.toLowerCase()
+  const weight = (d: { title: string; body: string }) => (d.title.toLowerCase().includes(lower) ? 2 : d.body.toLowerCase().includes(lower) ? 1 : 0)
+  const docs = found
+    .map((d, i) => ({ d, i, w: weight(d) }))
+    .sort((a, b) => b.w - a.w || a.i - b.i)
+    .slice(0, opts.take)
+    .map((x) => x.d)
 
   // 어디서 맞았는지 — 승인본 색인은 한 번에 모아 온다
   const snapIds = docs.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
@@ -123,7 +141,8 @@ export async function searchDocs(
     ]
     let match: DocHit['match'] = null
     for (const [field, text] of tries) {
-      const got = around(text, term)
+      // 통째로 맞은 자리가 있으면 그것을, 없으면 그 자리에서 처음 맞은 낱말의 앞뒤를 보인다
+      const got = around(text, term) ?? parts.map((p) => around(text, p)).find((x) => x !== null) ?? null
       if (got) { match = { field, text: got }; break }
     }
     return { ...d, match }

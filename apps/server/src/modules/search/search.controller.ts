@@ -20,6 +20,12 @@ export class SearchController {
     return this.search.search((req as any).userId as string, q, typeList, _cursor)
   }
 
+  /** 비슷한 이슈 — 이슈를 쓰는 동안 제목으로 묻는다(R-142). 제목이 없으면 빈 목록이다. */
+  @Get('search/similar-issues')
+  async similar(@Query('title') title?: string, @Query('exceptId') exceptId?: string) {
+    return this.search.similarIssues(typeof title === 'string' ? title : '', exceptId || undefined)
+  }
+
   @Get('search/recent')
   async recent(@Req() req: FastifyRequest) {
     return this.search.recent((req as any).userId as string)

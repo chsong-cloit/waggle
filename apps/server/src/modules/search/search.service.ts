@@ -2,6 +2,21 @@ import { Injectable, Logger } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { searchDocs } from '../knowledge/doc-search.js'
+import { wordsOf } from '../llm/doc-context.js'
+import { rank, titleSimilarity, type Field, type Query } from './rank.js'
+
+/** 한 번에 줄 세울 후보 수 — 낱말 하나라도 맞은 것을 최근 순으로 이만큼 읽고, 그 안에서 점수로 다시 세운다. */
+const CANDIDATES = 300
+/** 검색어에서 쓰는 낱말 수 — 문장을 통째로 붙여 넣어도 조건이 수십 개가 되지 않게. */
+const MAX_WORDS = 6
+/** «비슷한 이슈» 로 보는 선 — 짧은 쪽 제목의 낱말 절반 넘게 겹칠 때. */
+const SIMILAR_AT = 0.6
+
+/** 검색어 → 통째와 낱말(조사를 떼고 겹친 것을 걷어 낸 것). */
+export function toQuery(raw: string): Query {
+  const phrase = raw.trim()
+  return { phrase, words: wordsOf(phrase, MAX_WORDS) }
+}
 
 /**
  * 검색 서비스 — §2-1 통합 검색.
@@ -11,9 +26,12 @@ import { searchDocs } from '../knowledge/doc-search.js'
  * 권한 필터 — 남의 세션·남의 개인 문서 제외.
  * 이슈 키 형식(WGL-142)이면 redirect 반환.
  *
- * **대상마다 같은 기준으로 줄 세운다 — 최근에 바뀐 것부터.** 예전에는 문서만 최근 순이고
- * 나머지는 DB 가 꺼내 준 순서였다. 20건으로 자르기 때문에, 순서가 없으면 「어떤 20건」인지가
- * 그날그날 달라진다. 스킬은 고친 시각이 없어 만든 시각으로 센다.
+ * **낱말로 나눠 찾고, 얼마나 맞았는지로 줄 세운다**(2026-11-11 · `rank.ts`). 예전에는 검색어를 통째로만 찾았고
+ * (「로그인 오류」 는 「오류가 나는 로그인」 을 못 찾았다), 이슈·에픽은 제목만 봤고, 줄은 최근 순이었다 —
+ * 딱 맞는 옛 이슈가 스무 줄 밖으로 밀렸다. 이제 이슈는 설명까지, 에픽은 목표·범위까지 본다.
+ * 낱말이 전부 맞은 줄이 없으면 일부라도 맞은 줄을 내고 `partial` 로 그렇다고 말한다. 같은 점수면 최근에 바뀐 것부터다.
+ *
+ * 임베딩이 아니다 — 뜻이 같고 낱말이 다른 것은 못 찾는다(모델 없이 먼저 — `rank.ts` 머리말).
  */
 @Injectable()
 export class SearchService {
@@ -46,26 +64,44 @@ export class SearchService {
       }
     }
 
-    const groups: Array<{ type: string; items: any[]; nextCursor: string | null }> = []
+    const groups: Array<{ type: string; items: any[]; nextCursor: string | null; partial?: boolean }> = []
+    const query = toQuery(q)
+    // 통째로든 낱말 하나로든 맞을 수 있는 것 — 후보를 넉넉히 읽고 점수로 다시 세운다
+    const needles = [...new Set([query.phrase, ...query.words])]
+    const anyOf = (columns: string[]) => needles.flatMap((n) => columns.map((c) => ({ [c]: { contains: n, mode: 'insensitive' as const } })))
 
     if (searchTypes.includes('epic')) {
-      const epics = await this.prisma.issue.findMany({
-        where: { level: 'epic', archived: false, title: { contains: q, mode: 'insensitive' } },
+      const rows = await this.prisma.issue.findMany({
+        where: { level: 'epic', archived: false, OR: anyOf(['title', 'goal', 'scope']) },
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-        take: 20,
-        select: { id: true, key: true, title: true, level: true },
+        take: CANDIDATES,
+        select: { id: true, key: true, title: true, level: true, goal: true, scope: true, updatedAt: true },
       })
-      groups.push({ type: 'epic', items: epics, nextCursor: null })
+      const { items, partial } = rank(rows, (r): Field[] => [
+        { name: 'title', text: r.title, weight: 3 },
+        { name: 'description', text: `${r.goal}\n${r.scope}`, weight: 1 },
+      ], query, 20)
+      groups.push({
+        type: 'epic', nextCursor: null, partial,
+        items: items.map((r) => ({ id: r.id, key: r.key, title: r.title, level: r.level, match: r.match })),
+      })
     }
 
     if (searchTypes.includes('issue')) {
-      const issues = await this.prisma.issue.findMany({
-        where: { archived: false, title: { contains: q, mode: 'insensitive' }, level: { not: 'epic' } },
+      const rows = await this.prisma.issue.findMany({
+        where: { archived: false, level: { not: 'epic' }, OR: anyOf(['title', 'descript']) },
         orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
-        take: 20,
-        select: { id: true, key: true, title: true, typeKey: true, level: true },
+        take: CANDIDATES,
+        select: { id: true, key: true, title: true, typeKey: true, level: true, descript: true, updatedAt: true },
       })
-      groups.push({ type: 'issue', items: issues, nextCursor: null })
+      const { items, partial } = rank(rows, (r): Field[] => [
+        { name: 'title', text: r.title, weight: 3 },
+        { name: 'description', text: r.descript, weight: 1 },
+      ], query, 20)
+      groups.push({
+        type: 'issue', nextCursor: null, partial,
+        items: items.map((r) => ({ id: r.id, key: r.key, title: r.title, typeKey: r.typeKey, level: r.level, match: r.match })),
+      })
     }
 
     if (searchTypes.includes('doc')) {
@@ -80,17 +116,65 @@ export class SearchService {
     }
 
     if (searchTypes.includes('skill')) {
-      const skills = await this.prisma.skill.findMany({
-        where: { OR: [{ published: true }, { ownerId: userId }], name: { contains: q, mode: 'insensitive' } },
+      const rows = await this.prisma.skill.findMany({
+        where: { AND: [{ OR: [{ published: true }, { ownerId: userId }] }, { OR: anyOf(['name', 'descript']) }] },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: 20,
-        select: { id: true, name: true, published: true },
+        take: CANDIDATES,
+        select: { id: true, name: true, published: true, descript: true, createdAt: true },
       })
-      groups.push({ type: 'skill', items: skills, nextCursor: null })
+      // 스킬은 고친 시각이 없어 만든 시각으로 센다
+      const { items, partial } = rank(rows.map((r) => ({ ...r, updatedAt: r.createdAt })), (r): Field[] => [
+        { name: 'title', text: r.name, weight: 3 },
+        { name: 'description', text: r.descript, weight: 1 },
+      ], query, 20)
+      groups.push({
+        type: 'skill', nextCursor: null, partial,
+        items: items.map((r) => ({ id: r.id, name: r.name, published: r.published, match: r.match })),
+      })
     }
 
     await this.remember(userId, q, searchTypes)
     return { redirect: null, groups }
+  }
+
+  /**
+   * `GET /api/search/similar-issues?title=&exceptId=` — **비슷한 이슈** (R-142).
+   *
+   * 이슈를 쓰는 동안 부른다: 같은 일이 이미 서 있거나(중복), 앞서 끝낸 적이 있으면(«그때 고친 자리») 만들기 전에 보인다.
+   * 판정은 제목의 낱말이 겹치는 정도다(`titleSimilarity`) — 모델을 부르지 않는다. 타자를 칠 때마다 오는 호출이다.
+   * 끝난 이슈도 낸다: 「이 버그는 전에 고쳤다」 가 중복만큼 쓸모 있다. 열린 것이 먼저, 그 안에서는 더 비슷한 것부터.
+   */
+  async similarIssues(rawTitle: string, exceptId?: string) {
+    const words = wordsOf(rawTitle.trim(), MAX_WORDS)
+    // 낱말이 하나뿐이면 모든 이슈가 비슷해진다 — 둘은 쳐야 찾는다
+    if (words.length < 2) return []
+    const rows = await this.prisma.issue.findMany({
+      where: {
+        archived: false, level: { not: 'epic' },
+        ...(exceptId ? { id: { not: exceptId } } : {}),
+        OR: words.map((w) => ({ title: { contains: w, mode: 'insensitive' as const } })),
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: CANDIDATES,
+      select: { id: true, key: true, title: true, statusId: true, updatedAt: true },
+    })
+    const scored = rows
+      .map((r) => ({ r, sim: titleSimilarity(words, wordsOf(r.title, 40)) }))
+      .filter((x) => x.sim >= SIMILAR_AT)
+    if (scored.length === 0) return []
+    const statuses = await this.prisma.status.findMany({
+      where: { id: { in: [...new Set(scored.map((x) => x.r.statusId).filter((x): x is string => !!x))] } },
+      select: { id: true, name: true, category: true },
+    })
+    const statusOf = new Map(statuses.map((st) => [st.id, st]))
+    return scored
+      .map(({ r, sim }) => {
+        const st = r.statusId ? statusOf.get(r.statusId) : undefined
+        return { id: r.id, key: r.key, title: r.title, status: st?.name ?? null, done: st?.category === 'done', sim, at: r.updatedAt }
+      })
+      .sort((a, b) => Number(a.done) - Number(b.done) || b.sim - a.sim || b.at.getTime() - a.at.getTime())
+      .slice(0, 5)
+      .map(({ sim: _sim, at: _at, ...rest }) => rest)
   }
 
   /**

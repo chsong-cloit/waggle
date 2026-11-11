@@ -24,12 +24,14 @@ interface SearchItem {
   state?: string
   published?: boolean
   typeKey?: string
-  /** 팀 문서만 — 어디서 맞았나. 제목 말고 본문·요약에서 찾아진 것은 그 자리를 보여 준다. */
-  match?: { field: 'title' | 'summary' | 'keywords' | 'heading' | 'body'; text: string } | null
+  /** 어디서 맞았나 — 제목 말고 다른 자리(설명 · 본문 · 요약 …)에서 찾아진 것은 그 자리를 보여 준다. */
+  match?: { field: 'title' | 'summary' | 'keywords' | 'heading' | 'body' | 'description'; text: string } | null
 }
 interface SearchGroup {
   type: 'epic' | 'issue' | 'doc' | 'skill'
   items: SearchItem[]
+  /** 낱말이 전부 맞은 것이 없어 일부만 맞은 것을 냈다. */
+  partial?: boolean
 }
 interface SearchResponse {
   redirect: { type: string; id: string } | null
@@ -41,7 +43,7 @@ interface RecentEntry {
 }
 
 const MATCH_LABEL: Record<NonNullable<SearchItem['match']>['field'], string> = {
-  title: '제목', summary: '요약', keywords: '핵심어', heading: '절 제목', body: '본문',
+  title: '제목', summary: '요약', keywords: '핵심어', heading: '절 제목', body: '본문', description: '설명',
 }
 
 const GROUP_LABEL: Record<SearchGroup['type'], string> = {
@@ -246,6 +248,8 @@ export function SearchBox() {
                 <div key={g.type} className="py-1">
                   <p className="m-0 px-2 py-1 text-label uppercase tracking-[0.06em] text-ink-secondary">
                     {GROUP_LABEL[g.type]} · {g.items.length}
+                    {/* 낱말이 전부 맞은 것이 없을 때만 — 무엇을 보고 있는지 말한다 */}
+                    {g.partial && <span className="normal-case tracking-normal"> · 낱말 일부만 맞은 것</span>}
                   </p>
                   {g.items.map((item) => {
                     cursor += 1

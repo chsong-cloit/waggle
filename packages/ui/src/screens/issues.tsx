@@ -1232,6 +1232,54 @@ function BulkResultPanel({ result, onClose }: { result: BulkOutcome; onClose: ()
   )
 }
 
+interface SimilarIssue { id: string; key: string; title: string; status: string | null; done: boolean }
+
+/** 치다 멈춘 뒤 이만큼 지나야 묻는다 — 글자마다 서버를 부르지 않는다. */
+const SIMILAR_WAIT_MS = 350
+
+/**
+ * 비슷한 이슈 (R-142) — 제목을 쓰는 동안, 같은 일이 이미 서 있거나 앞서 끝낸 적이 있으면 만들기 전에 보인다.
+ *
+ * **막지 않는다.** 비슷해 보여도 다른 일일 수 있다 — 보여 주기만 하고 만들지 말지는 사람이 정한다.
+ * 끝난 이슈도 보인다(«완료» 라고 적는다): 「이건 전에 고쳤다」 가 중복만큼 쓸모 있다.
+ * 못 물었으면(오프라인 등) 조용히 없다 — 이슈를 만드는 일을 이 줄이 막지 않는다.
+ */
+function SimilarIssues({ title }: { title: string }) {
+  const [rows, setRows] = useState<SimilarIssue[]>([])
+  useEffect(() => {
+    const asked = title.trim()
+    if (asked.length < 4) { setRows([]); return }
+    let stale = false
+    const timer = window.setTimeout(() => {
+      void api.get<SimilarIssue[]>(`/api/search/similar-issues?title=${encodeURIComponent(asked)}`)
+        // 늦게 온 답이 그사이 고친 제목의 결과를 덮지 않게
+        .then((got) => { if (!stale) setRows(got) })
+        .catch(() => { if (!stale) setRows([]) })
+    }, SIMILAR_WAIT_MS)
+    return () => { stale = true; window.clearTimeout(timer) }
+  }, [title])
+
+  if (rows.length === 0) return null
+  return (
+    <section aria-label="비슷한 이슈" aria-live="polite" className="rounded-md border border-line bg-inset px-3 py-2">
+      <p className="m-0 text-label text-ink-secondary">비슷한 이슈가 있습니다 — 같은 일이면 그 이슈를 여세요.</p>
+      <ul className="m-0 mt-1 list-none">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center gap-2 py-0.5 text-body-sm">
+            <span className="flex-none font-mono text-mono-sm text-ink-secondary">{r.key}</span>
+            <a href={`#/issue?key=${r.key}`} className="min-w-0 flex-1 truncate text-foreground no-underline hover:underline">{r.title}</a>
+            {r.status && (
+              <span className={cn('flex-none rounded-sm px-1.5 py-0.5 text-label', r.done ? 'bg-success-surface text-success' : 'bg-panel text-ink-secondary')}>
+                {r.status}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /**
  * 새 이슈 — 목록에서 바로 만든다.
  *
@@ -1343,6 +1391,7 @@ function NewIssue({
             className="rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground focus:border-accent focus:outline-none"
           />
         </label>
+        <SimilarIssues title={title} />
 
         <label className="flex flex-col gap-1">
           <span className="text-label text-ink-secondary">설명</span>
