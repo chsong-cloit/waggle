@@ -12,6 +12,7 @@ pnpm build:desktop            # 데스크톱 빌드
 pnpm e2e:up                   # E2E 전용 스택 기동 (스텁 LLM, 포트 53000/58080)
 pnpm test:e2e                 # v2 스모크 (test/v2-core.e2e.mjs) — 위 스택을 향해 실행
 pnpm test:unit                # 스택 없이 도는 단위 시험 (apps/server/test/*.unit.ts)
+pnpm --filter @waggle/server exec node test/run-all.mjs repo.e2e   # E2E 스위트 하나만 (이름의 일부)
 pnpm check                    # 타입 + 배선 + 화면 도달성 + 용어 (스택 불필요)
 pnpm e2e:down                 # E2E 스택 정리 (볼륨까지)
 pnpm --filter @waggle/contracts test  # contracts 단위 테스트 (node --test)
@@ -48,7 +49,7 @@ apps/
 - NestJS 모듈러 모놀리스 + 헥사고날. 단일 이미지, 진입점 2개.
 - `src/entry/api.ts` — HTTP API 서버
 - `src/entry/worker.ts` — 잡 워커. 같은 `AppModule` 을 `runAsWorker()` 로 올려 **pg-boss 잡을 받아 돌린다**
-  (`modules/jobs/`). worker 로 간 것: 코딩 세션 턴 · 문서 세션 턴 · 첨부 요약 · 팀 문서 색인 · 자동화 규칙.
+  (`modules/jobs/`). worker 로 간 것: 코딩 세션 턴 · 문서 세션 턴 · 첨부 요약 · 팀 문서 색인 · 자동화 규칙 · 코드 저장소 끌어오기.
   api 는 넣기만 한다. 사람이 응답을 기다리는 동기 호출(이슈 AI·자연어 질의·다시 읽기·격리 실행·승인된
   제안 내보내기)은 api 에 남는다 — 목록은 `entry/api.ts` 머리. **worker 가 없으면 턴은 서지만 돌지 않는다**
   (로컬은 `pnpm --filter @waggle/server dev:worker`). api·worker 는 메모리를 나누지 않는다 —
@@ -76,6 +77,7 @@ apps/
 | `search` | 통합 검색 (권한 범위 필터 서버 강제) | 구현 |
 | `insight` | 리포트 지표·실행 이력·릴리스·회고 초안 | 구현 |
 | `automation` | 트리거 구독→조건→액션 실행·루프 차단 | 구현 |
+| `repo` | **코드 저장소** — GitHub · GitLab 읽기 전용 어댑터 · 웹훅 · 주기 동기화 · 이슈 키로 붙이기 · PR 사건 → 이슈 전이 | 구현 |
 | `broker` | 로컬 실행 평면 — 데스크탑 브로커 연결 (전역). 연결·명령 줄은 DB, 프로세스 사이는 LISTEN/NOTIFY | 구현 |
 | `health` | 운영 표면 (헬스체크) | 구현 |
 | `run` | 실행 트리·재개·취소·상태 전이 | 골격 |
@@ -89,14 +91,14 @@ apps/
 | `convention` | 팀 컨벤션 | 골격 |
 
 - Prisma 스키마: `prisma/schema.prisma` (55개+ 모델, forward-only)
-- E2E: `test/v2-core.e2e.mjs` — 러너는 `test/run-all.mjs` (`test/` **바로 아래만** 본다)
+- E2E: `test/v2-core.e2e.mjs` · `test/repo.e2e.mjs`(코드 저장소 — 가짜 호스트를 스스로 띄운다) — 러너는 `test/run-all.mjs` (`test/` **바로 아래만** 본다)
 - ⚠ v1 스위트 19개는 `test/_v1/` 에 있고 **돌지 않는다** — Keycloak·JWT 클레임·없어진 라우트.
   목록에 남겨 두면 「18스위트 통과」 같은 문장이 문서에 적힌다(실제로 그랬다).
-- 단위 테스트: `test/*.unit.ts` (`context.unit.ts`, `grounding.unit.ts`)
+- 단위 테스트: `test/*.unit.ts` (`context.unit.ts`, `grounding.unit.ts`, `repo-*.unit.ts` …)
 
 ### @waggle/ui (`packages/ui/`)
 - React 19 + Vite 7 + Tailwind 4. shadcn/ui 패턴.
-- `src/screens/` — 14 화면 (admin, backlog, board, code-session, craft-session, epics, flow, issue, issues, knowledge, my-settings, settings-tabs, trace, workflow-editor)
+- `src/screens/` — 14 화면 (admin, backlog, board, code-session, craft-session, epics, flow, issue, issues, knowledge, my-settings, settings-tabs, trace, workflow-editor) + 설정 탭 부품(`mcp-servers` · `code-repos`)
 - `src/components/` — icon, primitives, markdown, slash-skills, split-candidate, theme-switch
 - `src/lib/` — api.ts, stream.ts, auth.ts, use-*.ts, stick-to-bottom.ts, theme.ts
 - 디자인 토큰: `src/styles/tokens.css` (canvas/panel/card/inset 표면 역할, 라이트/다크)
@@ -132,7 +134,7 @@ apps/
 | A-14 | 로컬 실행 평면 — 앱→서버 한 방향, 보고 실패 = 실행 실패 | `broker/`, `apps/desktop/` |
 | A-15 | 격리 실행 — 일반 세션 코드 실행은 네트워크 차단 컨테이너 | `sandbox/` |
 | A-16 | 단일 이벤트 스트림 — 사용자당 SSE 1개, additive-only | `inbox/sse.service.ts` |
-| A-17 | 외부 연동은 읽기 전용 어댑터 — M365 읽기 전용 | `calendar/` |
+| A-17 | 외부 연동은 읽기 전용 어댑터 — M365 · **코드 저장소**(2026-11-11) 읽기 전용 | `calendar/` · `repo/` |
 | A-18 | 배포 봉투 — 단일 호스트, 서버 구축 시점 고정, 앱에 설정 UI 없음 | `infra/compose/` |
 
 > **A-17·A-18 과 MCP.** 배포가 정하는 것(AI 엔드포인트·인증)은 그대로 서버 설정이다.
@@ -231,9 +233,10 @@ docs-v2/
 
 `2e1723b` (2026-10-20) 기준. 브랜치 `feat/mcp-shared-browser-skill-package`.
 
-- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록)
+- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, repo, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록)
 - **골격 모듈**: run, agent, code-index, grant, verify, convention, safety(권한 게이트)
 - 2026-10 구조 변경(T-3X): AI 실행 worker 이전(pg-boss) · 브로커 DB 이전(앱마다 연결 id) · 감사 기록 전면 · MCP 연결 시점 주소 검사 · stdio 명령 첫 확인
+- 2026-11-11 **확장 묶음 ①** — 코드 저장소 연동(GitHub · GitLab, 아래 「코드 저장소」). 열두 가지 확장의 순서와 진행은 `docs-v3/EXPANSION.md`
 - 2026-11-10 제품 결정 둘: **문서 승인 폐지**(개인 문서 / 팀 문서 · 파일이 곧 문서 — 아래 「팀 문서 맥락」) ·
   **코딩 세션은 폴더를 먼저 고르고, 승인이 끝나면 AI 가 이어 간다**(아래 「코딩 세션」). 결정 기록: `docs-v3/TERMS.md` §4 (T-5 · T-6)
 - 최근 커밋 흐름: code-session 하네스 검증 + desktop 브로커 안정화 (T-2H ~ T-2Q 시리즈)
@@ -297,6 +300,36 @@ docs-v2/
   `audit_event`(`actorKind: 'ai'`, `detail.via: 'mcp'`)에 남는다 — 기록이 실패하면 쓰기도 없던 일이 된다.
 - 돌려주는 글은 머리에 **이 글이 팀 문서인지 개인 문서인지** 적는다(`mcp-host/doc-render.ts`) — 바깥 AI 는
   Waggle 의 규칙을 모른다. 개인 문서를 팀의 결정으로 읽지 않게 하려는 것이다.
+
+## 코드 저장소
+
+- **저장소의 브랜치·커밋·PR 이 이슈로 돌아온다**(F-16 · T-9, 2026-11-11). 연결은 프로젝트 설정 «코드 저장소» 탭(팀장·관리자),
+  붙은 것은 이슈 한 장의 «개발» 절. 기획서 `docs-v2/06-screens/code-repo.md`, 확장 묶음 전체는 `docs-v3/EXPANSION.md`.
+- **읽기만 한다**(A-17). 포트 `repo/host.ts` 에 쓰는 길이 없다 — PR 에 코멘트를 달거나 상태를 바꾸려면 포트부터 고쳐야 한다(그게 의도다).
+  받는 토큰도 읽기 토큰이고, 봉투(`secret-box`)로만 저장한다. **화면에 내려가는 모양에 토큰이 없다.**
+- 호스트는 둘 — `repo/github.ts`(.com · Enterprise Server `…/api/v3`) · `repo/gitlab.ts`(.com · 사내). 둘 다 **옮겨 적기만** 한다
+  (`HostBatch`). 호스트를 더하면 어댑터 하나 + `hosts.ts` 한 줄 + 계약의 `RepoProvider`. 화면은 호스트의 말을 쓴다(PR / MR).
+- 들어오는 길이 둘이고 그 뒤는 `RepoSyncService.ingest` 하나다 — **웹훅**(`POST /api/hooks/repo/:hookId`, `@Public` · 서명 확인:
+  GitHub 은 본문의 HMAC, GitLab 은 머리의 토큰)과 **주기 동기화**(worker · 잡 큐 `repo.sync` · `REPO_SYNC_MINUTES` 기본 5분).
+  서버가 사내망에 있어 웹훅이 닿지 못해도 늦을 뿐 빠지지 않는다. 서명은 **받은 바이트**에 대해 본다 — api 가 `rawBody` 를 남긴다(`entry/api.ts`).
+- **이슈 키가 적힌 것만 둔다**(`repo/keys.ts` — 브랜치 이름 · PR 제목과 본문 · 커밋 메시지, 대소문자 무시, `WGL-1420` 을 `WGL-142` 로 읽지 않는다).
+  같은 것이 두 길로 와도 한 줄이다(`connectionId + kind + externalId`). 사람이 «연결 끊기» 한 것은 줄을 지우지 않고 `dismissed` 로 남긴다 —
+  지우면 다음 동기화가 다시 붙인다.
+- **PR 사건이 이슈를 옮긴다** — 판정은 `repo/moves.ts`(DB·호스트 없음, 단위 시험 `repo-moves.unit.ts`), 쓰기는 `work` 의 전이 서비스
+  (`TransitionService.transition(…, by)` — 활동에 «코드 저장소 · PR #128» 로 남는다). 열리면 «진행 중» 범주, 머지되면 «완료» 범주(팀장이
+  «자동 · 옮기지 않음 · 상태 하나» 로 바꾼다). **상태가 바뀐 때만** 사건이다(같은 PR 이 다시 와도 이슈를 또 끌고 가지 않는다) ·
+  연결하기 전의 PR 은 붙기만 한다 · 끝난 이슈를 되돌리지 않는다 · 같은 이슈의 다른 PR 이 열려 있으면 기다린다 ·
+  «할 일» 에서 머지되면 «진행 중» 을 거쳐 간다(정의된 길을 두 번) · **전이 규칙은 넘지 않는다** — 못 옮긴 사유는 그 줄(`moveNote`)에 남는다.
+  조건(누가 옮기나)은 그 이슈의 담당자로, 없으면 연결한 사람으로 본다.
+- 나가는 주소는 사람이 적는다 — MCP 와 같은 검사를 지난다(`repo/egress-get.ts` 가 `mcp/egress.ts` 의 `guardedLookup` 을 쓴다:
+  루프백 · 링크 로컬 · 클라우드 메타데이터 거절, 사내망 허용, 3xx 를 따라가지 않는다). 호스트의 거절은 **무엇을 고칠지** 말하는 문장으로 옮긴다
+  (`repo/http.ts` 의 `refusal`) — 그 문장이 연결 줄에 그대로 뜬다.
+- 감사 기록: `repo.connected` · `repo.updated`(`detail.changed`) · `repo.disconnected` · `repo.ref_unlinked` · `repo.issue_moved`
+  (행위자 `system` · `detail.via: 'repo'`, 전이 **전에** 적는다). 토큰과 웹훅 비밀 값은 싣지 않는다.
+- ⚠ 어댑터·판정 파일(`github.ts` · `gitlab.ts` · `keys.ts` · `moves.ts` · `http.ts`)은 **상대 경로 런타임 import 를 하지 않는다** — 단위 시험이
+  노드 타입 지우기로 그 파일을 바로 읽는다(`./x.js` 는 `src` 에 없다). 그래서 작은 읽기 도우미가 두 어댑터에 한 벌씩 있다.
+- ⚠ 시험의 가짜 호스트는 **시험 프로세스가 띄운다**(`repo.e2e.mjs` · `code-repo.global.spec.ts`). 스택(컨테이너)은 `host.docker.internal` 로
+  거기 닿는다 — 루프백이 아니라 호스트 게이트웨이라 나가는 길 검사를 그대로 지난다. 스택을 컨테이너 밖에서 돌리면 `WAGGLE_E2E_HOST_FROM_STACK`.
 
 ## 공유 브라우저
 
