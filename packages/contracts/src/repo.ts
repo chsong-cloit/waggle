@@ -164,3 +164,26 @@ export const IssueCodeRefs = z
   .object({ connected: z.boolean(), refs: z.array(CodeRefView) })
   .strict()
 export type IssueCodeRefs = z.infer<typeof IssueCodeRefs>
+
+/* ── 문서가 가리키는 코드가 바뀌었다 ─────────────────────── */
+
+/**
+ * 팀 문서의 «낡았을 수 있음» 표시 (F-11 · R-138).
+ *
+ * 문서 본문에 적힌 파일·폴더가 저장소의 기본 브랜치에서 바뀌면 선다. **틀렸다는 뜻이 아니다** — 다시 봐야 한다는 뜻이다.
+ * 문서를 저장하면(새 게시본) 사라지고, 읽어 보고 그대로 맞으면 사람이 «확인했습니다» 로 내린다.
+ *
+ * - `paths` — 바뀐 파일 가운데 이 문서가 가리키는 것(많으면 앞의 것만).
+ * - `url` — 그 변경을 볼 주소(커밋 · 비교). 호스트가 주지 않았으면 `null`.
+ */
+export const DocStale = z
+  .object({
+    paths: z.array(z.string()),
+    repo: z.string(),
+    sha: z.string().nullable(),
+    url: z.string().nullable(),
+    detectedAt: z.string(),
+  })
+  .strict()
+export type DocStale = z.infer<typeof DocStale>
+

@@ -187,6 +187,7 @@ const ROUTES: MockRoute[] = [
   ['DELETE', /^\/api\/docs\/[^/]+$/, () => ({})],
   ['POST', /^\/api\/docs$/, () => ({ id: 'd-new' })],
   ['GET', /^\/api\/docs\/[^/]+\/history$/, () => f.docHistory],
+  ['POST', /^\/api\/docs\/([^/]+)\/stale\/confirm$/, (m) => ({ id: m[1] })],
   // 목록에서 문서를 **열 수 있어야** 오른쪽 패널(첨부 요약·이력·승인)이 시안 검토에 보인다.
   ['GET', /^\/api\/docs\/([^/]+)$/, (m) => ({ ...f.docDetail, id: m[1] })],
 

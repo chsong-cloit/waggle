@@ -8,6 +8,7 @@ import { AuditService } from '../safety/audit.service.js'
 import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
 import { SseService } from '../inbox/sse.service.js'
 import { TransitionService } from '../work/transition.service.js'
+import { DocStaleService } from '../knowledge/doc-stale.service.js'
 import type { HostBatch, HostChange } from './host.js'
 import { hostFor } from './hosts.js'
 import { guardedGet } from './egress-get.js'
@@ -53,6 +54,8 @@ export class RepoSyncService implements OnModuleInit {
     private readonly jobs: JobsService,
     private readonly transitions: TransitionService,
     private readonly sse: SseService,
+    /** 기본 브랜치에 들어온 변경을 팀 문서와 견준다 — 어느 문서가 그 파일을 말하는지는 문서 모듈이 안다(A-1). */
+    private readonly staleDocs: DocStaleService,
   ) {}
 
   onModuleInit(): void {
@@ -107,12 +110,13 @@ export class RepoSyncService implements OnModuleInit {
       const host = hostFor(row.provider)
       const http = hostHttp(row.baseUrl, host.headers(token), loadConfig().REPO_TIMEOUT_MS, guardedGet)
       const since = row.cursor ? new Date(row.cursor.getTime() - OVERLAP_MS) : null
-      const { batch, defaultBranch } = await host.pull(http, row.repo, { since, defaultBranch: row.defaultBranch })
-      await this.ingest(row, batch, 'sync')
+      const { batch, defaultBranch, head } = await host.pull(http, row.repo, { since, defaultBranch: row.defaultBranch, head: row.headSha })
+      await this.ingest({ ...row, defaultBranch }, batch, 'sync')
       // 다음 차례는 **이번에 시작한 때** 뒤의 것을 본다 — 끌어오는 동안 바뀐 것을 놓치지 않는다
       await this.prisma.repoConnection.updateMany({
         where: { id: row.id },
-        data: { syncing: false, syncedAt: new Date(), cursor: started, lastError: null, defaultBranch },
+        // 머리를 못 알아냈으면 지난 것을 지우지 않는다 — 다음 차례가 거기서부터 견준다
+        data: { syncing: false, syncedAt: new Date(), cursor: started, lastError: null, defaultBranch, ...(head ? { headSha: head } : {}) },
       })
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e)
@@ -238,6 +242,25 @@ export class RepoSyncService implements OnModuleInit {
       if (hit.length === 0) continue
       await this.prisma.codeRef.updateMany({ where: { id: { in: hit.map((h) => h.id) } }, data: { checks: check.state } })
       for (const h of hit) for (const l of h.links) touched.add(l.issueId)
+    }
+
+    /*
+      기본 브랜치에 들어온 변경 — 팀 문서가 가리키는 파일이면 그 문서에 «낡았을 수 있습니다» 가 선다(F-11 · R-138).
+      다른 브랜치의 변경은 아직 팀의 코드가 아니다. 문서 쪽이 넘어져도 붙이기는 끝난 일이다 — 삼키고 로그에 남긴다.
+    */
+    for (const push of batch.pushes) {
+      if (!conn.defaultBranch || push.branch !== conn.defaultBranch) continue
+      if (push.paths.length > 0) {
+        await this.staleDocs.flag({
+          repo: conn.repo, sha: push.sha,
+          url: push.url && /^https?:\/\//i.test(push.url) ? push.url.slice(0, 2_000) : null,
+          paths: push.paths,
+        }).catch((e) => this.log.warn(`문서 낡음 표시 실패(${conn.repo}): ${e instanceof Error ? e.message : String(e)}`))
+      }
+      // 웹훅으로 본 머리도 적어 둔다 — 다음 끌어오기가 같은 변경을 또 묻지 않게
+      if (origin === 'webhook' && push.sha) {
+        await this.prisma.repoConnection.updateMany({ where: { id: conn.id }, data: { headSha: push.sha } })
+      }
     }
 
     // 열어 둔 이슈 화면이 따라오게 — 옮긴 이슈는 전이 서비스가 이미 알렸다

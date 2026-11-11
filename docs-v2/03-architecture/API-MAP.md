@@ -336,7 +336,8 @@ created: 2026-08-19
 |---|---|---|
 | 목록 · 찾기 | `GET /api/docs?state=&epicId=&authorId=&q=` | 개인 문서는 소유자만. `q` 가 있으면 제목·본문·요약·핵심어·절 제목에서 찾고 어디서 맞았는지(`match`)를 준다 |
 | 문서 올리기 | `POST /api/docs` `{ title?, epicId?, state?, content? \| file? }` | `state` 는 `personal`(기본) \| `team` — **올릴 때 고른다.** `file`(`{ filename, mimeType?, contentBase64 }`, 한 건 10MB)을 주면 **그 파일이 문서**다: 제목을 비우면 파일 이름, 본문은 파일에서 꺼낸 글. 응답의 `file.readable`·`file.partial` 이 글을 얼마나 읽었는지 말한다. 팀 문서면 그 자리에서 **스냅샷(게시본) 발행** |
-| 상세 | `GET /api/docs/:id` | 본문 · 파일(`file`) · 지금 게시본의 절·요약·핵심어 |
+| 상세 | `GET /api/docs/:id` | 본문 · 파일(`file`) · 지금 게시본의 절·요약·핵심어 · **`stale`**(가리키는 코드가 바뀌었으면 `{ paths, repo, sha, url, detectedAt }`, 아니면 `null` — R-138). 목록의 줄에는 `stale: boolean` |
+| «확인했습니다» (R-138) | `POST /api/docs/:id/stale/confirm` | 팀 누구나. 서 있는 표시가 없으면 `422`. 감사 `doc.stale_confirmed` |
 | 고치기 | `PATCH /api/docs/:id` `{ title?, content?, state?, epicId?, version }` | 제목 · 본문 · **소속 에픽**(`epicId`, `null` = 전체 공통) · **자리**(`state` — 개인 ↔ 팀, **작성자만**, 아니면 `403`). 팀 문서는 본문이 달라지면 **새 게시본**이 서고 바로 팀에 나간다. `version` 이 다르면 `422 conflict` |
 | 파일 바꾸기 | `POST /api/docs/:id/file` `{ filename, mimeType?, contentBase64, version }` | 본문이 새 파일에서 꺼낸 글로 바뀐다. 팀 문서면 새 게시본. 앞 파일 행은 삭제한다 |
 | 딸린 파일 | `GET/POST /api/docs/:id/attachments` | **본문으로 안 실린다** — 요약만. 문서 자체인 파일은 목록에서 뺀다(상세의 `file`) |

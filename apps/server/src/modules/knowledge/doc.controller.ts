@@ -2,6 +2,7 @@ import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@
 import type { FastifyRequest } from 'fastify'
 import { DocService, type DocFileInput } from './doc.service.js'
 import { DocDigestService } from './doc-digest.service.js'
+import { DocStaleService } from './doc-stale.service.js'
 
 /**
  * 팀 문서 컨트롤러 — `knowledge` 화면(R-29~R-33).
@@ -12,6 +13,7 @@ export class DocController {
   constructor(
     private readonly docs: DocService,
     private readonly indexer: DocDigestService,
+    private readonly stale: DocStaleService,
   ) {}
 
   /** `GET /api/docs?epicId=&state=&q=` — 목록. `q` 가 있으면 제목·본문·요약·핵심어로 찾는다. */
@@ -101,6 +103,12 @@ export class DocController {
   @Get('docs/:id/history')
   async docHistory(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.docs.history(id, (req as any).userId as string)
+  }
+
+  /** «확인했습니다» — 가리키는 코드가 바뀌었지만 문서는 그대로 맞다(F-11 · R-138). */
+  @Post('docs/:id/stale/confirm')
+  async confirmStale(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.stale.confirm(id, (req as any).userId as string)
   }
 
 

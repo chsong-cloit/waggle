@@ -9,6 +9,7 @@ import { guessMime } from '../attachment/mime.js'
 import { canSeeDoc, visibleDocWhere } from '../llm/grounding.js'
 import { AuditService } from '../safety/audit.service.js'
 import { DocDigestService } from './doc-digest.service.js'
+import { DocStaleService } from './doc-stale.service.js'
 import { searchDocs } from './doc-search.js'
 import { decomposeSections } from './doc-sections.js'
 // 감사 기록 한 줄을 만드는 규칙(개인 문서는 제목을 싣지 않는다)은 그 파일 하나에 있다.
@@ -62,6 +63,8 @@ export class DocService {
     private readonly indexer: DocDigestService,
     /** 감사 기록 — 상태를 바꾸는 쓰기와 **같은 트랜잭션**에 적는다(A-7). */
     private readonly audit: AuditService,
+    /** «낡았을 수 있음» 표시 — 목록·상세에 함께 내려가고, 새 게시본이 서면 «변경 확인» 줄을 닫는다. */
+    private readonly stale: DocStaleService,
   ) {}
 
   /**
@@ -118,6 +121,8 @@ export class DocService {
       ? await this.prisma.attachment.findMany({ where: { id: { in: fileIds } }, select: { id: true, filename: true } })
       : []
     const fileName = new Map(files.map((f) => [f.id, f.filename]))
+    // 가리키는 코드가 바뀐 팀 문서 — 목록에서 «낡았을 수 있음» 이 보인다
+    const stale = await this.stale.openFor(docs)
 
     return docs.map((d) => ({
       id: d.id,
@@ -130,6 +135,7 @@ export class DocService {
       lastApprovedAt: d.currentSnapshotId ? approvedAt.get(d.currentSnapshotId) ?? null : null,
       updatedAt: d.updatedAt,
       fileName: d.fileId ? fileName.get(d.fileId) ?? null : null,
+      stale: stale.has(d.id),
       ...(matches ? { match: matches.get(d.id) ?? null } : {}),
     }))
   }
@@ -328,6 +334,8 @@ export class DocService {
     return {
       id: doc.id,
       title: doc.title,
+      // 가리키는 코드가 저장소에서 바뀌었다 — 무엇이 바뀌었는지까지(F-11 · R-138). 없으면 `null`
+      stale: (await this.stale.openFor([doc])).get(doc.id) ?? null,
       body: doc.body, // 편집 중인 본문
       state: doc.state,
       epicId: doc.epicId,
@@ -428,7 +436,11 @@ export class DocService {
       return { snapshotId }
     })
 
-    if (done.snapshotId) this.indexer.schedule(done.snapshotId, userId ?? doc.authorId)
+    if (done.snapshotId) {
+      this.indexer.schedule(done.snapshotId, userId ?? doc.authorId)
+      // 새 게시본이 섰다 — 앞 게시본의 «낡았을 수 있음» 은 지난 말이다
+      await this.after('변경 확인 닫기', id, () => this.stale.settle(id))
+    }
     return {
       id, title, state, version: version + 1,
       currentSnapshotId: state === 'personal' ? null : done.snapshotId ?? doc.currentSnapshotId,
@@ -470,7 +482,10 @@ export class DocService {
     })
 
     if (old?.sha256) await this.after('앞 파일 정리', id, () => this.store.releaseIfUnused(old.sha256!))
-    if (done.snapshotId) this.indexer.schedule(done.snapshotId, userId)
+    if (done.snapshotId) {
+      this.indexer.schedule(done.snapshotId, userId)
+      await this.after('변경 확인 닫기', id, () => this.stale.settle(id))
+    }
     this.digests.schedule(done.attachmentId, userId)
     return { id, version: version + 1, file: { filename: file.filename, readable: file.readable, partial: file.partial } }
   }

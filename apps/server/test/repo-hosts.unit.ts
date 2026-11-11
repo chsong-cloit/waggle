@@ -96,8 +96,17 @@ test('GitHub 웹훅 — PR · 푸시 · 브랜치 지우기 · 검사 · 모르�
 
   const push = github.webhook({ 'x-github-event': 'push' }, {
     ref: 'refs/heads/feature/wgl-142-login', after: 'abc123', repository,
-    commits: [{ id: 'abc123', message: 'WGL-142 검증 규칙\n\n본문', url: 'https://github.com/acme/app/commit/abc123', timestamp: '2026-11-11T08:00:00Z', author: { name: 'Kim', username: 'kim' } }],
+    compare: 'https://github.com/acme/app/compare/000...abc123',
+    commits: [{
+      id: 'abc123', message: 'WGL-142 검증 규칙\n\n본문', url: 'https://github.com/acme/app/commit/abc123', timestamp: '2026-11-11T08:00:00Z', author: { name: 'Kim', username: 'kim' },
+      added: ['src/new.ts'], modified: ['src/a.ts', 'src/new.ts'], removed: ['src/old.ts'],
+    }],
   })
+  // 푸시가 바꾼 파일 — 더한 것 · 고친 것 · 지운 것을 겹치지 않게
+  assert.deepEqual(push?.pushes, [{
+    branch: 'feature/wgl-142-login', sha: 'abc123', url: 'https://github.com/acme/app/compare/000...abc123',
+    paths: ['src/new.ts', 'src/a.ts', 'src/old.ts'],
+  }])
   assert.deepEqual(push?.branches, [{ name: 'feature/wgl-142-login', sha: 'abc123', url: 'https://github.com/acme/app/tree/feature/wgl-142-login' }])
   assert.deepEqual(push?.commits, [{ sha: 'abc123', message: 'WGL-142 검증 규칙\n\n본문', url: 'https://github.com/acme/app/commit/abc123', author: 'kim', at: '2026-11-11T08:00:00.000Z' }])
 
@@ -112,7 +121,7 @@ test('GitHub 웹훅 — PR · 푸시 · 브랜치 지우기 · 검사 · 모르�
   assert.deepEqual(suite?.checks, [{ sha: 'abc123', state: 'failure' }])
 
   // 걸자마자 오는 두드림 — 사건은 없지만 받았다
-  assert.deepEqual(github.webhook({ 'x-github-event': 'ping' }, { zen: '…' }), { changes: [], branches: [], deletedBranches: [], commits: [], checks: [] })
+  assert.deepEqual(github.webhook({ 'x-github-event': 'ping' }, { zen: '…' }), { changes: [], branches: [], deletedBranches: [], commits: [], checks: [], pushes: [] })
   assert.equal(github.webhook({ 'x-github-event': 'star' }, {}), null)
 })
 
@@ -128,9 +137,13 @@ test('GitHub 끌어오기 — PR · 검사 · 브랜치 · 기본 브랜치의 �
     '/repos/acme/app/branches': [{ name: 'main', commit: { sha: 'm1' } }, { name: 'feature/wgl-142-login', commit: { sha: 'abc123' } }],
     '/repos/acme/app/commits': [{ sha: 'm1', html_url: 'https://github.com/acme/app/commit/m1', author: { login: 'lee' }, commit: { message: 'WGL-7 정리', author: { name: 'Lee', date: '2026-11-11T07:00:00Z' } } }],
   })
-  const { batch, defaultBranch } = await github.pull(http, 'acme/app', { since: new Date('2026-11-10T00:00:00Z'), defaultBranch: null })
+  const { batch, defaultBranch, head } = await github.pull(http, 'acme/app', { since: new Date('2026-11-10T00:00:00Z'), defaultBranch: null, head: null })
 
   assert.equal(defaultBranch, 'main')
+  // 기본 브랜치의 지금 머리 — 지난번 머리가 없으면(처음) 견주지 않고 머리만 돌려준다
+  assert.equal(head, 'm1')
+  assert.deepEqual(batch.pushes, [])
+  assert.equal(calls.some((c) => c.path.includes('/compare/')), false)
   assert.deepEqual(batch.changes.map((c) => c.number), [128])
   assert.deepEqual(batch.checks, [{ sha: 'abc123', state: 'success' }])
   assert.deepEqual(batch.branches.map((b) => b.name), ['main', 'feature/wgl-142-login'])
@@ -149,9 +162,41 @@ test('GitHub 끌어오기 — 검사를 읽을 권한이 없어도(403) 나머�
     '/repos/acme/app/branches': [],
     '/repos/acme/app/commits': [],
   })
-  const { batch } = await github.pull(http, 'acme/app', { since: null, defaultBranch: null })
+  const { batch } = await github.pull(http, 'acme/app', { since: null, defaultBranch: null, head: null })
   assert.equal(batch.changes.length, 1)
   assert.deepEqual(batch.checks, [])
+})
+
+test('GitHub 끌어오기 — 기본 브랜치의 머리가 지난번과 다르면 그 사이에 바뀐 파일을 묻는다', async () => {
+  const routes = {
+    '/repos/acme/app': { default_branch: 'main', html_url: 'https://github.com/acme/app' },
+    '/repos/acme/app/pulls': [],
+    '/repos/acme/app/branches': [{ name: 'main', commit: { sha: 'new' } }],
+    '/repos/acme/app/commits': [],
+    '/repos/acme/app/compare/old...new': {
+      html_url: 'https://github.com/acme/app/compare/old...new',
+      files: [{ filename: 'src/a.ts' }, { filename: 'src/renamed.ts', previous_filename: 'src/before.ts' }],
+    },
+  }
+  const moved = await github.pull(fakeHttp(routes).http, 'acme/app', { since: null, defaultBranch: 'main', head: 'old' })
+  assert.equal(moved.head, 'new')
+  // 이름을 바꾼 파일은 옛 이름도 «바뀐 것» 이다 — 문서는 옛 이름을 적고 있다
+  assert.deepEqual(moved.batch.pushes, [{
+    branch: 'main', sha: 'new', url: 'https://github.com/acme/app/compare/old...new',
+    paths: ['src/a.ts', 'src/renamed.ts', 'src/before.ts'],
+  }])
+
+  // 머리가 그대로면 묻지 않는다
+  const same = fakeHttp(routes)
+  const still = await github.pull(same.http, 'acme/app', { since: null, defaultBranch: 'main', head: 'new' })
+  assert.deepEqual(still.batch.pushes, [])
+  assert.equal(same.calls.some((c) => c.path.includes('/compare/')), false)
+
+  // 지난번 머리가 사라졌으면(강제 푸시 — 404) 그 차례는 건너뛰고 머리만 새로 준다
+  const { '/repos/acme/app/compare/old...new': _gone, ...withoutCompare } = routes
+  const forced = await github.pull(fakeHttp(withoutCompare).http, 'acme/app', { since: null, defaultBranch: 'main', head: 'old' })
+  assert.equal(forced.head, 'new')
+  assert.deepEqual(forced.batch.pushes, [])
 })
 
 test('GitHub 인증 머리 — 토큰은 Authorization 에, User-Agent 가 있다', () => {
@@ -221,8 +266,17 @@ test('GitLab 웹훅 — MR · 푸시 · 브랜치 지우기 · 파이프라인 �
 
   const push = gitlab.webhook({ 'x-gitlab-event': 'Push Hook' }, {
     ref: 'refs/heads/feature/wgl-142-login', before: '0'.repeat(40), after: 'abc123', project,
-    commits: [{ id: 'abc123', message: 'WGL-142 검증 규칙', url: 'https://gitlab.사내/acme/app/-/commit/abc123', timestamp: '2026-11-11T08:00:00+09:00', author: { name: 'Kim' } }],
+    commits: [{ id: 'abc123', message: 'WGL-142 검증 규칙', url: 'https://gitlab.사내/acme/app/-/commit/abc123', timestamp: '2026-11-11T08:00:00+09:00', author: { name: 'Kim' }, added: [], modified: ['src/a.ts'], removed: [] }],
   })
+  // 새 브랜치의 첫 푸시는 견줄 앞 커밋이 없다 — 파일은 알지만 비교 주소는 없다
+  assert.deepEqual(push?.pushes, [{ branch: 'feature/wgl-142-login', sha: 'abc123', url: null, paths: ['src/a.ts'] }])
+  const onMain = gitlab.webhook({ 'x-gitlab-event': 'Push Hook' }, {
+    ref: 'refs/heads/main', before: 'aaa111', after: 'bbb222', project,
+    commits: [{ id: 'bbb222', message: '정리', added: ['docs/x.md'], modified: [], removed: ['src/old.ts'] }],
+  })
+  assert.deepEqual(onMain?.pushes, [{
+    branch: 'main', sha: 'bbb222', url: 'https://gitlab.사내/acme/app/-/compare/aaa111...bbb222', paths: ['docs/x.md', 'src/old.ts'],
+  }])
   assert.deepEqual(push?.branches, [{ name: 'feature/wgl-142-login', sha: 'abc123', url: 'https://gitlab.사내/acme/app/-/tree/feature/wgl-142-login' }])
   assert.equal(push?.commits[0]?.author, 'Kim')
   assert.equal(push?.commits[0]?.at, '2026-11-10T23:00:00.000Z')
@@ -248,15 +302,35 @@ test('GitLab 끌어오기 — 프로젝트 경로를 한 마디로 인코딩하�
     [`${base}/repository/commits`]: [{ id: 'm1', message: 'WGL-7 정리\n', web_url: 'https://gitlab.사내/c/m1', author_name: 'Lee', committed_date: '2026-11-11T07:00:00Z' }],
   })
   const since = new Date('2026-11-10T00:00:00Z')
-  const { batch, defaultBranch } = await gitlab.pull(http, 'acme/platform/app', { since, defaultBranch: null })
+  const { batch, defaultBranch, head } = await gitlab.pull(http, 'acme/platform/app', { since, defaultBranch: null, head: 'old' })
 
   assert.equal(defaultBranch, 'main')
+  // 기본 브랜치가 목록에 없으면 그 브랜치 하나를 따로 묻는다 — 없으면(404) 머리를 모른다고 답한다
+  assert.equal(head, null)
+  assert.deepEqual(batch.pushes, [])
   assert.deepEqual(batch.changes.map((c) => c.number), [12])
   assert.deepEqual(batch.checks, [{ sha: 'abc123', state: 'pending' }])
   assert.equal(batch.branches[0]?.name, 'feature/wgl-142-login')
   assert.deepEqual(batch.commits, [{ sha: 'm1', message: 'WGL-7 정리\n', url: 'https://gitlab.사내/c/m1', author: 'Lee', at: '2026-11-11T07:00:00.000Z' }])
   assert.equal(calls.find((c) => c.path === `${base}/merge_requests`)?.query.updated_after, since.toISOString())
   assert.equal(calls.find((c) => c.path === `${base}/repository/commits`)?.query.ref_name, 'main')
+})
+
+test('GitLab 끌어오기 — 머리가 바뀌었으면 비교를 묻는다. 옛 경로도 바뀐 것이다', async () => {
+  const base = '/api/v4/projects/acme%2Fapp'
+  const { http, calls } = fakeHttp({
+    [base]: { default_branch: 'main', web_url: 'https://gitlab.사내/acme/app' },
+    [`${base}/merge_requests`]: [],
+    [`${base}/repository/branches`]: [{ name: 'main', commit: { id: 'new' } }],
+    [`${base}/repository/commits`]: [],
+    [`${base}/repository/compare`]: { diffs: [{ new_path: 'src/a.ts', old_path: 'src/a.ts' }, { new_path: 'src/b2.ts', old_path: 'src/b.ts' }] },
+  })
+  const { batch, head } = await gitlab.pull(http, 'acme/app', { since: null, defaultBranch: 'main', head: 'old' })
+  assert.equal(head, 'new')
+  assert.deepEqual(batch.pushes, [{
+    branch: 'main', sha: 'new', url: 'https://gitlab.사내/acme/app/-/compare/old...new', paths: ['src/a.ts', 'src/b2.ts', 'src/b.ts'],
+  }])
+  assert.deepEqual(calls.find((c) => c.path === `${base}/repository/compare`)?.query, { from: 'old', to: 'new' })
 })
 
 test('GitLab 인증 머리 — 토큰은 PRIVATE-TOKEN 에', () => {

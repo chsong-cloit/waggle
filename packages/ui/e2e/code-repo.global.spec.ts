@@ -318,6 +318,52 @@ test.describe('코드 저장소 — 이슈 한 장의 «개발» 절', () => {
   })
 })
 
+test.describe('코드 저장소 — 문서 낡음 감지', () => {
+  /*
+    기획서 `docs-v2/06-screens/knowledge.md` «낡았을 수 있음» (F-11 · R-138) —
+    팀 문서가 가리키는 코드가 기본 브랜치에서 바뀌면 표시가 서고, 읽어 보고 «확인했습니다» 로 내린다.
+  */
+  test('가리키는 파일이 바뀌면 목록·문서·홈에 서고, «확인했습니다» 로 내린다 (R-138)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    const path = `apps/server/src/modules/pay/refund-${tag}.service.ts`
+    const doc = await api.lead.createDoc({ title: `환불 규칙 ${tag}`, state: 'team', content: `# 환불\n\n규칙은 \`${path}\` 에 있다.` })
+
+    expect(await githubHook(conn, 'push', {
+      ref: 'refs/heads/main', after: `m1-${tag}`, compare: `https://github.example/${s.repo}/compare/a...b`,
+      repository: { html_url: `https://github.example/${s.repo}` },
+      commits: [{ id: `m1-${tag}`, message: '환불 계산 고침', timestamp: new Date().toISOString(), author: { username: 'kim' }, added: [], modified: [path], removed: [] }],
+    })).toBe(200)
+
+    // 홈 — 문서를 올린 사람의 «나를 기다리는 것» 에 «변경 확인» 한 줄
+    await gotoSurface(page, 'today')
+    const waiting = page.locator('[data-waiting-row]').filter({ hasText: `«환불 규칙 ${tag}» 이 가리키는 코드가 바뀌었습니다` })
+    await expect(waiting).toBeVisible()
+    await expect(waiting).toContainText('변경 확인')
+
+    // 목록 — 그 줄에 글자로 선다(색만으로 말하지 않는다)
+    await gotoSurface(page, 'knowledge')
+    await expect(page.getByRole('row').filter({ hasText: `환불 규칙 ${tag}` })).toContainText('낡았을 수 있음')
+
+    // 문서 — 무엇이 바뀌었는지와 두 길(고쳐서 저장 · 확인)
+    await gotoSurface(page, 'knowledge', { doc: doc.id })
+    const notice = page.getByRole('region', { name: '낡았을 수 있음' })
+    await expect(notice).toContainText('이 문서가 가리키는 코드가 바뀌었습니다.')
+    await expect(notice).toContainText(s.repo)
+    await expect(notice).toContainText(path)
+    await expect(notice.getByRole('link', { name: '바뀐 내용 보기' })).toHaveAttribute('href', `https://github.example/${s.repo}/compare/a...b`)
+
+    await notice.getByRole('button', { name: '확인했습니다', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await expectAnnounced(page, '확인했습니다. 표시를 내렸습니다.')
+    await expect(notice).toHaveCount(0)
+
+    await gotoSurface(page, 'knowledge')
+    await expect(page.getByRole('row').filter({ hasText: `환불 규칙 ${tag}` })).not.toContainText('낡았을 수 있음')
+    await api.lead.call('DELETE', `/api/docs/${doc.id}`)
+  })
+})
+
 test.describe('코드 저장소 — 해제', () => {
   test('«연결 해제» → «해제» — 목록에서 사라지고, 연결이 하나도 없으면 이슈에 «개발» 절이 없다 (R-134 · §5)', async ({ page, api, tag }) => {
     const pid = api.lead.session!.projectId

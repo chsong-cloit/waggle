@@ -318,8 +318,7 @@ try {
   )
   check(categoryOf((await issueNow(e.id))?.statusId) === 'doing', '끌어온 PR 이 연결한 뒤에 열린 것이면 이슈를 옮긴다')
 
-  // 호스트가 토큰을 거절하기 시작한다
-  const realToken = fake.token
+  // 호스트가 토큰을 거절하기 시작한다 — 호스트 쪽 토큰이 바뀌었다(아래에서 새 토큰으로 «토큰 바꾸기» 를 한다)
   fake.token = `rotated-${rand}`
   await call(tokens.lead, 'POST', `/api/repos/${gh.id}/sync`, {})
   const failed = (await until(reposNow, (rows) => rows.find((x) => x.id === gh.id)?.lastError))?.find((r) => r.id === gh.id)
@@ -332,13 +331,96 @@ try {
   check(badNewToken.status === 422, '«토큰 바꾸기» — 닿지 않는 토큰으로는 바뀌지 않는다 (422)', `받은 것: ${badNewToken.status}`)
   const newToken = await call(tokens.lead, 'PATCH', `/api/repos/${gh.id}`, { token: fake.token })
   check(newToken.status === 200 && newToken.body?.lastError === null && !newToken.text.includes(fake.token), '닿는 토큰으로 바꾸면 사유가 지워진다 — 응답에 토큰은 없다', `받은 것: ${newToken.status} ${newToken.text?.slice(0, 160)}`)
-  fake.token = realToken
 
   const rotated = await call(tokens.lead, 'POST', `/api/repos/${gh.id}/hook-secret`, {})
   check(typeof rotated.body?.hookSecret === 'string' && rotated.body.hookSecret !== gh.hookSecret, '«비밀 값 새로 받기» — 새 값이 한 번 온다')
   const oldSecret = await githubHook(gh, 'ping', {})
   const newSecret = await githubHook({ ...gh, hookSecret: rotated.body?.hookSecret }, 'ping', {})
   check(oldSecret.status === 401 && newSecret.status === 200, '옛 비밀 값으로 서명한 사건은 그 순간부터 거절된다', `받은 것: ${oldSecret.status} · ${newSecret.status}`)
+
+  /* ── ③-2 문서 낡음 감지 (F-11 · R-138) ─────────────────────────────── */
+
+  console.log('\n③-2 문서 낡음 감지')
+
+  // 팀 문서가 코드 경로를 말한다. 경로에 난수를 넣는다 — 다른 실행이 남긴 문서와 섞이지 않게
+  const codePath = `apps/server/src/modules/pay/refund-${rand}.service.ts`
+  const pointing = await call(tokens.lead, 'POST', '/api/docs', {
+    title: `E2E 환불 규칙 ${rand}`, state: 'team',
+    content: `# 환불\n\n규칙은 \`${codePath}\` 에 있다. 화면은 packages/ui/src/screens/refund-${rand}/ 아래.`,
+  })
+  const quiet = await call(tokens.lead, 'POST', '/api/docs', { title: `E2E 경로 없는 문서 ${rand}`, state: 'team', content: '# 회의록\n\n코드를 말하지 않는다.' })
+  check(pointing.body?.currentSnapshotId && quiet.body?.currentSnapshotId, '코드 경로를 적은 팀 문서와 적지 않은 팀 문서를 올린다', `받은 것: ${pointing.status} ${quiet.status}`)
+  const docNow = async (id) => (await call(tokens.member, 'GET', `/api/docs/${id}`)).body
+  const pushTo = (branch, sha, files) => githubHook({ ...gh, hookSecret: rotated.body?.hookSecret }, 'push', {
+    ref: `refs/heads/${branch}`, after: sha, compare: `https://github.example/${ghRepo}/compare/x...${sha}`,
+    repository: { html_url: `https://github.example/${ghRepo}` },
+    commits: [{ id: sha, message: '정리', url: `https://github.example/${ghRepo}/commit/${sha}`, timestamp: now(), author: { username: 'kim' }, added: [], modified: files, removed: [] }],
+  })
+  check((await docNow(pointing.body.id))?.stale === null, '아무것도 안 바뀌었으면 표시가 없다')
+
+  await pushTo('feature/elsewhere', `f1-${rand}`, [codePath])
+  check((await docNow(pointing.body.id))?.stale === null, '기본 브랜치가 아닌 곳의 변경은 견주지 않는다 — 아직 팀의 코드가 아니다')
+
+  const leadInboxBefore = ((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).filter((i) => i.kind === 'change').length
+  await pushTo('main', `m1-${rand}`, [codePath, 'README.md'])
+  let stale = (await docNow(pointing.body.id))?.stale
+  check(
+    stale && stale.paths.length === 1 && stale.paths[0] === codePath && stale.repo === ghRepo && stale.sha === `m1-${rand}` && String(stale.url).includes('/compare/'),
+    '기본 브랜치에서 문서가 가리키는 파일이 바뀌면 «낡았을 수 있음» 이 선다 — 어느 파일 · 어느 커밋인지와 함께',
+    `받은 것: ${JSON.stringify(stale)}`,
+  )
+  check((await docNow(quiet.body.id))?.stale === null, '그 파일을 말하지 않는 문서에는 서지 않는다')
+  const listRow = ((await call(tokens.member, 'GET', '/api/docs')).body ?? []).find((d) => d.id === pointing.body.id)
+  check(listRow?.stale === true, '목록에도 표시가 온다')
+  const changeItems = ((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).filter((i) => i.kind === 'change')
+  check(changeItems.length === leadInboxBefore + 1 && changeItems.some((i) => String(i.title).includes(`E2E 환불 규칙 ${rand}`)), '문서를 올린 사람의 «나를 기다리는 것» 에 «변경 확인» 한 줄이 선다', `받은 것: ${JSON.stringify(changeItems.map((i) => i.title))}`)
+  const flaggedLog = ((await call(tokens.lead, 'GET', '/api/audit?action=doc.stale_flagged')).body ?? []).filter((x) => x.targetId === pointing.body.id)
+  check(flaggedLog.length === 1 && flaggedLog[0].actorKind === 'system', '표시가 선 것은 감사 기록에 남는다 — 행위자 system')
+
+  await pushTo('main', `m1-${rand}`, [codePath])
+  check(((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).filter((i) => i.kind === 'change').length === leadInboxBefore + 1, '같은 커밋이 또 와도 줄이 늘지 않는다')
+
+  // 폴더로 적은 것 — 그 아래 파일이 바뀌면 같은 표시에 더해진다(알림은 또 가지 않는다)
+  await pushTo('main', `m2-${rand}`, [`packages/ui/src/screens/refund-${rand}/form.tsx`])
+  stale = (await docNow(pointing.body.id))?.stale
+  check(stale?.paths.length === 2 && stale.sha === `m2-${rand}`, '폴더로 적은 경로 아래의 파일도 잡는다 — 열려 있는 표시에 더해진다', `받은 것: ${JSON.stringify(stale)}`)
+  check(((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).filter((i) => i.kind === 'change').length === leadInboxBefore + 1, '이미 열려 있는 표시에는 또 알리지 않는다')
+
+  const noneToConfirm = await call(tokens.member, 'POST', `/api/docs/${quiet.body.id}/stale/confirm`, {})
+  check(noneToConfirm.status === 422 && noneToConfirm.body?.detail === '확인할 변경이 없습니다.', '표시가 없는 문서는 확인할 것이 없다 (422)', `받은 것: ${noneToConfirm.status}`)
+  const confirmed = await call(tokens.member, 'POST', `/api/docs/${pointing.body.id}/stale/confirm`, {})
+  check((confirmed.status === 200 || confirmed.status === 201) && (await docNow(pointing.body.id))?.stale === null, '«확인했습니다» — 팀 누구나 내린다. 표시가 사라진다', `받은 것: ${confirmed.status} ${confirmed.text?.slice(0, 120)}`)
+  check(((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).filter((i) => i.kind === 'change').length === leadInboxBefore, '확인하면 «변경 확인» 줄이 닫힌다')
+  const confirmedLog = ((await call(tokens.lead, 'GET', '/api/audit?action=doc.stale_confirmed')).body ?? []).filter((x) => x.targetId === pointing.body.id)
+  check(confirmedLog.length === 1 && confirmedLog[0].actorKind === 'human', '누가 내렸는지 감사 기록에 남는다')
+
+  await pushTo('main', `m2-${rand}`, [codePath])
+  check((await docNow(pointing.body.id))?.stale === null, '내린 뒤 같은 커밋이 다시 와도 서지 않는다')
+  await pushTo('main', `m3-${rand}`, [codePath])
+  check((await docNow(pointing.body.id))?.stale?.sha === `m3-${rand}`, '내린 뒤 **다른 커밋**이 그 파일을 또 바꾸면 다시 선다')
+
+  const resaved = await call(tokens.lead, 'PATCH', `/api/docs/${pointing.body.id}`, {
+    content: `# 환불\n\n규칙은 \`${codePath}\` 에 있다. (m3 반영)`, version: (await docNow(pointing.body.id))?.version,
+  })
+  check(resaved.status === 200 && (await docNow(pointing.body.id))?.stale === null, '문서를 저장하면(새 게시본) 표시가 사라진다 — 지난 판의 말이다', `받은 것: ${resaved.status} ${resaved.text?.slice(0, 120)}`)
+  check(!((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).some((i) => i.kind === 'change' && String(i.title).includes(`E2E 환불 규칙 ${rand}`)), '저장하면 «변경 확인» 줄도 닫힌다')
+
+  // 웹훅 없이 — 끌어오기가 지난번 머리와 지금 머리를 견준다
+  fake.routes.set(`/gh/repos/${ghRepo}/branches`, [{ name: 'main', commit: { sha: `h1-${rand}` } }])
+  const syncOnce = async () => {
+    const t0 = (await reposNow()).find((r) => r.id === gh.id)?.syncedAt
+    await call(tokens.lead, 'POST', `/api/repos/${gh.id}/sync`, {})
+    await until(reposNow, (rows) => { const r = rows.find((x) => x.id === gh.id); return r?.syncState === 'idle' && r.syncedAt !== t0 })
+  }
+  await syncOnce() // 머리 h1 을 적는다
+  fake.routes.set(`/gh/repos/${ghRepo}/branches`, [{ name: 'main', commit: { sha: `h2-${rand}` } }])
+  fake.routes.set(`/gh/repos/${ghRepo}/compare/h1-${rand}...h2-${rand}`, {
+    html_url: `https://github.example/${ghRepo}/compare/h1...h2`, files: [{ filename: codePath }],
+  })
+  await syncOnce()
+  stale = (await docNow(pointing.body.id))?.stale
+  check(stale?.sha === `h2-${rand}` && stale.paths[0] === codePath, '웹훅 없이도 — 끌어오기가 머리 사이에 바뀐 파일을 견주어 표시를 세운다', `받은 것: ${JSON.stringify(stale)}`)
+  for (const d of [pointing, quiet]) await call(tokens.lead, 'DELETE', `/api/docs/${d.body.id}`)
 
   /* ── ④ GitLab ───────────────────────────────────────────────────────── */
 

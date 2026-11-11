@@ -72,6 +72,8 @@ const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'doc.updated': '문서 고침',
   'doc.published': '팀 문서로 올림',
   'doc.unpublished': '개인 문서로 돌림',
+  'doc.stale_flagged': '문서가 가리키는 코드가 바뀜',
+  'doc.stale_confirmed': '낡음 표시 확인',
   'doc.review_requested': '검토 요청',
   'doc.review_withdrawn': '검토 요청 취소',
   'doc.approved': '문서 승인',

@@ -3,6 +3,7 @@ import { AuthModule } from '../auth/auth.module.js'
 import { InboxModule } from '../inbox/inbox.module.js'
 import { JobsModule } from '../jobs/jobs.module.js'
 import { WorkModule } from '../work/work.module.js'
+import { KnowledgeModule } from '../knowledge/knowledge.module.js'
 import { RepoController } from './repo.controller.js'
 import { RepoHookController } from './repo-hook.controller.js'
 import { RepoService } from './repo.service.js'
@@ -18,7 +19,8 @@ import { RepoSyncService } from './repo-sync.service.js'
  * InboxModule — 붙은 것이 바뀌면 열어 둔 이슈 화면이 따라온다(SSE).
  */
 @Module({
-  imports: [AuthModule, WorkModule, JobsModule, InboxModule],
+  // KnowledgeModule — 기본 브랜치에 들어온 변경을 팀 문서와 견준다(문서 낡음 감지). 어느 문서가 그 파일을 말하는지는 그쪽이 안다.
+  imports: [AuthModule, WorkModule, JobsModule, InboxModule, KnowledgeModule],
   controllers: [RepoController, RepoHookController],
   providers: [RepoService, RepoSyncService],
   exports: [RepoService],

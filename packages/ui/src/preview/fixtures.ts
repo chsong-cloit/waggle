@@ -346,7 +346,8 @@ export const skills = [
 export const docs = [
   { id: 'd-1', title: '세션 재개 규칙', state: 'team' as const, epicId: 'ep-1', updatedAt: '2026-08-19T06:00:00.000Z', body: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.\n\n## 예외\n체크포인트로 되돌린 경우 되돌린 지점의 근거를 쓴다.' },
   // 파일로 올린 문서 — 파일 이름이 목록에 함께 선다
-  { id: 'd-2', title: '상태 교체 안전 절차', state: 'team' as const, epicId: 'ep-2', updatedAt: '2026-08-20T23:40:00.000Z', fileName: '상태 교체 안전 절차.pdf', body: '상태를 삭제하기 전에 영향 미리보기를 본다.\n고립 이슈가 1건이라도 있으면 교체를 막는다.' },
+  // 가리키는 코드가 저장소에서 바뀐 문서 — 목록에 «낡았을 수 있음» 이 선다
+  { id: 'd-2', title: '상태 교체 안전 절차', state: 'team' as const, epicId: 'ep-2', updatedAt: '2026-08-20T23:40:00.000Z', fileName: '상태 교체 안전 절차.pdf', stale: true, body: '상태를 삭제하기 전에 영향 미리보기를 본다.\n고립 이슈가 1건이라도 있으면 교체를 막는다.' },
   { id: 'd-3', title: '내 디버깅 메모', state: 'personal' as const, epicId: null, updatedAt: '2026-08-21T07:30:00.000Z', body: '레일 권한 숨김이 새로고침 후 되돌아오는 건 bootstrap이 /api/me보다 먼저 렌더하기 때문.' },
 ]
 
@@ -375,6 +376,12 @@ export const docDetail = {
     { anchor: 's2', heading: '예외', order: 1 },
   ],
   approvedAt: '2026-08-19T06:00:00.000Z',
+  // 이 문서가 가리키는 코드가 바뀌었다 — 본문 위에 안내 띠가 선다(F-11 · R-138)
+  stale: {
+    paths: ['apps/server/src/modules/code-session/context.ts', 'apps/server/src/modules/code-session/stop.ts'],
+    repo: 'acme/waggle-app', sha: 'a1b2c3d4', url: 'https://github.com/acme/waggle-app/compare/9f8e7d6...a1b2c3d',
+    detectedAt: '2026-08-21T04:58:00.000Z',
+  },
 }
 
 /** 저장 이력 — `GET /api/docs/:id/history`. 승인 절차가 있던 때의 반려도 옛 기록으로 남는다. */

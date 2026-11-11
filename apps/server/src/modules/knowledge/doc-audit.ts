@@ -24,8 +24,9 @@ import type { AuditAction, AuditEventInput } from '@waggle/contracts'
  * 도구는 실패를 돌려주고, 바깥 AI 는 다시 불러 **같은 문서를 하나 더** 만든다.
  */
 export interface DocAudit {
-  actorKind: 'human' | 'ai'
-  actorId: string
+  /** `system` — 사람도 AI 도 아닌 것이 적는다(코드 저장소의 변경이 세운 «낡았을 수 있음»). 그때 `actorId` 는 `null` 이다. */
+  actorKind: 'human' | 'ai' | 'system'
+  actorId: string | null
   action: AuditAction
   detail: Record<string, unknown>
 }

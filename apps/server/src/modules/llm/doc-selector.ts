@@ -3,6 +3,7 @@ import type { PrismaService } from '../../prisma.service.js'
 import { clipSection, docScopeWhere, docSummarySection, type Section } from './grounding.js'
 import {
   SECTION_CHARS,
+  STALE_MARK,
   catalogAbout,
   catalogLine,
   docExpandRule,
@@ -55,6 +56,11 @@ export async function loadDocCandidates(prisma: PrismaService, epicId: string | 
     },
   })
   const bySnap = new Map(snaps.map((s) => [s.id, s]))
+  // 가리키는 코드가 바뀐 게시본 — 사람이 «확인했습니다» 로 내리지 않은 것. 실을 때 그렇다고 말한다
+  const stale = new Set(
+    (await prisma.docStale.findMany({ where: { snapshotId: { in: ids }, confirmedAt: null }, select: { snapshotId: true } }))
+      .map((r) => r.snapshotId),
+  )
   const out: DocCandidate[] = []
   for (const d of docs) {
     const snap = d.currentSnapshotId ? bySnap.get(d.currentSnapshotId) : undefined
@@ -68,6 +74,7 @@ export async function loadDocCandidates(prisma: PrismaService, epicId: string | 
       keywords: parseKeywords(snap.keywords),
       updatedAt: d.updatedAt.getTime(),
       sections: snap.sections,
+      ...(stale.has(snap.id) ? { stale: true } : {}),
     })
   }
   return out
@@ -90,7 +97,9 @@ export interface DocContext {
 function sectionOf(doc: DocCandidate, anchor: string): Section | null {
   const s = doc.sections.find((x) => x.anchor === anchor)
   if (!s) return null
-  return { docId: doc.docId, docTitle: doc.title, snapshotId: doc.snapshotId, anchor: s.anchor, heading: s.heading, body: s.body }
+  // 낡았을 수 있는 문서는 제목 옆에 그렇다고 적는다 — 모델이 읽는 머리와 사람이 보는 근거 칩이 같은 말을 한다
+  const docTitle = doc.stale ? `${doc.title} (${STALE_MARK})` : doc.title
+  return { docId: doc.docId, docTitle, snapshotId: doc.snapshotId, anchor: s.anchor, heading: s.heading, body: s.body }
 }
 
 /**

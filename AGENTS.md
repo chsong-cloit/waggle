@@ -326,6 +326,12 @@ docs-v2/
   (`repo/http.ts` 의 `refusal`) — 그 문장이 연결 줄에 그대로 뜬다.
 - 감사 기록: `repo.connected` · `repo.updated`(`detail.changed`) · `repo.disconnected` · `repo.ref_unlinked` · `repo.issue_moved`
   (행위자 `system` · `detail.via: 'repo'`, 전이 **전에** 적는다). 토큰과 웹훅 비밀 값은 싣지 않는다.
+- **문서 낡음 감지**(F-11.6 · R-138 · T-10) — 기본 브랜치에 들어온 변경의 파일 목록(`HostBatch.pushes` — 웹훅은 푸시의 파일,
+  주기 동기화는 `RepoConnection.headSha` 와 지금 머리의 비교)을 팀 문서와 견준다. 견주는 것은 문서 모듈이다
+  (`knowledge/doc-stale.service.ts` · 판정 `knowledge/doc-code-refs.ts`, 모델 없음 — 게시본 본문의 **경로처럼 생긴 글자**만: 확장자가 있거나 끝이 `/`).
+  표시(`DocStale`)는 **게시본에 묶인다** — 문서를 저장하면 저절로 사라지고(지우는 쓰기가 없다), 사람이 «확인했습니다»
+  (`POST /api/docs/:id/stale/confirm`)로 내린다. 같은 커밋이 또 와도 다시 서지 않고, 다른 커밋이면 다시 선다. 올린 사람의 수신함에
+  `change`(«변경 확인») 한 줄. AI 맥락에 그 문서를 실을 때 제목 옆에 `STALE_MARK` 가 붙는다(`llm/doc-selector.ts` — 고르기에서 빼지는 않는다).
 - ⚠ 어댑터·판정 파일(`github.ts` · `gitlab.ts` · `keys.ts` · `moves.ts` · `http.ts`)은 **상대 경로 런타임 import 를 하지 않는다** — 단위 시험이
   노드 타입 지우기로 그 파일을 바로 읽는다(`./x.js` 는 `src` 에 없다). 그래서 작은 읽기 도우미가 두 어댑터에 한 벌씩 있다.
 - ⚠ 시험의 가짜 호스트는 **시험 프로세스가 띄운다**(`repo.e2e.mjs` · `code-repo.global.spec.ts`). 스택(컨테이너)은 `host.docker.internal` 로

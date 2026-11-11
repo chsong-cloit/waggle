@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { DocStale } from '@waggle/contracts'
 import { api, ApiError, errorText } from '@/lib/api'
 import { AttachmentLink } from '@/components/attachment-link'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
@@ -31,6 +32,8 @@ interface DocRow {
   updatedAt: string
   /** 파일로 올린 문서면 그 파일 이름. */
   fileName?: string | null
+  /** 가리키는 코드가 저장소에서 바뀌었다 — 목록은 섰는지만 안다(무엇이 바뀌었는지는 상세). */
+  stale?: boolean
   /** 찾을 때만 온다 — 어디서 맞았나. */
   match?: { field: MatchField; text: string } | null
 }
@@ -49,7 +52,9 @@ interface DocDigest {
 
 interface AttachmentRow extends AttachmentDigestRow { mimeType: string; createdAt: string }
 
-interface DocFull extends DocRow {
+interface DocFull extends Omit<DocRow, 'stale'> {
+  /** 가리키는 코드가 바뀌었다 — 어느 파일 · 어느 커밋인지. 없으면 `null`. */
+  stale: DocStale | null
   body: string
   /** 팀에 나가 있는 판의 본문 — 팀 문서는 저장할 때마다 본문과 같아진다. */
   approvedBody: string | null
@@ -95,6 +100,57 @@ function StateBadge({ state }: { state: DocState }) {
       {state === 'team' && <Icon paths={icons.check} size={10} className="flex-none" />}
       {STATE_LABEL[state] ?? state}
     </span>
+  )
+}
+
+/** 가리키는 코드가 바뀐 문서 옆의 표시 — 색이 아니라 글자가 말한다. */
+function StaleBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-sm bg-warning-surface px-1.5 py-0.5 text-label font-medium text-warning">
+      <Icon paths={icons.warning} size={10} className="flex-none" />
+      낡았을 수 있음
+    </span>
+  )
+}
+
+/** 한 번에 보이는 경로 수 — 나머지는 «외 N개». */
+const STALE_PATHS_SHOWN = 3
+
+/**
+ * «이 문서가 가리키는 코드가 바뀌었습니다» (F-11 · R-138).
+ *
+ * **틀렸다는 뜻이 아니다** — 다시 봐야 한다는 뜻이다. 그래서 길이 둘이다: 고쳐서 저장하면 저절로 사라지고,
+ * 읽어 보니 그대로 맞으면 «확인했습니다» 로 내린다. 무엇이 바뀌었는지를 그대로 보인다 — 어느 파일 · 어느 변경.
+ */
+function StaleNotice({ stale, disabled, onConfirm }: { stale: DocStale; disabled: boolean; onConfirm: () => void | Promise<void> }) {
+  const shown = stale.paths.slice(0, STALE_PATHS_SHOWN)
+  const more = stale.paths.length - shown.length
+  return (
+    <section aria-label="낡았을 수 있음" className="flex flex-none flex-wrap items-start gap-3 border-b border-border bg-warning-surface px-4 py-2">
+      <Icon paths={icons.warning} size={15} className="mt-0.5 flex-none text-warning" />
+      <div className="min-w-0 flex-1">
+        <p className="m-0 text-body-sm text-warning">이 문서가 가리키는 코드가 바뀌었습니다. 낡았을 수 있습니다 — 고쳐서 저장하거나, 그대로 맞으면 «확인했습니다» 를 누르세요.</p>
+        <p className="m-0 mt-0.5 text-label text-ink-secondary">
+          <span className="font-mono">{stale.repo}</span>
+          {' · '}
+          {shown.map((p, i) => <span key={p}>{i > 0 && ', '}<span className="font-mono">{p}</span></span>)}
+          {more > 0 && ` 외 ${more}개`}
+          {stale.url && /^https?:\/\//i.test(stale.url) && (
+            <>
+              {' · '}
+              <a href={stale.url} target="_blank" rel="noreferrer" className="text-accent-on-surface underline-offset-2 hover:underline">바뀐 내용 보기</a>
+            </>
+          )}
+        </p>
+      </div>
+      <button
+        onClick={() => void onConfirm()}
+        disabled={disabled}
+        className="flex-none rounded-md border border-line bg-canvas px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
+      >
+        확인했습니다
+      </button>
+    </section>
   )
 }
 
@@ -346,7 +402,12 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
                       </p>
                     )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-1.5"><StateBadge state={d.state} /></td>
+                  <td className="whitespace-nowrap px-4 py-1.5">
+                    <span className="flex items-center gap-1.5">
+                      <StateBadge state={d.state} />
+                      {d.stale && <StaleBadge />}
+                    </span>
+                  </td>
                   <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">
                     {d.epicId ? epics.find((e) => e.id === d.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
                   </td>
@@ -823,6 +884,25 @@ function DocDetail({
       </header>
 
       <NoteLine note={note} />
+
+      {doc.stale && (
+        <StaleNotice
+          stale={doc.stale}
+          disabled={offline || busy}
+          onConfirm={async () => {
+            setBusy(true)
+            try {
+              await api.post(`/api/docs/${docId}/stale/confirm`, {})
+              setNote({ tone: 'ok', text: '확인했습니다. 표시를 내렸습니다.' })
+              await refresh()
+            } catch (e) {
+              setNote({ tone: 'bad', text: errorText(e) })
+            } finally {
+              setBusy(false)
+            }
+          }}
+        />
+      )}
 
       <nav className="flex flex-none gap-1 border-b border-border px-4" aria-label="문서 보기">
         {([['edit', '본문'], ['history', '저장 이력']] as const).map(([id, label]) => (

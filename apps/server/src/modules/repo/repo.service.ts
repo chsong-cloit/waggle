@@ -31,6 +31,7 @@ export interface RepoRow {
   baseUrl: string
   repo: string
   defaultBranch: string | null
+  headSha: string | null
   token: string
   hookId: string
   hookSecret: string

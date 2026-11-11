@@ -34,7 +34,9 @@ const header = (headers: Record<string, string | string[] | undefined>, name: st
 /** 브랜치 이름을 주소에 — 마디 사이의 `/` 는 남긴다. */
 const branchPath = (name: string): string => name.split('/').map(encodeURIComponent).join('/')
 
-const EMPTY = (): HostBatch => ({ changes: [], branches: [], deletedBranches: [], commits: [], checks: [] })
+const EMPTY = (): HostBatch => ({ changes: [], branches: [], deletedBranches: [], commits: [], checks: [], pushes: [] })
+/** 글자 목록만 남긴다 — 겹치는 것 없이. */
+const names = (...lists: unknown[]): string[] => [...new Set(lists.flatMap((l) => list(l)).filter((v): v is string => typeof v === 'string' && v.length > 0))]
 
 /* ── 옮겨 적기 ───────────────────────────────────────────── */
 
@@ -169,6 +171,27 @@ export const github: RepoHost = {
       if (rows.length < 100) break
     }
 
+    /*
+      기본 브랜치의 머리가 지난번과 다르면 **그 사이에 바뀐 파일**을 묻는다 — 팀 문서가 가리키는 파일인지 견줄 재료다.
+      지난번 머리가 사라졌으면(강제 푸시) 404 가 온다 — 그 차례는 건너뛰고 머리만 새로 적는다.
+    */
+    let head = defaultBranch ? batch.branches.find((b) => b.name === defaultBranch)?.sha ?? null : null
+    if (defaultBranch && !head) {
+      const one = await http.get(`/repos/${repo}/branches/${branchPath(defaultBranch)}`, undefined, { optional: true })
+      head = textOrNull(bag(bag(one).commit).sha)
+    }
+    if (defaultBranch && opts.head && head && opts.head !== head) {
+      const diff = await http.get(`/repos/${repo}/compare/${opts.head}...${head}`, undefined, { optional: true })
+      if (diff !== null) {
+        const files = list(bag(diff).files).map(bag)
+        batch.pushes.push({
+          branch: defaultBranch, sha: head, url: textOrNull(bag(diff).html_url),
+          // 이름을 바꾼 파일은 옛 이름도 «바뀐 것» 이다 — 문서는 옛 이름을 적고 있다
+          paths: names(files.map((f) => f.filename), files.map((f) => f.previous_filename)),
+        })
+      }
+    }
+
     // 커밋 — 기본 브랜치에 들어온 것. 처음에는 최근 한 쪽만(저장소의 역사 전체를 끌어오지 않는다).
     if (defaultBranch) {
       const pagesOfCommits = opts.since ? COMMIT_PAGES : 1
@@ -184,7 +207,7 @@ export const github: RepoHost = {
       }
     }
 
-    return { batch, defaultBranch }
+    return { batch, defaultBranch, head }
   },
 
   verify(headers, raw, secret) {
@@ -220,6 +243,11 @@ export const github: RepoHost = {
         return batch
       }
       batch.branches.push(branchOf(name, textOrNull(payload.after), web))
+      const pushed = list(payload.commits).map(bag)
+      batch.pushes.push({
+        branch: name, sha: textOrNull(payload.after), url: textOrNull(payload.compare),
+        paths: names(...pushed.flatMap((c) => [c.added, c.modified, c.removed])),
+      })
       for (const raw of list(payload.commits)) {
         const c = bag(raw)
         const sha = text(c.id)

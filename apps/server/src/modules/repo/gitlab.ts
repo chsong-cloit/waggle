@@ -35,7 +35,8 @@ const header = (headers: Record<string, string | string[] | undefined>, name: st
 }
 const branchPath = (name: string): string => name.split('/').map(encodeURIComponent).join('/')
 
-const EMPTY = (): HostBatch => ({ changes: [], branches: [], deletedBranches: [], commits: [], checks: [] })
+const EMPTY = (): HostBatch => ({ changes: [], branches: [], deletedBranches: [], commits: [], checks: [], pushes: [] })
+const names = (...lists: unknown[]): string[] => [...new Set(lists.flatMap((l) => list(l)).filter((v): v is string => typeof v === 'string' && v.length > 0))]
 /** 없는 커밋 — 브랜치를 만들 때의 `before`, 지울 때의 `after`. */
 const ZERO = /^0+$/
 
@@ -175,6 +176,24 @@ export const gitlab: RepoHost = {
       if (rows.length < 100) break
     }
 
+    // 기본 브랜치의 머리가 지난번과 다르면 그 사이에 바뀐 파일을 묻는다(`github.ts` 의 같은 자리)
+    let head = defaultBranch ? batch.branches.find((b) => b.name === defaultBranch)?.sha ?? null : null
+    if (defaultBranch && !head) {
+      const one = await http.get(`${base}/repository/branches/${encodeURIComponent(defaultBranch)}`, undefined, { optional: true })
+      head = textOrNull(bag(bag(one).commit).id)
+    }
+    if (defaultBranch && opts.head && head && opts.head !== head) {
+      const diff = await http.get(`${base}/repository/compare`, { from: opts.head, to: head }, { optional: true })
+      if (diff !== null) {
+        const files = list(bag(diff).diffs).map(bag)
+        batch.pushes.push({
+          branch: defaultBranch, sha: head,
+          url: textOrNull(bag(diff).web_url) ?? (web ? `${web}/-/compare/${opts.head}...${head}` : null),
+          paths: names(files.map((f) => f.new_path), files.map((f) => f.old_path)),
+        })
+      }
+    }
+
     if (defaultBranch) {
       const pagesOfCommits = opts.since ? COMMIT_PAGES : 1
       for (let page = 1; page <= pagesOfCommits; page += 1) {
@@ -189,7 +208,7 @@ export const gitlab: RepoHost = {
       }
     }
 
-    return { batch, defaultBranch }
+    return { batch, defaultBranch, head }
   },
 
   /**
@@ -225,6 +244,13 @@ export const gitlab: RepoHost = {
         return batch
       }
       batch.branches.push(branchOf(name, after, web))
+      const before = text(payload.before)
+      const pushed = list(payload.commits).map(bag)
+      batch.pushes.push({
+        branch: name, sha: after,
+        url: web && before && !ZERO.test(before) ? `${web}/-/compare/${before}...${after}` : null,
+        paths: names(...pushed.flatMap((c) => [c.added, c.modified, c.removed])),
+      })
       for (const raw of list(payload.commits)) {
         const c = bag(raw)
         const sha = text(c.id)

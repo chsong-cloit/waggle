@@ -50,6 +50,10 @@ export const AUDIT_ACTION_TARGET = {
   'doc.published': 'doc',            // 개인 문서를 팀 문서로 올렸다 — 그 자리에서 게시본이 선다
   'doc.unpublished': 'doc',          // 팀 문서를 개인 문서로 돌렸다 — 팀에서 사라진다
   'doc.deleted': 'doc',
+  // 문서가 가리키는 코드가 저장소에서 바뀌었다(`knowledge/doc-stale.service.ts`) — 행위자 `system`, `detail.paths` · `detail.repo`.
+  // 팀에 나온 문서에만 서므로 제목을 실어도 된다(개인 문서는 애초에 견주지 않는다).
+  'doc.stale_flagged': 'doc',
+  'doc.stale_confirmed': 'doc',      // 사람이 읽어 보고 «확인했습니다» — 문서는 그대로 맞다
   // 승인 절차가 있던 때의 행위 — **더는 적히지 않는다.** 옛 기록을 읽어야 하므로 이름은 남긴다(A-7 · 기록은 지우지 않는다).
   'doc.review_requested': 'doc',     // 검토 요청(승격)
   'doc.approved': 'doc',             // 승인 → 새 승인본(스냅샷)

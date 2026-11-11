@@ -146,7 +146,15 @@ export interface DocCandidate {
   /** 최근에 고친 것이 앞선다(동점일 때). */
   updatedAt: number
   sections: Array<{ anchor: string; heading: string; body: string; summary?: string | null }>
+  /**
+   * 이 문서가 가리키는 코드가 저장소에서 바뀌었다(문서 낡음 감지 — `knowledge/doc-stale.service.ts`).
+   * 고르기에는 쓰지 않는다 — 낡았을 수 있어도 그 주제의 유일한 문서일 수 있다. **실을 때 그렇다고 말한다.**
+   */
+  stale?: boolean
 }
+
+/** 낡았을 수 있는 문서 옆에 붙는 말 — 모델에게도, 근거 칩을 읽는 사람에게도 같은 말이다. */
+export const STALE_MARK = '낡았을 수 있음 — 가리키는 코드가 바뀜'
 
 /** 요청 쪽 — 한 번 다듬어 두고 문서마다 쓴다. */
 export interface DocQuery {
@@ -354,17 +362,17 @@ function trimmedOf(doc: DocCandidate, anchors: readonly string[]): number {
 }
 
 /** 목록 한 줄의 내용 — `요약 (핵심어: …)`. 요약이 없으면 절 제목으로 대신한다. */
-export function catalogAbout(doc: Pick<DocCandidate, 'summary' | 'keywords' | 'sections'>): string {
+export function catalogAbout(doc: Pick<DocCandidate, 'summary' | 'keywords' | 'sections' | 'stale'>): string {
   const summary = (doc.summary ?? '').replace(/\s+/g, ' ').trim()
   const about = summary
     ? summary.length > CATALOG_SUMMARY_CHARS ? `${summary.slice(0, CATALOG_SUMMARY_CHARS)}…` : summary
     : `절: ${doc.sections.map((s) => s.heading).slice(0, 5).join(' · ')}`
   const kw = doc.keywords.slice(0, CATALOG_KEYWORDS)
-  return `${about}${kw.length > 0 ? ` (핵심어: ${kw.join(', ')})` : ''}`
+  return `${doc.stale ? `(${STALE_MARK}) ` : ''}${about}${kw.length > 0 ? ` (핵심어: ${kw.join(', ')})` : ''}`
 }
 
 /** 목록 한 줄 — `[D3] 제목 — 요약 (핵심어: …)`. 프롬프트에 실리는 모양 그대로라 예산도 이걸로 잰다. */
-export function catalogLine(label: string, doc: Pick<DocCandidate, 'title' | 'summary' | 'keywords' | 'sections'>): string {
+export function catalogLine(label: string, doc: Pick<DocCandidate, 'title' | 'summary' | 'keywords' | 'sections' | 'stale'>): string {
   return `[${label}] ${doc.title} — ${catalogAbout(doc)}`
 }
 

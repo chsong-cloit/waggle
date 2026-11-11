@@ -607,6 +607,7 @@ model Doc {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   snapshots DocSnapshot[]
+  stales    DocStale[]
 
   @@index([state])
   @@index([epicId])
@@ -745,6 +746,29 @@ model McpServer {
   @@map("mcp_server")
 }
 
+/// 팀 문서의 «낡았을 수 있음» — 게시본이 가리키는 코드가 저장소에서 바뀌었다(F-11 · R-138).
+/// **게시본마다 한 줄이다.** 문서를 저장해 새 게시본이 서면 이 줄은 지난 판의 것이 되어 화면에서 사라진다(지우지 않는다).
+model DocStale {
+  id         String   @id
+  docId      String   @map("doc_id")
+  snapshotId String   @map("snapshot_id")
+  /// 바뀐 파일 가운데 이 문서가 가리키는 것 — `string[]`
+  paths      Json     @default("[]")
+  /// 어느 저장소에서 — `조직/저장소`
+  repo       String
+  sha        String?
+  url        String?
+  detectedAt DateTime @map("detected_at")
+  /// 사람이 읽어 보고 «그대로 맞다» 고 한 때. 같은 게시본에 **새 변경**이 오면 다시 비워진다
+  confirmedAt DateTime? @map("confirmed_at")
+  confirmedBy String?   @map("confirmed_by")
+
+  doc Doc @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@unique([docId, snapshotId])
+  @@map("doc_stale")
+}
+
 // ─────────────────────────────────────────── repo (F-16)
 
 /// 프로젝트에 연결한 코드 저장소 — GitHub · GitLab. **읽기만 한다**(A-17).
@@ -758,6 +782,8 @@ model RepoConnection {
   /// `조직/저장소`
   repo      String
   defaultBranch String? @map("default_branch")
+  /// 기본 브랜치의 마지막으로 본 머리 — 다음 끌어오기가 여기서부터 «무엇이 바뀌었나» 를 견준다(문서 낡음 감지)
+  headSha   String? @map("head_sha")
   /// 읽기 토큰 — AES-256-GCM 봉투. **읽어서 화면에 내려보내지 않는다.**
   token     String
   /// 웹훅 주소에 들어가는 이름 — 추측할 수 없는 값. 연결 id 를 주소에 드러내지 않는다.

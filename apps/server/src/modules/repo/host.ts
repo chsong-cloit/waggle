@@ -52,6 +52,20 @@ export interface HostBatch {
   commits: HostCommit[]
   /** 커밋 하나의 검사 결과 — 그 커밋을 머리로 둔 PR 에 적힌다 */
   checks: Array<{ sha: string; state: CodeChecks | null }>
+  /**
+   * 브랜치에 들어온 변경 — **어느 파일이 바뀌었나.** 기본 브랜치의 것이 팀 문서와 견주어진다(문서 낡음 감지).
+   * 웹훅은 푸시 사건의 파일 목록을, 주기 동기화는 지난번 머리와 지금 머리의 비교를 적는다.
+   */
+  pushes: HostPush[]
+}
+
+export interface HostPush {
+  branch: string
+  /** 그 변경 뒤의 머리 */
+  sha: string | null
+  /** 그 변경을 볼 주소(비교 화면) */
+  url: string | null
+  paths: string[]
 }
 
 /**
@@ -69,6 +83,8 @@ export interface PullOptions {
   /** 이 뒤에 바뀐 것만. 처음이면 `null` — 어댑터가 최근 것 한 쪽씩만 본다 */
   since: Date | null
   defaultBranch: string | null
+  /** 기본 브랜치의 지난번 머리 — 지금 머리와 다르면 그 사이에 바뀐 파일을 묻는다. 처음이면 `null` */
+  head: string | null
 }
 
 export interface RepoHost {
@@ -76,8 +92,8 @@ export interface RepoHost {
   headers(token: string): Record<string, string>
   /** 저장소에 닿는가 — 이름과 기본 브랜치 */
   probe(http: HostHttp, repo: string): Promise<{ repo: string; defaultBranch: string | null }>
-  /** 주기 동기화 한 차례 — 기본 브랜치도 같이 돌려준다(이름이 바뀌었을 수 있다) */
-  pull(http: HostHttp, repo: string, opts: PullOptions): Promise<{ batch: HostBatch; defaultBranch: string | null }>
+  /** 주기 동기화 한 차례 — 기본 브랜치(이름이 바뀌었을 수 있다)와 그 지금 머리도 같이 돌려준다 */
+  pull(http: HostHttp, repo: string, opts: PullOptions): Promise<{ batch: HostBatch; defaultBranch: string | null; head: string | null }>
   /**
    * 웹훅이 **이 연결의 것**인가. GitHub 은 본문의 HMAC, GitLab 은 머리의 토큰이다.
    * `raw` 는 받은 바이트 그대로 — 다시 직렬화한 JSON 으로는 서명이 맞지 않는다.

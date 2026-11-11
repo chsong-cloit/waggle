@@ -8,6 +8,7 @@ import { AttachmentModule } from '../attachment/attachment.module.js'
 // 승인할 때 한 번 읽어 요약·핵심어를 적는다 — 모델 호출은 `RunService` 하나로 나간다(A-3).
 import { LlmModule } from '../llm/llm.module.js'
 import { DocDigestService } from './doc-digest.service.js'
+import { DocStaleService } from './doc-stale.service.js'
 // 승인 때 읽기는 잡 큐로 간다 — api 는 넣고 worker 가 읽는다(A-2).
 import { JobsModule } from '../jobs/jobs.module.js'
 
@@ -24,7 +25,8 @@ import { JobsModule } from '../jobs/jobs.module.js'
   // 한쪽만 감싸면 남은 쪽이 먼저 평가되며 «before initialization» 로 죽는다.
   imports: [forwardRef(() => InboxModule), StorageModule, AttachmentModule, LlmModule, JobsModule],
   controllers: [DocController],
-  providers: [DocService, DocDigestService],
-  exports: [DocService, DocDigestService],
+  providers: [DocService, DocDigestService, DocStaleService],
+  // DocStaleService — 코드 저장소 모듈이 «기본 브랜치에 이 파일들이 바뀌었다» 를 여기 알린다(문서 낡음 감지)
+  exports: [DocService, DocDigestService, DocStaleService],
 })
 export class KnowledgeModule {}
