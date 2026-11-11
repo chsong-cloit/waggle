@@ -178,6 +178,12 @@ export class HomeService {
     }))
   }
 
+  /**
+   * 이번 스프린트 — 숫자만이 아니라 **지금 무슨 일이 진행 중이고 방금 무엇이 움직였는지.**
+   *
+   * 스프린트는 사람이 옮기는 판이 아니라 코딩에서 흘러나오는 기록이다. 그러니 홈은 «누가 카드를 옮겼나» 가 아니라
+   * «지금 무엇이 코딩되고 있나» 를 보여 준다. 상태는 범주(`todo`/`doing`/`done`)로만 가른다 — 이름은 프로젝트가 정한다(A-13).
+   */
   private async getSprintSummary() {
     const sprint = await this.prisma.sprint.findFirst({
       where: { state: 'active' },
@@ -185,19 +191,43 @@ export class HomeService {
     })
     if (!sprint) return null
 
-    const issues = await this.prisma.issue.findMany({
-      where: { sprintId: sprint.id, archived: false },
-      select: { size: true, statusId: true },
-    })
+    const [issues, statuses] = await Promise.all([
+      this.prisma.issue.findMany({
+        where: { sprintId: sprint.id, archived: false },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true, key: true, title: true, size: true, statusId: true, assigneeId: true },
+      }),
+      this.prisma.status.findMany({ where: { projectId: sprint.projectId }, select: { id: true, name: true, category: true } }),
+    ])
+    const statusOf = new Map(statuses.map((s) => [s.id, s]))
+    const categoryOf = (statusId: string | null) => (statusId ? statusOf.get(statusId)?.category ?? null : null)
+    const done = issues.filter((i) => categoryOf(i.statusId) === 'done')
+    const doing = issues.filter((i) => categoryOf(i.statusId) === 'doing').slice(0, 8)
 
-    const statusIds = [...new Set(issues.map((i) => i.statusId).filter(Boolean))] as string[]
-    const statuses = statusIds.length > 0
-      ? await this.prisma.status.findMany({ where: { id: { in: statusIds } }, select: { id: true, category: true } })
-      : []
-    const doneStatusIds = new Set(statuses.filter((s) => s.category === 'done').map((s) => s.id))
-
-    const sizeCommitted = issues.reduce((sum, i) => sum + (i.size ?? 0), 0)
-    const sizeDone = issues.filter((i) => i.statusId && doneStatusIds.has(i.statusId)).reduce((sum, i) => sum + (i.size ?? 0), 0)
+    const issueIds = issues.map((i) => i.id)
+    const [coding, people, events] = await Promise.all([
+      doing.length > 0
+        ? this.prisma.sessionTurn.findMany({
+            where: { state: 'running', issueId: { in: doing.map((i) => i.id) } },
+            select: { issueId: true }, distinct: ['issueId'],
+          })
+        : Promise.resolve([]),
+      this.prisma.user.findMany({
+        where: { id: { in: [...new Set(doing.map((i) => i.assigneeId).filter((x): x is string => !!x))] } },
+        select: { id: true, name: true },
+      }),
+      issueIds.length > 0
+        ? this.prisma.activity.findMany({
+            where: { issueId: { in: issueIds }, field: { in: ['created', 'status', 'dod', 'comment'] } },
+            orderBy: { createdAt: 'desc' }, take: 8,
+            select: { issueId: true, field: true, before: true, after: true, actorKind: true, refRunId: true, createdAt: true },
+          })
+        : Promise.resolve([]),
+    ])
+    const codingNow = new Set(coding.map((t) => t.issueId))
+    const nameOf = new Map(people.map((u) => [u.id, u.name]))
+    const issueOf = new Map(issues.map((i) => [i.id, i]))
+    const statusName = (v: unknown) => (typeof v === 'string' ? statusOf.get(v)?.name ?? null : null)
 
     const daysLeft = Math.ceil((sprint.endsOn.getTime() - Date.now()) / 86_400_000)
 
@@ -206,8 +236,29 @@ export class HomeService {
       name: sprint.name,
       endsOn: sprint.endsOn.toISOString().slice(0, 10),
       daysLeft: Math.max(0, daysLeft),
-      sizeCommitted,
-      sizeDone,
+      sizeCommitted: issues.reduce((sum, i) => sum + (i.size ?? 0), 0),
+      sizeDone: done.reduce((sum, i) => sum + (i.size ?? 0), 0),
+      issueCount: issues.length,
+      issueDone: done.length,
+      working: doing.map((i) => ({
+        key: i.key, title: i.title,
+        assignee: i.assigneeId ? nameOf.get(i.assigneeId) ?? null : null,
+        coding: codingNow.has(i.id),
+      })),
+      recent: events.map((e) => {
+        const issue = issueOf.get(e.issueId)
+        const to = statusName(e.after)
+        const text = e.field === 'created' ? '이슈 만듦'
+          : e.field === 'status' ? (to ? `«${to}» 로 옮김` : '상태 옮김')
+          : e.field === 'dod' ? '완료 조건 체크'
+          : '코멘트 남김'
+        return {
+          at: e.createdAt.toISOString(),
+          key: issue?.key ?? '', title: issue?.title ?? '', text,
+          // 코딩 세션이 저절로 반영한 것 — 행위자가 AI 이거나, 어느 실행에서 나왔는지가 붙어 있다
+          byAi: e.actorKind === 'ai' || !!e.refRunId,
+        }
+      }),
     }
   }
 }

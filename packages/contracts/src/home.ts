@@ -59,6 +59,20 @@ export const SprintSummary = z
     daysLeft: z.number().int(),
     sizeCommitted: z.number().int(),
     sizeDone: z.number().int(),
+    /** 담긴 이슈 수 · 그 가운데 끝난 수 — 크기를 안 매긴 이슈도 진행이 보이게. */
+    issueCount: z.number().int().default(0),
+    issueDone: z.number().int().default(0),
+    /**
+     * **지금 진행 중인 일** — «진행 중» 범주의 이슈. `coding` 은 그 이슈로 도는 코딩 세션 턴이 지금 있다는 뜻이다.
+     * 사람이 카드를 옮겨서가 아니라 코딩에서 흘러나온 값이다(`CodeSessionService.beginIssue`).
+     */
+    working: z.array(z.object({
+      key: z.string(), title: z.string(), assignee: z.string().nullable(), coding: z.boolean(),
+    }).strict()).default([]),
+    /** **최근 움직임** — 이 스프린트의 이슈에 일어난 일. `byAi` 는 코딩 세션이 저절로 반영한 것. */
+    recent: z.array(z.object({
+      at: z.string(), key: z.string(), title: z.string(), text: z.string(), byAi: z.boolean(),
+    }).strict()).default([]),
   })
   .strict()
 

@@ -68,6 +68,12 @@ interface ScheduleRow { id: string; at: string; title: string; source: 'team'; d
 interface SprintSummary {
   id: string; name: string; endsOn: string; daysLeft: number
   sizeCommitted: number; sizeDone: number
+  /** 담긴 이슈 수 · 끝난 수. */
+  issueCount?: number; issueDone?: number
+  /** 지금 진행 중인 일 — `coding` 은 그 이슈로 도는 코딩 세션이 지금 있다는 뜻. */
+  working?: Array<{ key: string; title: string; assignee: string | null; coding: boolean }>
+  /** 최근 움직임 — `byAi` 는 코딩 세션이 저절로 반영한 것. */
+  recent?: Array<{ at: string; key: string; title: string; text: string; byAi: boolean }>
 }
 /**
  * 주 열에 놓이는 묶음과 그 이름.
@@ -542,7 +548,7 @@ export function Today() {
                 className="flex items-center gap-3 rounded-lg border border-border bg-card p-3 no-underline hover:border-accent"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="m-0 text-body-sm font-medium text-foreground">승인된 팀 문서 {home.teamDocs.count}건</p>
+                  <p className="m-0 text-body-sm font-medium text-foreground">팀 문서 {home.teamDocs.count}건</p>
                   <p className="m-0 mt-0.5 text-label text-ink-secondary">내 AI 세션에 이미 실려 있습니다.</p>
                 </div>
                 <span aria-hidden="true" className="flex-none text-ink-secondary">→</span>
@@ -551,12 +557,14 @@ export function Today() {
 
             <Section title="이번 스프린트" error={sectionError('sprint')} onRetry={load} loading={loading && !home}>
               {home && (home.sprint ? (
+                <>
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
                   <div className="min-w-0">
                     <div className="truncate text-body-sm text-foreground">
                       {home.sprint.name} · 남은 {home.sprint.daysLeft}일
                     </div>
                     <div className="font-mono text-mono-sm text-ink-secondary">
+                      {home.sprint.issueCount !== undefined && <>이슈 {home.sprint.issueDone ?? 0} / {home.sprint.issueCount} · </>}
                       담긴 크기 {home.sprint.sizeCommitted} · 완료 {home.sprint.sizeDone}
                     </div>
                   </div>
@@ -567,6 +575,12 @@ export function Today() {
                     보드로
                   </a>
                 </div>
+                {/*
+                  **스프린트는 코딩에서 흘러나온다** — 사람이 카드를 옮기지 않아도 지금 무엇이 진행 중이고
+                  방금 무엇이 움직였는지가 여기 보인다. 코딩 세션이 저절로 반영한 것은 «AI» 로 표시한다.
+                */}
+                <SprintFlow sprint={home.sprint} />
+                </>
               ) : (
                 <p className="m-0 rounded-lg border border-border bg-card px-3 py-4 text-body-sm text-ink-secondary">
                   진행 중인 스프린트가 없습니다.
@@ -586,6 +600,59 @@ export function Today() {
  * 섹션 하나 — 제목·건수·오류·빈 상태를 함께 진다.
  * 섹션끼리 독립이므로 오류·빈 상태가 이 안에서 끝난다.
  */
+/** 이번 스프린트의 흐름 — 지금 진행 중인 일과 최근 움직임. 둘 다 비면 아무것도 그리지 않는다. */
+function SprintFlow({ sprint }: { sprint: SprintSummary }) {
+  const working = sprint.working ?? []
+  const recent = sprint.recent ?? []
+  if (working.length === 0 && recent.length === 0) return null
+  return (
+    // 이 섹션은 홈의 좁은 칸에 선다 — 두 상자를 옆으로 놓으면 제목이 몇 글자로 눌린다. 세로로 쌓는다.
+    <div className="mt-2 flex flex-col gap-2">
+      <div className="rounded-lg border border-border bg-card p-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">진행 중인 작업</p>
+        {working.length === 0
+          ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">진행 중인 이슈가 없습니다.</p>
+          : (
+            <ul className="m-0 mt-1 list-none p-0">
+              {working.map((w) => (
+                <li key={w.key} className="flex items-center gap-2 border-b border-border py-1.5 text-body-sm last:border-b-0">
+                  <a href={`#/issue?key=${w.key}`} className="flex-none font-mono text-mono-sm text-ink-secondary no-underline hover:underline">{w.key}</a>
+                  <span className="min-w-0 flex-1 truncate text-foreground" title={w.title}>{w.title}</span>
+                  {w.coding && (
+                    <span className="flex flex-none items-center gap-1 rounded-sm bg-accent-surface px-1.5 py-0.5 text-label text-foreground">
+                      <span className="size-1.5 animate-pulse rounded-full bg-accent" aria-hidden="true" />
+                      코딩 중
+                    </span>
+                  )}
+                  {w.assignee && <span className="flex-none text-label text-ink-secondary">{w.assignee}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+      </div>
+      <div className="rounded-lg border border-border bg-card p-3">
+        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">최근 움직임</p>
+        {recent.length === 0
+          ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">아직 움직임이 없습니다.</p>
+          : (
+            <ul className="m-0 mt-1 list-none p-0">
+              {recent.map((r, i) => (
+                <li key={i} className="flex items-center gap-2 border-b border-border py-1.5 text-body-sm last:border-b-0">
+                  <a href={`#/issue?key=${r.key}`} className="flex-none font-mono text-mono-sm text-ink-secondary no-underline hover:underline">{r.key}</a>
+                  <span className="min-w-0 flex-1 truncate text-foreground" title={r.title}>{r.text}</span>
+                  {r.byAi && <span className="flex-none rounded-sm bg-ai-surface px-1.5 py-0.5 text-label text-ai">AI</span>}
+                  <span className="flex-none font-mono text-mono-sm text-ink-secondary">
+                    {new Date(r.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+      </div>
+    </div>
+  )
+}
+
 function Section({
   title, count, error, onRetry, loading, empty, emptyLink, children,
 }: {

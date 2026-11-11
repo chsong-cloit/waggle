@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma.service.js'
 import { SseService } from '../inbox/sse.service.js'
 import { boardFilterWhere, parseDay } from './work-rules.js'
 import { rejectInvalid } from './guards.js'
+import { planSprint } from './sprint-auto.js'
 
 /**
  * 목록 한 줄 — 날짜는 **화면이 쓰는 모양(YYYY-MM-DD)** 으로 내보낸다.
@@ -101,6 +102,46 @@ export class SprintService {
       startsOn: sprint.startsOn.toISOString().slice(0, 10),
       endsOn: sprint.endsOn.toISOString().slice(0, 10),
     }
+  }
+
+  /**
+   * **진행 중인 스프린트를 «있게» 한다** — 없으면 열고, 끝날 날이 지났으면 닫고 다음 것을 연다.
+   *
+   * 코딩 세션과 바깥 도구(MCP)가 부른다(`WorkAutoService.place` · `begin`): 코딩만 해도 그 일이 담길 스프린트가 있어야 한다.
+   * 무엇을 할지는 `planSprint` 가 정한다 — 유효한 진행 중 스프린트와 사람이 미리 세워 둔 계획은 건드리지 않는다.
+   * 넘길 때 안 끝난 이슈는 다음 스프린트로 옮긴다(백로그로 떨어뜨리지 않는다 — 하던 일이 계획에서 사라지면 안 된다).
+   *
+   * 만들기·시작·닫기는 사람이 누를 때와 **같은 메서드**를 지난다 — 달력 일정(`announce`)·이월 기록이 그대로 남는다.
+   * 두 세션이 동시에 부르면 한쪽의 시작이 «이미 활성 스프린트가 있습니다» 로 막힌다 — 그때는 방금 만든 것을 지우고
+   * 이긴 쪽의 스프린트를 돌려준다. 그래도 못 정하면 `null` — 스프린트 없이도 코딩은 돈다.
+   */
+  async ensureActive(projectId: string, actorId: string): Promise<{ id: string; name: string; opened: boolean } | null> {
+    const all = await this.prisma.sprint.findMany({
+      where: { projectId }, select: { id: true, name: true, state: true, startsOn: true, endsOn: true },
+    })
+    const move = planSprint(new Date(), all)
+    if (move.kind === 'keep') {
+      const kept = all.find((x) => x.id === move.sprintId)!
+      return { id: kept.id, name: kept.name, opened: false }
+    }
+
+    const nextId = move.kind === 'start'
+      ? move.sprintId
+      : (await this.create(projectId, { name: move.name, startsOn: move.startsOn, endsOn: move.endsOn }, actorId)).id
+    try {
+      // 기간이 지난 것을 먼저 닫는다 — 진행 중은 하나뿐이라, 닫아야 다음 것을 시작할 수 있다. 안 끝난 이슈는 다음 것으로.
+      if (move.closeId) await this.close(move.closeId, { carryOver: 'sprint', targetSprintId: nextId }, actorId)
+      await this.start(nextId, actorId)
+    } catch {
+      // 다른 세션이 먼저 넘겼다 — 방금 만든 빈 스프린트를 거두고, 이긴 쪽 것을 쓴다.
+      const winner = await this.prisma.sprint.findFirst({ where: { projectId, state: 'active' }, select: { id: true, name: true } })
+      if (move.kind === 'open' && winner?.id !== nextId) {
+        await this.prisma.sprint.deleteMany({ where: { id: nextId, state: 'planned' } }).catch(() => undefined)
+      }
+      return winner ? { ...winner, opened: false } : null
+    }
+    const started = await this.prisma.sprint.findUnique({ where: { id: nextId }, select: { id: true, name: true } })
+    return started ? { ...started, opened: true } : null
   }
 
   /**
