@@ -1118,6 +1118,54 @@ export const notifications = {
 /** 내 설정 — 내 AI 키. 기본값은 가리지 않는다(비밀이 아니다). */
 export const llmKey = { source: 'default', value: 'chsong-waggle', masked: 'chsong-waggle' }
 
+/**
+ * 프로젝트 설정 «코드 저장소» 탭 — 연결 둘. 하나는 방금 맞췄고, 하나는 토큰이 거절돼 사유가 서 있다
+ * (못 맞춘 줄이 어떻게 보이는지가 이 탭에서 가장 자주 보게 될 «이상한 상태» 다).
+ */
+export const repoConnections = [
+  {
+    id: 'repo-1', provider: 'github', baseUrl: 'https://api.github.com', repo: 'acme/waggle-app', defaultBranch: 'main',
+    onOpen: { kind: 'auto' }, onMerge: { kind: 'auto' },
+    syncState: 'idle', syncedAt: '2026-08-21T05:02:00.000Z', lastError: null,
+    hookPath: '/api/hooks/repo/preview-hook-1', hookSeenAt: '2026-08-21T04:58:00.000Z', createdAt: '2026-08-10T01:00:00.000Z',
+  },
+  {
+    id: 'repo-2', provider: 'gitlab', baseUrl: 'https://gitlab.사내', repo: 'platform/infra/deploy', defaultBranch: 'master',
+    onOpen: { kind: 'auto' }, onMerge: { kind: 'off' },
+    syncState: 'idle', syncedAt: '2026-08-19T09:00:00.000Z',
+    lastError: '저장소가 토큰을 받아 주지 않았습니다(401) — 토큰을 확인하세요.',
+    hookPath: '/api/hooks/repo/preview-hook-2', hookSeenAt: null, createdAt: '2026-08-12T01:00:00.000Z',
+  },
+]
+
+/** 이슈 한 장의 «개발» 절 — PR 둘(머지된 것 · 검사가 실패한 열린 것) · 브랜치 · 커밋. 옮기지 못한 사유 한 줄. */
+export const issueCodeRefs = {
+  connected: true,
+  refs: [
+    {
+      id: 'ref-1', kind: 'change', provider: 'github', label: 'PR #131', title: '로그인 실패 문구',
+      url: 'https://github.com/acme/waggle-app/pull/131', state: 'open', draft: false, checks: 'failure',
+      branch: 'fix/wgl-142-copy', author: 'lee', at: '2026-08-21T03:10:00.000Z', via: 'branch', moveNote: null,
+    },
+    {
+      id: 'ref-2', kind: 'change', provider: 'github', label: 'PR #128', title: 'WGL-142 로그인 폼 검증 추가',
+      url: 'https://github.com/acme/waggle-app/pull/128', state: 'merged', draft: false, checks: 'success',
+      branch: 'feature/wgl-142-login', author: 'kim', at: '2026-08-20T08:40:00.000Z', via: 'title',
+      moveNote: '«완료» 로 옮기지 못했습니다 — 같은 이슈의 다른 PR 이 아직 열려 있습니다.',
+    },
+    {
+      id: 'ref-3', kind: 'branch', provider: 'github', label: 'feature/wgl-142-login', title: 'feature/wgl-142-login',
+      url: 'https://github.com/acme/waggle-app/tree/feature/wgl-142-login', state: null, draft: false, checks: null,
+      branch: 'feature/wgl-142-login', author: null, at: '2026-08-19T02:00:00.000Z', via: 'branch', moveNote: null,
+    },
+    {
+      id: 'ref-4', kind: 'commit', provider: 'github', label: 'a1b2c3d', title: 'WGL-142 검증 규칙 정리',
+      url: 'https://github.com/acme/waggle-app/commit/a1b2c3d', state: null, draft: false, checks: null,
+      branch: null, author: 'kim', at: '2026-08-20T07:55:00.000Z', via: 'commit', moveNote: null,
+    },
+  ],
+}
+
 /** 내 설정·프로젝트 설정이 함께 쓰는 MCP 서버 목록. */
 export const mcpServers = [
   {

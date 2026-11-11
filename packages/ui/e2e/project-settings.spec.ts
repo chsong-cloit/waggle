@@ -38,7 +38,7 @@ import { test, expect, apiSettled, trackApi } from './helpers/g3.ts'
  *  - §4 #9 드래그 핸들 — 키보드 대체 경로(위로/아래로)만 시험한다. 드래그는 마우스 흉내가 화면 동작을 보장하지 않는다.
  *  - §9-1 «서버 구축 직후 첫 프로젝트에 열 3개» — 공유 스택이라 «직후» 를 만들 수 없다. 새 프로젝트의 기본 상태 셋은
  *    `project-settings.global.spec.ts` 「새 프로젝트」 가 서버 응답으로 본다.
- *  - §9-10 «1순위에는 탭 2개뿐» — 이미 4·8·11순위 탭이 들어와 지난 기준이다(§3 «탭은 묶음별로 늘어난다»). 지금 탭 12개를 본다.
+ *  - §9-10 «1순위에는 탭 2개뿐» — 이미 4·8·11순위 탭이 들어와 지난 기준이다(§3 «탭은 묶음별로 늘어난다»). 지금 탭 13개를 본다(«코드 저장소» 는 `code-repo.global.spec.ts` 가 본다).
  */
 
 const tabs = (page: Page) => page.getByRole('tablist', { name: '설정 탭' })
@@ -53,7 +53,7 @@ async function openTab(page: Page, label: string) {
   await apiSettled(page)
 }
 
-const TAB_LABELS = ['일반', '상태', '워크플로', '이슈 타입', '필드', '화면 배치', '보드', '권한', '알림', '자동화', '컴포넌트', 'MCP']
+const TAB_LABELS = ['일반', '상태', '워크플로', '이슈 타입', '필드', '화면 배치', '보드', '권한', '알림', '자동화', '컴포넌트', 'MCP', '코드 저장소']
 
 test.describe('프로젝트 설정 — 권한', () => {
   test('팀원의 레일에는 «프로젝트 설정» 이 없다 (§9-8)', async ({ page }) => {
@@ -132,7 +132,7 @@ test.describe('프로젝트 설정 — 권한', () => {
 test.describe('프로젝트 설정 — 탭', () => {
   test.use({ role: 'lead' })
 
-  test('레일로 들어가면 탭 12개가 왼쪽에 서고 «일반» 에서 시작한다 — 설명은 §7 문구 그대로 (§3 · §7)', async ({ page }) => {
+  test('레일로 들어가면 탭 13개가 왼쪽에 서고 «일반» 에서 시작한다 — 설명은 §7 문구 그대로 (§3 · §7)', async ({ page }) => {
     await page.goto('/')
     await openFromRail(page, 'project-settings')
     await expect(tabs(page).getByRole('tab')).toHaveText(TAB_LABELS)
@@ -159,6 +159,7 @@ test.describe('프로젝트 설정 — 탭', () => {
       자동화: '어떤 일이 생겼을 때 자동으로 할 것을 정합니다.',
       컴포넌트: '프로젝트를 나누는 이름표입니다.',
       MCP: '팀의 코딩 세션이 함께 쓰는 바깥 도구입니다.',
+      '코드 저장소': '이 프로젝트의 코드가 있는 저장소입니다. 브랜치·커밋·PR 이 이슈에 붙습니다.',
     }
     await gotoSurface(page, 'project-settings')
     for (const [label, text] of Object.entries(desc)) {
@@ -184,7 +185,7 @@ test.describe('프로젝트 설정 — 탭', () => {
     await page.keyboard.press('Home')
     await expect(tab(page, '일반')).toBeFocused()
     await page.keyboard.press('End')
-    await expect(tab(page, 'MCP')).toBeFocused()
+    await expect(tab(page, TAB_LABELS[TAB_LABELS.length - 1])).toBeFocused()
     await page.keyboard.press('Home')
     // 고르지 않은 탭은 Tab 순서에서 빠진다 — Tab 한 번이면 본문(일반 탭의 «이름» 칸)으로 간다.
     // 탭을 옮기면 본문이 새로 받는다 — 칸이 선 뒤에 Tab 을 누른다.

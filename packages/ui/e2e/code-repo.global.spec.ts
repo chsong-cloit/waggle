@@ -1,0 +1,352 @@
+import { createHmac } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { request, type Page } from '@playwright/test'
+import { API_DIRECT, expect, expectAnnounced, gotoSurface, test, WaggleApi } from './fixtures.ts'
+
+/**
+ * 코드 저장소 연동 (F-16) — `project-settings` «코드 저장소» 탭(`src/screens/code-repos.tsx`) ·
+ * `issue` «개발» 절(`src/components/code-refs.tsx`).
+ *
+ * **전역 시험이다.** 저장소를 연결하면 그 프로젝트의 모든 이슈 한 장에 «개발» 절이 선다 — 다른 시험이 보는 화면이
+ * 바뀐다. 그래서 하나씩 돌고, 끝에 연결을 전부 해제한다.
+ *
+ * 출처 → 시험 (기획서 `docs-v2/06-screens/code-repo.md`)
+ *  - §9 R-134 틀린 토큰 → 사유 · 칸이 닫히지 않는다 / 연결 → 목록 · 웹훅 안내 / «닫기» 뒤 비밀 값 없음   → 「연결」 1 · 2
+ *  - §7 «저장소는 «조직/저장소» 모양으로 적습니다.»                                                  → 「연결」 1
+ *  - §9 R-134 «비밀 값 새로 받기» · «토큰 바꾸기» · «연결 해제» → «해제»                             → 「연결」 3 · 「해제」
+ *  - §9 R-137 «지금 맞추기» → «맞추는 중입니다.» → 맞춘 때 / 못 닿으면 사유                          → 「맞추기」
+ *  - §9 R-136 «머지되면» 고르기 — 저장되고 다시 열어도 그 값                                         → 「옮길 상태」
+ *  - §9 R-135 웹훅 → «개발» 절 → 상태·검사·링크 → «연결 끊기» · §5 empty                              → 「개발 절」 1 · 2
+ *  - §5 «연결돼 있지 않으면 절을 그리지 않는다»                                                       → 「개발 절」 3
+ *  - §8 키보드 — «저장소 연결» 에서 Tab · Enter 로 «연결» 까지                                        → 「연결」 2
+ *
+ * 가짜 호스트는 이 시험이 띄운다 — 서버가 GitHub 을 부르는 길(연결 확인 · 맞추기)을 진짜 호스트 없이 본다.
+ * 스택(컨테이너)은 `host.docker.internal` 로 여기 닿는다(서버 E2E `apps/server/test/repo.e2e.mjs` 와 같은 방식).
+ *
+ * 자동화하지 못한 것
+ *  - 호스트의 PR 화면으로 **실제로 나가는 것** — 링크의 주소와 새 창 속성만 본다(가짜 주소라 열 곳이 없다).
+ *  - «복사» 가 클립보드에 넣는 것 — 단추가 있는지와 값이 보이는지만 본다(브라우저 권한 대화상자가 뜬다).
+ */
+
+test.use({ role: 'lead' })
+
+const fake = { token: '', routes: new Map<string, unknown>() }
+let host: Server
+let hostBase = ''
+
+test.beforeAll(async () => {
+  host = createServer((req, res) => {
+    const path = (req.url ?? '').split('?')[0]!
+    const given = String(req.headers.authorization ?? '').replace(/^Bearer /, '')
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (given !== fake.token) return send(401, { message: 'Bad credentials' })
+    return fake.routes.has(path) ? send(200, fake.routes.get(path)) : send(404, { message: 'Not Found' })
+  })
+  await new Promise<void>((resolve) => host.listen(0, '0.0.0.0', resolve))
+  hostBase = `http://${process.env.WAGGLE_E2E_HOST_FROM_STACK ?? 'host.docker.internal'}:${(host.address() as AddressInfo).port}`
+})
+
+test.afterAll(async ({ sessions }, info) => {
+  // 남겨 두면 다른 시험의 이슈 화면에 «개발» 절이 서고, worker 가 죽은 포트를 주기적으로 두드린다
+  const req = await request.newContext({ baseURL: info.project.use.baseURL })
+  try {
+    const lead = new WaggleApi(req, sessions.lead)
+    for (const r of await lead.ok<Array<{ id: string }>>('GET', `/api/projects/${sessions.lead.projectId}/repos`)) {
+      await lead.call('DELETE', `/api/repos/${r.id}`)
+    }
+  } finally {
+    await req.dispose()
+    await new Promise<void>((resolve) => host.close(() => resolve()))
+  }
+})
+
+/** 가짜 호스트에 저장소 하나를 세운다 — 이름은 시험마다 다르다. */
+function stage(tag: string) {
+  const repo = `acme/app-${tag}`
+  fake.token = `tok-${tag}`
+  fake.routes.clear()
+  fake.routes.set(`/gh/repos/${repo}`, { full_name: repo, default_branch: 'main', html_url: `https://github.example/${repo}` })
+  for (const list of ['pulls', 'branches', 'commits']) fake.routes.set(`/gh/repos/${repo}/${list}`, [])
+  return { repo, baseUrl: `${hostBase}/gh`, token: fake.token }
+}
+
+interface Conn { id: string; repo: string; hookPath: string; hookSecret: string }
+
+const connectByApi = (lead: WaggleApi, s: ReturnType<typeof stage>) =>
+  lead.ok<Conn>('POST', `/api/projects/${lead.session!.projectId}/repos`, { provider: 'github', baseUrl: s.baseUrl, repo: s.repo, token: s.token })
+
+/** 호스트가 보내는 것처럼 — 받은 글자 그대로에 서명해서. */
+async function githubHook(conn: Conn, event: string, payload: unknown): Promise<number> {
+  const raw = JSON.stringify(payload)
+  const res = await fetch(`${API_DIRECT}${conn.hookPath}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json', 'x-github-event': event,
+      'x-hub-signature-256': `sha256=${createHmac('sha256', conn.hookSecret).update(raw).digest('hex')}`,
+    },
+    body: raw,
+  })
+  return res.status
+}
+
+const pull = (repo: string, number: number, over: Record<string, unknown> = {}) => ({
+  number, title: `PR ${number}`, body: '', html_url: `https://github.example/${repo}/pull/${number}`,
+  state: 'open', draft: false, merged_at: null, updated_at: new Date().toISOString(),
+  user: { login: 'kim' }, head: { ref: `branch-${number}`, sha: `sha-${number}` }, ...over,
+})
+
+async function openTab(page: Page) {
+  await gotoSurface(page, 'project-settings')
+  await page.getByRole('tablist', { name: '설정 탭' }).getByRole('tab', { name: '코드 저장소', exact: true }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('코드 저장소')
+}
+
+const row = (page: Page, repo: string) => page.getByRole('listitem').filter({ hasText: repo })
+
+test.describe('코드 저장소 — 연결', () => {
+  test('틀린 토큰이면 사유가 뜨고 칸이 닫히지 않는다 — 이름 모양은 보내기 전에 말한다 (R-134)', async ({ page, tag }) => {
+    const s = stage(tag)
+    await openTab(page)
+    await page.getByRole('button', { name: '저장소 연결', exact: true }).click()
+
+    await page.getByLabel('주소', { exact: true }).fill(s.baseUrl)
+    await page.getByLabel('저장소', { exact: true }).fill('슬래시없음')
+    await page.getByLabel('읽기 토큰', { exact: true }).fill('nope')
+    await page.getByRole('button', { name: '연결', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: '저장소는 «조직/저장소» 모양으로 적습니다.' })).toBeVisible()
+
+    await page.getByLabel('저장소', { exact: true }).fill(s.repo)
+    await page.getByRole('button', { name: '연결', exact: true }).click()
+    await expectAnnounced(page, /저장소가 토큰을 받아 주지 않았습니다\(401\) — 토큰을 확인하세요\./)
+    // 고칠 칸이 그대로 있다 — 적은 값도
+    await expect(page.getByLabel('저장소', { exact: true })).toHaveValue(s.repo)
+    await expect(page.getByLabel('읽기 토큰', { exact: true })).toHaveValue('nope')
+    await expect(row(page, s.repo)).toHaveCount(0)
+  })
+
+  test('키보드만으로 연결한다 — 목록에 서고, 웹훅 비밀 값은 «닫기» 뒤에 다시 보이지 않는다 (R-134 · §8)', async ({ page, tag }) => {
+    const s = stage(tag)
+    await openTab(page)
+    await page.getByRole('button', { name: '저장소 연결', exact: true }).focus()
+    await page.keyboard.press('Enter')
+
+    // 칸을 열면 첫 칸(호스트)에 초점이 선다 — 거기서 Tab 으로 내려간다
+    await expect(page.getByRole('combobox', { name: '호스트' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.type(s.baseUrl)
+    await page.keyboard.press('Tab')
+    await page.keyboard.type(s.repo)
+    await page.keyboard.press('Tab')
+    await page.keyboard.type(s.token)
+    await page.keyboard.press('Enter')
+
+    await expectAnnounced(page, `«${s.repo}» 를 연결했습니다.`)
+    const line = row(page, s.repo)
+    await expect(line).toContainText('GitHub')
+    await expect(line).toContainText('기본 브랜치 main')
+    // 토큰은 어디에도 없다
+    await expect(page.getByText(s.token)).toHaveCount(0)
+
+    const guide = page.getByRole('region', { name: '웹훅' })
+    await expect(guide).toContainText('웹훅을 걸면 바로 반영됩니다. 걸지 않아도 주기적으로 끌어옵니다.')
+    await expect(guide).toContainText('/api/hooks/repo/')
+    await expect(guide).toContainText('비밀 값은 지금만 보입니다.')
+    await expect(guide.getByRole('button', { name: '복사', exact: true })).toHaveCount(2)
+    await guide.getByRole('button', { name: '닫기', exact: true }).click()
+    await expect(guide).toHaveCount(0)
+
+    // 다시 열어도 비밀 값은 없다 — 목록만 선다
+    await openTab(page)
+    await expect(row(page, s.repo)).toBeVisible()
+    await expect(page.getByRole('region', { name: '웹훅' })).toHaveCount(0)
+  })
+
+  test('«연결 확인» · «비밀 값 새로 받기» · «토큰 바꾸기» (R-134 · R-137)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    await openTab(page)
+    const line = row(page, s.repo)
+
+    await line.getByRole('button', { name: '연결 확인', exact: true }).click()
+    await expectAnnounced(page, `연결을 확인했습니다 — ${s.repo} · 기본 브랜치 main`)
+
+    await line.getByRole('button', { name: '비밀 값 새로 받기', exact: true }).click()
+    await expectAnnounced(page, '비밀 값을 새로 만들었습니다.')
+    const guide = page.getByRole('region', { name: '웹훅' })
+    await expect(guide).toBeVisible()
+    await expect(guide).not.toContainText(conn.hookSecret)
+    expect(await githubHook(conn, 'ping', {})).toBe(401) // 옛 값은 그 순간부터 거절된다
+
+    // 닿지 않는 토큰으로는 바뀌지 않는다 — 칸이 남는다
+    await line.getByRole('button', { name: '토큰 바꾸기', exact: true }).click()
+    await line.getByLabel('읽기 토큰', { exact: true }).fill('still-wrong')
+    await line.getByRole('button', { name: '바꾸기', exact: true }).click()
+    await expectAnnounced(page, /토큰을 확인하세요/)
+    await expect(line.getByLabel('읽기 토큰', { exact: true })).toBeVisible()
+    await line.getByLabel('읽기 토큰', { exact: true }).fill(s.token)
+    await line.getByRole('button', { name: '바꾸기', exact: true }).click()
+    await expectAnnounced(page, '토큰을 바꿨습니다.')
+    await expect(line.getByLabel('읽기 토큰', { exact: true })).toHaveCount(0)
+  })
+})
+
+test.describe('코드 저장소 — 맞추기 · 옮길 상태', () => {
+  test('«지금 맞추기» — 맞추는 중이 보이고 맞춘 때가 선다. 못 닿으면 사유가 그 줄에 뜬다 (R-137)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    await connectByApi(api.lead, s)
+    await openTab(page)
+    const line = row(page, s.repo)
+    // 연결 직후의 첫 끌어오기가 끝날 때까지
+    await expect(line).toContainText('마지막으로 맞춘 때', { timeout: 30_000 })
+
+    await line.getByRole('button', { name: '지금 맞추기', exact: true }).click()
+    await expectAnnounced(page, '맞추기를 시작했습니다.')
+    await expect(line).toContainText('마지막으로 맞춘 때', { timeout: 30_000 })
+
+    // 호스트가 토큰을 거절하기 시작한다
+    fake.token = `rotated-${tag}`
+    await line.getByRole('button', { name: '지금 맞추기', exact: true }).click()
+    await expect(line).toContainText('저장소가 토큰을 받아 주지 않았습니다(401) — 토큰을 확인하세요.', { timeout: 30_000 })
+    await line.getByRole('button', { name: '연결 확인', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: /토큰을 확인하세요/ })).toBeVisible()
+  })
+
+  test('«머지되면» 을 «옮기지 않음» 으로 — 고르면 저장되고 다시 열어도 그 값이다 (R-136)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    await openTab(page)
+    const line = row(page, s.repo)
+
+    const onOpen = line.getByRole('combobox', { name: 'PR 이 열리면' })
+    const onMerge = line.getByRole('combobox', { name: '머지되면' })
+    await expect(onOpen).toHaveValue('auto')
+    // 선택지의 상태는 프로젝트가 정한 집합에서 온다 — 이름을 박지 않는다(A-13)
+    const statuses: Array<{ id: string; name: string }> = await api.lead.statuses()
+    for (const st of statuses) await expect(onMerge.getByRole('option', { name: st.name, exact: true })).toBeAttached()
+
+    await onMerge.selectOption('off')
+    await expectAnnounced(page, '저장했습니다.')
+    await openTab(page)
+    await expect(row(page, s.repo).getByRole('combobox', { name: '머지되면' })).toHaveValue('off')
+
+    // 설정이 보드를 바꾼다 — 머지돼도 이슈는 «진행 중» 범주에 남는다
+    const it = await api.member.createIssue({ type: 'task', title: `옮기지 않음 ${tag}` })
+    const pr = pull(s.repo, 31, { title: `${it.key} 옮기지 않음` })
+    expect(await githubHook(conn, 'pull_request', { action: 'opened', pull_request: pr })).toBe(200)
+    expect(await githubHook(conn, 'pull_request', { action: 'closed', pull_request: { ...pr, state: 'closed', merged: true, merged_at: new Date().toISOString() } })).toBe(200)
+    const now = await api.member.ok<{ statusId: string }>('GET', `/api/issues/${it.id}`)
+    expect(statuses.find((st) => st.id === now.statusId)).toMatchObject({ category: 'doing' })
+  })
+})
+
+test.describe('코드 저장소 — 이슈 한 장의 «개발» 절', () => {
+  const open = (page: Page, key: string) => gotoSurface(page, 'issue', { key })
+  const dev = (page: Page) => page.locator('[data-section="dev"]')
+  const nav = (page: Page) => page.getByRole('navigation', { name: '이슈 내용' })
+
+  test('붙은 것이 없으면 안내 한 줄 — 웹훅이 오면 PR · 브랜치 · 커밋이 선다 (R-135)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    const it = await api.member.createIssue({ type: 'task', title: `개발 절 ${tag}` })
+
+    await open(page, it.key)
+    await expect(nav(page).getByRole('button', { name: /^개발/ })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 2, name: '개발', exact: true })).toBeAttached()
+    await expect(dev(page)).toContainText('이슈 키를 브랜치 이름이나 PR 제목에 적으면 여기 붙습니다.')
+
+    const pr = pull(s.repo, 41, { title: `${it.key} 로그인 폼 검증`, head: { ref: `feature/${it.key.toLowerCase()}-login`, sha: `sha-41-${tag}` } })
+    expect(await githubHook(conn, 'pull_request', { action: 'opened', pull_request: pr })).toBe(200)
+    expect(await githubHook(conn, 'push', {
+      ref: `refs/heads/feature/${it.key.toLowerCase()}-login`, after: `sha-41-${tag}`, repository: { html_url: `https://github.example/${s.repo}` },
+      commits: [{ id: `c0ffee1${tag}`, message: `${it.key} 검증 규칙 정리`, url: `https://github.example/${s.repo}/commit/c0ffee1`, timestamp: new Date().toISOString(), author: { username: 'kim' } }],
+    })).toBe(200)
+    expect(await githubHook(conn, 'check_suite', { check_suite: { head_sha: `sha-41-${tag}`, status: 'completed', conclusion: 'failure' } })).toBe(200)
+
+    // 열어 둔 화면이 따라온다(SSE) — 못 따라오면 다시 연다
+    const line = dev(page).getByRole('listitem').filter({ hasText: 'PR #41' })
+    await expect(line).toBeVisible({ timeout: 15_000 }).catch(() => open(page, it.key))
+    await expect(line).toBeVisible()
+
+    // 상태와 검사는 글자가 말한다 — 색만으로 가르지 않는다(§8)
+    await expect(line).toContainText('열림')
+    await expect(line).toContainText('검사 실패')
+    await expect(line).toContainText('kim')
+    const link = line.getByRole('link', { name: `${it.key} 로그인 폼 검증` })
+    await expect(link).toHaveAttribute('href', `https://github.example/${s.repo}/pull/41`)
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', 'noreferrer')
+
+    await expect(dev(page).getByRole('listitem').filter({ hasText: '브랜치' })).toContainText(`feature/${it.key.toLowerCase()}-login`)
+    await expect(dev(page).getByRole('listitem').filter({ hasText: '커밋' })).toContainText(`${it.key} 검증 규칙 정리`)
+    await expect(nav(page).getByRole('button', { name: /^개발/ })).toContainText('3')
+
+    // PR 이 열렸으니 이슈가 «진행 중» 범주로 갔고, 활동에는 «코드 저장소» 가 옮긴 것으로 남는다(R-136)
+    await expect(page.locator('[data-section="activity"]')).toContainText('코드 저장소 · PR #41')
+  })
+
+  test('«연결 끊기» — 그 줄이 사라지고 같은 사건이 다시 와도 붙지 않는다. 못 옮긴 사유가 그 줄에 뜬다 (R-135 · R-136)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    const it = await api.member.createIssue({ type: 'task', title: `연결 끊기 ${tag}` })
+    const first = pull(s.repo, 51, { title: `${it.key} 첫 PR` })
+    const second = pull(s.repo, 52, { title: `${it.key} 둘째 PR` })
+    await githubHook(conn, 'pull_request', { action: 'opened', pull_request: first })
+    await githubHook(conn, 'pull_request', { action: 'opened', pull_request: second })
+    // 둘째가 열려 있는 채로 첫째가 머지된다 — 옮기지 못하고 사유가 남는다
+    await githubHook(conn, 'pull_request', { action: 'closed', pull_request: { ...first, state: 'closed', merged: true, merged_at: new Date().toISOString() } })
+
+    await open(page, it.key)
+    const merged = dev(page).getByRole('listitem').filter({ hasText: 'PR #51' })
+    await expect(merged).toContainText('머지됨')
+    await expect(merged).toContainText('옮기지 못했습니다 — 같은 이슈의 다른 PR 이 아직 열려 있습니다.')
+
+    // 줄마다 이름이 다른 단추 — 키보드로 누른다
+    await dev(page).getByRole('button', { name: 'PR #52 연결 끊기', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await expectAnnounced(page, '연결을 끊었습니다.')
+    await expect(dev(page).getByRole('listitem').filter({ hasText: 'PR #52' })).toHaveCount(0)
+
+    await githubHook(conn, 'pull_request', { action: 'edited', pull_request: second })
+    await open(page, it.key)
+    await expect(dev(page).getByRole('listitem').filter({ hasText: 'PR #51' })).toBeVisible()
+    await expect(dev(page).getByRole('listitem').filter({ hasText: 'PR #52' })).toHaveCount(0)
+  })
+})
+
+test.describe('코드 저장소 — 해제', () => {
+  test('«연결 해제» → «해제» — 목록에서 사라지고, 연결이 하나도 없으면 이슈에 «개발» 절이 없다 (R-134 · §5)', async ({ page, api, tag }) => {
+    const pid = api.lead.session!.projectId
+    // 이 시험은 «연결이 하나도 없는» 상태를 본다 — 앞 시험이 남긴 것을 먼저 치운다
+    for (const r of await api.lead.ok<Array<{ id: string }>>('GET', `/api/projects/${pid}/repos`)) await api.lead.ok('DELETE', `/api/repos/${r.id}`)
+
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    const it = await api.member.createIssue({ type: 'task', title: `해제 ${tag}` })
+    await githubHook(conn, 'pull_request', { action: 'opened', pull_request: pull(s.repo, 61, { title: `${it.key} 해제 전` }) })
+
+    await openTab(page)
+    const line = row(page, s.repo)
+    await line.getByRole('button', { name: '연결 해제', exact: true }).click()
+    await expect(line).toContainText('연결을 해제하면 이슈에 붙어 있던 브랜치·커밋·PR 도 사라집니다.')
+    // «취소» 는 아무것도 하지 않는다
+    await line.getByRole('button', { name: '취소', exact: true }).click()
+    await expect(line).toBeVisible()
+
+    await line.getByRole('button', { name: '연결 해제', exact: true }).click()
+    await line.getByRole('button', { name: '해제', exact: true }).click()
+    await expectAnnounced(page, `«${s.repo}» 연결을 해제했습니다.`)
+    await expect(row(page, s.repo)).toHaveCount(0)
+    await expect(page.getByText('연결된 저장소가 없습니다.', { exact: true })).toBeVisible()
+
+    // 절 자체가 없다 — 비활성이 아니라 부재(A-17)
+    await gotoSurface(page, 'issue', { key: it.key })
+    await expect(page.getByRole('navigation', { name: '이슈 내용' }).getByRole('button', { name: /^첨부/ })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '이슈 내용' }).getByRole('button', { name: /^개발/ })).toHaveCount(0)
+    await expect(page.locator('[data-section="dev"]')).toHaveCount(0)
+  })
+})

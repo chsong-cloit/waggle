@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PRIORITY_LABEL, RUN_KIND_LABEL, SIZES, TYPE_LABEL, josa } from '@waggle/contracts'
+import { PRIORITY_LABEL, RUN_KIND_LABEL, SIZES, TYPE_LABEL, josa, type IssueCodeRefs } from '@waggle/contracts'
 import { api, ApiError } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
@@ -8,6 +8,7 @@ import { Icon, icons } from '@/components/icon'
 import { TypeBadge } from '@/components/primitives'
 import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
 import { AttachmentLink } from '@/components/attachment-link'
+import { CodeRefsSection } from '@/components/code-refs'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 
 /**
@@ -74,7 +75,7 @@ interface AiSummary {
 interface TransitionCheck { type: string; label: string; ok: boolean; message: string; goTo?: { kind: string; ref: string } }
 interface DenyDetail { from: string; to: string; total: number; failedCount: number; checks: TransitionCheck[] }
 
-type SectionId = 'body' | 'children' | 'links' | 'attachments' | 'comments' | 'activity'
+type SectionId = 'body' | 'children' | 'links' | 'dev' | 'attachments' | 'comments' | 'activity'
 
 /** 붙박이 이정표 높이(px). 절로 데려갈 때 이만큼 위를 남긴다 — 안 남기면 절의 머리가 이정표에 가린다. */
 const NAV_HEIGHT = 48
@@ -93,6 +94,8 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
   const [activities, setActivities] = useState<Activity[]>([])
   const [links, setLinks] = useState<LinkRow[]>([])
   const [attachments, setAttachments] = useState<AttachmentRow[]>([])
+  /** 코드 저장소에서 붙은 것(F-16). 못 읽었으면 `null` — 절을 그리지 않는다. */
+  const [codeRefs, setCodeRefs] = useState<IssueCodeRefs | null>(null)
   const [transitions, setTransitions] = useState<TransitionOption[]>([])
   const [statuses, setStatuses] = useState<StatusRow[]>([])
   const [members, setMembers] = useState<Member[]>([])
@@ -116,7 +119,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       setIssue(data)
       setOffline(false)
       const projectId = me?.projectId
-      const [c, a, t, s, l, at, mem, ep, sp] = await Promise.allSettled([
+      const [c, a, t, s, l, at, mem, ep, sp, cr] = await Promise.allSettled([
         api.get<Comment[]>(`/api/issues/${data.id}/comments`),
         api.get<Activity[]>(`/api/issues/${data.id}/activity`),
         api.get<TransitionOption[]>(`/api/issues/${data.id}/transitions`),
@@ -126,6 +129,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
         api.get<Member[]>('/api/members'),
         api.get<EpicRow[]>('/api/epics'),
         api.get<SprintRow[]>('/api/sprints'),
+        api.get<IssueCodeRefs>(`/api/issues/${data.id}/code-refs`),
       ])
       if (c.status === 'fulfilled') setComments(c.value)
       if (a.status === 'fulfilled') setActivities(a.value)
@@ -136,6 +140,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       if (mem.status === 'fulfilled') setMembers(mem.value)
       if (ep.status === 'fulfilled') setEpics(ep.value)
       if (sp.status === 'fulfilled') setSprints(sp.value)
+      setCodeRefs(cr.status === 'fulfilled' ? cr.value : null)
     } catch (e) {
       const err = e as ApiError
       setOffline(err.isOffline)
@@ -269,10 +274,16 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
    * 있어서는 안 되는 폼이 생기고, 눌러 봐야 서버가 거절한다.
    */
   const isEpic = issue.level === 'epic'
+  /*
+    «개발» 절 — 저장소가 연결돼 있거나 붙은 것이 있을 때만 있다. 연결이 없는 팀에게 빈 절을 그려 놓으면
+    쓸 수 없는 것이 화면에 선다(A-17 — 비활성이 아니라 부재).
+  */
+  const showDev = codeRefs !== null && (codeRefs.connected || codeRefs.refs.length > 0)
   const SECTIONS: Array<{ id: SectionId; label: string; count?: number }> = [
     { id: 'body', label: '본문' },
     ...(isEpic ? [] : [{ id: 'children' as SectionId, label: '하위 이슈', count: issue.children.length }]),
     { id: 'links', label: '링크', count: links.length },
+    ...(showDev ? [{ id: 'dev' as SectionId, label: '개발', count: codeRefs.refs.length }] : []),
     { id: 'attachments', label: '첨부', count: attachments.length },
     { id: 'comments', label: '코멘트', count: comments.length },
     { id: 'activity', label: '활동', count: activities.length },
@@ -410,6 +421,15 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
               <LinksSection issue={issue} links={links} onChanged={() => void load()} />
               <CalendarLinks issueId={issue.id} />
             </Section>
+
+            {showDev && (
+              <Section id="dev" title="개발" count={codeRefs.refs.length > 0 ? String(codeRefs.refs.length) : undefined}>
+                <CodeRefsSection
+                  issueId={issue.id} refs={codeRefs.refs}
+                  onChanged={async () => setCodeRefs(await api.get<IssueCodeRefs>(`/api/issues/${issue.id}/code-refs`))}
+                />
+              </Section>
+            )}
 
             <Section id="attachments" title="첨부" count={attachments.length > 0 ? String(attachments.length) : undefined}>
               <AttachmentsSection issue={issue} attachments={attachments} onChanged={() => void load()} />
