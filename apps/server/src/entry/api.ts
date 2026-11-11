@@ -60,6 +60,12 @@ async function bootstrap(): Promise<void> {
       trustProxy: true,
       bodyLimit: BODY_LIMIT,
     }),
+    /**
+     * **받은 바이트를 남겨 둔다**(`req.rawBody`) — 코드 저장소 웹훅의 서명은 본문 원문에 대해 본다
+     * (`repo/repo-hook.controller.ts`). 파싱한 JSON 을 다시 글자로 만들면 빈칸·키 차례가 달라 맞지 않는다.
+     * 파서가 어차피 들고 있던 버퍼를 요청이 끝날 때까지 놓지 않는 것뿐이라 더 읽는 것은 없다.
+     */
+    { rawBody: true },
   )
 
   app.useGlobalFilters(new ProblemFilter())

@@ -26,6 +26,7 @@ import { BrokerModule } from './modules/broker/broker.module.js'
 import { McpModule } from './modules/mcp/mcp.module.js'
 // 반대 방향 — 바깥 도구가 MCP 로 Waggle 팀 문서를 읽고 쓴다(`/api/mcp`).
 import { McpHostModule } from './modules/mcp-host/mcp-host.module.js'
+import { RepoModule } from './modules/repo/repo.module.js'
 import { AttachmentModule } from './modules/attachment/attachment.module.js'
 
 /**
@@ -37,7 +38,7 @@ import { AttachmentModule } from './modules/attachment/attachment.module.js'
  * 모듈 목록(ARCHITECTURE.md §2):
  *  auth · work · knowledge · skill · session · run · safety · inbox ·
  *  calendar · insight · agent · llm · sandbox · jobs · code-index ·
- *  grant · verify · convention · automation
+ *  grant · verify · convention · automation · repo
  */
 @Module({
   imports: [
@@ -53,6 +54,8 @@ import { AttachmentModule } from './modules/attachment/attachment.module.js'
     // MCP — 프로젝트·개인이 등록한 서버
     McpModule,
     McpHostModule,
+    // 코드 저장소 — 브랜치·커밋·PR 이 이슈에 붙는다(읽기 전용 · A-17)
+    RepoModule,
     // 첨부 요약 — 붙는 자리는 셋(이슈·문서·세션)이고 읽는 규칙은 하나다.
     AttachmentModule,
     SessionModule,

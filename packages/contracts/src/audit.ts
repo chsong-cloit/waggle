@@ -33,7 +33,7 @@ export type AuditActorKind = z.infer<typeof AuditActorKind>
  */
 export const AuditTargetKind = z.enum([
   'doc', 'skill', 'mcp_server', 'user', 'access_token', 'project', 'rule', 'run', 'artifact',
-  'issue', 'grant', 'session',
+  'issue', 'grant', 'session', 'repo',
 ])
 export type AuditTargetKind = z.infer<typeof AuditTargetKind>
 
@@ -138,6 +138,16 @@ export const AUDIT_ACTION_TARGET = {
   'work.dod_checked': 'issue',       // 완료 조건을 켰다 — `detail.turned`
   'work.commented': 'issue',         // 코멘트를 남겼다
   'work.moved': 'issue',             // 상태를 다음 단계로 옮겼다(`finish_work`)
+
+  // ── 코드 저장소 (`repo/repo.service.ts` · `repo/repo-sync.service.ts`) — F-16.
+  //    **토큰과 웹훅 비밀 값은 싣지 않는다.** 호스트·저장소 이름·무엇이 바뀌었는지만.
+  'repo.connected': 'repo',          // 저장소를 연결했다
+  'repo.updated': 'repo',            // 토큰 · 옮길 상태 · 웹훅 비밀 값을 바꿨다 — `detail.changed`
+  'repo.disconnected': 'repo',       // 연결을 해제했다 — 붙어 있던 브랜치·커밋·PR 도 함께 지워진다
+  // 저장소의 사건(PR 열림 · 머지)이 이슈를 옮겼다. 행위자는 `system`, `detail.via: 'repo'` ·
+  // `detail.event` 가 열림인지 머지인지 · `detail.ref` 가 어느 PR 인지. 쓰기는 `work` 의 전이 서비스가 하므로 그 **전에** 적는다.
+  'repo.issue_moved': 'issue',
+  'repo.ref_unlinked': 'issue',      // 이슈에 붙은 브랜치·커밋·PR 을 사람이 뗐다 — `detail.ref`
 
   // ── 로컬 폴더 승인 (`code-session/code-session.service.ts`) — 경로·권한만
   'grant.created': 'grant',          // 승인 · 새 세션이 앞 세션의 승인을 물려받은 것도

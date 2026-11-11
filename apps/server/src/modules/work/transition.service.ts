@@ -60,8 +60,20 @@ export class TransitionService {
     private readonly rules: RuleRunnerService,
   ) {}
 
-  /** `POST /api/issues/:id/transition` — 상태 전이 */
-  async transition(id: string, body: { to: string; version: number; override?: { reason: string } }, actorId: string) {
+  /**
+   * `POST /api/issues/:id/transition` — 상태 전이
+   *
+   * `by` — **사람이 누르지 않은 이동**일 때 준다(코드 저장소의 PR 사건 — `repo` 모듈). 조건·검증은 `actorId` 로
+   * 그대로 보지만, 활동 이력에는 그 사람이 아니라 `by.label`(«코드 저장소 · PR #128»)이 옮긴 것으로 남는다 —
+   * 사람이 한 것처럼 남으면 나중에 「내가 왜 이걸 옮겼지」가 된다. 알림도 `actorId` 를 빼지 않고 전원에게 간다
+   * (그 사람은 화면에서 누른 것이 아니라서 자기 보드도 따라와야 한다).
+   */
+  async transition(
+    id: string,
+    body: { to: string; version: number; override?: { reason: string } },
+    actorId: string,
+    by?: { label: string },
+  ) {
     const issue = await this.prisma.issue.findUnique({ where: { id } })
     if (!issue || issue.archived) {
       throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
@@ -202,8 +214,9 @@ export class TransitionService {
           data: {
             id: ulid(),
             issueId: id,
-            actorKind: 'human',
+            actorKind: by ? 'system' : 'human',
             actorId,
+            ...(by ? { actorLabel: by.label } : {}),
             field: 'status',
             before: before as any,
             after: body.to as any,
@@ -267,7 +280,7 @@ export class TransitionService {
      * 사람은 「왜 안 옮겨지지」만 겪고 원인이 알림이라는 것은 아무도 모른다.
      * 옮긴 본인은 자기 화면에서 이미 결과를 보고 있으므로 뺀다.
      */
-    await this.sse.broadcast('issue', { id: updated.id, statusId: updated.statusId }, actorId)
+    await this.sse.broadcast('issue', { id: updated.id, statusId: updated.statusId }, by ? undefined : actorId)
 
     return {
       id: updated.id,

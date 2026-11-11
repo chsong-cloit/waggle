@@ -51,6 +51,8 @@ export interface JobPayloads {
    * `blockedBy` — 넣을 때 이미 어느 규칙의 액션 안이었다(루프 차단은 프로세스를 넘어서도 지킨다).
    */
   'automation.rule': { event: RuleEvent; blockedBy: string | null }
+  /** 코드 저장소 하나를 끌어온다(`RepoSyncService.sync`). 키: 연결 id — 같은 저장소를 겹쳐 끌어오지 않는다. */
+  'repo.sync': { connectionId: string }
 }
 
 export type QueueName = keyof JobPayloads
@@ -113,6 +115,18 @@ export const QUEUES: Record<QueueName, QueueSpec> = {
     expireInSeconds: 5 * 60,
     deleteAfterSeconds: KEEP,
     concurrency: 1,
+  },
+  /*
+    저장소 끌어오기 — **다시 돌리지 않는다.** 못 끌어온 사유는 연결 줄에 남고(`lastError`), 다음 차례는
+    복구 순회가 간격(`REPO_SYNC_MINUTES`)마다 다시 넣는다. 잡 안에서 또 재시도하면 호스트가 호출 한도로
+    거절하는 동안 같은 요청을 연달아 보낸다. 호출 몇십 번이 끝이라 하트비트 없이 시간 상한만 둔다.
+  */
+  'repo.sync': {
+    policy: 'exclusive',
+    retryLimit: 0,
+    expireInSeconds: 15 * 60,
+    deleteAfterSeconds: KEEP,
+    concurrency: 2,
   },
 }
 

@@ -1,0 +1,166 @@
+import { z } from 'zod'
+
+/**
+ * 코드 저장소 연결 (F-16 · R-134 ~ R-137).
+ *
+ * 저장소의 브랜치·커밋·PR 이 **이슈 키로** 이슈에 붙고, PR 이 열리고 머지되면 이슈가 따라 움직인다.
+ * Waggle 은 저장소를 **읽기만** 한다(A-17) — 여기 있는 어떤 모양도 저장소에 쓰는 일을 표현하지 않는다.
+ *
+ * 호스트는 둘이다. 화면과 서버는 호스트를 가리지 않고 아래 한 벌을 쓴다 — 호스트마다 다른 것은
+ * 서버의 어댑터(`modules/repo/github.ts` · `gitlab.ts`)가 이 모양으로 옮긴다.
+ */
+
+export const RepoProvider = z.enum(['github', 'gitlab'])
+export type RepoProvider = z.infer<typeof RepoProvider>
+
+/** 주소를 비우면 쓰는 값 — 호스트의 공개 서비스. 사내 설치는 사람이 적는다. */
+export const REPO_DEFAULT_BASE_URL: Record<RepoProvider, string> = {
+  github: 'https://api.github.com',
+  gitlab: 'https://gitlab.com',
+}
+
+/**
+ * 저장소 이름 — `조직/저장소`. GitLab 은 하위 그룹이 있어 마디가 셋 이상일 수 있다(`그룹/하위/프로젝트`).
+ * 주소에 그대로 들어가므로 마디에 쓸 수 있는 글자를 좁힌다 — `..` 이나 `?` 로 다른 길을 가리키지 못하게.
+ */
+export const RepoName = z
+  .string()
+  .trim()
+  .min(3)
+  .max(200)
+  .regex(/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/, '저장소는 «조직/저장소» 모양으로 적습니다.')
+  .refine((v) => !v.split('/').some((part) => /^\.+$/.test(part)), '저장소는 «조직/저장소» 모양으로 적습니다.')
+
+/**
+ * **PR 사건이 이슈를 어디로 옮기나** (R-136).
+ *
+ * - `auto` — 범주로 고른다. 열리면 «진행 중» 범주, 머지되면 «완료» 범주의 상태 가운데 전이 규칙이 허락하는 첫 것.
+ *   상태 이름은 프로젝트가 정한다(A-13) — 그래서 기본값이 이름이 아니라 범주다.
+ * - `off` — 옮기지 않는다. 붙기만 한다.
+ * - `status` — 팀장이 고른 상태 하나로.
+ */
+export const RepoMove = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('auto') }).strict(),
+  z.object({ kind: z.literal('off') }).strict(),
+  z.object({ kind: z.literal('status'), statusId: z.string().min(1) }).strict(),
+])
+export type RepoMove = z.infer<typeof RepoMove>
+
+/** 토큰은 **자격증명**이다 — 넣을 수만 있고 다시 읽어 갈 수 없다. */
+const RepoToken = z.string().trim().min(1).max(500)
+
+export const RepoConnectionInput = z
+  .object({
+    provider: RepoProvider,
+    /** 비우면 호스트의 공개 서비스(`REPO_DEFAULT_BASE_URL`). */
+    baseUrl: z.string().trim().url().max(300).optional(),
+    repo: RepoName,
+    token: RepoToken,
+    onOpen: RepoMove.default({ kind: 'auto' }),
+    onMerge: RepoMove.default({ kind: 'auto' }),
+  })
+  .strict()
+export type RepoConnectionInput = z.infer<typeof RepoConnectionInput>
+
+/** 고치기 — 준 것만 바뀐다. 호스트·주소·저장소는 고치지 않는다(다른 저장소면 새로 연결한다). */
+export const RepoConnectionPatch = z
+  .object({
+    token: RepoToken.optional(),
+    onOpen: RepoMove.optional(),
+    onMerge: RepoMove.optional(),
+  })
+  .strict()
+  .refine((p) => p.token !== undefined || p.onOpen !== undefined || p.onMerge !== undefined, '바꿀 것이 없습니다.')
+export type RepoConnectionPatch = z.infer<typeof RepoConnectionPatch>
+
+/**
+ * 화면에 내려가는 연결 한 줄. **토큰도 웹훅 비밀 값도 없다.**
+ *
+ * - `syncState` — `syncing` 은 지금 끌어오는 중. 화면이 «맞추는 중입니다.» 를 적는다.
+ * - `lastError` — 마지막으로 맞추려다 못 맞춘 사유. 맞추면 비워진다.
+ * - `hookPath` — 웹훅을 받는 길(`/api/hooks/repo/…`). 서버 주소는 화면이 붙인다.
+ * - `hookSeenAt` — 웹훅을 마지막으로 받은 때. 한 번도 안 왔으면 `null`(주기 동기화만 돌고 있다).
+ */
+export const RepoConnectionView = z
+  .object({
+    id: z.string(),
+    provider: RepoProvider,
+    baseUrl: z.string(),
+    repo: z.string(),
+    defaultBranch: z.string().nullable(),
+    onOpen: RepoMove,
+    onMerge: RepoMove,
+    syncState: z.enum(['idle', 'syncing']),
+    syncedAt: z.string().nullable(),
+    lastError: z.string().nullable(),
+    hookPath: z.string(),
+    hookSeenAt: z.string().nullable(),
+    createdAt: z.string(),
+  })
+  .strict()
+export type RepoConnectionView = z.infer<typeof RepoConnectionView>
+
+/** 연결·비밀 값 새로 받기의 응답 — **비밀 값은 여기서만 한 번 내려간다.** */
+export const RepoConnectionCreated = RepoConnectionView.extend({ hookSecret: z.string() }).strict()
+export type RepoConnectionCreated = z.infer<typeof RepoConnectionCreated>
+
+export const RepoProbeResult = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), repo: z.string(), defaultBranch: z.string().nullable() }).strict(),
+  z.object({ ok: z.literal(false), error: z.string() }).strict(),
+])
+export type RepoProbeResult = z.infer<typeof RepoProbeResult>
+
+/* ── 이슈에 붙은 것 ───────────────────────────────────────── */
+
+/** `change` 는 PR(GitHub) · MR(GitLab)을 함께 부르는 코드 쪽 이름이다 — 화면은 호스트의 말을 쓴다. */
+export const CodeRefKind = z.enum(['change', 'branch', 'commit'])
+export type CodeRefKind = z.infer<typeof CodeRefKind>
+
+export const CodeChangeState = z.enum(['open', 'merged', 'closed'])
+export type CodeChangeState = z.infer<typeof CodeChangeState>
+
+/** 자동 검사(CI)의 결과. 검사가 없으면 `null` — 지어내지 않는다. */
+export const CodeChecks = z.enum(['success', 'failure', 'pending'])
+export type CodeChecks = z.infer<typeof CodeChecks>
+
+/** 어디에 적힌 키로 붙었나 — 브랜치 이름 · PR 제목 · PR 본문 · 커밋 메시지. */
+export const CodeRefVia = z.enum(['branch', 'title', 'body', 'commit'])
+export type CodeRefVia = z.infer<typeof CodeRefVia>
+
+/**
+ * 이슈 «개발» 절의 한 줄.
+ *
+ * - `label` — 호스트가 부르는 이름으로 지은 짧은 이름표: `PR #128` · `MR !128` · 브랜치 이름 · 커밋 앞 일곱 자.
+ * - `state` · `draft` · `checks` — PR 에만 있다.
+ * - `moveNote` — 이 PR 때문에 이슈를 옮기려다 못 옮긴 사유(R-136). 옮겼거나 옮길 일이 없었으면 `null`.
+ */
+export const CodeRefView = z
+  .object({
+    id: z.string(),
+    kind: CodeRefKind,
+    provider: RepoProvider,
+    label: z.string(),
+    title: z.string(),
+    url: z.string(),
+    state: CodeChangeState.nullable(),
+    draft: z.boolean(),
+    checks: CodeChecks.nullable(),
+    branch: z.string().nullable(),
+    author: z.string().nullable(),
+    at: z.string(),
+    via: CodeRefVia,
+    moveNote: z.string().nullable(),
+  })
+  .strict()
+export type CodeRefView = z.infer<typeof CodeRefView>
+
+/**
+ * `GET /api/issues/:id/code-refs`.
+ *
+ * `connected` — 이 프로젝트에 저장소가 연결돼 있나. 연결이 없고 붙은 것도 없으면 화면은 절을 **그리지 않는다**
+ * (A-17 — 비활성이 아니라 부재).
+ */
+export const IssueCodeRefs = z
+  .object({ connected: z.boolean(), refs: z.array(CodeRefView) })
+  .strict()
+export type IssueCodeRefs = z.infer<typeof IssueCodeRefs>

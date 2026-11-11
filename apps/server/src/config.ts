@@ -86,6 +86,16 @@ const schema = z.object({
    */
   MCP_SERVERS: z.string().default('[]'),
 
+  /** 코드 저장소 호스트(GitHub · GitLab) 호출 하나의 상한. */
+  REPO_TIMEOUT_MS: z.coerce.number().int().positive().default(20_000),
+  /**
+   * 코드 저장소를 **주기적으로 끌어오는 간격**(분).
+   *
+   * 웹훅이 서버에 닿으면 사건은 바로 온다. 이 값은 웹훅이 닿지 못하는 망(사내 서버 ← github.com)과
+   * 놓친 웹훅을 메우는 바닥이다 — 늦을 뿐 빠지지 않게. 줄이면 호스트의 호출 한도를 더 먹는다.
+   */
+  REPO_SYNC_MINUTES: z.coerce.number().int().min(1).max(1_440).default(5),
+
   /**
    * A-15: 일반 세션 코드 실행은 일회용 격리 컨테이너에서 한다.
    */
