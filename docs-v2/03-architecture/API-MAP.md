@@ -87,12 +87,14 @@ created: 2026-08-19
 | 컨트롤 | 메서드 · 경로 | 요청 | 응답 | 비고 |
 |---|---|---|---|---|
 | 화면 진입 | `GET /api/home` | — | `{ waiting[], myIssues[], schedule[], sprint }` | **섹션별로 부분 실패 허용** — 실패 섹션은 `null` + `errors[]` |
-| 대기 인라인 «승인» | `POST /api/inbox/:id/approve` | — | `{ item }` | **대상을 실제로 처리한다** — 지금은 팀 문서 승격(`promotion`)이 유일. 대상 처리에 실패하면 줄도 안 닫힌다 |
+| 대기 인라인 «승인» | `POST /api/inbox/:id/approve` | — | `{ item }` | **대상을 실제로 처리한다.** 2026-11-10 — 그 자리에서 처리하던 유일한 대상(팀 문서 승격 `promotion`)이 없어졌다. 라우트는 남아 있고, 옛 승격 요청 줄은 «이미 끝난 줄» 로 닫기만 한다(`already_settled`) |
 | 대기 인라인 «반려» | `POST /api/inbox/:id/reject` | `{ reason }` | `{ item }` | **사유 필수** — 빈값은 `422`. 사유는 작성자의 «나를 기다리는 것» 에 그대로 간다 |
 
 > **승인 단추는 처리할 수 있는 줄에만 붙는다.** `GET /api/home` 의 `waiting[].inlineApprovable`
-> 이 그것을 정하고, 지금 참인 것은 `kind: "promotion"` 뿐이다. 결과 알림(«팀 문서가
+> 이 그것을 정하고, 참이 되는 것은 `kind: "promotion"` 뿐이다. 결과 알림(«팀 문서가
 > 되었습니다»)에 승인 단추를 달면 사람은 이미 끝난 일을 승인하게 된다.
+> **2026-11-10** — 문서 승인 절차를 없애서 `promotion` 줄이 더는 생기지 않는다(열려 있던 줄은 마이그레이션
+> `20261110000000_doc_no_review` 가 닫았다). 지금은 인라인 «승인»·«반려» 가 붙는 줄이 없다.
 | 대기 항목 클릭 | (클라이언트 라우팅) | — | — | `item.deepLink`가 처리 지점을 준다 |
 | 일정 «이슈로» / «에픽으로» | `POST /api/issues` / `POST /api/epics` | `{ ..., source:{ kind:"calendar", eventId } }` | `{ item }` | **근거에 원본 일정 링크**가 붙는다 |
 | AI 미연결 배너 | `GET /api/me` 의 `aiConnected` | — | — | **재연결 API 없음** — 서버 설정이다 |
@@ -246,11 +248,13 @@ created: 2026-08-19
 | 계획 모드 토글 | `PATCH /api/sessions/:id` `{ planMode }` | 켜면 **쓰기 도구가 유효 집합에서 빠진다** |
 | 계획 승인 | `POST /api/turns/:turnId/plan/approve` | `{ steps[] }` — **자동 승인 면역** |
 | 변경 반영 | `POST /api/turns/:turnId/edits/:editId/apply` | `{ excludeLines[] }` |
+| 변경 건너뛰기 | `POST /api/turns/:turnId/edits/:editId/decline` | 파일에 쓰지 않는다 → `{ declined:true, next }`. 감사 `coding.edit_declined` (2026-11-10 추가) |
 | 자동 승인 토글 | `PATCH /api/sessions/:id` `{ autoApprove }` | **세션 스코프** |
 | 명령 승인 | `POST /api/turns/:turnId/commands/:cmdId/approve` | 비가역은 자동 승인 무시 |
 | 검증 루프 제어 | `POST /api/turns/:turnId/verify/stop` | |
 | 체크포인트 목록·되돌리기 | `GET /api/sessions/:id/checkpoints` · `POST /api/checkpoints/:id/revert` | 부작용은 안 되돌아감 고지 |
 | 장기 프로세스 | `GET /api/sessions/:id/processes` · `POST /api/processes/:id/stop` | 출력은 스트림 |
+| 프로세스 제안 시작 · 건너뛰기 | `POST /api/turns/:turnId/processes/:artifactId/start` · `…/decline` | 건너뛰면 띄우지 않는다 → `{ declined:true, next }`. 감사 `coding.process_declined` (건너뛰기는 2026-11-10 추가) |
 | 로컬 접근 승인 | `GET/POST /api/sessions/:id/grants` | `{ path, mode:"read"|"write" }` |
 | 승인 철회·권한 변경 | `PATCH/DELETE /api/grants/:id` | **다음 턴부터 적용** |
 | 제외 경로 | `GET/POST/DELETE /api/grants/exclusions` | 기본 목록은 서버 소유 |
@@ -267,6 +271,18 @@ created: 2026-08-19
 | 코드 인덱스 상태·재색인 | `GET /api/sessions/:id/index` · `POST .../index/rebuild` | 진행률 · 저하 여부 |
 | 탐색 중단 | `POST /api/turns/:turnId/probes/stop` | |
 | 파일 내용 조회 | `GET /api/sessions/:id/file?path=` | 승인 범위 밖은 `403 out_of_scope` |
+
+> **2026-11-10 — 승인이 끝나면 AI 가 이어 간다.** 편집 반영·건너뛰기, 명령 승인·건너뛰기, MCP 호출 승인·건너뛰기,
+> 프로세스 시작·건너뛰기의 응답에 `next: { turnId, seq } | null` 이 붙는다. 마지막 턴의 편집·명령·MCP·프로세스 카드가
+> 전부 처리되고 사람이 실행한 것이 하나라도 있으면 서버가 「승인한 것을 처리했습니다. 결과를 확인하고 이어서 진행하세요.」
+> 턴을 열고 그 턴을 `next` 로 준다(계획 승인과 같은 방식). 전부 건너뛰었으면 `null`.
+>
+> **앱에 닿지 못한 승인은 `500` 이 아니라 `422`**(`validation_failed`)다 — 사유(앱이 꺼져 있다 · 그 폴더를 열고 있지 않다 ·
+> 파일에 쓰지 못했다 · 명령을 돌리지 못했다)를 `detail` 에 그대로 싣는다.
+>
+> **세션 시작 순서** — 화면은 `POST /api/sessions` 직후 작업 폴더를 건다(`POST /api/sessions/:id/grants`
+> `{ path, mode:"write", tier:"work" }` — 물려받은 폴더와 다르면 물려받은 것을 `DELETE /api/grants/:id` 로 거둔 뒤).
+> 그다음에 첫 턴(`POST /api/sessions/:id/turns`)을 보낸다.
 
 **로컬 도구는 서버가 실행하지 않는다** — 데스크탑 앱이 실행하고 결과를 보고한다. 보고 실패 = 실행 실패.
 
@@ -304,22 +320,29 @@ created: 2026-08-19
 
 ## 9. 팀 문서 — 화면 `knowledge`
 
+> **2026-11-10 개정** — 문서 승인 절차를 없앴다(A-8 개정). 없어진 라우트: `POST /api/docs/:id/promote` · `…/approve` ·
+> `…/reject` · `…/withdraw` · `GET /api/docs/:id/diff` · `GET /api/docs/:id/snapshots` · `DELETE /api/docs/:id/revision`.
+> 표는 지금 있는 라우트다.
+
 | 컨트롤 | 메서드 · 경로 | 불변식 |
 |---|---|---|
-| 목록 | `GET /api/docs?state=` | 개인 문서는 소유자만 |
-| 생성·편집 | `POST/PATCH /api/docs/:id` | 편집은 **수정본**을 만든다 |
-| 소속 에픽 | `PATCH /api/docs/:id` `{ epicId | "global" }` | 승격 후 흐를 범위 |
-| 첨부 | `POST /api/docs/:id/attachments` | **본문으로 안 실린다** |
-| «팀에 올리기» | `POST /api/docs/:id/promote` | 상태 → `review` · 팀장 알림 |
-| 승인 | `POST /api/docs/:id/approve` | **스냅샷 발행** · 전원 세션 편입 · **면역** |
-| 반려 | `POST /api/docs/:id/reject` `{ reason }` | 사유 필수 |
-| 변경 대조 | `GET /api/docs/:id/diff?from=&to=` | |
-| 스냅샷 이력 | `GET /api/docs/:id/snapshots` | |
-| 그때 것 보기 | `GET /api/docs/:id/snapshots/:sid` | 당시 원문 |
-| 수정본 버리기 | `DELETE /api/docs/:id/revision` | 원본만 남는다 |
-| 문서 삭제 | `DELETE /api/docs/:id` | 개인 문서만 · 팀 문서는 불가 |
+| 목록 · 찾기 | `GET /api/docs?state=&epicId=&authorId=&q=` | 개인 문서는 소유자만. `q` 가 있으면 제목·본문·요약·핵심어·절 제목에서 찾고 어디서 맞았는지(`match`)를 준다 |
+| 문서 올리기 | `POST /api/docs` `{ title?, epicId?, state?, content? \| file? }` | `state` 는 `personal`(기본) \| `team` — **올릴 때 고른다.** `file`(`{ filename, mimeType?, contentBase64 }`, 한 건 10MB)을 주면 **그 파일이 문서**다: 제목을 비우면 파일 이름, 본문은 파일에서 꺼낸 글. 응답의 `file.readable`·`file.partial` 이 글을 얼마나 읽었는지 말한다. 팀 문서면 그 자리에서 **스냅샷(게시본) 발행** |
+| 상세 | `GET /api/docs/:id` | 본문 · 파일(`file`) · 지금 게시본의 절·요약·핵심어 |
+| 고치기 | `PATCH /api/docs/:id` `{ title?, content?, state?, epicId?, version }` | 제목 · 본문 · **소속 에픽**(`epicId`, `null` = 전체 공통) · **자리**(`state` — 개인 ↔ 팀, **작성자만**, 아니면 `403`). 팀 문서는 본문이 달라지면 **새 게시본**이 서고 바로 팀에 나간다. `version` 이 다르면 `422 conflict` |
+| 파일 바꾸기 | `POST /api/docs/:id/file` `{ filename, mimeType?, contentBase64, version }` | 본문이 새 파일에서 꺼낸 글로 바뀐다. 팀 문서면 새 게시본. 앞 파일 행은 삭제한다 |
+| 딸린 파일 | `GET/POST /api/docs/:id/attachments` | **본문으로 안 실린다** — 요약만. 문서 자체인 파일은 목록에서 뺀다(상세의 `file`) |
+| 요약 다시 읽기 | `POST /api/docs/:id/digest` | 지금 게시본의 요약·핵심어. 개인 문서(게시본 없음)는 `404 no_snapshot` |
+| 저장 이력 | `GET /api/docs/:id/history` | 팀에 나간 판마다 한 줄(`published`) + 승인 시절의 반려(`rejected`, 옛 기록). **이력은 이 하나다** |
+| 근거 칩 → 문단 | `GET /api/docs/snapshot/:snapshotId/section/:anchor` | 그 게시본의 그 절. 문서를 볼 수 있는 사람에게만 |
+| 문서 삭제 | `DELETE /api/docs/:id` | 작성자. **팀 문서는 팀장·관리자도.** 파일·딸린 파일 행도 같이 삭제한다 |
 
-**AI가 읽는 것은 스냅샷뿐이다.** 수정본은 어떤 컨텍스트에도 실리지 않는다.
+**AI가 읽는 것은 스냅샷뿐이다.** 팀 문서를 올리거나 저장한 판(게시본)이 그 스냅샷이고, 개인 문서는 스냅샷이 없어 팀의 컨텍스트에 실리지 않는다.
+
+바깥 도구(MCP 호스트 `POST /api/mcp`)의 문서 도구는 여섯이다 — `list_docs` · `search_docs` · `read_doc` · `create_doc` · `update_doc` · `publish_doc`.
+`create_doc` · `update_doc` 은 **개인 문서만** 만들고 고치고, 팀 문서는 `publish_doc` 으로 올리고 고친다(올리는 순간 팀에 나간다).
+같은 자리에 일 도구 넷이 있다 — `my_work`(이번 스프린트 · 내 이슈) · `start_work`(이슈·에픽 정하기 → 담당·스프린트·«진행 중») ·
+`update_work`(완료 조건 · 코멘트) · `finish_work`(완료 조건 · 코멘트 · 다음 단계로). 화면이 부르는 REST 경로는 없다 — MCP 로만 닿는다.
 
 ---
 
@@ -384,7 +407,7 @@ created: 2026-08-19
 | `approval.created` | 승인 요청 발생 | 홈 상단 고정 · 상단 «대기 N» |
 | `approval.resolved` | 처리됨 | 목록에서 내림 |
 | `issue.changed` | 이슈 변경 | 보드·목록·상세 갱신 |
-| `doc.approved` | 스냅샷 발행 | **열린 세션에 «근거가 갱신됨» 배너** (자동 교체 안 함) |
+| ~~`doc.approved`~~ | ~~스냅샷 발행~~ | 2026-11-10 — 문서 승인이 없어졌다. 서버는 이 이름을 내보내지 않고, 게시본 발행을 알리는 이벤트는 아직 없다 |
 | `sprint.changed` | 시작·닫힘 | 보드·홈·캘린더 |
 | `ai.availability` | AI 연결 상태 | 배너 표시·자동 소멸 |
 
