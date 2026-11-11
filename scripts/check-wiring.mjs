@@ -119,6 +119,8 @@ function collectCalls() {
       const rel = relative(ROOT, file).split(sep).join('/')
       // 미리보기용 가짜 서버는 «화면이 부른다» 의 근거가 아니다.
       if (rel.includes('/preview/')) continue
+      // 스토리도 같다 — 가짜 서버의 답을 갈아 끼우려고 경로를 적을 뿐, 화면이 부르는 것이 아니다.
+      if (/\.stories\.tsx?$/.test(rel) || rel.includes('/.storybook/')) continue
       const src = readFileSync(file, 'utf8')
 
       PATH_LITERAL.lastIndex = 0

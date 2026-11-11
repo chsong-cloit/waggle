@@ -86,7 +86,20 @@ export const home = {
     { id: 'e-1', at: `${TODAY}T01:00:00.000Z`, title: '스프린트 24 회고', source: 'team' as const },
     { id: 'e-2', at: `${TODAY}T05:30:00.000Z`, title: '릴리스 0.9.0 컷오프', source: 'team' as const },
   ],
-  sprint: { id: 'sp-24', name: '스프린트 24', endsOn: '2026-08-26', daysLeft: 5, sizeCommitted: 34, sizeDone: 19 },
+  sprint: {
+    id: 'sp-24', name: '스프린트 24', endsOn: '2026-08-26', daysLeft: 5, sizeCommitted: 34, sizeDone: 19,
+    issueCount: 12, issueDone: 7,
+    // 코딩에서 흘러나온 진행 — 사람이 카드를 옮긴 것이 아니다
+    working: [
+      { key: 'WGL-142', title: '색인 저하 상태를 화면이 말하게', assignee: '송찬흠', coding: true },
+      { key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', assignee: '김서연', coding: false },
+    ],
+    recent: [
+      { at: '2026-08-21T09:05:00.000Z', key: 'WGL-142', title: '색인 저하 상태를 화면이 말하게', text: '완료 조건 체크', byAi: true },
+      { at: '2026-08-21T08:40:00.000Z', key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', text: '«진행 중» 로 옮김', byAi: true },
+      { at: '2026-08-21T08:39:00.000Z', key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', text: '이슈 만듦', byAi: false },
+    ],
+  },
   errors: [] as Array<{ section: string; code: string; message: string }>,
 }
 
@@ -332,7 +345,8 @@ export const skills = [
 
 export const docs = [
   { id: 'd-1', title: '세션 재개 규칙', state: 'team' as const, epicId: 'ep-1', updatedAt: '2026-08-19T06:00:00.000Z', body: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.\n\n## 예외\n체크포인트로 되돌린 경우 되돌린 지점의 근거를 쓴다.' },
-  { id: 'd-2', title: '상태 교체 안전 절차', state: 'review' as const, epicId: 'ep-2', updatedAt: '2026-08-20T23:40:00.000Z', body: '상태를 삭제하기 전에 영향 미리보기를 본다.\n고립 이슈가 1건이라도 있으면 교체를 막는다.' },
+  // 파일로 올린 문서 — 파일 이름이 목록에 함께 선다
+  { id: 'd-2', title: '상태 교체 안전 절차', state: 'team' as const, epicId: 'ep-2', updatedAt: '2026-08-20T23:40:00.000Z', fileName: '상태 교체 안전 절차.pdf', body: '상태를 삭제하기 전에 영향 미리보기를 본다.\n고립 이슈가 1건이라도 있으면 교체를 막는다.' },
   { id: 'd-3', title: '내 디버깅 메모', state: 'personal' as const, epicId: null, updatedAt: '2026-08-21T07:30:00.000Z', body: '레일 권한 숨김이 새로고침 후 되돌아오는 건 bootstrap이 /api/me보다 먼저 렌더하기 때문.' },
 ]
 
@@ -348,7 +362,14 @@ export const docDetail = {
   authorId: 'u-2', version: 4, currentSnapshotId: 'ds-1',
   lastApprovedAt: '2026-08-19T06:00:00.000Z', updatedAt: '2026-08-19T06:00:00.000Z',
   body: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.\n\n## 예외\n체크포인트로 되돌린 경우 되돌린 지점의 근거를 쓴다.',
-  approvedBody: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.',
+  // 팀 문서는 저장할 때마다 게시본이 선다 — 본문과 같다
+  approvedBody: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.\n\n## 예외\n체크포인트로 되돌린 경우 되돌린 지점의 근거를 쓴다.',
+  digest: { summary: '세션을 다시 열 때 이전 턴의 근거를 그대로 잇는 규칙과, 체크포인트로 되돌렸을 때의 예외.', keywords: '세션 재개, 근거, 체크포인트', state: 'ready' as const, by: 'plain', at: '2026-08-19T06:00:10.000Z' },
+  // 파일로 올린 문서 — 이 파일이 곧 문서다
+  file: {
+    id: 'da-0', filename: '세션 재개 규칙.md', mimeType: 'text/markdown', bytes: 2_140, createdAt: '2026-08-19T06:00:00.000Z',
+    summary: '세션 재개 규칙 — 2절, 18줄', summaryState: 'ready' as const, summaryBy: 'plain',
+  },
   approvedSections: [
     { anchor: 's1', heading: '재개 규칙', order: 0 },
     { anchor: 's2', heading: '예외', order: 1 },
@@ -356,9 +377,9 @@ export const docDetail = {
   approvedAt: '2026-08-19T06:00:00.000Z',
 }
 
-/** 승인·반려 이력 — `GET /api/docs/:id/history`. */
+/** 저장 이력 — `GET /api/docs/:id/history`. 승인 절차가 있던 때의 반려도 옛 기록으로 남는다. */
 export const docHistory = [
-  { at: '2026-08-19T06:00:00.000Z', kind: 'approved' as const, actorId: 'u-2', snapshotId: 'ds-1', reason: null },
+  { at: '2026-08-19T06:00:00.000Z', kind: 'published' as const, actorId: 'u-2', snapshotId: 'ds-1', reason: null },
   { at: '2026-08-14T03:00:00.000Z', kind: 'rejected' as const, actorId: 'u-1', snapshotId: null, reason: '재개 조건이 예외까지 다루지 않았습니다.' },
 ]
 
@@ -1033,7 +1054,7 @@ export const codeContext = {
 }
 export const codeIndexStatus = { state: 'ready', symbolCount: 4812, fileCount: 316, rootPath: '~/work/waggle' }
 export const codeGrants = [
-  { id: 'g-1', path: '~/work/waggle', mode: 'write' as const, tier: 'work', grantedAt: '2026-08-25T09:00:00.000Z', revokedAt: null },
+  { id: 'g-1', path: '/Users/chsong/work/waggle', mode: 'write' as const, tier: 'work', grantedAt: '2026-08-25T09:00:00.000Z', revokedAt: null },
 ]
 export const codeCheckpoints = [
   { id: 'cp-1', turnId: 'ct-1', files: ['README.md'], restorable: true, revertedAt: null, createdAt: '2026-08-26T01:03:00.000Z' },

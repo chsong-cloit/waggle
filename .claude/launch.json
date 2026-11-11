@@ -30,6 +30,16 @@
         "API_PORT": "53000",
         "UI_PORT": "5275"
       }
+    },
+    {
+      "name": "waggle-storybook",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--filter",
+        "@waggle/ui",
+        "storybook"
+      ],
+      "port": 6273
     }
   ]
 }

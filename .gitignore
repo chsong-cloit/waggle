@@ -15,3 +15,9 @@ dist-deploy/
 # 도구 산출물 — 소스가 아니다
 .playwright-mcp/
 *.bak
+# 스토리북 정적 빌드 — 산출물이다
+storybook-static/
+# pnpm 꾸러미 저장소 — 이 폴더 안에 생겼을 때(샌드박스 실행 등)
+.pnpm-store/
+# 흐름도 눈검사 산출물(화면 갈무리) — 흐름도 원본은 process-map/*.html 과 src/ 다
+docs-v3/process-map/visual-check/

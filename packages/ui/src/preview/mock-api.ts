@@ -9,13 +9,54 @@ import * as f from './fixtures'
 
 type Handler = (m: RegExpMatchArray, body: unknown) => unknown
 
-const ROUTES: Array<[string, RegExp, Handler]> = [
+/** 응답 하나 — 동사 · 경로 무늬 · 답. 아래 고정 표와 스토리의 덮어쓰기가 같은 모양을 쓴다. */
+export type MockRoute = [method: string, path: RegExp, handler: Handler]
+
+/**
+ * 실패 응답 — 핸들러가 이것을 돌려주면 그 상태 코드와 `ApiError` 본문으로 나간다.
+ * 화면이 서버의 거절 사유를 어디에 어떻게 그리는지(카드 아래 · 안내 줄)를 띄워 보는 데 쓴다.
+ */
+export class MockProblem {
+  constructor(
+    readonly status: number,
+    readonly body: { code: string; message: string; detail?: unknown },
+  ) {}
+}
+
+/**
+ * 경로별 덮어쓰기 — **스토리가 «이 상태» 를 만드는 통로.**
+ *
+ * 고정 표(`ROUTES`)는 표면마다 한 가지 상태만 준다. 빈 목록 · 승인 대기 카드 · 서버의 거절처럼
+ * 다른 상태는 그 경로의 답만 갈아 끼우면 된다 — 가짜 서버를 하나 더 만들지 않는다.
+ * 덮어쓰기가 고정 표보다 먼저 맞고, 안 맞은 경로는 고정 표로 내려간다.
+ */
+let overrides: MockRoute[] = []
+
+export function setMockOverrides(routes: MockRoute[]): void {
+  overrides = routes
+}
+
+/**
+ * `'GET /api/docs/:id'` 처럼 적은 것을 응답 하나로 만든다. `:이름` 자리는 한 조각(`[^/]+`)이고
+ * 핸들러의 `m[1]`, `m[2]` 로 온다. 답이 함수가 아니면 늘 그 값을 준다.
+ */
+export function route(spec: string, reply: unknown): MockRoute {
+  const [method, path] = spec.split(' ')
+  const re = new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z]+/g, '([^/]+)')}$`)
+  return [method.toUpperCase(), re, typeof reply === 'function' ? (reply as Handler) : () => reply]
+}
+
+const ROUTES: MockRoute[] = [
   ['GET', /^\/api\/me$/, () => f.me],
   // 서버는 `{ subscriptions: [...] }` 를 준다. 빈 배열을 주면 화면이 `r.subscriptions`
   // 에서 `undefined` 를 받아 렌더 도중 터진다 — 프리뷰가 실제보다 좁으면 안 된다.
   ['GET', /^\/api\/me\/notifications$/, () => f.notifications],
   ['GET', /^\/api\/me\/llm-key$/, () => f.llmKey],
   ['GET', /^\/api\/me\/mcp-servers$/, () => f.mcpServers],
+  // 내 설정 «외부 도구 연결» — 비어 있으면 그 절이 «응답이 없습니다» 한 줄로 끝난다
+  ['GET', /^\/api\/me\/access-tokens$/, () => [
+    { id: 'pat-1', name: 'Claude Code', scope: 'write', prefix: 'wgl_pat_3fK2', createdAt: '2026-08-18T02:10:00.000Z', lastUsedAt: '2026-08-21T08:40:00.000Z' },
+  ]],
   ['GET', /^\/api\/projects\/[^/]+\/mcp-servers$/, () => f.mcpServers],
   ['GET', /^\/api\/health$/, () => ({ build: 'preview', uptimeSeconds: 12_345 })],
   ['POST', /^\/api\/auth\/login$/, () => ({ token: 'preview', expiresAt: '2099-01-01T00:00:00.000Z', user: f.me.user, landing: { kind: 'home' } })],
@@ -80,7 +121,15 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/calendar\/events$/, () => f.calendar[0]],
 
   ['GET', /^\/api\/sessions$/, () => f.sessions],
-  ['POST', /^\/api\/sessions$/, () => ({ id: 'se-1' })],
+  // 에픽을 «자동» 으로 두고 시작하면 서버가 이슈·에픽을 정해 돌려준다
+  ['POST', /^\/api\/sessions$/, () => ({
+    id: 'se-1',
+    placed: {
+      by: 'model',
+      issue: { id: 'i-new', key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', created: true },
+      epic: { id: 'ep-1', key: 'WGL-100', title: '세션 신뢰도', created: false },
+    },
+  })],
   // 코딩 세션 한 장이 부르는 여덟 곳. 여기가 비어 있으면 화면은 «불러오는 중»에서 멈춘다.
   ['GET', /^\/api\/sessions\/[^/]+\/context$/, () => f.codeContext],
   ['GET', /^\/api\/sessions\/[^/]+\/turns$/, () => f.codeTurns],
@@ -95,6 +144,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/api\/sessions\/[^/]+\/progress$/, () => f.codeProgress],
   ['GET', /^\/api\/sessions\/([^/]+)$/, (m) => ({ ...f.codeSession, id: m[1] })],
   ['GET', /^\/api\/grants\/exclusions/, () => []],
+  ['POST', /^\/api\/sessions\/[^/]+\/grants$/, () => f.codeGrants[0]],
 
   // 문서 세션 — 코딩 세션과 같은 답 렌더러를 쓴다. 여기도 비워 두면 «불러오는 중»에 멈춘다.
   ['GET', /^\/api\/doc-sessions$/, () => [{ ...f.docSession, turns: undefined, running: true }]],
@@ -109,15 +159,22 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/api\/skills\/[^/]+\/publish$/, () => ({ published: true })],
   ['PATCH', /^\/api\/skills\/[^/]+$/, () => ({ version: 5 })],
   ['POST', /^\/api\/skills$/, () => ({ id: 's-new' })],
+  // 조직 설정의 스킬 배포 표 — `/api/skills/:id` 보다 **먼저** 맞아야 한다. 뒤에 두면 스킬 한 장이 와서
+  // 화면이 `skills.filter` 에서 터진다(조직 설정이 미리보기에서 통째로 안 그려졌다).
+  ['GET', /^\/api\/skills\/distribution$/, () => f.skills.map((s, i) => ({
+    id: s.id, name: s.name, descript: s.descript, published: s.published, ownerId: s.ownerId,
+    origin: null, publishedAt: s.published ? s.createdAt : null, runCount: [14, 6, 3, 0][i] ?? 0,
+    steps: s.currentSteps.map((step) => ({ title: step.title })),
+  }))],
   ['GET', /^\/api\/skills\/([^/]+)$/, (m) => f.skills.find((s) => s.id === m[1]) ?? f.skills[0]],
 
   ['GET', /^\/api\/issues\/[^/]+\/attachments$/, () => f.issueAttachments],
   ['GET', /^\/api\/docs$/, () => f.docs],
   ['GET', /^\/api\/docs\/[^/]+\/attachments$/, () => f.docAttachments],
   ['POST', /^\/api\/docs\/[^/]+\/attachments$/, () => f.docAttachments[2]],
-  ['GET', /^\/api\/docs\/[^/]+\/snapshots$/, () => f.docSnapshots],
-  ['POST', /^\/api\/docs\/[^/]+\/(approve|reject|promote)$/, () => ({ state: 'team' })],
-  ['PATCH', /^\/api\/docs\/[^/]+$/, () => ({ updatedAt: '2026-08-21T09:00:00.000Z' })],
+  ['POST', /^\/api\/docs\/[^/]+\/file$/, () => ({ version: 5, file: { filename: '세션 재개 규칙.md', readable: true, partial: false } })],
+  ['PATCH', /^\/api\/docs\/[^/]+$/, () => ({ version: 5 })],
+  ['DELETE', /^\/api\/docs\/[^/]+$/, () => ({})],
   ['POST', /^\/api\/docs$/, () => ({ id: 'd-new' })],
   ['GET', /^\/api\/docs\/[^/]+\/history$/, () => f.docHistory],
   // 목록에서 문서를 **열 수 있어야** 오른쪽 패널(첨부 요약·이력·승인)이 시안 검토에 보인다.
@@ -185,10 +242,19 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
 
 function json(body: unknown): Response {
   if (body === null) return new Response(null, { status: 204 })
-  return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+  const failed = body instanceof MockProblem
+  return new Response(JSON.stringify(failed ? body.body : body), {
+    status: failed ? body.status : 200,
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
+/** 두 번 끼우지 않는다 — 스토리북은 설정 파일을 고칠 때마다 이 모듈을 다시 부른다. */
+let installed = false
+
 export function installMockApi(): void {
+  if (installed) return
+  installed = true
   const real = window.fetch.bind(window)
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -196,10 +262,11 @@ export function installMockApi(): void {
     if (!path.startsWith('/api/')) return real(input as RequestInfo, init)
 
     const method = (init?.method ?? 'GET').toUpperCase()
-    for (const [m, re, handler] of ROUTES) {
+    for (const [m, re, handler] of [...overrides, ...ROUTES]) {
       if (m !== method) continue
       const match = path.match(re)
-      if (match) return json(handler(match, init?.body))
+      // 핸들러가 약속을 돌려줘도 된다 — 끝나지 않는 약속이면 그 화면은 «불러오는 중» 에 머문다
+      if (match) return json(await handler(match, init?.body))
     }
     return new Response(JSON.stringify({ code: 'not_found', message: `프리뷰에 ${method} ${path} 응답이 없습니다` }), {
       status: 404,
