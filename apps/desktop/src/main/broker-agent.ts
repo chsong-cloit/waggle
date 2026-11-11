@@ -40,6 +40,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join, resolve, relative, dirname } from 'node:path'
 import { spawn } from 'node:child_process'
+import { homedir } from 'node:os'
 import {
   BROKER_CALL_TIMEOUT_MS, BROKER_EXEC_TIMEOUT_MS, BROKER_INSTANCE_HEADER, BROKER_POLL_CAP_MS, BROKER_POLL_TIMEOUT_MS,
   BROKER_READ_MANY_CAP, BrokerInstanceId, MAX_OPEN_WORKDIRS,
@@ -204,6 +205,11 @@ function samePath(a: string, b: string): boolean {
       .replace(/^\/private\/(tmp|var)\b/, '/$1')
       .replace(/\/+$/, '')
   return norm(a) === norm(b)
+}
+
+/** `~` 로 시작하는 경로를 홈으로 편다 — 파일에 닿는 자리는 펴진 절대 경로만 받는다. */
+function expandHome(path: string): string {
+  return path.trim().replace(/^~(?=\/|$)/, process.env.HOME ?? homedir())
 }
 
 function safePath(root: string, rel: string): string | null {
@@ -630,7 +636,12 @@ function dispatch(commands: BrokerCommand[], gen: number, receivedAt: number): v
         : '이 앱이 열어 둔 승인 폴더가 없습니다'), gen)
       continue
     }
-    lanes[laneOf(command.op)].queue.push({ command, workdir: root, gen, deadline })
+    /*
+      **`~` 는 여기서 편다.** 열린 폴더 목록은 사람이 승인한 글자 그대로 들고 있다(서버와 이름을 맞춰야
+      「열고 있는가」가 성립한다). 그대로 루트로 쓰면 `resolve('~/work', 'a.ts')` 가 «앱이 뜬 자리/~/work/a.ts»
+      가 된다 — 붙었다고 나오는데 읽기·쓰기·명령이 전부 엉뚱한 곳으로 갔다.
+    */
+    lanes[laneOf(command.op)].queue.push({ command, workdir: expandHome(root), gen, deadline })
   }
   pump()
 }
