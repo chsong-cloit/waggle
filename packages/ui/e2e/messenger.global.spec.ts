@@ -137,6 +137,29 @@ test.describe('채팅방으로 보내기', () => {
     await expect(section.getByText('연결된 채팅방이 없습니다.', { exact: true })).toBeVisible()
   })
 
+  test('팀장이 «팀원이 스탠드업을 보낼 때» 를 켠 채팅방이 있으면 홈의 스탠드업에 «… 에 보내기» 가 서고, 고친 글이 그 방에 올라간다 (today §10 · R-147)', async ({ page, api, tag }) => {
+    const name = `#스탠드업-${tag}`
+    const path = `/standup/${tag}`
+    await api.lead.ok('POST', `/api/projects/${api.lead.session!.projectId}/messenger-channels`, { provider: 'slack', name, url: `${roomBase}${path}`, events: ['standup'] })
+
+    await gotoSurface(page, 'today')
+    const card = page.getByRole('region', { name: '스탠드업' })
+    await card.getByRole('button', { name: '글로 고치기', exact: true }).click()
+    const box = card.getByRole('textbox', { name: '보낼 글' })
+    const said = `오늘은 채팅방 연동을 마무리합니다 ${tag}`
+    await box.fill(said)
+    // 채팅방이 하나면 그 이름이 단추에 선다 — 어디로 가는지를 누르기 전에 안다
+    await card.getByRole('button', { name: `«${name}» 에 보내기`, exact: true }).click()
+    await expect(card.getByRole('status').filter({ hasText: `«${name}» 에 보냈습니다.` })).toBeVisible()
+    const arrived = got.find((g) => g.path === path)
+    expect(String(arrived?.body?.text)).toContain(said)
+    expect(String(arrived?.body?.text)).toMatch(/님의 스탠드업 — \d{4}-\d{2}-\d{2}/)
+
+    // 빈 글은 보내지 못한다
+    await box.fill('   ')
+    await expect(card.getByRole('button', { name: `«${name}» 에 보내기`, exact: true })).toBeDisabled()
+  })
+
   test('걸 수 없는 주소는 사유와 함께 막히고 적던 칸이 남는다 — 받지 않는 채팅방은 시험 메시지가 사유를 말하고 줄에 남긴다. 주소를 바꾸면 다시 보내진다 (project-settings §11 · §5 오류)', async ({ page, tag }) => {
     const section = await openSection(page)
     await section.getByRole('button', { name: '채팅방 연결', exact: true }).click()

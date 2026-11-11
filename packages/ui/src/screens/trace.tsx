@@ -123,6 +123,7 @@ const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'messenger.connected': '채팅방 연결',
   'messenger.updated': '채팅방 연결 변경',
   'messenger.disconnected': '채팅방 연결 해제',
+  'messenger.standup_posted': '스탠드업을 채팅방에 보냄',
   'convention.added': '팀 컨벤션 더함',
   'convention.updated': '팀 컨벤션 고침',
   'convention.removed': '팀 컨벤션 삭제',

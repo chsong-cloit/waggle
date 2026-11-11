@@ -233,12 +233,15 @@ docs-v2/
 
 ## 개발 상태
 
-`2e1723b` (2026-10-20) 기준. 브랜치 `feat/mcp-shared-browser-skill-package`.
+2026-11-11 기준. 브랜치 `feat/git-host-integration`(`feat/mcp-shared-browser-skill-package` 위에 섰다).
 
-- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, repo, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록)
-- **골격 모듈**: run, agent, code-index, grant, verify, convention, safety(권한 게이트)
+- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, repo, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록), convention, messenger, error-source
+- **골격 모듈**: run, agent, code-index, grant, verify, safety(권한 게이트)
 - 2026-10 구조 변경(T-3X): AI 실행 worker 이전(pg-boss) · 브로커 DB 이전(앱마다 연결 id) · 감사 기록 전면 · MCP 연결 시점 주소 검사 · stdio 명령 첫 확인
-- 2026-11-11 **확장 묶음 ①** — 코드 저장소 연동(GitHub · GitLab, 아래 「코드 저장소」). 열두 가지 확장의 순서와 진행은 `docs-v3/EXPANSION.md`
+- 2026-11-11 **확장 묶음 ①~⑤** — 코드 저장소 연동 · 문서 낡음 감지 · 팀 문서에 비춰 보기 · 코드에 묻기 · 낱말로 찾기 · 비슷한 이슈 ·
+  세션 인계 · 팀 컨벤션 · 메신저 연동 · 오류 추적 연동 · 스탠드업 초안(아래 절마다). «이슈를 AI 에게 맡기기» 는 **보류**(사람이 정해야 한다).
+  순서와 진행 · 보류한 것은 `docs-v3/EXPANSION.md`, 결정은 `docs-v3/TERMS.md` §4.6~§4.15 (T-9~T-18).
+  ⚠ 바깥과 닿는 것(GitHub · GitLab · Slack · Teams · Sentry)은 전부 흉내로만 확인했다 — 실제로 붙여 본 적이 없다.
 - 2026-11-10 제품 결정 둘: **문서 승인 폐지**(개인 문서 / 팀 문서 · 파일이 곧 문서 — 아래 「팀 문서 맥락」) ·
   **코딩 세션은 폴더를 먼저 고르고, 승인이 끝나면 AI 가 이어 간다**(아래 「코딩 세션」). 결정 기록: `docs-v3/TERMS.md` §4 (T-5 · T-6)
 - 최근 커밋 흐름: code-session 하네스 검증 + desktop 브로커 안정화 (T-2H ~ T-2Q 시리즈)
@@ -483,6 +486,18 @@ docs-v2/
   (`LOCAL_CARD_KINDS`)가 전부 처리되고 사람이 실행한 것이 하나라도 있으면, 서버가 「승인한 것을 처리했습니다. 결과를 확인하고
   이어서 진행하세요.」 턴을 연다(계획 승인과 같은 방식). 전부 건너뛰었거나, 도는 턴이 있거나, 그 턴이 제대로 끝나지 않았으면 열지 않는다.
   코멘트·상태 이동·완료 조건은 기다리지 않는다 — 그건 턴이 끝날 때 저절로 반영된다(위 `settleShared`).
+
+## 스탠드업
+
+- **홈의 «스탠드업»** 은 어제 한 일 · 오늘 할 일 · 막힌 것의 초안이다(R-147 · T-18). `GET /api/me/standup?tz=` — **내 것만**(남의 초안을 보는 길이 없다 · A-10).
+- **기록에서만 뽑는다 — 모델을 부르지 않는다.** 읽는 것은 `inbox/standup.service.ts`(내가 남긴 활동 · 내 코딩 세션의 턴 · 내가 맡은 이슈에 붙은 PR ·
+  끝나지 않은 내 이슈), 줄 세우는 판정은 `inbox/standup.ts`(DB 없음, 단위 시험 `standup.unit.ts`).
+  끝났는지 · 진행 중인지는 상태 이름이 아니라 범주로 본다(A-13). 한 이슈는 한 줄이다(머지만 따로). 묶음마다 여덟 줄.
+- **«어제» 는 앞선 근무일**이다(`previousWorkday` — 월요일이면 금요일부터). 보는 사람의 시간대로 자른다(`zoned-day.ts`). 공휴일은 모른다.
+- **막힌 것** — 기한 지남 · 열린 PR 의 검사 실패 · 근무일 사흘(`STALE_WORKDAYS`) 넘게 조용한 «진행 중» 이슈. 조용함은 이슈가 마지막으로 바뀐 때와
+  그 이슈로 보낸 마지막 요청 가운데 늦은 쪽으로 잰다.
+- **채팅방에 보내기**(`POST /api/me/standup/post`) — 사람이 고친 글만 나간다. 팀장이 «팀원이 스탠드업을 보낼 때» 를 켠 채팅방에만
+  (`MessengerService.postNote`). 보내기 **전에** 감사 `messenger.standup_posted` 를 적는다(글자 수만 — 글은 싣지 않는다). 채팅방이 없으면 화면에 단추가 없다.
 
 ## 오류 추적 연동
 

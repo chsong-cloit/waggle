@@ -1153,6 +1153,29 @@ export const llmKey = { source: 'default', value: 'chsong-waggle', masked: 'chso
  * 프로젝트 설정 «코드 저장소» 탭 — 연결 둘. 하나는 방금 맞췄고, 하나는 토큰이 거절돼 사유가 서 있다
  * (못 맞춘 줄이 어떻게 보이는지가 이 탭에서 가장 자주 보게 될 «이상한 상태» 다).
  */
+/** 스탠드업 초안(R-147) — 기록에서 뽑은 것. 나만 본다. */
+export const standup = {
+  date: '2026-11-11', since: '2026-11-10', sinceLabel: '어제',
+  did: [
+    { tag: 'done', issueKey: 'WGL-112', title: '검색 결과 줄 세우기', note: '' },
+    { tag: 'progress', issueKey: 'WGL-118', title: '세션 컨텍스트 패널 근거 인용 표시', note: '코딩 세션 요청 4번' },
+    { tag: 'merged', issueKey: 'WGL-112', title: '검색 결과 줄 세우기', note: 'PR #214' },
+  ],
+  today: [
+    { issueKey: 'WGL-118', title: '세션 컨텍스트 패널 근거 인용 표시', note: '진행 중' },
+    { issueKey: 'WGL-121', title: '근거 칩 낭독 이름', note: '할 일' },
+  ],
+  blocked: [
+    { issueKey: 'WGL-97', title: '첨부 요약 재시도', note: '기한이 2일 지났습니다' },
+  ],
+  text: [
+    '어제 한 일', '- 끝냄 WGL-112 검색 결과 줄 세우기', '- 진행 WGL-118 세션 컨텍스트 패널 근거 인용 표시 — 코딩 세션 요청 4번', '- 머지 WGL-112 검색 결과 줄 세우기 — PR #214', '',
+    '오늘 할 일', '- WGL-118 세션 컨텍스트 패널 근거 인용 표시 — 진행 중', '- WGL-121 근거 칩 낭독 이름 — 할 일', '',
+    '막힌 것', '- WGL-97 첨부 요약 재시도 — 기한이 2일 지났습니다',
+  ].join('\n'),
+  channels: [{ id: 'mc-1', name: '#dev-waggle', provider: 'slack' }],
+}
+
 /** 오류 추적 연동(R-146) — 받기만 한다. 비밀 값은 만들 때 한 번만 내려온다. */
 export const errorSources = [
   {

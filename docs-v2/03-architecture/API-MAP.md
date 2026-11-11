@@ -89,6 +89,8 @@ created: 2026-08-19
 | 화면 진입 | `GET /api/home` | — | `{ waiting[], myIssues[], schedule[], sprint }` | **섹션별로 부분 실패 허용** — 실패 섹션은 `null` + `errors[]` |
 | 대기 인라인 «승인» | `POST /api/inbox/:id/approve` | — | `{ item }` | **대상을 실제로 처리한다.** 2026-11-10 — 그 자리에서 처리하던 유일한 대상(팀 문서 승격 `promotion`)이 없어졌다. 라우트는 남아 있고, 옛 승격 요청 줄은 «이미 끝난 줄» 로 닫기만 한다(`already_settled`) |
 | 대기 인라인 «반려» | `POST /api/inbox/:id/reject` | `{ reason }` | `{ item }` | **사유 필수** — 빈값은 `422`. 사유는 작성자의 «나를 기다리는 것» 에 그대로 간다 |
+| «스탠드업» (R-147) | `GET /api/me/standup?tz=` | — | `{ date, since, sinceLabel, did[], today[], blocked[], text, channels[] }` — 줄은 `{ tag?, issueKey, title, note }` | **내 것만.** 기록에서 뽑는다(모델 없음). `channels` 는 스탠드업을 받는 채팅방 — 없으면 화면에 보내는 단추가 없다 |
+| «{채팅방} 에 보내기» (R-147) | `POST /api/me/standup/post?tz=` | `{ channelId, text }` | `{ channel }` | 스탠드업을 받기로 하지 않은 채팅방 · 채팅방이 받지 않음은 `422` + 사유. 감사 `messenger.standup_posted`(글자 수만) |
 
 > **승인 단추는 처리할 수 있는 줄에만 붙는다.** `GET /api/home` 의 `waiting[].inlineApprovable`
 > 이 그것을 정하고, 참이 되는 것은 `kind: "promotion"` 뿐이다. 결과 알림(«팀 문서가

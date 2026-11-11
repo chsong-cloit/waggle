@@ -1,6 +1,9 @@
 import { Controller, Get, Post, Body, Param, Query, Req, Res, Headers } from '@nestjs/common'
 import type { FastifyRequest, FastifyReply } from 'fastify'
+import { StandupPost } from '@waggle/contracts'
+import { ZodPipe } from '../../zod.pipe.js'
 import { HomeService } from './home.service.js'
+import { StandupService } from './standup.service.js'
 import { InboxService, type InboxRow, type Settle } from './inbox.service.js'
 import { SseService } from './sse.service.js'
 import { AuthService } from '../auth/auth.service.js'
@@ -13,6 +16,7 @@ import { extractToken } from '../auth/auth.guard.js'
  * `GET /api/inbox` — 대기 항목 목록
  * `POST /api/inbox/:id/approve` · `POST /api/inbox/:id/reject` — 인라인 처리
  * `GET /api/stream` — SSE 단일 스트림
+ * `GET /api/me/standup` · `POST /api/me/standup/post` — 스탠드업 초안과 채팅방에 보내기(R-147)
  */
 @Controller('api')
 export class InboxController {
@@ -22,6 +26,7 @@ export class InboxController {
     private readonly sseSvc: SseService,
     /** 스트림이 열려 있는 동안 세션을 다시 본다 — 가드와 **같은 판정**을 쓴다. */
     private readonly auth: AuthService,
+    private readonly standupSvc: StandupService,
   ) {}
 
   /**
@@ -41,6 +46,18 @@ export class InboxController {
   async home(@Req() req: FastifyRequest, @Query('tz') tz?: string) {
     const userId = (req as any).userId as string
     return this.homeSvc.getHome(userId, tz)
+  }
+
+  /** `GET /api/me/standup?tz=` — 스탠드업 초안(R-147). 내 것만 — 남의 것을 보는 길은 없다. */
+  @Get('me/standup')
+  async standup(@Req() req: FastifyRequest, @Query('tz') tz?: string) {
+    return this.standupSvc.get((req as any).userId as string, tz)
+  }
+
+  /** `POST /api/me/standup/post` `{ channelId, text }` — 고친 글을 채팅방에 보낸다. */
+  @Post('me/standup/post')
+  async postStandup(@Req() req: FastifyRequest, @Body(new ZodPipe(StandupPost)) body: StandupPost, @Query('tz') tz?: string) {
+    return this.standupSvc.post((req as any).userId as string, body.channelId, body.text, tz)
   }
 
   /** `GET /api/inbox` — 대기 항목 */

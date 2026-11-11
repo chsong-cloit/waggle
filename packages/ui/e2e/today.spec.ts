@@ -7,6 +7,7 @@ import {
   expectBothThemesRender,
   failWith,
   goOffline,
+  moveToCategory,
   patchIssue,
   patchJson,
   sectionByHeading,
@@ -213,6 +214,71 @@ test.describe('홈 — 내 이슈', () => {
     await expect(row).toContainText('마감 지남')
     // 색만이 아니다 — 아이콘(svg)과 글자가 함께 있다.
     await expect(row.getByText('마감 지남').locator('svg')).toHaveCount(1)
+  })
+})
+
+test.describe('홈 — 스탠드업', () => {
+  test('스탠드업 초안 — 진행 중인 내 이슈가 «오늘 할 일» 에, 기한을 넘긴 내 이슈가 «막힌 것» 에 서고, 비어 있는 묶음은 «없음» 이라고 말한다. «글로 고치기» 로 펴서 고친다 — 스탠드업을 받는 채팅방이 없으면 보내는 단추가 없다 (today §10 · R-147)', async ({ account, pageAs, api, tag }) => {
+    const me = await account('member')
+    const doing = await api.lead.createIssue({ type: 'task', title: `스탠드업 진행 ${tag}`, assigneeId: me.id })
+    await moveToCategory(api.lead, doing.id, 'doing')
+    const late = await api.lead.createIssue({ type: 'task', title: `스탠드업 늦은 ${tag}`, assigneeId: me.id })
+    await patchIssue(api.lead, late.id, { dueOn: localDay(-3) })
+    const doingName = await statusName(api.lead, 'doing')
+
+    const page = await pageAs(me.session)
+    await gotoSurface(page, 'today')
+    const card = sectionByHeading(page, '스탠드업')
+    await expect(card.getByText('기록에서 뽑은 초안입니다. 나만 봅니다 — 고쳐서 쓰세요.', { exact: true })).toBeVisible()
+
+    // 새 계정이라 어제 한 일이 없다 — 빠뜨린 것이 아니라 없는 것이라고 말한다
+    await expect(card.getByText(/^(어제|지난 .요일부터) 한 일$/)).toBeVisible()
+    await expect(card.getByText('없음', { exact: true })).toHaveCount(1)
+
+    const today = card.getByRole('list', { name: '오늘 할 일' })
+    const row = today.getByRole('listitem').filter({ hasText: doing.key })
+    await expect(row).toContainText(doing.title)
+    await expect(row).toContainText(doingName)
+    await expect(row.getByRole('link')).toHaveAttribute('href', `#/issue?key=${doing.key}`)
+
+    const blocked = card.getByRole('list', { name: '막힌 것' })
+    await expect(blocked.getByRole('listitem').filter({ hasText: late.key })).toContainText('기한이 3일 지났습니다')
+
+    // 글로 고치기 — 같은 내용이 글로 펴진다. 고칠 수 있다
+    const toggle = card.getByRole('button', { name: '글로 고치기', exact: true })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.click()
+    const box = card.getByRole('textbox', { name: '보낼 글' })
+    await expect(box).toHaveValue(new RegExp(`- ${doing.key} ${escapeRe(doing.title)} — ${escapeRe(doingName)}`))
+    await expect(box).toHaveValue(/막힌 것\n- .+ — 기한이 3일 지났습니다/)
+    // 글 끝에 덧붙인다 — 커서를 끝으로 옮기고 친다
+    await box.focus()
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length))
+    await page.keyboard.type('\n- 배포 권한을 기다리는 중')
+    await expect(box).toHaveValue(/배포 권한을 기다리는 중$/)
+    await expect(card.getByRole('button', { name: '복사', exact: true })).toBeVisible()
+    // 스탠드업을 받는 채팅방이 없다 — 보내는 단추를 세워 두지 않는다
+    await expect(card.getByRole('button', { name: /에 보내기$/ })).toHaveCount(0)
+
+    await card.getByRole('button', { name: '글 닫기', exact: true }).click()
+    await expect(box).toHaveCount(0)
+  })
+
+  test('스탠드업을 못 불러와도 홈의 다른 묶음은 그대로 선다 — «다시 시도» 로 다시 받는다 (today §10 · §5 오류)', async ({ account, pageAs }) => {
+    const me = await account('member')
+    const page = await pageAs(me.session)
+    let fail = true
+    await page.route('**/api/me/standup*', async (route) => {
+      if (fail) await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'unknown', message: '서버에서 처리하지 못했습니다.' }) })
+      else await route.fallback()
+    })
+    await gotoSurface(page, 'today')
+    const card = sectionByHeading(page, '스탠드업')
+    await expect(card.getByText('불러오지 못했습니다.')).toBeVisible()
+    await expect(sectionByHeading(page, '내 이슈')).toBeVisible()
+    fail = false
+    await card.getByRole('button', { name: '다시 시도', exact: true }).click()
+    await expect(card.getByText('기록에서 뽑은 초안입니다. 나만 봅니다 — 고쳐서 쓰세요.', { exact: true })).toBeVisible()
   })
 })
 

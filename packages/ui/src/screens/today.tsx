@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
 import { useAuth, getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
+import { StandupCard } from '@/components/standup-card'
 import { OfflineNotice } from '@/components/primitives'
 
 /**
@@ -528,6 +529,12 @@ export function Today() {
                 {BLOCKS[id]}
               </Fragment>
             ))}
+
+            {/*
+              스탠드업 초안 — 어제 한 일 · 오늘 할 일 · 막힌 것(R-147). 순서를 바꾸는 묶음이 아니다:
+              하루에 한 번 보는 것이라 늘 주 열의 끝에 선다. 혼자 불러오고 혼자 실패한다(홈의 다른 묶음과 독립).
+            */}
+            <StandupCard />
           </div>
 
           {/* 요약 카드는 레일에 둔다 — 순서를 바꾸는 대상이 아니다. */}

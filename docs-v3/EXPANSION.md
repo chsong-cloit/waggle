@@ -64,7 +64,7 @@ created: 2026-11-11
 | ④ 반복 정정 → 팀 컨벤션 후보 (7) | **완료** (2026-11-11) | [project-settings.md §10](../docs-v2/06-screens/project-settings.md) · [my-settings.md §10](../docs-v2/06-screens/my-settings.md) | TERMS §4.12 (T-15) · 후보는 주인에게 먼저 — 다듬은 문장만 팀장에게 간다 · 모델 없이 낱말로 견준다 · 한 사람의 되풀이만 본다 |
 | ⑤ 메신저 연동 (9) | **완료** (2026-11-11) | [project-settings.md §11](../docs-v2/06-screens/project-settings.md) | TERMS §4.13 (T-16) · 나가기만 한다 · A-17 의 범위와 용어집 한 줄을 고쳤다 · 실제 Slack · Teams 확인은 안 했다(가짜 채팅방) |
 | ⑤ 에러 연동 (10) | **완료** (2026-11-11) | [project-settings.md §12](../docs-v2/06-screens/project-settings.md) · [issue.md §10](../docs-v2/06-screens/issue.md) | TERMS §4.14 (T-17) · 받기만 한다 · 오류 묶음 하나가 이슈 하나 · 끝낸 이슈를 다시 열지 않는다 · 실제 Sentry 확인은 안 했다 |
-| ⑤ 스탠드업 요약 (11) | 미착수 | — | |
+| ⑤ 스탠드업 요약 (11) | **완료** (2026-11-11) | [today.md §10](../docs-v2/06-screens/today.md) | TERMS §4.15 (T-18) · 기록에서 뽑는다(모델 없음) · 나만 본다 · 고친 글만 채팅방에 나간다 · 주간 요약 · 저절로 보내기는 하지 않았다 |
 
 ## 보류한 것 — 사람이 정해야 한다
 

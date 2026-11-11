@@ -58,6 +58,12 @@ function zonedMidnight(y: number, m: number, d: number, tz: string): Date {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+/** 그 시간대에서 그 날짜(`YYYY-MM-DD`)가 시작하는 순간. */
+export function zonedStartOf(ymd: string, tz: string): Date {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return zonedMidnight(y!, m!, d!, tz)
+}
+
 /** 그 시간대의 날짜 `YYYY-MM-DD`. */
 export function zonedYmd(at: Date, tz: string): string {
   const w = wallClock(at, tz)

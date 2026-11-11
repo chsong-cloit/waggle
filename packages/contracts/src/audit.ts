@@ -169,6 +169,10 @@ export const AUDIT_ACTION_TARGET = {
   'messenger.updated': 'messenger',       // 이름 · 주소 · 보낼 일 · 켜고 끔을 바꿨다 — `detail.changed`
   'messenger.disconnected': 'messenger',  // 연결을 해제했다
 
+  // 팀원이 자기 스탠드업을 채팅방에 보냈다(`inbox/standup.service.ts` · R-147) — 대상은 그 채팅방.
+  // 글은 싣지 않는다(글자 수만) — 바깥으로 나간 것이 있었다는 사실을 남긴다. 보내기 **전에** 적는다.
+  'messenger.standup_posted': 'messenger',
+
   // ── 오류 추적 연동 (`error-source/error-source.service.ts`) — R-146. 웹훅 비밀 값은 싣지 않는다.
   'error_source.connected': 'error_source',     // 오류 추적 도구를 걸었다
   'error_source.updated': 'error_source',       // 이름 · 받을 수준 · 켜고 끔 · 비밀 값을 바꿨다 — `detail.changed`

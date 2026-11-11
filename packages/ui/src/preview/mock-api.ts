@@ -59,6 +59,9 @@ const ROUTES: MockRoute[] = [
   ]],
   ['GET', /^\/api\/projects\/[^/]+\/mcp-servers$/, () => f.mcpServers],
   // 프로젝트 설정 «코드 저장소» 탭 · 이슈 한 장 «개발» 절 (F-16)
+  // 스탠드업 초안(R-147) — 홈의 «스탠드업»
+  ['GET', /^\/api\/me\/standup$/, () => f.standup],
+  ['POST', /^\/api\/me\/standup\/post$/, () => ({ channel: f.standup.channels[0]!.name })],
   // 오류 추적 연동(R-146) — 프로젝트 설정 «오류 추적» 탭 · 이슈 한 장의 «오류» 절
   ['GET', /^\/api\/projects\/[^/]+\/error-sources$/, () => f.errorSources],
   ['POST', /^\/api\/projects\/[^/]+\/error-sources$/, () => ({ ...f.errorSources[0], id: 'es-new', hookSecret: null })],
