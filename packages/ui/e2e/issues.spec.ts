@@ -196,7 +196,7 @@ test.describe('이슈 목록 — 조건', () => {
     await openIssues(page)
     await narrowTo(page, tag)
     await page.getByLabel('조건식').fill(`없는칸-${tag} = 1`)
-    await expect(page.getByText(`«없는칸-${tag}»는 알 수 없는 필드입니다.`)).toBeVisible()
+    await expect(page.getByText(`'없는칸-${tag}'는 알 수 없는 필드입니다.`)).toBeVisible()
     await expect(page.locator('mark', { hasText: `없는칸-${tag}` })).toBeVisible()
   })
 
@@ -360,8 +360,8 @@ test.describe('이슈 목록 — 선택 · 일괄 편집', () => {
     expect((await done).ok()).toBe(true)
 
     const result = page.getByRole('status').filter({ hasText: '적용 결과' })
-    await expect(result).toContainText('«우선순위 → 높음» 적용 결과')
-    await expect(result).toContainText('성공 2 · 제외 0')
+    await expect(result).toContainText(`'우선순위 → 높음' 적용 결과`)
+    await expect(result).toContainText('성공 2, 제외 0')
     expect((await getIssue(api.member, a.key)).priority).toBe('high')
     expect((await getIssue(api.member, b.key)).priority).toBe('high')
   })
@@ -383,8 +383,8 @@ test.describe('이슈 목록 — 선택 · 일괄 편집', () => {
     await done
 
     const result = page.getByRole('status').filter({ hasText: '적용 결과' })
-    await expect(result).toContainText(`«상태 → ${guard.to.name}» 적용 결과`)
-    await expect(result).toContainText('성공 1 · 제외 1')
+    await expect(result).toContainText(`'상태 → ${guard.to.name}' 적용 결과`)
+    await expect(result).toContainText('성공 1, 제외 1')
     const skipped = result.getByRole('listitem').filter({ hasText: blocked.key })
     await expect(skipped).toContainText('(전이 검증)')
     await expect(skipped.getByRole('link', { name: '열기' })).toHaveAttribute('href', `#/issue?key=${blocked.key}`)
@@ -403,7 +403,7 @@ test.describe('이슈 목록 — 선택 · 일괄 편집', () => {
       await bar.getByRole('button', { name: '스프린트', exact: true }).click()
       await bar.getByRole('combobox', { name: '스프린트' }).selectOption({ label: `G2 목록 담기 ${tag}` })
       await bar.getByRole('button', { name: '적용' }).click()
-      await expect(page.getByRole('status').filter({ hasText: '적용 결과' })).toContainText('성공 1 · 제외 0')
+      await expect(page.getByRole('status').filter({ hasText: '적용 결과' })).toContainText('성공 1, 제외 0')
       expect((await getIssue(api.member, it.key)).sprintId).toBe(sprint.id)
     } finally {
       await api.lead.call('DELETE', `/api/sprints/${sprint.id}`)
@@ -424,7 +424,7 @@ test.describe('이슈 목록 — 선택 · 일괄 편집', () => {
     await done
 
     const result = page.getByRole('status').filter({ hasText: '2건 삭제' })
-    await expect(result).toContainText('성공 2 · 제외 0')
+    await expect(result).toContainText('성공 2, 제외 0')
     await expect(page.getByText('조건에 맞는 이슈가 없습니다.')).toBeVisible()
     expect(await findIssues(api.member, tag)).toHaveLength(0)
   })
@@ -645,7 +645,7 @@ test.describe('이슈 목록 — 말로', () => {
     await modes(page).getByRole('button', { name: '말로' }).click()
     await page.getByRole('textbox', { name: '자연어로 조건 만들기' }).fill('내가 맡은 것')
     await page.getByRole('button', { name: '조건 만들기' }).click()
-    await expect(page.getByText('초안 — 사람 확정 전')).toBeVisible()
+    await expect(page.getByText('초안, 사람 확정 전')).toBeVisible()
     await page.getByRole('button', { name: '적용' }).click()
     await expect(modes(page).getByRole('button', { name: '골라서' })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByRole('button', { name: /^담당 = 나 조건 빼기$/ })).toBeVisible()
@@ -694,7 +694,7 @@ test.describe('이슈 목록 — 오류 · 저하', () => {
   test('연결이 끊기면 «오프라인» 안내 — «새 이슈»·«내보내기»가 잠긴다 (저하)', async ({ page }) => {
     await cutOff(page, 'POST', '/api/issues/query')
     await gotoSurface(page, 'issues')
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.')).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.')).toBeVisible()
     await expect(page.getByRole('button', { name: '새 이슈', exact: true })).toBeDisabled()
     await expect(page.getByRole('button', { name: '내보내기', exact: true })).toBeDisabled()
     await modes(page).getByRole('button', { name: '말로' }).click()

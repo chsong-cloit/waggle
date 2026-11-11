@@ -30,7 +30,7 @@ function writeRoutes(src: string): Array<{ key: string; head: string }> {
 
 test('epic.controller.ts — 쓰기 라우트는 전부 권한 스킴(`this.may`)을 먼저 지나고, 행위 칸이 맞다', () => {
   const routes = writeRoutes(read('epic.controller.ts'))
-  assert.ok(routes.length >= 5, '쓰기 라우트를 거의 못 찾았다 — 검사가 소스 모양을 놓쳤다')
+  assert.ok(routes.length >= 5, '쓰기 라우트를 거의 못 찾았다. 검사가 소스 모양을 놓쳤다')
   const want: Record<string, string> = {
     POST: 'issue_create',
     'PATCH :id': 'issue_edit',
@@ -40,7 +40,7 @@ test('epic.controller.ts — 쓰기 라우트는 전부 권한 스킴(`this.may`
   }
   for (const r of routes) {
     const action = want[r.key]
-    assert.ok(action, `${r.key} — 이 쓰기의 스킴 칸을 정해 이 표에 넣는다`)
+    assert.ok(action, `${r.key}: 이 쓰기의 스킴 칸을 정해 이 표에 넣는다`)
     assert.match(r.head, new RegExp(`await this\\.may\\(req, '${action}'`), `${r.key} → ${action}`)
   }
   assert.match(read('epic.controller.ts'), /assertMay\(this\.auth,/, '판정은 이슈 경로와 같은 함수(`assertMay` → `AuthService.can`)')
@@ -48,12 +48,12 @@ test('epic.controller.ts — 쓰기 라우트는 전부 권한 스킴(`this.may`
 
 /** AI 초안·후보·재판정은 아무것도 쓰지 않는다 · 실행 기록은 그 실행의 주인만 — 스킴 칸이 없다. */
 const OPEN: Record<string, string> = {
-  'POST epics/:id/draft': 'AI 초안 — 아무것도 쓰지 않는다(넣는 것은 에픽 PATCH 가 한다)',
-  'POST epics/:id/split': 'AI 후보 — 아무것도 만들지 않는다',
-  'POST epics/:id/split/dedupe': '읽기 — 중복만 다시 본다',
-  'POST runs/:runId/artifacts/:artifactId/accept': '실행 기록 — 그 실행의 주인만(서비스가 본다)',
-  'POST runs/:id/answer': '실행 — 그 실행의 주인만',
-  'POST runs/:id/sandbox': '격리 실행 — 그 실행의 주인만',
+  'POST epics/:id/draft': 'AI 초안: 아무것도 쓰지 않는다(넣는 것은 에픽 PATCH 가 한다)',
+  'POST epics/:id/split': 'AI 후보: 아무것도 만들지 않는다',
+  'POST epics/:id/split/dedupe': '읽기: 중복만 다시 본다',
+  'POST runs/:runId/artifacts/:artifactId/accept': '실행 기록: 그 실행의 주인만(서비스가 본다)',
+  'POST runs/:id/answer': '실행: 그 실행의 주인만',
+  'POST runs/:id/sandbox': '격리 실행: 그 실행의 주인만',
 }
 
 test('epic-ai.controller.ts — 이슈를 세우는 «선택한 N건 만들기»와 그 되돌리기는 «이슈 만들기»를 지난다', () => {

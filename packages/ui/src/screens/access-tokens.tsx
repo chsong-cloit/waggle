@@ -22,7 +22,7 @@ function endpoint(): string {
 }
 
 function day(at: string | null): string {
-  return at ? new Date(at).toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' }) : '—'
+  return at ? new Date(at).toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' }) : '-'
 }
 
 export function AccessTokens() {
@@ -146,7 +146,7 @@ function Connect({ token, onClose }: { token: AccessTokenCreated; onClose: () =>
 
   return (
     <div className="mt-3 rounded-md border border-line-strong bg-panel p-3">
-      <p className="m-0 text-body-sm font-semibold text-foreground">«{token.name}» 토큰 · {SCOPE_LABEL[token.scope]}</p>
+      <p className="m-0 text-body-sm font-semibold text-foreground">'{token.name}' 토큰, {SCOPE_LABEL[token.scope]}</p>
       <p className="m-0 mt-1 text-body-sm text-warning">이 토큰은 지금만 보입니다. 복사해 두세요.</p>
       <div className="mt-2 flex items-center gap-2">
         <code className="min-w-0 flex-1 truncate rounded-md border border-line bg-canvas px-2 py-1 font-mono text-mono-sm text-foreground">{token.token}</code>
@@ -160,7 +160,7 @@ function Connect({ token, onClose }: { token: AccessTokenCreated; onClose: () =>
       <pre className="m-0 mt-1 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">{cli}</pre>
 
       <div className="mt-3 flex items-center gap-2">
-        <span className="text-label text-ink-secondary">설정 파일 (.mcp.json · Cursor)</span>
+        <span className="text-label text-ink-secondary">설정 파일 (.mcp.json, Cursor)</span>
         <CopyButton text={json} />
       </div>
       <pre className="m-0 mt-1 overflow-x-auto rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">{json}</pre>

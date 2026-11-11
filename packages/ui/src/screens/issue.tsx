@@ -306,7 +306,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
             href={`#/epics?epic=${issue.id}`}
             className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary no-underline hover:bg-inset hover:text-foreground"
           >
-            에픽 화면에서 열기 — 기간·AI·하위 이슈는 거기서
+            에픽 화면에서 열기: 기간, AI, 하위 이슈는 거기서
           </a>
         )}
         <button
@@ -351,7 +351,7 @@ export function IssueDetail({ issueKey }: { issueKey: string }) {
       {offline && (
         <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
           <Icon paths={icons.warning} size={14} className="flex-none" />
-          오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
+          오프라인입니다. 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.
         </p>
       )}
       {error && (
@@ -524,7 +524,7 @@ function Breadcrumb({ issue }: { issue: Issue }) {
         <>
           {/* 에픽 화면은 `?epic=` 으로 그 에픽을 골라 연다 — 목록 첫머리에 떨궈 놓으면 거기서 다시 찾아야 한다 */}
           <a href={`#/epics?epic=${issue.epic.id}`} className="rounded px-1 py-0.5 text-ink-secondary no-underline hover:bg-inset hover:text-foreground">
-            에픽 · {issue.epic.title}
+            에픽: {issue.epic.title}
           </a>
           <Icon paths={icons.chevronRight} size={10} className="flex-none" />
         </>
@@ -615,7 +615,7 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
       const d = r.drafts?.find((x) => x.field === 'description')
       if (!d) setAiNote('AI가 연결되지 않았습니다. 관리자에게 문의하세요.')
       // 이 초안의 근거는 상위 에픽과 같은 에픽의 이슈다(팀 문서가 아니다) — 에픽에 안 들어 있으면 읽을 것이 없다
-      else if (d.reason === 'no_grounds') setAiNote('근거 없음 — 이 이슈가 에픽에 들어 있지 않아 읽을 것이 없습니다.')
+      else if (d.reason === 'no_grounds') setAiNote('근거가 없습니다. 이 이슈가 에픽에 들어 있지 않아 읽을 것이 없습니다.')
       else if (d.reason) setAiNote('초안을 만들지 못했습니다.')
       else if (d.text) {
         setDesc(d.text)
@@ -659,7 +659,7 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
               disabled={aiBusy}
               className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-60"
             >
-              {aiBusy ? '채우는 중 — 십수 초 걸립니다' : 'AI로 채우기'}
+              {aiBusy ? '채우는 중입니다. 십수 초 걸립니다' : 'AI로 채우기'}
             </button>
           )}
         </div>
@@ -737,7 +737,7 @@ function CustomFields({ issue }: { issue: Issue }) {
             {def.required && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">필수</span>}
             {def.appliesTo.length > 0 && def.appliesTo.length < 4 && (
               <span className="text-label text-ink-secondary">
-                {def.appliesTo.map((t) => TYPE_LABEL[t] ?? t).join(' · ')} 전용
+                {def.appliesTo.map((t) => TYPE_LABEL[t] ?? t).join(', ')} 전용
               </span>
             )}
             <span className="h-px flex-1 bg-line" />
@@ -834,7 +834,7 @@ function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<stri
               <li key={d.id} className="flex items-center gap-2 py-1 text-body-sm">
                 <input type="checkbox" checked={d.checked} onChange={() => toggle(d.id)} id={`dod-${d.id}`} />
                 <label htmlFor={`dod-${d.id}`} className={cn('flex-1', d.checked && 'text-ink-secondary line-through')}>{d.text}</label>
-                <button onClick={() => remove(d.id)} aria-label={`«${d.text}» 삭제`} className="rounded p-0.5 text-ink-secondary hover:text-foreground">
+                <button onClick={() => remove(d.id)} aria-label={`'${d.text}' 삭제`} className="rounded p-0.5 text-ink-secondary hover:text-foreground">
                   <Icon paths={icons.close} size={12} />
                 </button>
               </li>
@@ -886,7 +886,7 @@ function splitEmptyReason(reason?: string): string {
   switch (reason) {
     case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
     case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
-    default: return '후보를 만들지 못했습니다. «AI에게 시킬 말»을 채우고 다시 눌러 보세요.'
+    default: return `후보를 만들지 못했습니다. 'AI에게 시킬 말'을 채우고 다시 눌러 보세요.`
   }
 }
 
@@ -1068,8 +1068,8 @@ function ChildrenSection({
                       {members.find((m) => m.id === c.assigneeId)?.name ?? <span className="text-ink-secondary">담당 없음</span>}
                     </td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-foreground">{PRIORITY_LABEL[c.priority] ?? c.priority}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.size ?? '—'}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.dueOn ?? '—'}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.size ?? '-'}</td>
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{c.dueOn ?? '-'}</td>
                     <td className="whitespace-nowrap px-2 py-1.5">{st && <StatusDot name={st.name} category={st.category} />}</td>
                     {/*
                       **차례를 정할 수 있어야 한다.** 하위 이슈는 쪼갠 순서가 곧 할 순서인데,
@@ -1199,7 +1199,7 @@ function ChildrenSection({
                     취소
                   </button>
                   <span className="text-body-sm text-ink-secondary">
-                    하위 이슈로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.
+                    하위 이슈로 만들어집니다. 상태, 에픽은 이 이슈를 따라갑니다.
                   </span>
                 </div>
               </div>
@@ -1214,14 +1214,14 @@ function ChildrenSection({
               <div className="mt-3 rounded-md border border-dashed border-ai-line bg-ai-surface p-3">
                 <label htmlFor={`split-${issue.id}`} className="text-label text-ink-secondary">
                   AI에게 시킬 말
-                  {needsInstruction && <span className="text-warning"> · 이 이슈에 읽을 내용이 없어 이 칸이 필요합니다</span>}
+                  {needsInstruction && <span className="text-warning">, 이 이슈에 읽을 내용이 없어 이 칸이 필요합니다</span>}
                 </label>
                 <textarea
                   id={`split-${issue.id}`}
                   rows={2}
                   value={instruction}
                   onChange={(e) => setInstruction(e.target.value)}
-                  placeholder="예) 서버·화면·마이그레이션으로 나눠 주세요."
+                  placeholder="예) 서버, 화면, 마이그레이션으로 나눠 주세요."
                   className="mt-1 w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
                 />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1240,7 +1240,7 @@ function ChildrenSection({
                   >
                     닫기
                   </button>
-                  {splitting && <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다 — 끝나면 창이 뜹니다. 창을 떠나도 실행은 계속됩니다.</span>}
+                  {splitting && <span className="text-label text-ink-secondary" aria-live="polite">1~3분 걸립니다. 끝나면 창이 뜹니다. 창을 떠나도 실행은 계속됩니다.</span>}
                 </div>
               </div>
             )}
@@ -1260,11 +1260,11 @@ function ChildrenSection({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
-              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
+              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보, 사람 확정 전</span>
               {/* 0건이면 «아직»이 아니라 끝난 것이다 — 머리가 왜 비었는지를 말한다(에픽 쪼개기와 같은 절차) */}
               <p className="m-0 min-w-0 flex-1 truncate text-body-sm text-foreground">
                 {split.candidates.length > 0
-                  ? <><b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.</>
+                  ? <><b>후보 {split.candidates.length}건</b>: 아직 만들어지지 않았습니다.</>
                   : splitEmptyReason(split.reason)}
               </p>
               <button
@@ -1387,7 +1387,7 @@ function LinksSection({ issue, links, onChanged }: { issue: Issue; links: LinkRo
                   <td className="px-2 py-1.5">
                     {l.target && <a href={`#/issue?key=${l.target.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{l.target.key}</a>}
                   </td>
-                  <td className="px-2 py-1.5">{l.target?.title ?? '—'}</td>
+                  <td className="px-2 py-1.5">{l.target?.title ?? '-'}</td>
                   <td className="px-2 py-1.5">
                     <button
                       onClick={async () => {
@@ -1550,7 +1550,7 @@ function ActivitySection({ activities, members, statuses, epics, sprints }: {
                     <td className="px-2 py-1.5 text-foreground">
                       {FIELD_LABEL[a.field] ?? a.field}
                       {a.field === 'transition_override'
-                        ? <span className="text-ink-secondary"> — 사유: {(a.after as { reason?: string })?.reason ?? '없음'}</span>
+                        ? <span className="text-ink-secondary">, 사유: {(a.after as { reason?: string })?.reason ?? '없음'}</span>
                         : !EVENT_ONLY.has(a.field) && (a.before !== undefined || a.after !== undefined) && (
                           <span className="text-ink-secondary">
                             : {show(a.field, a.before)} → {show(a.field, a.after)}
@@ -1663,7 +1663,7 @@ function CommentsSection({
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
           }}
           rows={3}
-          placeholder="코멘트 · @로 멘션"
+          placeholder="코멘트, @로 멘션"
           aria-label="코멘트 작성"
           className="w-full rounded-md border border-line bg-canvas px-3 py-2 text-body-sm text-foreground"
         />
@@ -1675,7 +1675,7 @@ function CommentsSection({
           >
             남기기
           </button>
-          <span className="text-body-sm text-ink-secondary">엔터로 남깁니다 · 줄바꿈은 Shift+Enter</span>
+          <span className="text-body-sm text-ink-secondary">엔터로 남깁니다. 줄바꿈은 Shift+Enter</span>
         </div>
       </div>
     </section>
@@ -1808,9 +1808,9 @@ function DenyPanel({
       <div className="flex items-start gap-2">
         <Icon paths={icons.warning} size={16} className="mt-0.5 flex-none text-danger" />
         <div className="min-w-0 flex-1">
-          <p className="m-0 text-body font-semibold text-danger">«{deny.to}»{josa(deny.to, '으로/로')} 옮길 수 없습니다</p>
+          <p className="m-0 text-body font-semibold text-danger">'{deny.to}'{josa(deny.to, '으로/로')} 옮길 수 없습니다</p>
           <p className="m-0 mt-0.5 text-body-sm text-foreground">
-            전이 «{deny.from} → {deny.to}»의 검증 {deny.total}건 중 {deny.failedCount}건이 충족되지 않았습니다
+            전이 '{deny.from} → {deny.to}'의 검증 {deny.total}건 중 {deny.failedCount}건이 충족되지 않았습니다
           </p>
 
           <ul className="m-0 mt-2 list-none">
@@ -1823,7 +1823,7 @@ function DenyPanel({
                   <Icon paths={c.ok ? icons.check : icons.close} size={10} />
                 </span>
                 <span className="text-foreground">{c.label}</span>
-                <span className="text-ink-secondary">— {c.ok ? '충족' : c.message}</span>
+                <span className="text-ink-secondary">{c.ok ? '충족' : c.message}</span>
                 {!c.ok && c.goTo && (c.goTo.kind === 'issue'
                   ? (
                     <a
@@ -1963,7 +1963,7 @@ function SidePanel({
             aria-label="상태"
             className={selectCls}
           >
-            {!issue.statusId && <option value="">—</option>}
+            {!issue.statusId && <option value="">-</option>}
             {statuses.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </Field>
@@ -2031,7 +2031,7 @@ function SidePanel({
               setEstimating(true); setEstimateNote(null)
               try {
                 const r = await api.post<{ size: number | null; reason?: string; grounds?: number }>(`/api/issues/${issue.id}/estimate`, {})
-                if (r.reason === 'no_grounds') setEstimateNote('추정 불가 — 비교할 과거 이슈가 없습니다.')
+                if (r.reason === 'no_grounds') setEstimateNote('추정할 수 없습니다. 비교할 과거 이슈가 없습니다.')
                 else if (r.reason) setEstimateNote('AI가 연결되지 않았습니다. 관리자에게 문의하세요.')
                 else if (r.size != null) await onPatch({ size: r.size })
               } catch (e) {
@@ -2119,7 +2119,7 @@ function SidePanel({
         <div className="mt-3 border-t border-line pt-3">
           <p className="m-0 text-label text-ink-secondary">AI 관여</p>
           <p className="m-0 mt-1 text-body-sm text-foreground">
-            실행 {ai.runCount}회 · 초안 {ai.drafts.length}건 반영
+            실행 {ai.runCount}회, 초안 {ai.drafts.length}건 반영
           </p>
           {ai.runs.length > 0 && (
             <ul className="m-0 mt-1 list-none text-label text-ink-secondary">

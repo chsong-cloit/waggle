@@ -150,6 +150,6 @@ export class StandupService {
       action: 'messenger.standup_posted', actorKind: 'human', actorId: userId,
       targetKind: 'messenger', targetId: channelId, detail: { chars: text.length },
     })
-    return this.messenger.postNote(channelId, projectId, `${user?.name ?? '팀원'} 님의 스탠드업 — ${zonedYmd(new Date(), zone)}`, text)
+    return this.messenger.postNote(channelId, projectId, `${user?.name ?? '팀원'} 님의 스탠드업 (${zonedYmd(new Date(), zone)})`, text)
   }
 }

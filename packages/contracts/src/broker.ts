@@ -254,7 +254,7 @@ export const BROKER_INSTANCE_HEADER = 'x-waggle-broker-instance'
  *
  * 연결은 `(사용자, 이 id)` 로 갈린다 — 남의 id 를 보내도 남의 줄에 닿지 않는다.
  */
-export const BrokerInstanceId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, '앱 인스턴스 id 는 영숫자·`-`·`_` 8~64자입니다')
+export const BrokerInstanceId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, '앱 인스턴스 id 는 영숫자와 `-`, `_` 8~64자입니다')
 export type BrokerInstanceId = z.infer<typeof BrokerInstanceId>
 
 /**
@@ -306,8 +306,8 @@ export function parseBrokerCommands(raw: unknown): {
       callId: r.callId,
       ok: false,
       error: BrokerOp.safeParse(r.op).success
-        ? '이 앱이 읽을 수 없는 모양의 명령입니다 — 데스크탑 앱을 새로 받아야 할 수 있습니다'
-        : `이 앱이 모르는 명령입니다 (${String(r.op).slice(0, 40)}) — 데스크탑 앱을 새로 받아야 합니다`,
+        ? '이 앱이 읽을 수 없는 모양의 명령입니다. 데스크탑 앱을 새로 받아야 할 수 있습니다'
+        : `이 앱이 모르는 명령입니다 (${String(r.op).slice(0, 40)}): 데스크탑 앱을 새로 받아야 합니다`,
     })
   }
   return { commands, rejected, dropped, reconnect: envelope.data.reconnect === true }

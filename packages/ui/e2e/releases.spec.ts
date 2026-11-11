@@ -98,7 +98,7 @@ test.describe('릴리스 — 들어오기와 만들기', () => {
     await expect(detailHead(page, name).getByText('계획', { exact: true })).toBeVisible()
     await expect(detailHead(page, name).getByText(`예정 ${due}`, { exact: true })).toBeVisible()
     await expect(entry(page, name)).toHaveAttribute('aria-current', 'page')
-    await expect(entry(page, name)).toContainText(`계획 · ${due} 예정`)
+    await expect(entry(page, name)).toContainText(`계획, ${due} 예정`)
     await expect(page.getByText('아직 담긴 이슈가 없습니다.', { exact: true })).toBeVisible()
   })
 
@@ -254,7 +254,7 @@ test.describe('릴리스 — 이슈 담기 · 설명', () => {
     }
     await expect(detailHead(page, rel.name).getByRole('button', { name: '릴리스', exact: true })).toHaveCount(0)
     await expect(page.getByLabel('릴리스 설명', { exact: true })).toBeDisabled()
-    await expect(entry(page, rel.name)).toContainText(`릴리스됨 · ${await md(page, body.releasedAt)}`)
+    await expect(entry(page, rel.name)).toContainText(`릴리스됨, ${await md(page, body.releasedAt)}`)
     // 담긴 것은 그대로 남는다 — 무엇을 내보냈는지가 이력이다.
     await expect(page.getByRole('row', { name: new RegExp(escapeRe(done.title)) })).toBeVisible()
   })
@@ -287,7 +287,7 @@ test.describe('릴리스 — 권한 · 오류 · 테마', () => {
 
     const made = await api.member.call('POST', `/api/projects/${me!.projectId}/releases`, { name: `팀원-${tag}` })
     expect(made.status).toBe(403)
-    expect(made.body?.detail).toBe('릴리스는 팀장·관리자만 관리할 수 있습니다.')
+    expect(made.body?.detail).toBe('릴리스는 팀장, 관리자만 관리할 수 있습니다.')
   })
 
   test('불러오지 못하면 그 이유를 가운데에 말한다 — 목록은 계속 쓸 수 있다', async ({ page }) => {

@@ -75,7 +75,7 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
               **거절되면 적던 칸을 닫지 않는다.** 예전에는 성공·실패와 상관없이 닫아서, 거절 이유가
               «주소를 고쳐 다시 내라»(루프백 등)인데 고칠 칸이 사라졌다 — 이름·헤더까지 다시 쳐야 했다.
             */
-            if (await act(() => api.post(base, body), `«${body.name}» 을 등록했습니다.`)) setAdding(false)
+            if (await act(() => api.post(base, body), `'${body.name}'을 등록했습니다.`)) setAdding(false)
           }}
         />
       )}
@@ -105,14 +105,14 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
                       연결 확인
                     </button>
                     <button
-                      onClick={() => void act(() => api.patch(`/api/mcp-servers/${s.id}`, { enabled: !s.enabled }), s.enabled ? `«${s.name}» 을 껐습니다.` : `«${s.name}» 을 켰습니다.`)}
+                      onClick={() => void act(() => api.patch(`/api/mcp-servers/${s.id}`, { enabled: !s.enabled }), s.enabled ? `'${s.name}'을 껐습니다.` : `'${s.name}'을 켰습니다.`)}
                       disabled={locked}
                       className={btnCls}
                     >
                       {s.enabled ? '끄기' : '켜기'}
                     </button>
                     <button
-                      onClick={() => void act(() => api.delete(`/api/mcp-servers/${s.id}`), `«${s.name}» 등록을 지웠습니다.`)}
+                      onClick={() => void act(() => api.delete(`/api/mcp-servers/${s.id}`), `'${s.name}' 등록을 지웠습니다.`)}
                       disabled={locked}
                       className={btnCls}
                     >
@@ -127,8 +127,8 @@ export function McpServers({ scope, projectId, locked = false }: { scope: 'proje
               </p>
               {(s.headerKeys.length > 0 || s.envKeys.length > 0) && (
                 <p className="m-0 text-label text-ink-secondary">
-                  {s.headerKeys.length > 0 && <>헤더 {s.headerKeys.join(' · ')} </>}
-                  {s.envKeys.length > 0 && <>환경값 {s.envKeys.join(' · ')}</>}
+                  {s.headerKeys.length > 0 && <>헤더 {s.headerKeys.join(', ')} </>}
+                  {s.envKeys.length > 0 && <>환경값 {s.envKeys.join(', ')}</>}
                 </p>
               )}
 
@@ -260,7 +260,7 @@ function ServerForm({ scope, onCancel, onSave }: {
         )}
 
       <label className="mt-2 block">
-        <span className="text-label text-ink-secondary">{d.transport === 'http' ? '헤더' : '환경값'} — 한 줄에 하나, <span className="font-mono">이름=값</span></span>
+        <span className="text-label text-ink-secondary">{d.transport === 'http' ? '헤더' : '환경값'}: 한 줄에 하나, <span className="font-mono">이름=값</span></span>
         <textarea
           value={d.secrets}
           onChange={(e) => set({ secrets: e.target.value })}
@@ -272,7 +272,7 @@ function ServerForm({ scope, onCancel, onSave }: {
 
       <label className="mt-2 flex items-center gap-1.5 text-body-sm text-foreground">
         <input type="checkbox" checked={d.autoApprove} onChange={(e) => set({ autoApprove: e.target.checked })} />
-        승인 없이 바로 호출 — 조회만 하는 서버에만 켜세요
+        승인 없이 바로 호출: 조회만 하는 서버에만 켜세요
       </label>
 
       <div className="mt-3 flex justify-end gap-2">
@@ -296,7 +296,7 @@ function parseSecrets(text: string): { values: Record<string, string> } | { erro
     const line = raw.trim()
     if (!line) continue
     const at = line.indexOf('=')
-    if (at <= 0) return { error: `«${line}» 은 «이름=값» 모양이 아닙니다.` }
+    if (at <= 0) return { error: `'${line}'은 '이름=값' 모양이 아닙니다.` }
     values[line.slice(0, at).trim()] = line.slice(at + 1).trim()
   }
   return { values }

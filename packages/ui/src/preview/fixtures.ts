@@ -36,7 +36,7 @@ export const home = {
     {
       id: 'w-1',
       kind: 'promotion',
-      title: '«세션 재개 규칙» 문서를 팀 문서로 올리자는 요청',
+      title: `'세션 재개 규칙' 문서를 팀 문서로 올리자는 요청`,
       deepLink: '#/knowledge?doc=d-2',
       notice: '근거 3건이 모두 팀 문서입니다',
       inlineApprovable: true,
@@ -45,7 +45,7 @@ export const home = {
     {
       id: 'w-2',
       kind: 'change',
-      title: 'WGL-118 상태를 «검토»로 옮기는 전이 승인',
+      title: `WGL-118 상태를 '검토'로 옮기는 전이 승인`,
       deepLink: '#/issues?key=WGL-118',
       inlineApprovable: true,
       createdAt: '2026-08-21T08:05:00.000Z',
@@ -53,7 +53,7 @@ export const home = {
     {
       id: 'w-3',
       kind: 'question',
-      title: '스킬 «릴리스 노트 초안»이 입력값을 되묻습니다',
+      title: `스킬 '릴리스 노트 초안'이 입력값을 되묻습니다`,
       deepLink: '#/skills?id=s-3',
       notice: '대상 버전이 비어 있습니다',
       inlineApprovable: false,
@@ -62,7 +62,7 @@ export const home = {
     {
       id: 'w-4',
       kind: 'run_done',
-      title: '실행 r-208 «에픽 쪼개기»가 끝났습니다',
+      title: `실행 r-208 '에픽 쪼개기'가 끝났습니다`,
       deepLink: '#/trace?run=r-208',
       inlineApprovable: false,
       createdAt: '2026-08-20T18:22:00.000Z',
@@ -96,7 +96,7 @@ export const home = {
     ],
     recent: [
       { at: '2026-08-21T09:05:00.000Z', key: 'WGL-142', title: '색인 저하 상태를 화면이 말하게', text: '완료 조건 체크', byAi: true },
-      { at: '2026-08-21T08:40:00.000Z', key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', text: '«진행 중» 로 옮김', byAi: true },
+      { at: '2026-08-21T08:40:00.000Z', key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', text: `'진행 중'로 옮김`, byAi: true },
       { at: '2026-08-21T08:39:00.000Z', key: 'WGL-151', title: '컨텍스트 패널 인용 줄바꿈 고치기', text: '이슈 만듦', byAi: false },
     ],
   },
@@ -111,7 +111,7 @@ export const epics = [
     deps: [], releaseMarkers: [{ id: 'r-1', name: '0.9.0', date: '2026-08-26' }],
   },
   {
-    id: 'ep-2', key: 'WGL-E2', title: '프로젝트 설정', goal: '상태·워크플로를 프로젝트별로 바꿔도 이슈가 고립되지 않는다',
+    id: 'ep-2', key: 'WGL-E2', title: '프로젝트 설정', goal: '상태, 워크플로를 프로젝트별로 바꿔도 이슈가 고립되지 않는다',
     scope: 'project', startsOn: '2026-08-05', endsOn: '2026-08-22',
     progress: { done: 9, total: 11, size: 21, category: 'doing' }, delay: true,
     deps: ['ep-1'], releaseMarkers: [],
@@ -143,12 +143,12 @@ export const issueDetail = {
   id: 'i-1', key: 'WGL-118', type: 'task', level: 'standard',
   title: '세션 컨텍스트 패널 근거 인용 표시',
   description:
-    '세션이 답을 만들 때 참조한 문서·이슈를 컨텍스트 패널에 인용문과 함께 보여준다.\n' +
+    '세션이 답을 만들 때 참조한 문서, 이슈를 컨텍스트 패널에 인용문과 함께 보여준다.\n' +
     '인용은 원문 그대로여야 하고, 원본으로 가는 경로가 있어야 한다.',
   dod: [
-    { id: 'd-1', text: '컨텍스트 항목마다 출처 종류·원본 링크가 보인다', checked: true },
+    { id: 'd-1', text: '컨텍스트 항목마다 출처 종류, 원본 링크가 보인다', checked: true },
     { id: 'd-2', text: '인용문은 원문에서 잘라온 그대로다', checked: true },
-    { id: 'd-3', text: '근거가 없으면 «근거 없음»을 명시한다', checked: false },
+    { id: 'd-3', text: `근거가 없으면 '근거 없음'을 명시한다`, checked: false },
   ],
   statusId: 'st-2', assigneeId: 'u-1', reporterId: 'u-2', epicId: 'ep-1', parentId: null,
   // 위로 가는 길 — 서버가 함께 준다. 없으면 화면은 계층을 그릴 수 없다.
@@ -159,13 +159,13 @@ export const issueDetail = {
   // 서버는 `children` 을 항상 함께 준다. 목이 빠뜨리면 이슈 한 장이 통째로 크래시했다.
   children: [
     { id: 'i-1a', key: 'WGL-119', title: '인용문 240자 상한', statusId: 'st-4', assigneeId: 'u-1', priority: 'high', size: 2, dueOn: '2026-08-20' },
-    { id: 'i-1b', key: 'WGL-120', title: '«원문 보기» 앵커 이동', statusId: 'st-2', assigneeId: null, priority: 'normal', size: null, dueOn: null },
+    { id: 'i-1b', key: 'WGL-120', title: `'원문 보기' 앵커 이동`, statusId: 'st-2', assigneeId: null, priority: 'normal', size: null, dueOn: null },
   ],
 }
 
 export const comments = [
   { id: 'c-1', authorId: 'u-2', body: '인용문 길이 상한이 필요합니다. 지금은 문단 전체가 들어옵니다.', mentions: [], editedAt: null, createdAt: '2026-08-20T02:10:00.000Z' },
-  { id: 'c-2', authorId: 'u-1', body: '@박서윤 240자로 자르고 «원문 보기»를 답니다.', mentions: ['u-2'], editedAt: null, createdAt: '2026-08-20T02:34:00.000Z' },
+  { id: 'c-2', authorId: 'u-1', body: `@박서윤 240자로 자르고 '원문 보기'를 답니다.`, mentions: ['u-2'], editedAt: null, createdAt: '2026-08-20T02:34:00.000Z' },
 ]
 
 export const activity = [
@@ -298,7 +298,7 @@ export const sessionContext = [
 
 export const sessionTurns = [
   { id: 't-1', seq: 1, role: 'user' as const, content: '컨텍스트 패널에 인용을 붙이려면 어디를 고쳐야 해?', state: 'done', createdAt: '2026-08-21T08:00:00.000Z' },
-  { id: 't-2', seq: 2, role: 'assistant' as const, content: '`ContextPanel`이 `/api/sessions/:id/context`의 `quote`를 이미 받고 있습니다. 지금은 제목만 그리고 있어서 인용문 줄을 추가하면 됩니다.\n\n근거: 팀 문서 «세션 재개 규칙», WGL-118 본문.', state: 'done', createdAt: '2026-08-21T08:00:12.000Z' },
+  { id: 't-2', seq: 2, role: 'assistant' as const, content: '`ContextPanel`이 `/api/sessions/:id/context`의 `quote`를 이미 받고 있습니다. 지금은 제목만 그리고 있어서 인용문 줄을 추가하면 됩니다.\n\n근거: 팀 문서 \'세션 재개 규칙\', WGL-118 본문.', state: 'done', createdAt: '2026-08-21T08:00:12.000Z' },
   { id: 't-3', seq: 3, role: 'tool' as const, content: 'read packages/ui/src/screens/code-session.tsx (362줄)', state: 'done', createdAt: '2026-08-21T08:00:14.000Z' },
   { id: 't-4', seq: 4, role: 'user' as const, content: '240자 상한도 같이 넣어줘', state: 'done', createdAt: '2026-08-21T08:02:00.000Z' },
 ]
@@ -322,7 +322,7 @@ export const skills = [
     id: 's-1', name: '에픽 쪼개기', descript: '에픽 본문과 팀 문서에서 후보 이슈를 뽑는다',
     published: true, ownerId: 'u-2', currentVersionId: 'sv-1', createdAt: '2026-08-01T00:00:00.000Z',
     currentSteps: [
-      { title: '근거 수집', inputs: ['epicId'], grounds: ['팀 문서 «세션 재개 규칙»'], check: '팀 문서 1건 이상' },
+      { title: '근거 수집', inputs: ['epicId'], grounds: [`팀 문서 '세션 재개 규칙'`], check: '팀 문서 1건 이상' },
       { title: '후보 생성', inputs: ['maxCount'], grounds: [], ask: '몇 개까지 쪼갤까요?' },
     ],
   },
@@ -369,7 +369,7 @@ export const docDetail = {
   // 파일로 올린 문서 — 이 파일이 곧 문서다
   file: {
     id: 'da-0', filename: '세션 재개 규칙.md', mimeType: 'text/markdown', bytes: 2_140, createdAt: '2026-08-19T06:00:00.000Z',
-    summary: '세션 재개 규칙 — 2절, 18줄', summaryState: 'ready' as const, summaryBy: 'plain',
+    summary: '세션 재개 규칙: 2절, 18줄', summaryState: 'ready' as const, summaryBy: 'plain',
   },
   approvedSections: [
     { anchor: 's1', heading: '재개 규칙', order: 0 },
@@ -404,25 +404,25 @@ export const docAttachments = [
   {
     id: 'att-1', filename: '2026-결제개편-기획서.pdf', mimeType: 'application/pdf', bytes: 2_310_144,
     createdAt: '2026-08-19T05:40:00.000Z',
-    summary: 'PDF · 18쪽 · 2,310,144바이트 (파이썬이 뽑은 글)\n결제 개편 기획서입니다. 취소·환불 정책, 부분 환불 조건, 정산 주기를 다룹니다.\n앞 세 쪽은 배경과 목표이고, 4쪽부터 화면별 요구사항이 표로 정리되어 있습니다.',
+    summary: 'PDF, 18쪽, 2,310,144바이트 (파이썬이 뽑은 글)\n결제 개편 기획서입니다. 취소, 환불 정책, 부분 환불 조건, 정산 주기를 다룹니다.\n앞 세 쪽은 배경과 목표이고, 4쪽부터 화면별 요구사항이 표로 정리되어 있습니다.',
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
   {
     id: 'att-8', filename: '옛-정산표.hwp', mimeType: 'application/octet-stream', bytes: 88_400,
     createdAt: '2026-08-19T05:41:00.000Z',
-    summary: 'application/octet-stream — 글도 그림도 아니라 읽지 못합니다.',
+    summary: 'application/octet-stream: 글도 그림도 아니라 읽지 못합니다.',
     summaryState: 'unsupported', summaryBy: null,
   },
   {
     id: 'att-2', filename: '결제-취소-흐름.png', mimeType: 'image/png', bytes: 486_233,
     createdAt: '2026-08-19T05:42:00.000Z',
-    summary: '결제 취소 흐름도. «승인 → 24시간 이내 취소 → 환불 대기 → 환불 완료» 네 칸이 가로로 이어지고,\n두 번째 칸 아래에 «24시간 초과 시 부분 환불»이라는 갈래가 붙어 있습니다.\n오른쪽 아래에 «2026-08-12 초안»이라고 적혀 있습니다.',
+    summary: `결제 취소 흐름도. '승인 → 24시간 이내 취소 → 환불 대기 → 환불 완료' 네 칸이 가로로 이어지고,\n두 번째 칸 아래에 '24시간 초과 시 부분 환불'이라는 갈래가 붙어 있습니다.\n오른쪽 아래에 '2026-08-12 초안'이라고 적혀 있습니다.`,
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
   {
     id: 'att-3', filename: '취소율.csv', mimeType: 'text/csv', bytes: 18_442,
     createdAt: '2026-08-20T01:10:00.000Z',
-    summary: '18,442바이트 · 전체 241줄\n칸 4개: 월 · 결제건수 · 취소건수 · 취소사유\n월별 결제·취소 건수와 사유 표입니다. 사유는 «고객변심»·«재고없음»·«기타» 세 값이 보입니다.',
+    summary: `18,442바이트, 전체 241줄\n칸 4개: 월, 결제건수, 취소건수, 취소사유\n월별 결제, 취소 건수와 사유 표입니다. 사유는 '고객변심', '재고없음', '기타' 세 값이 보입니다.`,
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
 ]
@@ -437,13 +437,13 @@ export const issueAttachments = [
   {
     id: 'att-6', filename: '재현-화면.png', mimeType: 'image/png', bytes: 322_119,
     createdAt: '2026-08-21T02:10:00.000Z',
-    summary: '이슈 목록 화면이고 오른쪽 위에 빨간 오류 띠가 떠 있습니다.\n띠에 적힌 글자: «상태를 옮기지 못했습니다 (409)».\n목록 세 번째 줄 WGL-088 의 상태 칸이 비어 있습니다.',
+    summary: `이슈 목록 화면이고 오른쪽 위에 빨간 오류 띠가 떠 있습니다.\n띠에 적힌 글자: '상태를 옮기지 못했습니다 (409)'.\n목록 세 번째 줄 WGL-088 의 상태 칸이 비어 있습니다.`,
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
   {
     id: 'att-7', filename: 'api-오류.log', mimeType: 'text/plain', bytes: 64_820,
     createdAt: '2026-08-21T02:12:00.000Z',
-    summary: '64,820바이트 · 전체 812줄\n서버 로그입니다. `PATCH /api/issues/:id` 에서 409 가 반복되고, 직전 줄마다 «version mismatch»가 함께 찍혀 있습니다.',
+    summary: '64,820바이트, 전체 812줄\n서버 로그입니다. `PATCH /api/issues/:id` 에서 409 가 반복되고, 직전 줄마다 \'version mismatch\'가 함께 찍혀 있습니다.',
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
 ]
@@ -453,19 +453,19 @@ export const docSessionData = [
   {
     id: 'att-4', filename: '스프린트24-이슈.csv', mimeType: 'text/csv', bytes: 9_120,
     createdAt: '2026-08-26T00:29:00.000Z',
-    summary: '9,120바이트 · 전체 35줄\n칸 5개: 키 · 제목 · 상태 · 크기 · 담당\n스프린트 24의 이슈 목록입니다. 상태는 «할 일»·«진행 중»·«검토»·«완료» 네 값이 보입니다.',
+    summary: `9,120바이트, 전체 35줄\n칸 5개: 키, 제목, 상태, 크기, 담당\n스프린트 24의 이슈 목록입니다. 상태는 '할 일', '진행 중', '검토', '완료' 네 값이 보입니다.`,
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
   {
     id: 'att-5', filename: '번다운.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: 41_003,
     createdAt: '2026-08-26T00:29:30.000Z',
-    summary: 'XLSX · 시트 2개: 번다운 · 용량 · 41,003바이트 (파이썬이 뽑은 글)\n일자별 계획선과 실제선이 든 번다운 표입니다. 칸은 날짜 · 남은포인트 · 계획선이고,\n«용량» 시트에는 사람별 가용 시간이 들어 있습니다.',
+    summary: `XLSX, 시트 2개: 번다운, 용량, 41,003바이트 (파이썬이 뽑은 글)\n일자별 계획선과 실제선이 든 번다운 표입니다. 칸은 날짜, 남은포인트, 계획선이고,\n'용량' 시트에는 사람별 가용 시간이 들어 있습니다.`,
     summaryState: 'ready', summaryBy: 'waggle-text',
   },
   {
     id: 'att-9', filename: '스캔한-회의록.pdf', mimeType: 'application/pdf', bytes: 1_204_880,
     createdAt: '2026-08-26T00:30:00.000Z',
-    summary: '열기는 했지만 글자가 없습니다 — 스캔한 그림일 수 있습니다.',
+    summary: '열기는 했지만 글자가 없습니다. 스캔한 그림일 수 있습니다.',
     summaryState: 'unsupported', summaryBy: null,
   },
 ]
@@ -630,13 +630,13 @@ export const runDetail = {
   startedAt: '2026-08-20T18:20:00.000Z', endedAt: '2026-08-20T18:22:10.000Z', ownerName: '송찬흠',
   // `seq`·`label` 은 화면이 줄마다 그리는 칸이다 — 없으면 번호도 이름도 빈 줄이 된다.
   steps: [
-    { id: 'rs-1', seq: 1, kind: 'step', state: 'done', label: '에픽의 팀 문서·이슈 적재', detail: { input: 'epicId=ep-1', output: '팀 문서 3건 · 이슈 12건' } },
+    { id: 'rs-1', seq: 1, kind: 'step', state: 'done', label: '에픽의 팀 문서, 이슈 적재', detail: { input: 'epicId=ep-1', output: '팀 문서 3건, 이슈 12건' } },
     { id: 'rs-2', seq: 2, kind: 'fanout', state: 'done', label: '후보 만들기', detail: { input: 'maxCount=5', output: '후보 5건' } },
     { id: 'rs-3', seq: 3, kind: 'check', state: 'done', label: '이미 있는 이슈와 대조', detail: { input: '중복 검사', output: '중복 1건 제외' } },
   ],
   artifacts: [
     { id: 'ar-1', kind: 'candidate', accepted: true, payload: { title: '인용문 240자 상한', size: 2 }, grounds: [{ id: 'g-a1', kind: 'issue', refId: 'WGL-118', quote: 'WGL-118 인용문 240자 상한' }] },
-    { id: 'ar-2', kind: 'candidate', accepted: false, payload: { title: '«원문 보기» 링크', size: 3 }, grounds: [{ id: 'g-a2', kind: 'doc_section', refId: 'd-1#재개', quote: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.' }] },
+    { id: 'ar-2', kind: 'candidate', accepted: false, payload: { title: `'원문 보기' 링크`, size: 3 }, grounds: [{ id: 'g-a2', kind: 'doc_section', refId: 'd-1#재개', quote: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.' }] },
   ],
   skillVersion: null,
   terminalReason: null,
@@ -676,7 +676,7 @@ export const splitResult = {
   candidates: [
     {
       title: '인용문을 240자에서 자르고 말줄임을 붙인다',
-      description: '컨텍스트 패널의 인용문이 문단 전체로 들어와 카드가 화면을 넘긴다. 240자에서 자르고 말줄임표를 붙여 한 화면에 들어오게 한다. 자른 뒤에도 원문 대조가 가능해야 하므로 «원문 보기» 경로는 이 이슈의 범위 밖이다.',
+      description: `컨텍스트 패널의 인용문이 문단 전체로 들어와 카드가 화면을 넘긴다. 240자에서 자르고 말줄임표를 붙여 한 화면에 들어오게 한다. 자른 뒤에도 원문 대조가 가능해야 하므로 '원문 보기' 경로는 이 이슈의 범위 밖이다.`,
       dod: [
         { id: 'x-1', text: '240자를 넘는 인용문은 말줄임표로 끝난다', checked: false },
         { id: 'x-1b', text: '자른 인용문에 마우스를 올리면 전체가 보인다', checked: false },
@@ -686,10 +686,10 @@ export const splitResult = {
     },
     {
       title: '인용문에서 원본 문서로 이동한다',
-      description: '인용만 보고는 앞뒤 맥락을 알 수 없어 사람이 문서를 다시 찾는다. 인용문마다 원본 문서의 그 절로 가는 링크를 붙인다. 문서가 지워졌으면 «사라짐»으로 표시하고 링크를 걸지 않는다.',
+      description: `인용만 보고는 앞뒤 맥락을 알 수 없어 사람이 문서를 다시 찾는다. 인용문마다 원본 문서의 그 절로 가는 링크를 붙인다. 문서가 지워졌으면 '사라짐'으로 표시하고 링크를 걸지 않는다.`,
       dod: [
         { id: 'x-2', text: '인용문을 누르면 원본 문서의 해당 절이 열린다', checked: false },
-        { id: 'x-2b', text: '원본이 사라진 인용문은 «사라짐»으로 보인다', checked: false },
+        { id: 'x-2b', text: `원본이 사라진 인용문은 '사라짐'으로 보인다`, checked: false },
       ],
       size: 3, type: 'task',
       grounds: [{ id: 'g-3', kind: 'doc_section', refId: 'snap-1#s2', quote: '원본으로 가는 경로가 있어야 한다.' }],
@@ -709,14 +709,14 @@ export const subtaskSplitResult = {
         { id: 's-2', text: '자르는 위치가 글자 중간이 아니라 어절 경계다', checked: false },
       ],
       size: 2,
-      grounds: [{ id: 'g-10', kind: 'user_input', refId: 'i-1', quote: '서버·화면·마이그레이션으로 나눠 주세요.' }],
+      grounds: [{ id: 'g-10', kind: 'user_input', refId: 'i-1', quote: '서버, 화면, 마이그레이션으로 나눠 주세요.' }],
     },
     {
-      title: '잘린 인용에 말줄임과 «원문 보기»를 그린다',
-      description: '서버가 내려 준 truncated 를 받아 말줄임표와 «원문 보기» 버튼을 그린다. 누르면 근거 원문이 그 자리에서 펼쳐진다. 문서로 이동하는 것은 이미 있는 근거 칩이 한다 — 여기서는 펼치기만 한다.',
+      title: `잘린 인용에 말줄임과 '원문 보기'를 그린다`,
+      description: `서버가 내려 준 truncated 를 받아 말줄임표와 '원문 보기' 버튼을 그린다. 누르면 근거 원문이 그 자리에서 펼쳐진다. 문서로 이동하는 것은 이미 있는 근거 칩이 한다. 여기서는 펼치기만 한다.`,
       dod: [
-        { id: 's-3', text: '잘린 인용은 말줄임표로 끝나고 «원문 보기»가 붙는다', checked: false },
-        { id: 's-4', text: '«원문 보기»를 누르면 전체 인용이 펼쳐진다', checked: false },
+        { id: 's-3', text: `잘린 인용은 말줄임표로 끝나고 '원문 보기'가 붙는다`, checked: false },
+        { id: 's-4', text: `'원문 보기'를 누르면 전체 인용이 펼쳐진다`, checked: false },
       ],
       size: 3,
       grounds: [{ id: 'g-11', kind: 'issue', refId: 'i-1', quote: '인용은 원문 그대로여야 하고, 원본으로 가는 경로가 있어야 한다.' }],
@@ -733,7 +733,7 @@ export const subtaskSplitResult = {
 }
 
 export const runResult = {
-  summary: '완료 이슈 16건을 모아 초안을 썼습니다. 평가·해석은 넣지 않았습니다.',
+  summary: '완료 이슈 16건을 모아 초안을 썼습니다. 평가, 해석은 넣지 않았습니다.',
   table: [{ 키: 'WGL-088', 제목: '상태 교체 영향 미리보기' }, { 키: 'WGL-081', 제목: '레일 권한 숨김 수정' }],
   code: '## 0.9.0\n\n- 상태 교체 전 영향 미리보기\n- 레일 권한 숨김 수정',
   grounds: [{ kind: 'issue', refId: 'WGL-088' }, { kind: 'issue', refId: 'WGL-081' }],
@@ -753,7 +753,7 @@ export const codeSession = {
   currentIssue: {
     id: 'i-1', key: 'WGL-142', title: '색인 저하 상태를 화면이 말하게', statusId: 'st-2', epicId: 'ep-1',
     dod: [
-      { id: 'd1', text: '인덱스가 «저하»여도 문자열 검색이 동작한다', checked: false },
+      { id: 'd1', text: `인덱스가 '저하'여도 문자열 검색이 동작한다`, checked: false },
       { id: 'd2', text: '색인 실패 시 원인이 화면에 남는다', checked: false },
       { id: 'd3', text: '상한을 넘으면 잘린 사실을 알린다', checked: false },
       { id: 'd4', text: '팀 문서 컨벤션과 어긋나지 않는다', checked: false },
@@ -774,7 +774,7 @@ export const codeDodCheck = {
   payload: {
     issueId: 'i-1', issueKey: 'WGL-142', issueTitle: '색인 저하 상태를 화면이 말하게',
     items: [
-      { id: 'd1', verdict: 'met', text: '인덱스가 «저하»여도 문자열 검색이 동작한다', why: 'test:e2e «degraded search» 통과했습니다' },
+      { id: 'd1', verdict: 'met', text: `인덱스가 '저하'여도 문자열 검색이 동작한다`, why: `test:e2e 'degraded search' 통과했습니다` },
       { id: 'd2', verdict: 'met', text: '색인 실패 시 원인이 화면에 남는다', why: 'code-session.tsx:1028 에 실패 문구를 넣었습니다' },
       { id: 'd3', verdict: 'unmet', text: '상한을 넘으면 잘린 사실을 알린다', why: '서버는 truncated 를 주는데 화면이 읽지 않습니다' },
       { id: 'd4', verdict: 'unknown', text: '팀 문서 컨벤션과 어긋나지 않는다', why: '컨벤션 문서가 맥락에 없습니다' },
@@ -790,7 +790,7 @@ export const codeIssueComment = {
   id: 'ca-4', kind: 'issue_comment', accepted: false, grounds: [],
   payload: {
     issueId: 'i-1', issueKey: 'WGL-142', issueTitle: '색인 저하 상태를 화면이 말하게',
-    body: '저하 상태에서 문자열 검색으로 내려가게 했습니다. 심볼 검색은 여전히 막힙니다 — 색인이 없으면 답할 수 있는 질문이 아니라서, 화면에서 아예 비활성으로 두었습니다.\n\n상한을 넘겨 잘린 경우는 아직 화면이 말하지 않습니다. 서버는 truncated 를 주고 있어서 붙이기만 하면 됩니다.',
+    body: '저하 상태에서 문자열 검색으로 내려가게 했습니다. 심볼 검색은 여전히 막힙니다. 색인이 없으면 답할 수 있는 질문이 아니라서, 화면에서 아예 비활성으로 두었습니다.\n\n상한을 넘겨 잘린 경우는 아직 화면이 말하지 않습니다. 서버는 truncated 를 주고 있어서 붙이기만 하면 됩니다.',
   },
 }
 
@@ -801,7 +801,7 @@ export const codeIssueTransition = {
     issueId: 'i-1', issueKey: 'WGL-142', issueTitle: '색인 저하 상태를 화면이 말하게',
     fromStatusId: 'st-2', fromName: '진행 중',
     toStatusId: 'st-3', toName: '리뷰',
-    why: 'typecheck·test:e2e 가 통과했고 완료 조건 4개 중 2개가 켜졌습니다 — 남은 둘은 리뷰에서 볼 것들입니다.',
+    why: 'typecheck, test:e2e 가 통과했고 완료 조건 4개 중 2개가 켜졌습니다. 남은 둘은 리뷰에서 볼 것들입니다.',
   },
 }
 
@@ -816,8 +816,8 @@ const ANSWER_1 = [
   '',
   'README를 읽어보니 최신 상태와 맞지 않는 곳이 몇 군데 있습니다.',
   '',
-  '- **에픽 상태 표** — Epic 1–9만 ✅이고 10–13이 `v1.x`로 되어 있지만, AGENTS.md에 따르면 Epic 14(스킬 레일)·12(코딩 에이전트)·18(Jira 패리티 2차)이 완료됐습니다.',
-  '- **검증 섹션** — "247개 단언 / 9 스위트"로 되어 있지만, AGENTS.md는 "16/16 스위트, 326 단언"이라고 적고 있습니다.',
+  '- **에픽 상태 표**: Epic 1–9만 ✅이고 10–13이 `v1.x`로 되어 있지만, AGENTS.md에 따르면 Epic 14(스킬 레일), 12(코딩 에이전트), 18(Jira 패리티 2차)이 완료됐습니다.',
+  '- **검증 섹션**: "247개 단언 / 9 스위트"로 되어 있지만, AGENTS.md는 "16/16 스위트, 326 단언"이라고 적고 있습니다.',
   '',
   '## 고칠 곳',
   '',
@@ -851,7 +851,7 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "개발팀용 AI 통합 플랫폼 — 팀이 승인한 문서만 유통하는 팀 컨텍스트 유통망.",
+            text: "개발팀용 AI 통합 플랫폼: 팀이 승인한 문서만 유통하는 팀 컨텍스트 유통망.",
             no: 3
       },
       {
@@ -881,7 +881,7 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "| 1 프로젝트·팀 문서 유통망 | FR-1·2·5 | 완료 |",
+            text: "| 1 프로젝트, 팀 문서 유통망 | FR-1, 2, 5 | 완료 |",
             no: 9
       },
       {
@@ -901,7 +901,7 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "| 5 캘린더·회의 연동 | FR-11·12 | 완료 |",
+            text: "| 5 캘린더, 회의 연동 | FR-11, 12 | 완료 |",
             no: 13
       },
       {
@@ -911,12 +911,12 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "| 7 AI 분해·추정 | FR-7·8 | 완료 |",
+            text: "| 7 AI 분해, 추정 | FR-7, 8 | 완료 |",
             no: 15
       },
       {
             kind: "same",
-            text: "| 8 비개발자 워크스페이스 | FR-18·19 | 완료 |",
+            text: "| 8 비개발자 워크스페이스 | FR-18, 19 | 완료 |",
             no: 16
       },
       {
@@ -926,12 +926,12 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "| 10-13 | FR-9·10·13 | v1.x |",
+            text: "| 10-13 | FR-9, 10, 13 | v1.x |",
             no: 18
       },
       {
             kind: "add",
-            text: "| 14 스킬 레일 · 12 코딩 에이전트 | FR-26·37 | 완료 |",
+            text: "| 14 스킬 레일, 12 코딩 에이전트 | FR-26, 37 | 완료 |",
             no: 19
       },
       {
@@ -951,7 +951,7 @@ export const codeEdit = {
       },
       {
             kind: "same",
-            text: "AI를 꺼도 문서 유통망·보드·번들·캘린더·MCP 배포는 그대로 동작한다.",
+            text: "AI를 꺼도 문서 유통망, 보드, 번들, 캘린더, MCP 배포는 그대로 동작한다.",
             no: 23
       },
       {
@@ -1026,7 +1026,7 @@ export const codeEdit = {
       },
       {
             kind: "del",
-            text: "- DesktopBridge 타입이 두 곳에 있다 — 계약 패키지로 합쳐야 한다.",
+            text: "- DesktopBridge 타입이 두 곳에 있다. 계약 패키지로 합쳐야 한다.",
             no: 36
       },
       {
@@ -1074,7 +1074,7 @@ export const codeProgress = { path: '.waggle/PROGRESS.md', content: '', hasProgr
 /** 인계 초안(R-143) — 서버가 기록에서 지은 글 그대로다(`code-session/handoff.ts`). */
 export const codeHandoff = {
   text: [
-    '## 인계 — 컨텍스트 패널 근거 인용',
+    '## 인계: 컨텍스트 패널 근거 인용',
     '',
     '**요청한 것**',
     '1. 컨텍스트 패널에 근거 인용문을 한 줄로 보여 줘',
@@ -1088,7 +1088,7 @@ export const codeHandoff = {
     '- `pnpm --filter @waggle/ui typecheck` → 종료 코드 0',
     '',
     '**남은 것**',
-    '- 아직 반영하지 않은 변경 — `packages/ui/e2e/code-session.spec.ts`',
+    '- 아직 반영하지 않은 변경: `packages/ui/e2e/code-session.spec.ts`',
   ].join('\n'),
   issue: { id: 'i-1', key: 'WGL-118', title: '세션 컨텍스트 패널 근거 인용 표시' },
 }
@@ -1127,7 +1127,7 @@ export const docRun = {
         '  - 그 뒤 이슈 5건이 이 칸에서 이틀 이상 머물렀습니다.',
         '- 스프린트 중 추가된 8포인트는 전부 한 에픽에서 왔습니다.',
         '',
-        '> 다음 스프린트에서는 «검토» 담당을 미리 정해 두는 것을 제안합니다.',
+        `> 다음 스프린트에서는 '검토' 담당을 미리 정해 두는 것을 제안합니다.`,
       ].join('\n'),
       code: "rows = issues.filter(i => i.sprint == 24)\nprint(sum(r.size for r in rows))",
     },
@@ -1169,9 +1169,9 @@ export const standup = {
     { issueKey: 'WGL-97', title: '첨부 요약 재시도', note: '기한이 2일 지났습니다' },
   ],
   text: [
-    '어제 한 일', '- 끝냄 WGL-112 검색 결과 줄 세우기', '- 진행 WGL-118 세션 컨텍스트 패널 근거 인용 표시 — 코딩 세션 요청 4번', '- 머지 WGL-112 검색 결과 줄 세우기 — PR #214', '',
-    '오늘 할 일', '- WGL-118 세션 컨텍스트 패널 근거 인용 표시 — 진행 중', '- WGL-121 근거 칩 낭독 이름 — 할 일', '',
-    '막힌 것', '- WGL-97 첨부 요약 재시도 — 기한이 2일 지났습니다',
+    '어제 한 일', '- 끝냄 WGL-112 검색 결과 줄 세우기', '- 진행 WGL-118 세션 컨텍스트 패널 근거 인용 표시: 코딩 세션 요청 4번', '- 머지 WGL-112 검색 결과 줄 세우기: PR #214', '',
+    '오늘 할 일', '- WGL-118 세션 컨텍스트 패널 근거 인용 표시: 진행 중', '- WGL-121 근거 칩 낭독 이름: 할 일', '',
+    '막힌 것', '- WGL-97 첨부 요약 재시도: 기한이 2일 지났습니다',
   ].join('\n'),
   channels: [{ id: 'mc-1', name: '#dev-waggle', provider: 'slack' }],
 }
@@ -1208,7 +1208,7 @@ export const messengerChannels = [
   {
     id: 'mc-2', provider: 'teams', name: '개발 › 일반', urlHint: 'prod-12.koreacentral.logic.azure.com/****a1b2',
     events: ['issue.transitioned'], enabled: true,
-    lastOkAt: null, lastError: '채팅방의 웹훅을 찾지 못했습니다 (HTTP 404) — 주소가 바뀌었거나 지워졌습니다.', createdAt: '2026-11-09T05:30:00.000Z',
+    lastOkAt: null, lastError: '채팅방의 웹훅을 찾지 못했습니다 (HTTP 404): 주소가 바뀌었거나 지워졌습니다.', createdAt: '2026-11-09T05:30:00.000Z',
   },
 ]
 
@@ -1219,7 +1219,7 @@ export const projectConventions = {
     { id: 'cv-2', rule: '에러 메시지는 한국어로 쓴다', source: 'correction', createdBy: { id: 'u-2', name: '박팀장' }, createdAt: '2026-11-08T06:40:00.000Z' },
   ],
   candidates: [
-    { id: 'cc-9', rule: '상태 이름을 코드에 적지 않는다 — 프로젝트 설정에서 읽는다', sessions: 3, proposedBy: { id: 'u-1', name: '김지원' }, proposedAt: '2026-11-10T05:20:00.000Z' },
+    { id: 'cc-9', rule: '상태 이름을 코드에 적지 않는다. 프로젝트 설정에서 읽는다', sessions: 3, proposedBy: { id: 'u-1', name: '김지원' }, proposedAt: '2026-11-10T05:20:00.000Z' },
   ],
   canEdit: true,
 }
@@ -1235,7 +1235,7 @@ export const myConventionCandidates = [
     createdAt: '2026-11-09T04:30:05.000Z', proposedAt: null,
   },
   {
-    id: 'cc-9', rule: '상태 이름을 코드에 적지 않는다 — 프로젝트 설정에서 읽는다', state: 'proposed', sessions: 3,
+    id: 'cc-9', rule: '상태 이름을 코드에 적지 않는다. 프로젝트 설정에서 읽는다', state: 'proposed', sessions: 3,
     evidence: [], createdAt: '2026-11-07T02:00:00.000Z', proposedAt: '2026-11-10T05:20:00.000Z',
   },
 ]
@@ -1251,7 +1251,7 @@ export const repoConnections = [
     id: 'repo-2', provider: 'gitlab', baseUrl: 'https://gitlab.사내', repo: 'platform/infra/deploy', defaultBranch: 'master',
     onOpen: { kind: 'auto' }, onMerge: { kind: 'off' },
     syncState: 'idle', syncedAt: '2026-08-19T09:00:00.000Z',
-    lastError: '저장소가 토큰을 받아 주지 않았습니다(401) — 토큰을 확인하세요.',
+    lastError: '저장소가 토큰을 받아 주지 않았습니다(401): 토큰을 확인하세요.',
     hookPath: '/api/hooks/repo/preview-hook-2', hookSeenAt: null, createdAt: '2026-08-12T01:00:00.000Z',
   },
 ]
@@ -1267,10 +1267,10 @@ export const issueCodeRefs = {
       // 팀 문서에 비춰 본 결과 — 지적마다 근거(팀 문서의 절)가 붙는다
       review: {
         runId: 'run-review-1', at: '2026-08-21T03:20:00.000Z', headSha: 'sha-131', outdated: false,
-        summary: '실패 문구는 «세션 재개 규칙» 의 근거 표기와 어긋나는 곳이 한 군데 있습니다.',
+        summary: `실패 문구는 '세션 재개 규칙'의 근거 표기와 어긋나는 곳이 한 군데 있습니다.`,
         findings: [{
           path: 'packages/ui/src/screens/entry.tsx', line: 42, severity: 'must',
-          comment: '근거 없이 이어 붙인 문구입니다 — 문서는 근거 없이 이어붙이지 않는다고 적고 있습니다.',
+          comment: '근거 없이 이어 붙인 문구입니다. 문서는 근거 없이 이어붙이지 않는다고 적고 있습니다.',
           grounds: [{ id: 'pg-1', kind: 'doc_section', refId: 'ds-1#s1', quote: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.', label: '세션 재개 규칙 › 재개 규칙' }],
         }],
         dropped: 1, reason: null, partial: false, skipped: [],
@@ -1280,7 +1280,7 @@ export const issueCodeRefs = {
       id: 'ref-2', kind: 'change', provider: 'github', label: 'PR #128', title: 'WGL-142 로그인 폼 검증 추가',
       url: 'https://github.com/acme/waggle-app/pull/128', state: 'merged', draft: false, checks: 'success',
       branch: 'feature/wgl-142-login', author: 'kim', at: '2026-08-20T08:40:00.000Z', via: 'title',
-      moveNote: '«완료» 로 옮기지 못했습니다 — 같은 이슈의 다른 PR 이 아직 열려 있습니다.', review: null,
+      moveNote: `'완료'로 옮기지 못했습니다. 같은 이슈의 다른 PR 이 아직 열려 있습니다.`, review: null,
     },
     {
       id: 'ref-3', kind: 'branch', provider: 'github', label: 'feature/wgl-142-login', title: 'feature/wgl-142-login',
@@ -1373,7 +1373,7 @@ export const boardConfig = {
 }
 
 export const components = [
-  { id: 'cp-1', name: '세션', descript: '코딩·문서 세션 전반', defaultAssignee: 'u-1' },
+  { id: 'cp-1', name: '세션', descript: '코딩, 문서 세션 전반', defaultAssignee: 'u-1' },
   { id: 'cp-2', name: '보드', descript: '보드와 백로그', defaultAssignee: null },
 ]
 

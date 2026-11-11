@@ -16,7 +16,7 @@ import { canSee } from '../src/modules/skill/skill-access.ts'
 test('개인 스킬은 주인만 본다', () => {
   const mine = { ownerId: '주인', published: false }
   assert.equal(canSee(mine, '주인'), true)
-  assert.equal(canSee(mine, '남'), false, 'id 만 알면 열리면 안 된다 — 단계·프롬프트·본문·딸린 파일이 새어 나간다')
+  assert.equal(canSee(mine, '남'), false, 'id 만 알면 열리면 안 된다. 단계, 프롬프트, 본문, 딸린 파일이 새어 나간다')
 })
 
 test('공통 스킬은 누구나 본다', () => {

@@ -13,7 +13,7 @@ test('이름은 도구 이름이 되므로 좁다', () => {
 
 test('방식마다 채워야 할 칸이 다르다', () => {
   assert.equal(McpServerInput.safeParse(http).success, true)
-  assert.equal(McpServerInput.safeParse({ ...http, url: 'ftp://x/y' }).success, false, 'http·https 만')
+  assert.equal(McpServerInput.safeParse({ ...http, url: 'ftp://x/y' }).success, false, 'http, https 만')
   assert.equal(McpServerInput.safeParse({ name: 'w', transport: 'http' }).success, false, '주소 없음')
   assert.equal(McpServerInput.safeParse({ ...http, command: 'npx' }).success, false, 'http 에 명령')
   assert.equal(McpServerInput.safeParse({ name: 'w', transport: 'stdio', command: 'npx', args: ['-y', 'x'] }).success, true)

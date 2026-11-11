@@ -77,7 +77,7 @@ const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'doc.review_requested': '검토 요청',
   'doc.review_withdrawn': '검토 요청 취소',
   'doc.approved': '문서 승인',
-  'doc.rejected': '문서 반려 — 사유 있음',
+  'doc.rejected': '문서 반려: 사유 있음',
   'doc.deleted': '문서 지움',
   'doc.revision_discarded': '수정본 버림',
   'skill.published': '스킬 배포',
@@ -149,7 +149,7 @@ const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'repo.updated': '코드 저장소 설정 바꿈',
   'repo.disconnected': '코드 저장소 연결 해제',
   'repo.issue_moved': '코드 저장소가 상태 옮김',
-  'repo.ref_unlinked': '브랜치·커밋·PR 연결 끊음',
+  'repo.ref_unlinked': '브랜치, 커밋, PR 연결 끊음',
   'grant.created': '로컬 폴더 승인',
   'grant.updated': '로컬 폴더 권한 바꿈',
   'grant.revoked': '로컬 폴더 승인 철회',
@@ -179,7 +179,7 @@ function when(iso: string): string {
 /** 실행 한 건의 이름 — «종류 · 대상». 대상을 모르면 종류만(지어내지 않는다). */
 function runName(kind: string, originTitle: string | null | undefined): string {
   const label = RUN_KIND_LABEL[kind] ?? kind
-  return originTitle ? `${label} · ${originTitle}` : label
+  return originTitle ? `${label}, ${originTitle}` : label
 }
 
 /** 모르는 이름(목록에서 빠진 옛 기록)은 **원문 그대로** 둔다 — 이름표를 지어내지 않는다. */
@@ -250,7 +250,7 @@ export function Trace() {
     return () => { alive = false }
   }, [view, actor, action, period])
 
-  const nameOf = (id: string | null) => members.find((m) => m.id === id)?.name ?? '—'
+  const nameOf = (id: string | null) => members.find((m) => m.id === id)?.name ?? '-'
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -328,7 +328,7 @@ export function Trace() {
                             {a.actorKind === 'automation' && <span className="ml-1.5 rounded-sm bg-warning-surface px-1.5 py-0.5 text-label text-warning">자동화</span>}
                           </td>
                           <td className="px-2 py-1.5 text-foreground">{auditActionLabel(a.action)}</td>
-                          <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{a.targetKind} · {a.targetId.slice(-6)}</td>
+                          <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{a.targetKind}, {a.targetId.slice(-6)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -359,7 +359,7 @@ export function Trace() {
                             {runName(r.kind, r.originTitle)}
                           </span>
                           <span id={`run-${r.id}-meta`} className="font-mono text-mono-sm text-ink-secondary">
-                            {when(r.startedAt)}{' · '}{RUN_STATE_LABEL[r.state] ?? r.state}
+                            {when(r.startedAt)}{', '}{RUN_STATE_LABEL[r.state] ?? r.state}
                           </span>
                         </button>
                       </li>
@@ -420,8 +420,8 @@ function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: s
         <h2 className="m-0 text-body font-semibold text-foreground">{runName(run.kind, originTitle)}</h2>
         <span className="font-mono text-mono-sm text-ink-secondary">
           {when(run.startedAt)}
-          {' · '}{nameOf(run.actorId)}
-          {seconds ? ` · ${seconds}초` : ''}
+          {', '}{nameOf(run.actorId)}
+          {seconds ? `, ${seconds}초` : ''}
         </span>
       </div>
       {/* 끝난 까닭 — 기록 이름(`llm_format` 등)은 사람 말로, 이미 사람 말인 것은 그대로(contracts `RUN_REASON_LABEL`). */}
@@ -489,7 +489,7 @@ function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: s
         {run.skillVersion
           ? (
             <p className="m-0 text-body-sm text-foreground">
-              {run.skillVersion.skill.name} · v{run.skillVersion.seq}
+              {run.skillVersion.skill.name}, v{run.skillVersion.seq}
             </p>
           )
           : <p className="m-0 text-body-sm text-ink-secondary">스킬을 거치지 않은 실행입니다.</p>}
@@ -568,7 +568,7 @@ function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: s
 function GroundCompareView({ ground, onClose }: { ground: GroundCompare; onClose: () => void }) {
   const titleId = useId()
   const heading = ground.then?.heading ?? ground.now?.heading ?? null
-  const title = ground.docTitle ? (heading ? `${ground.docTitle} · ${heading}` : ground.docTitle) : (ground.quote || ground.refId)
+  const title = ground.docTitle ? (heading ? `${ground.docTitle}, ${heading}` : ground.docTitle) : (ground.quote || ground.refId)
   const nowEmpty = ground.nowMissing === 'section' ? '지금 승인본에는 이 절이 없습니다.' : '지금은 승인본이 없습니다.'
   return (
     <section aria-labelledby={titleId} className="mt-2 rounded-lg border border-line bg-panel p-3">
@@ -665,7 +665,7 @@ function GroundImage({ groundId, label, onClose }: { groundId: string; label: st
 
       {meta?.attachmentGone && (
         <p className="m-0 mt-2 rounded-md bg-warning-surface px-2 py-1 text-label text-warning">
-          원본 첨부는 삭제되었습니다 — 근거로 보관된 그림입니다.
+          원본 첨부는 삭제되었습니다. 근거로 보관된 그림입니다.
         </p>
       )}
 

@@ -33,13 +33,13 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = { name: '기본' }
 
 export const StartNoFolder: Story = {
-  name: '시작 화면 — 작업 폴더 없음',
+  name: '시작 화면: 작업 폴더 없음',
   // 세션이 하나도 없으면 시작 화면이 바로 선다. 폴더를 고르기 전에는 «보내기» 가 꺼져 있다.
   beforeEach: () => mock(route('GET /api/sessions', [])),
 }
 
 export const StartFolderPrefilled: Story = {
-  name: '시작 화면 — 앞 세션 폴더가 미리 채워짐',
+  name: '시작 화면: 앞 세션 폴더가 미리 채워짐',
   // 같은 에픽의 앞 세션(닫힌 것)에 걸려 있던 폴더를 제안으로 채운다 — 열린 세션이 없어 «새 세션» 을 눌러 들어간다
   beforeEach: () => mock(route('GET /api/sessions', [f.sessions[2]])),
   play: async ({ canvasElement }) => {
@@ -48,19 +48,19 @@ export const StartFolderPrefilled: Story = {
 }
 
 export const StartInApp: Story = {
-  name: '시작 화면 — 앱에서 (폴더 선택 단추)',
+  name: '시작 화면: 앱에서 (폴더 선택 단추)',
   // 앱에서는 경로를 적지 않는다 — «폴더 선택» 이 OS 의 폴더 고르기 창을 띄운다(여기서는 정해 둔 경로가 온다)
   beforeEach: () => { asDesktop(); mock(route('GET /api/sessions', [])) },
 }
 
 export const SessionWithoutFolder: Story = {
-  name: '폴더 없는 세션 — 띠와 «작업 폴더 없음» 칩',
+  name: `폴더 없는 세션: 띠와 '작업 폴더 없음' 칩`,
   // 머리줄에 경고 칩, 입력 위에 고르는 띠. 고르기 전에는 «보내기» 가 꺼져 있다.
   beforeEach: () => openSession({ empty: true, grants: [] }),
 }
 
 export const SessionWithoutFolderInApp: Story = {
-  name: '폴더 없는 세션 — 앱에서',
+  name: '폴더 없는 세션: 앱에서',
   beforeEach: () => { asDesktop(); openSession({ empty: true, grants: [] }) },
 }
 

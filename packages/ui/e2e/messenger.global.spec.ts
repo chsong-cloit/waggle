@@ -71,7 +71,7 @@ async function openSection(page: Page) {
 test.describe('채팅방으로 보내기', () => {
   test('채팅방을 걸고 시험 메시지를 보낸다 — 주소는 다시 보이지 않고, 보낼 일을 고르면 바로 저장된다. 이슈가 생기면 채팅방에 올라가고, 멈추면 가지 않는다. 연결 해제는 한 번 더 묻는다 (project-settings §11)', async ({ page, api, tag }) => {
     const section = await openSection(page)
-    await expect(section.getByText('Slack · Teams 채팅방의 수신 웹훅 주소를 걸면, 고른 일이 생길 때 그 방에 한 줄이 올라갑니다. 이슈의 키 · 제목 · 상태만 나갑니다.', { exact: true })).toBeVisible()
+    await expect(section.getByText('Slack, Teams 채팅방의 수신 웹훅 주소를 걸면, 고른 일이 생길 때 그 방에 한 줄이 올라갑니다. 이슈의 키, 제목, 상태만 나갑니다.', { exact: true })).toBeVisible()
     await expect(section.getByText('연결된 채팅방이 없습니다.', { exact: true })).toBeVisible()
 
     // 연결 — 이름과 주소가 있어야 «연결» 이 눌린다. 보낼 일은 «생겼을 때 · 완료됐을 때» 가 미리 켜져 있다
@@ -91,7 +91,7 @@ test.describe('채팅방으로 보내기', () => {
     await expect(urlField).toHaveAttribute('type', 'password')
     await urlField.fill(`${roomBase}${path}`)
     await connect.click()
-    await expectAnnounced(page, `«${name}» 을 연결했습니다. «시험 메시지 보내기» 로 확인하세요.`)
+    await expectAnnounced(page, `'${name}'을 연결했습니다. '시험 메시지 보내기'로 확인하세요.`)
     await expect(form).toHaveCount(0)
 
     const row = section.getByRole('list', { name: '연결된 채팅방' }).getByRole('listitem').filter({ hasText: name })
@@ -102,7 +102,7 @@ test.describe('채팅방으로 보내기', () => {
 
     // 시험 메시지 — 채팅방이 받는다
     await row.getByRole('button', { name: '시험 메시지 보내기', exact: true }).click()
-    await expectAnnounced(page, '시험 메시지를 보냈습니다 — 채팅방을 확인하세요.')
+    await expectAnnounced(page, '시험 메시지를 보냈습니다. 채팅방을 확인하세요.')
     expect(got.some((g) => g.path === path && String(g.body?.text).includes('Waggle 연결 시험'))).toBe(true)
     await expect(row.getByText(/^마지막으로 보낸 때 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)).toBeVisible()
 
@@ -133,7 +133,7 @@ test.describe('채팅방으로 보내기', () => {
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: '연결 해제', exact: true }).click()
     await row.getByRole('button', { name: '해제', exact: true }).click()
-    await expectAnnounced(page, `«${name}» 연결을 해제했습니다.`)
+    await expectAnnounced(page, `'${name}' 연결을 해제했습니다.`)
     await expect(section.getByText('연결된 채팅방이 없습니다.', { exact: true })).toBeVisible()
   })
 
@@ -149,15 +149,15 @@ test.describe('채팅방으로 보내기', () => {
     const said = `오늘은 채팅방 연동을 마무리합니다 ${tag}`
     await box.fill(said)
     // 채팅방이 하나면 그 이름이 단추에 선다 — 어디로 가는지를 누르기 전에 안다
-    await card.getByRole('button', { name: `«${name}» 에 보내기`, exact: true }).click()
-    await expect(card.getByRole('status').filter({ hasText: `«${name}» 에 보냈습니다.` })).toBeVisible()
+    await card.getByRole('button', { name: `'${name}'에 보내기`, exact: true }).click()
+    await expect(card.getByRole('status').filter({ hasText: `'${name}'에 보냈습니다.` })).toBeVisible()
     const arrived = got.find((g) => g.path === path)
     expect(String(arrived?.body?.text)).toContain(said)
-    expect(String(arrived?.body?.text)).toMatch(/님의 스탠드업 — \d{4}-\d{2}-\d{2}/)
+    expect(String(arrived?.body?.text)).toMatch(/님의 스탠드업 \(\d{4}-\d{2}-\d{2}\)/)
 
     // 빈 글은 보내지 못한다
     await box.fill('   ')
-    await expect(card.getByRole('button', { name: `«${name}» 에 보내기`, exact: true })).toBeDisabled()
+    await expect(card.getByRole('button', { name: `'${name}'에 보내기`, exact: true })).toBeDisabled()
   })
 
   test('걸 수 없는 주소는 사유와 함께 막히고 적던 칸이 남는다 — 받지 않는 채팅방은 시험 메시지가 사유를 말하고 줄에 남긴다. 주소를 바꾸면 다시 보내진다 (project-settings §11 · §5 오류)', async ({ page, tag }) => {
@@ -165,7 +165,7 @@ test.describe('채팅방으로 보내기', () => {
     await section.getByRole('button', { name: '채팅방 연결', exact: true }).click()
     const form = section.getByRole('form', { name: '채팅방 연결' })
     await form.getByLabel('메신저', { exact: true }).selectOption('teams')
-    await expect(form.getByText(/^Teams 채널의 «워크플로» 에서/)).toBeVisible()
+    await expect(form.getByText(/^Teams 채널의 '워크플로'에서/)).toBeVisible()
     const name = `개발 ${tag}`
     await form.getByLabel('채팅방 이름', { exact: true }).fill(name)
     const urlField = form.getByLabel('수신 웹훅 주소', { exact: true })
@@ -176,12 +176,12 @@ test.describe('채팅방으로 보내기', () => {
     await expect(form.getByLabel('채팅방 이름', { exact: true })).toHaveValue(name)
     await urlField.fill(`${roomBase}/down/${tag}`)
     await form.getByRole('button', { name: '연결', exact: true }).click()
-    await expectAnnounced(page, `«${name}» 을 연결했습니다. «시험 메시지 보내기» 로 확인하세요.`)
+    await expectAnnounced(page, `'${name}'을 연결했습니다. '시험 메시지 보내기'로 확인하세요.`)
 
     const row = section.getByRole('list', { name: '연결된 채팅방' }).getByRole('listitem').filter({ hasText: name })
     await expect(row).toContainText('Teams')
     await row.getByRole('button', { name: '시험 메시지 보내기', exact: true }).click()
-    const reason = '채팅방의 웹훅을 찾지 못했습니다 (HTTP 404) — 주소가 바뀌었거나 지워졌습니다.'
+    const reason = '채팅방의 웹훅을 찾지 못했습니다 (HTTP 404): 주소가 바뀌었거나 지워졌습니다.'
     await expect(section.getByRole('alert').filter({ hasText: reason })).toBeVisible()
     // 사유가 줄에도 남는다 — 화면을 다시 열어도 보인다
     await expect(row.getByText(reason, { exact: true })).toBeVisible()
@@ -197,7 +197,7 @@ test.describe('채팅방으로 보내기', () => {
     await expect(row.getByText(reason, { exact: true })).toHaveCount(0)
     await expect(row).toContainText('/****5577')
     await row.getByRole('button', { name: '시험 메시지 보내기', exact: true }).click()
-    await expectAnnounced(page, '시험 메시지를 보냈습니다 — 채팅방을 확인하세요.')
+    await expectAnnounced(page, '시험 메시지를 보냈습니다. 채팅방을 확인하세요.')
     expect(got.some((g) => g.path === path && g.body?.attachments?.[0]?.contentType === 'application/vnd.microsoft.card.adaptive')).toBe(true)
   })
 })

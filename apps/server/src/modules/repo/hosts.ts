@@ -8,6 +8,6 @@ const HOSTS: Record<RepoProvider, RepoHost> = { github, gitlab }
 
 export function hostFor(provider: string): RepoHost {
   const host = HOSTS[provider as RepoProvider]
-  if (!host) throw new Error(`모르는 코드 저장소 호스트입니다 — ${provider}`)
+  if (!host) throw new Error(`모르는 코드 저장소 호스트입니다. ${provider}`)
   return host
 }

@@ -119,7 +119,7 @@ export class LlmKeyService {
     }
     const key = decrypt(user.llmApiKey)
     // 못 읽는 키를 「등록됨」으로 보여 주면 사람은 멀쩡한 줄 알고 그냥 지나간다.
-    if (key === null) return { source: 'custom', value: null, masked: '읽을 수 없음 — 다시 등록해 주세요' }
+    if (key === null) return { source: 'custom', value: null, masked: '읽을 수 없음: 다시 등록해 주세요' }
     return { source: 'custom', value: null, masked: `${'•'.repeat(Math.max(0, key.length - 4))}${key.slice(-4)}` }
   }
 

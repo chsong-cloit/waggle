@@ -54,9 +54,9 @@ test('가져오기에서 «공통으로 (전원에게 배포)» 를 고르면 �
     const dry = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/skills/import')
     await d.getByRole('button', { name: '미리 보기', exact: true }).click()
     expect((await dry).postDataJSON().scope).toBe('common')
-    await expect(d.getByText('붙여넣기 — 새로 1개 · 새 버전 0개 · 건너뜀 0개', { exact: true })).toBeVisible()
+    await expect(d.getByText('붙여넣기: 새로 1개, 새 버전 0개, 건너뜀 0개', { exact: true })).toBeVisible()
     await d.getByRole('button', { name: '가져오기', exact: true }).click()
-    await expect(d.getByText('새로 1개 · 새 버전 0개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
+    await expect(d.getByText('새로 1개, 새 버전 0개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
 
     const [made] = await ownedSkillsNamed(api.admin, name)
     expect(made).toBeTruthy()

@@ -223,8 +223,8 @@ export function Backlog() {
       setPicked(new Set())
       await load()
       setNote(r.skipped.length === 0
-        ? { tone: 'ok', text: `${r.succeeded.length}건을 «${where}»${josa(where, '으로/로')} 옮겼습니다.` }
-        : { tone: 'bad', text: r.skipped.map((s) => `${s.key} — ${s.reason}`).join(' / ') })
+        ? { tone: 'ok', text: `${r.succeeded.length}건을 '${where}'${josa(where, '으로/로')} 옮겼습니다.` }
+        : { tone: 'bad', text: r.skipped.map((s) => `${s.key}: ${s.reason}`).join(' / ') })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) })
     }
@@ -246,14 +246,14 @@ export function Backlog() {
       )
       setPicked(new Set())
       await load()
-      const done = `${r.succeeded.length}건의 ${axisLabel}${josa(axisLabel, '을/를')} «${valueLabel}»${josa(valueLabel, '으로/로')} 바꿨습니다.`
+      const done = `${r.succeeded.length}건의 ${axisLabel}${josa(axisLabel, '을/를')} '${valueLabel}'${josa(valueLabel, '으로/로')} 바꿨습니다.`
       const why = r.skipped.map((x) => `${x.key} ${x.reason}`).join(' / ')
       // 한 건도 못 바꿨으면 «0건 바꿨습니다»로 시작하지 않는다 — 안 된 이유가 먼저다
       setNote(r.skipped.length === 0
         ? { tone: 'ok', text: done }
         : r.succeeded.length === 0
-          ? { tone: 'bad', text: `바꾸지 못했습니다 — ${why}` }
-          : { tone: 'bad', text: `${done} ${r.skipped.length}건은 안 됐습니다 — ${why}` })
+          ? { tone: 'bad', text: `바꾸지 못했습니다. ${why}` }
+          : { tone: 'bad', text: `${done} ${r.skipped.length}건은 안 됐습니다. ${why}` })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) })
     }
@@ -276,7 +276,7 @@ export function Backlog() {
       await api.post('/api/backlog/reorder', { items: next.map((r, i) => ({ id: r.id, order: i + 1 })) })
     } catch (e) {
       setRowsOf(gid, rows)
-      setNote({ tone: 'bad', text: `순서를 저장하지 못했습니다 — ${errorText(e)}` })
+      setNote({ tone: 'bad', text: `순서를 저장하지 못했습니다. ${errorText(e)}` })
     }
   }
 
@@ -296,7 +296,7 @@ export function Backlog() {
       const r = await api.delete<{ movedToBacklog: number }>(`/api/sprints/${sprint.id}`)
       setConfirmDelete(null)
       await load()
-      setNote({ tone: 'ok', text: `«${sprint.name}»${josa(sprint.name, '을/를')} 지웠습니다. 담겨 있던 ${r.movedToBacklog}건은 백로그로 돌아갔습니다.` })
+      setNote({ tone: 'ok', text: `'${sprint.name}'${josa(sprint.name, '을/를')} 지웠습니다. 담겨 있던 ${r.movedToBacklog}건은 백로그로 돌아갔습니다.` })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) })
     }
@@ -403,7 +403,7 @@ export function Backlog() {
                 )}
 
                 <span className="font-mono text-mono-sm text-ink-secondary">
-                  {g.rows.length}건{size > 0 ? ` · 크기 ${size}` : ''}{!isBacklog && done > 0 ? ` · 완료 ${done}` : ''}
+                  {g.rows.length}건{size > 0 ? `, 크기 ${size}` : ''}{!isBacklog && done > 0 ? `, 완료 ${done}` : ''}
                 </span>
                 {unsized > 0 && (
                   <span className="text-label text-ink-secondary">크기 미입력 {unsized}건</span>
@@ -435,7 +435,7 @@ export function Backlog() {
                         </span>
                       )}
                       <button
-                        onClick={() => void act(`/api/sprints/${g.sprint!.id}/start`, `«${g.sprint!.name}»${josa(g.sprint!.name, '을/를')} 시작했습니다.`)}
+                        onClick={() => void act(`/api/sprints/${g.sprint!.id}/start`, `'${g.sprint!.name}'${josa(g.sprint!.name, '을/를')} 시작했습니다.`)}
                         disabled={offline || hasActive || g.rows.length === 0}
                         className="rounded-md bg-accent px-2.5 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
                       >
@@ -536,7 +536,7 @@ export function Backlog() {
                   {cap.pastThroughput.map((p) => <Bar key={p.sprint} label={p.sprint} value={p.points} muted />)}
                   {/* 무엇끼리 견주는지는 막대마다 적지 않고 여기서 한 번 말한다 */}
                   {cap.pastThroughput.length > 0 ? (
-                    <span className="self-center text-label text-ink-secondary">이번은 담긴 포인트 · 지난은 완료 포인트</span>
+                    <span className="self-center text-label text-ink-secondary">이번은 담긴 포인트, 지난은 완료 포인트</span>
                   ) : (
                     /*
                       막대가 하나뿐일 때 «비교가 없는 것»과 «비교가 고장 난 것»은 화면에서
@@ -760,7 +760,7 @@ function IssueRow({
         onPick={(v) => onPatch('size', v)}
         className="w-8 text-right font-mono text-mono-sm text-ink-secondary"
       >
-        {row.size ?? '—'}
+        {row.size ?? '-'}
       </CellMenu>
 
       {/* 한 칸씩 올리고 내리기 — 끌지 않고도 되는 길(R-82) */}
@@ -888,7 +888,7 @@ function CellMenu({
                 o.v === value ? 'font-semibold text-foreground' : 'text-ink-secondary',
               )}
             >
-              <span className="w-3 flex-none text-center" aria-hidden="true">{o.v === value ? '·' : ''}</span>
+              <span className="w-3 flex-none text-center" aria-hidden="true">{o.v === value ? '✓' : ''}</span>
               <span className="min-w-0 flex-1 truncate">{o.label}</span>
             </button>
           ))}

@@ -114,5 +114,5 @@ export const NO_ROUTE = '이 상태에서 갈 수 있는 길이 워크플로에 
 
 /** «개발» 절에 뜨는 한 줄. */
 export function blockedNote(to: string, reason: string): string {
-  return `«${to}» ${josa(to, '으로/로')} 옮기지 못했습니다 — ${reason}`
+  return `'${to}'${josa(to, '으로/로')} 옮기지 못했습니다. ${reason}`
 }

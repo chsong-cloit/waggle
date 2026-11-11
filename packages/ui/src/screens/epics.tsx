@@ -74,9 +74,9 @@ function emptyReason(r: SplitResult): string {
   switch (r.reason) {
     case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
     case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
-    case 'no_cites': return `후보 ${r.dropped ?? 0}건이 근거를 대지 못해 버려졌습니다. «AI에게 줄 근거»를 더 구체적으로 적어 보세요.`
-    case 'no_sections': return '근거가 없습니다. «AI에게 줄 근거»를 채우거나 팀 문서를 먼저 올리세요.'
-    case 'empty': return '후보가 나오지 않았습니다. 목표·범위를 채우고 다시 시도하세요.'
+    case 'no_cites': return `후보 ${r.dropped ?? 0}건이 근거를 대지 못해 버려졌습니다. 'AI에게 줄 근거'를 더 구체적으로 적어 보세요.`
+    case 'no_sections': return `근거가 없습니다. 'AI에게 줄 근거'를 채우거나 팀 문서를 먼저 올리세요.`
+    case 'empty': return '후보가 나오지 않았습니다. 목표, 범위를 채우고 다시 시도하세요.'
     default: return '후보가 없습니다.'
   }
 }
@@ -90,7 +90,7 @@ const DAY = 86_400_000
  * 문서가 없는 것과 모델이 답을 못 낸 것은 고치는 방법이 다르다.
  */
 const DRAFT_REASON: Record<string, string> = {
-  no_grounds: '근거 없음 — 팀 문서에 관련 내용이 없습니다.',
+  no_grounds: '근거가 없습니다. 팀 문서에 관련 내용이 없습니다.',
   llm_format: 'AI 답을 읽지 못했습니다. 다시 시도하세요.',
   llm_empty: 'AI 가 답을 내지 못했습니다. 다시 시도하세요.',
   llm_error: 'AI 호출이 실패했습니다. 관리자에게 문의하세요.',
@@ -233,7 +233,7 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
   useEffect(() => {
     if (!epics || announced.current) return
     announced.current = true
-    setEntryLine(`에픽, ${epics.length}개. 기간 미정 ${undated.length}개`)
+    setEntryLine(`에픽 ${epics.length}개. 기간 미정 ${undated.length}개`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epics])
 
@@ -247,7 +247,7 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
     try {
       const issue = await api.get<{ id: string; version: number }>(`/api/issues/${encodeURIComponent(key)}`)
       await api.patch(`/api/issues/${issue.id}`, { epicId: target.id, version: issue.version })
-      setDropNote({ ok: true, text: `${key}를 «${target.title}»에 넣었습니다.` })
+      setDropNote({ ok: true, text: `${key}를 '${target.title}'에 넣었습니다.` })
       void load()
     } catch (e) {
       setDropNote({ ok: false, text: errorText(e) })
@@ -264,7 +264,7 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
         <div className="flex min-h-0 flex-1 flex-col">
           <p role="alert" className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
             <Icon paths={icons.warning} size={14} className="flex-none" />
-            오프라인 — 서버에 연결할 수 없습니다.
+            오프라인입니다. 서버에 연결할 수 없습니다.
             <button onClick={() => void load()} className="text-accent-strong underline">다시 시도</button>
           </p>
         </div>
@@ -398,8 +398,8 @@ export function Epics({ initialEpicId }: { initialEpicId?: string } = {}) {
           })}
           <span className="text-label text-ink-secondary">
             {needDates.length > 0
-              ? `· ${needDates.length}건은 하위 이슈가 이미 붙었습니다.`
-              : '· 기간을 정해야 시간축에 오릅니다.'}
+              ? `${needDates.length}건은 하위 이슈가 이미 붙었습니다.`
+              : '기간을 정해야 시간축에 오릅니다.'}
           </span>
         </div>
       )}
@@ -498,8 +498,8 @@ function Timeline({ epics, mode, basis, selectedId, onSelect, onDropIssue }: {
           <span
             key={m.id}
             role="img"
-            aria-label={`릴리스 ${m.name} · ${m.date}`}
-            title={`릴리스 ${m.name} · ${m.date}`}
+            aria-label={`릴리스 ${m.name}, ${m.date}`}
+            title={`릴리스 ${m.name}, ${m.date}`}
             className="absolute bottom-0 top-6 border-l border-dashed border-warning"
             style={{ left: `${left}%` }}
           >
@@ -805,7 +805,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
         err.code === 'conflict'
           ? '다른 사람이 먼저 고쳤습니다. 새로고침해 최신 내용을 받으세요.'
           : err.isOffline
-            ? '오프라인 — 저장하지 못했습니다. 연결되면 다시 시도하세요.'
+            ? '오프라인입니다. 저장하지 못했습니다. 연결되면 다시 시도하세요.'
             : errorText(err),
       )
     }
@@ -822,9 +822,9 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
     .map(({ key, label }) => (ins[key].trim() ? `${label}: ${ins[key].trim()}` : ''))
     .filter((l) => l !== '')
     .join('\n')
-  const aiReason = offline ? '오프라인 — 마지막으로 받은 내용입니다.'
+  const aiReason = offline ? '오프라인입니다. 마지막으로 받은 내용입니다.'
     : !aiConnected ? 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.'
-    : needsInstruction && !said ? '이 팀에 아직 공유된 문서가 없습니다 — 무엇을 하려는지 적으세요.'
+    : needsInstruction && !said ? '이 팀에 아직 공유된 문서가 없습니다. 무엇을 하려는지 적으세요.'
     : eligible && !eligible.ok ? '지금은 AI를 켤 수 없습니다.'
     : null
 
@@ -838,7 +838,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
       }))
       setSaveError(null)
     } catch (e) {
-      setSaveError(`AI로 채우지 못했습니다 — ${errorText(e)}`)
+      setSaveError(`AI로 채우지 못했습니다. ${errorText(e)}`)
     } finally { setBusy(false); setRunning(null) }
   }
 
@@ -851,7 +851,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
       setPicked(new Set(res.candidates.map((c, i) => (c.duplicateOf ? -1 : i)).filter((i) => i >= 0)))
       setSaveError(null)
     } catch (e) {
-      setSaveError(`이슈 후보를 만들지 못했습니다 — ${errorText(e)}`)
+      setSaveError(`이슈 후보를 만들지 못했습니다. ${errorText(e)}`)
     } finally { setBusy(false); setRunning(null) }
   }
 
@@ -1035,7 +1035,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
       onChanged()
       window.setTimeout(() => setUndoToken(null), 10_000)
     } catch (e) {
-      setSaveError(`이슈를 만들지 못했습니다 — ${errorText(e)}`)
+      setSaveError(`이슈를 만들지 못했습니다. ${errorText(e)}`)
     } finally { setBusy(false) }
   }
 
@@ -1047,7 +1047,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
       onChanged()
     } catch (e) {
       // 되돌리기가 실패했는데 토큰을 지우면 **다시 시도할 길이 사라진다**
-      setSaveError(`되돌리지 못했습니다 — ${errorText(e)}`)
+      setSaveError(`되돌리지 못했습니다. ${errorText(e)}`)
     }
   }
 
@@ -1214,11 +1214,11 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
                   하위 이슈 <span className="font-mono text-foreground">{epic.progress.total}</span> (완료 <span className="font-mono text-foreground">{epic.progress.done}</span>)
                 </a>
                 {basis === 'size' && epic.progress.sizeTotal !== undefined
-                  ? <> · 크기 <span className="font-mono text-foreground">{epic.progress.sizeDone}/{epic.progress.sizeTotal}</span></>
-                  : <> · 크기 <span className="font-mono text-foreground">{epic.progress.size}</span></>}
-                {epic.delay && <span className="ml-1 font-medium text-danger">· 지연</span>}
+                  ? <>, 크기 <span className="font-mono text-foreground">{epic.progress.sizeDone}/{epic.progress.sizeTotal}</span></>
+                  : <>, 크기 <span className="font-mono text-foreground">{epic.progress.size}</span></>}
+                {epic.delay && <span className="ml-1 font-medium text-danger">지연</span>}
                 {/* 지연이 «없다»와 «못 잰다»는 다르다 — 미정이면 판정 자체가 안 돈다 */}
-                {dateState.level !== 'none' && <span className="ml-1">· 지연 감지 꺼짐(기간 미정)</span>}</>
+                {dateState.level !== 'none' && <span className="ml-1">지연 감지 꺼짐(기간 미정)</span>}</>
               : '하위 이슈 없음'}
           </p>
 
@@ -1243,7 +1243,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
                       <label htmlFor={`ep-dod-${d.id}`} className={cn('min-w-0 flex-1', d.checked && 'text-ink-secondary line-through')}>{d.text}</label>
                       {canEdit && <button
                         onClick={() => saveDod(dod.filter((x) => x.id !== d.id))} disabled={locked}
-                        aria-label={`«${d.text}» 삭제`}
+                        aria-label={`'${d.text}' 삭제`}
                         className="flex-none rounded p-0.5 text-ink-secondary hover:text-foreground disabled:opacity-50"
                       >
                         <Icon paths={icons.close} size={12} />
@@ -1291,7 +1291,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
                         {canEdit && (<button
                           onClick={() => void changeDep('DELETE', id)}
                           disabled={locked}
-                          aria-label={`«${dep?.title ?? id}» 선후 관계 끊기`}
+                          aria-label={`'${dep?.title ?? id}' 선후 관계 끊기`}
                           className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-50"
                         >
                           끊기
@@ -1328,7 +1328,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
           */}
           <div className="flex flex-col gap-1.5">
             <p className="m-0 text-label text-ink-secondary">
-              AI에게 줄 근거 {needsInstruction && <span className="text-warning">· 문서가 없어 이 칸들이 필요합니다</span>}
+              AI에게 줄 근거 {needsInstruction && <span className="text-warning">문서가 없어 이 칸들이 필요합니다</span>}
             </p>
             {INSTRUCTION_FIELDS.map((f) => (
               <div key={f.key}>
@@ -1385,7 +1385,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
-              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 초안 · 사람 확정 전</span>
+              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 초안, 사람 확정 전</span>
               <span className="min-w-0 flex-1 truncate text-body-sm text-ink-secondary">{epic.title}</span>
               <button
                 onClick={() => setDraft(null)}
@@ -1409,7 +1409,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
                             aria-expanded={openGround === g.id}
                             className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground">
                             {/* 서버가 사람 말로 된 이름을 같이 준다. ULID 는 마지막 수단이다 — 읽을 수 없다. */}
-                            근거 · {g.label ?? (g.kind === 'user_input' ? '내가 적은 내용' : g.refId)}
+                            근거: {g.label ?? (g.kind === 'user_input' ? '내가 적은 내용' : g.refId)}
                           </button>
                         ))
                       ) : (
@@ -1443,7 +1443,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
                       {d.items && d.items.length > 0 ? (
                         <ul className="m-0 mt-1 list-none">
                           {d.items.map((it) => (
-                            <li key={it.id} className="text-body-sm text-foreground">· {it.text}</li>
+                            <li key={it.id} className="text-body-sm text-foreground">{it.text}</li>
                           ))}
                         </ul>
                       ) : d.text !== null
@@ -1498,10 +1498,10 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex flex-none items-center gap-2 border-b border-line bg-ai-surface px-4 py-2.5">
-              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
+              <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보, 사람 확정 전</span>
               <p className="m-0 min-w-0 flex-1 text-body-sm text-foreground">
                 {split.candidates.length > 0
-                  ? <><b>후보 {split.candidates.length}건</b> — 아직 만들어지지 않았습니다.</>
+                  ? <><b>후보 {split.candidates.length}건</b>: 아직 만들어지지 않았습니다.</>
                   : emptyReason(split)}
               </p>
               <button

@@ -31,29 +31,29 @@ function writeRoutes(src: string): Array<{ key: string; head: string }> {
 
 /** 스킴 칸이 없는 쓰기 — 사유가 없으면 넣지 않는다. */
 const OPEN: Record<string, string> = {
-  'POST issues/query': '읽기 — 조건으로 찾기만 한다',
-  'POST issues/:id/transition/check': '읽기 — 옮겨도 되는지 묻기만 한다',
-  'PATCH comments/:id': '본인 코멘트 고치기 — 서비스가 «본인만»을 막는다',
-  'DELETE comments/:id': '본인 코멘트 지우기 — 서비스가 «본인만»을 막는다',
-  'POST issues/:id/watch': '개인 알림 구독 — 스킴 칸이 없다',
-  'DELETE issues/:id/watch': '개인 알림 구독 — 스킴 칸이 없다',
-  'POST issues/:id/vote': '개인 투표 — 스킴 칸이 없다',
-  'DELETE issues/:id/vote': '개인 투표 — 스킴 칸이 없다',
+  'POST issues/query': '읽기: 조건으로 찾기만 한다',
+  'POST issues/:id/transition/check': '읽기: 옮겨도 되는지 묻기만 한다',
+  'PATCH comments/:id': `본인 코멘트 고치기: 서비스가 '본인만'을 막는다`,
+  'DELETE comments/:id': `본인 코멘트 지우기: 서비스가 '본인만'을 막는다`,
+  'POST issues/:id/watch': '개인 알림 구독: 스킴 칸이 없다',
+  'DELETE issues/:id/watch': '개인 알림 구독: 스킴 칸이 없다',
+  'POST issues/:id/vote': '개인 투표: 스킴 칸이 없다',
+  'DELETE issues/:id/vote': '개인 투표: 스킴 칸이 없다',
   'POST saved-filters': '개인 저장 조건',
-  'PATCH saved-filters/:id': '개인 저장 조건 — 서비스가 «주인만»을 막는다',
-  'DELETE saved-filters/:id': '개인 저장 조건 — 서비스가 «주인만»을 막는다',
+  'PATCH saved-filters/:id': `개인 저장 조건: 서비스가 '주인만'을 막는다`,
+  'DELETE saved-filters/:id': `개인 저장 조건: 서비스가 '주인만'을 막는다`,
   'POST saved-filters/:id/subscribe': '개인 구독',
   'DELETE saved-filters/:id/subscribe': '개인 구독',
   'POST saved-filters/:id/clone': '개인 저장 조건',
-  'POST issues/:id/draft': 'AI 초안 — 아무것도 쓰지 않는다(저장은 PATCH 가 한다)',
-  'POST issues/:id/estimate': 'AI 추정 — 아무것도 쓰지 않는다(넣는 것은 PATCH 가 한다)',
-  'POST issues/query/draft': 'AI 조건 초안 — 아무것도 쓰지 않는다',
-  'POST issues/export': '읽기 — 내보내기',
+  'POST issues/:id/draft': 'AI 초안: 아무것도 쓰지 않는다(저장은 PATCH 가 한다)',
+  'POST issues/:id/estimate': 'AI 추정: 아무것도 쓰지 않는다(넣는 것은 PATCH 가 한다)',
+  'POST issues/query/draft': 'AI 조건 초안: 아무것도 쓰지 않는다',
+  'POST issues/export': '읽기: 내보내기',
 }
 
 test('issue.controller.ts — 쓰기 라우트는 전부 권한 스킴(`this.may` · `sprintManager`)을 먼저 지난다', () => {
   const routes = writeRoutes(read('issue.controller.ts'))
-  assert.ok(routes.length > 20, '쓰기 라우트를 거의 못 찾았다 — 검사가 소스 모양을 놓쳤다')
+  assert.ok(routes.length > 20, '쓰기 라우트를 거의 못 찾았다. 검사가 소스 모양을 놓쳤다')
   const missing = routes
     .filter((r) => !(r.key in OPEN))
     .filter((r) => !/await this\.(may|sprintManager)\(req/.test(r.head))

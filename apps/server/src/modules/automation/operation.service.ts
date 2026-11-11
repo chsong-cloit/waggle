@@ -214,7 +214,7 @@ export class OperationService {
       if (!shape.success) {
         throw new UnprocessableEntityException({
           code: 'validation_failed',
-          message: `이 규칙은 켤 수 없습니다 — ${describeRuleIssues(shape.error)}`,
+          message: `이 규칙은 켤 수 없습니다. ${describeRuleIssues(shape.error)}`,
         })
       }
     }
@@ -263,7 +263,7 @@ export class OperationService {
       // 켜도 «실패»만 남을 규칙이다 — 영향 건수보다 그 사실이 먼저다.
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: `이 규칙은 돌 수 없습니다 — ${describeRuleIssues(shape.error)}`,
+        message: `이 규칙은 돌 수 없습니다. ${describeRuleIssues(shape.error)}`,
       })
     }
 

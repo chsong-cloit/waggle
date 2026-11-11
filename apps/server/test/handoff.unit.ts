@@ -28,7 +28,7 @@ test('요청한 것 · 반영한 파일 · 돌린 명령 · 남은 것을 차례
     branch: 'agent/wgl-142',
   })
   assert.equal(text, [
-    '## 인계 — WGL-142 로그인 폼',
+    '## 인계: WGL-142 로그인 폼',
     '',
     '**요청한 것**',
     '1. 로그인 폼에 검증을 넣어 줘',
@@ -41,8 +41,8 @@ test('요청한 것 · 반영한 파일 · 돌린 명령 · 남은 것을 차례
     '- `pnpm test login` → 종료 코드 1',
     '',
     '**남은 것**',
-    '- 아직 반영하지 않은 변경 — `src/copy.ts`',
-    '- 끝나지 못한 요청 1건 — 위 «요청한 것» 에 표시',
+    '- 아직 반영하지 않은 변경: `src/copy.ts`',
+    `- 끝나지 못한 요청 1건: 위 '요청한 것'에 표시`,
     '',
     '**건너뛴 변경**',
     '- `src/old.ts`',
@@ -56,7 +56,7 @@ test('요청한 것 · 반영한 파일 · 돌린 명령 · 남은 것을 차례
 
 test('빈 묶음은 적지 않는다 — 요청만 한 세션은 요청만 남는다', () => {
   const text = handoffDraft({ ...base, turns: [{ seq: 1, input: '구조를 설명해 줘', state: 'done' }], cards: [] })
-  assert.equal(text, '## 인계 — WGL-142 로그인 폼\n\n**요청한 것**\n1. 구조를 설명해 줘')
+  assert.equal(text, '## 인계: WGL-142 로그인 폼\n\n**요청한 것**\n1. 구조를 설명해 줘')
 })
 
 test('긴 요청은 한 줄로 줄이고, 많은 줄은 «외 N건» 으로 센다', () => {
@@ -83,8 +83,8 @@ test('아직 누르지 않은 제안은 종류마다 그렇다고 적는다', ()
       card({ kind: 'mcp_call', waiting: true }),
     ],
   })
-  assert.ok(text.includes('- 아직 돌리지 않은 명령 — `pnpm build`'))
-  assert.ok(text.includes('- 아직 띄우지 않은 프로세스 — `pnpm dev`'))
+  assert.ok(text.includes('- 아직 돌리지 않은 명령: `pnpm build`'))
+  assert.ok(text.includes('- 아직 띄우지 않은 프로세스: `pnpm dev`'))
   assert.ok(text.includes('- 아직 처리하지 않은 제안'))
 })
 

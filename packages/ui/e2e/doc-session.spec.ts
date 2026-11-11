@@ -128,14 +128,14 @@ test.describe('문서 세션 — 목록과 시작 화면', () => {
       await expect(start.getByText('세션은 에픽 하나를 맥락으로 씁니다.', { exact: true })).toBeVisible()
       // 모달이 아니다
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(start.getByRole('button', { name: /^에픽/ })).toContainText('에픽 · ')
+      await expect(start.getByRole('button', { name: /^에픽/ })).toContainText('에픽: ')
       // 낭독 이름은 보이는 글 그대로 — «에픽 에픽 · …» 으로 두 번 읽히지 않는다
-      await expect(start.getByRole('button', { name: /^에픽 · / })).toBeVisible()
+      await expect(start.getByRole('button', { name: /^에픽: / })).toBeVisible()
       await expect(start.getByRole('button', { name: /^에픽 에픽/ })).toHaveCount(0)
-      await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 만들지 입력하세요 · / 로 스킬')
+      await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 만들지 입력하세요. / 로 스킬')
       // 키보드로 바로 이어 치게 — «새 세션» 을 누르면 입력에 커서가 선다
       await expect(composer(page)).toBeFocused()
-      await expect(start.getByText('엔터로 보냅니다 · 줄바꿈은 Shift+Enter', { exact: true })).toBeVisible()
+      await expect(start.getByText('엔터로 보냅니다. 줄바꿈은 Shift+Enter', { exact: true })).toBeVisible()
       await expect(newSessionButton(page)).toBeVisible()
 
       const shortcuts = start.getByRole('button', { name: /^\// })
@@ -205,14 +205,14 @@ test.describe('문서 세션 — 목록과 시작 화면', () => {
     await expect(titleButton(page, session.title)).toBeVisible()
     await expect(sessionRow(page, session.title)).toHaveAttribute('aria-current', 'page')
     await expect(page.getByText('무엇을 만들지 입력하세요.', { exact: true })).toBeVisible()
-    await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 만들지 입력하세요 · / 로 스킬')
+    await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 만들지 입력하세요. / 로 스킬')
 
     // 진행 판은 기본으로 열려 있다
     await expect(pane(page, '진행').getByText('아직 돌린 턴이 없습니다.', { exact: true })).toBeVisible()
     await paneToggle(page, '결과물').click()
     await expect(pane(page, '결과물').getByText('아직 나온 결과물이 없습니다.', { exact: true })).toBeVisible()
     await paneToggle(page, '맥락').click()
-    await expect(pane(page, '맥락').getByText('올리면 «정리해 줘» 라고 시킬 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(pane(page, '맥락').getByText(`올리면 '정리해 줘'라고 시킬 수 있습니다.`, { exact: true })).toBeVisible()
   })
 
   test('남의 세션 id 로 직접 들어오면 「세션을 찾을 수 없습니다.」 — 있는지 없는지를 가르지 않는다 (§5 권한 없음 · A-10)', async ({ page, api, tag }) => {
@@ -243,7 +243,7 @@ test.describe('문서 세션 — 턴', () => {
     await expect(progress.getByText('쓰는 중', { exact: true })).toBeVisible()
     await expect(turnItem(page, input).getByText('실행 중', { exact: true })).toBeVisible()
     // 도는 중은 색만이 아니라 글자로(§8) — 목록 행의 낭독 글자. 코딩 세션과 같은 말이다(§7 «도는 중 — »).
-    await expect(sessionRow(page, session.title)).toContainText('도는 중 —')
+    await expect(sessionRow(page, session.title)).toContainText('도는 중')
 
     // 도는 턴이 있으면 보내지 않는다 — «멈춤» 과 그 이유가 입력 줄에
     await expect(stopButton(page)).toBeVisible()
@@ -251,12 +251,12 @@ test.describe('문서 세션 — 턴', () => {
     await expect(sendButton(page)).toHaveCount(0)
 
     // 끝 — 진행 판에 끝 줄과 걸린 시간, 턴 상태 줄은 «완료»
-    await expect(progress.getByText(/이 턴에 걸린 시간 — /).first()).toBeVisible({ timeout: 30_000 })
+    await expect(progress.getByText(/이 턴에 걸린 시간: /).first()).toBeVisible({ timeout: 30_000 })
     await expect(progress.getByText('쓰는 중', { exact: true })).toHaveCount(0)
     await expect(turnItem(page, input).getByText('완료', { exact: true })).toBeVisible()
     await expect(sendButton(page)).toBeVisible()
     await expect(stopButton(page)).toHaveCount(0)
-    await expect(sessionRow(page, session.title)).not.toContainText('도는 중 —')
+    await expect(sessionRow(page, session.title)).not.toContainText('도는 중')
   })
 
   test('«멈춤» 을 누르면 도는 턴이 멈추고 «취소됨» 으로 남으며, 다시 보낼 수 있다 (§9-10 · §4-19)', async ({ page, api, tag }) => {
@@ -276,7 +276,7 @@ test.describe('문서 세션 — 턴', () => {
     await expect(pane(page, '진행').getByText(/^취소됨/).first()).toBeVisible()
     await expect(sendButton(page)).toBeVisible()
     await expect(stopButton(page)).toHaveCount(0)
-    await expect(page.getByText('엔터로 보냅니다 · 줄바꿈은 Shift+Enter', { exact: true })).toBeVisible()
+    await expect(page.getByText('엔터로 보냅니다. 줄바꿈은 Shift+Enter', { exact: true })).toBeVisible()
   })
 
   /*
@@ -294,7 +294,7 @@ test.describe('문서 세션 — 턴', () => {
     const turn = turnItem(page, input)
     await expect(turn.getByText('취소됨', { exact: true })).toBeVisible()
     // 실행(이유가 든 쪽)까지 받은 뒤에 본다 — 진행 판의 끝 줄은 실행을 받아야 선다. 그 전에 보면 이유가 아직 없어 그냥 지나간다.
-    await expect(pane(page, '진행').getByText(/이 턴에 걸린 시간 — /).first()).toBeVisible()
+    await expect(pane(page, '진행').getByText(/이 턴에 걸린 시간: /).first()).toBeVisible()
     await expect(pane(page, '진행').getByText(/^취소됨/).first()).toBeVisible()
     await expect(turn).not.toContainText('cancelled')
     await expect(pane(page, '진행')).not.toContainText('cancelled')
@@ -310,8 +310,8 @@ test.describe('문서 세션 — 턴', () => {
 
     const turn = turnItem(page, input)
     await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(turn.getByText(/^— LLM 호출 실패 503/)).toBeVisible()
-    await expect(pane(page, '진행').getByText(/^실패 — LLM 호출 실패 503/).first()).toBeVisible()
+    await expect(turn.getByText(/^LLM 호출 실패 503/)).toBeVisible()
+    await expect(pane(page, '진행').getByText(/^실패: LLM 호출 실패 503/).first()).toBeVisible()
     // 실패한 턴 뒤에도 세션은 산다 — 다시 보낼 수 있다
     await composer(page).fill(`다시 ${tag}`)
     await expect(sendButton(page)).toBeEnabled()
@@ -327,7 +327,7 @@ test.describe('문서 세션 — 턴', () => {
     const turn = turnItem(page, input)
     await expect(turn.getByText('완료', { exact: true })).toBeVisible()
     // 승인 절차가 없어졌다 — 팀 문서로 올리는 길을 말한다.
-    await expect(turn.getByText('팀 문서로 올리려면 문서를 열어 «팀 문서로 올리기» 를 누르세요.', { exact: true })).toBeVisible()
+    await expect(turn.getByText(`팀 문서로 올리려면 문서를 열어 '팀 문서로 올리기'를 누르세요.`, { exact: true })).toBeVisible()
     await expect(turn.getByText('팀 문서가 되려면 팀장 승인이 필요합니다.', { exact: true })).toHaveCount(0)
 
     // 답 복사
@@ -521,7 +521,7 @@ test.describe('문서 세션 — 판', () => {
     put = waitForApi(page, 'PUT', `/api/doc-sessions/${session.id}/docs`)
     await docBox.click()
     expect((await put).ok()).toBe(true)
-    await expect(ctx.getByText('고정 1건 · 나머지는 요청에 맞는 것', { exact: true })).toBeVisible()
+    await expect(ctx.getByText('고정 1건, 나머지는 요청에 맞는 것', { exact: true })).toBeVisible()
     await expect(docBox).toBeChecked()
     put = waitForApi(page, 'PUT', `/api/doc-sessions/${session.id}/docs`)
     await ctx.getByRole('button', { name: '고정 해제', exact: true }).click()
@@ -529,7 +529,7 @@ test.describe('문서 세션 — 판', () => {
     await expect(ctx.getByText(/^\d+건 중 요청에 맞는 것$/)).toBeVisible()
 
     // 데이터 — 올리고, 이름을 눌러 요약을 펴고, × 로 뺀다
-    await expect(ctx.getByText('올리면 «정리해 줘» 라고 시킬 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(ctx.getByText(`올리면 '정리해 줘'라고 시킬 수 있습니다.`, { exact: true })).toBeVisible()
     const file = csvFile(`맥락-${tag}.csv`, tag)
     const chooser = page.waitForEvent('filechooser')
     await ctx.getByRole('button', { name: '파일 올리기', exact: true }).click()
@@ -537,7 +537,7 @@ test.describe('문서 세션 — 판', () => {
     const fileButton = ctx.getByRole('button', { name: file.name, exact: true })
     await expect(fileButton).toBeVisible()
     await expect(ctx.getByText(/^(읽는 중|AI 가 읽음|AI 가 못 읽음|읽다 실패)$/)).toBeVisible()
-    await expect(ctx.getByText('올리면 «정리해 줘» 라고 시킬 수 있습니다.', { exact: true })).toHaveCount(0)
+    await expect(ctx.getByText(`올리면 '정리해 줘'라고 시킬 수 있습니다.`, { exact: true })).toHaveCount(0)
 
     await expect(fileButton).toHaveAttribute('aria-expanded', 'false')
     await fileButton.click()
@@ -549,7 +549,7 @@ test.describe('문서 세션 — 판', () => {
     await ctx.getByRole('button', { name: `${file.name} 빼기`, exact: true }).click()
     expect((await removed).ok()).toBe(true)
     await expect(fileButton).toHaveCount(0)
-    await expect(ctx.getByText('올리면 «정리해 줘» 라고 시킬 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(ctx.getByText(`올리면 '정리해 줘'라고 시킬 수 있습니다.`, { exact: true })).toBeVisible()
   })
 })
 
@@ -686,7 +686,7 @@ test.describe('문서 세션 — 입력과 키보드', () => {
     const steps = target - active
     for (let i = 0; i < Math.abs(steps); i++) await page.keyboard.press(steps > 0 ? 'ArrowDown' : 'ArrowUp')
     await page.keyboard.press('Enter')
-    await expect(epicButton).toContainText(`에픽 · ${epic.title}`)
+    await expect(epicButton).toContainText(`에픽: ${epic.title}`)
     await expect(epicButton).toBeFocused()
 
     // 입력 → Enter

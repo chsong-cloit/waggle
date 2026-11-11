@@ -51,16 +51,16 @@ const TAB: Array<{ id: Tab; label: string; desc: string }> = [
   { id: 'general', label: '일반', desc: '프로젝트의 이름과 이슈 키 형식을 정합니다.' },
   { id: 'statuses', label: '상태', desc: '이슈가 놓일 자리를 정합니다. 여기서 정한 것이 보드의 열이 됩니다.' },
   { id: 'workflow', label: '워크플로', desc: '어느 상태에서 어느 상태로 옮길 수 있는지 정합니다.' },
-  { id: 'types', label: '이슈 타입', desc: '스토리·태스크·버그 같은 이슈 종류를 정합니다.' },
+  { id: 'types', label: '이슈 타입', desc: '스토리, 태스크, 버그 같은 이슈 종류를 정합니다.' },
   { id: 'fields', label: '필드', desc: '팀이 직접 만드는 입력 칸입니다.' },
   { id: 'screens', label: '화면 배치', desc: '이슈 타입마다 어떤 칸을 어느 순서로 보일지 정합니다.' },
-  { id: 'board', label: '보드', desc: '보드의 묶음 기준·상한·카드에 보일 값을 정합니다.' },
+  { id: 'board', label: '보드', desc: '보드의 묶음 기준, 상한, 카드에 보일 값을 정합니다.' },
   { id: 'permissions', label: '권한', desc: '역할마다 무엇을 할 수 있는지 정합니다.' },
   { id: 'notifications', label: '알림', desc: '어떤 일이 누구에게 가는지 정합니다.' },
   { id: 'automation', label: '자동화', desc: '어떤 일이 생겼을 때 자동으로 할 것을 정합니다.' },
   { id: 'components', label: '컴포넌트', desc: '프로젝트를 나누는 이름표입니다.' },
   { id: 'mcp', label: 'MCP', desc: '팀의 코딩 세션이 함께 쓰는 바깥 도구입니다.' },
-  { id: 'repos', label: '코드 저장소', desc: '이 프로젝트의 코드가 있는 저장소입니다. 브랜치·커밋·PR 이 이슈에 붙습니다.' },
+  { id: 'repos', label: '코드 저장소', desc: '이 프로젝트의 코드가 있는 저장소입니다. 브랜치, 커밋, PR 이 이슈에 붙습니다.' },
   { id: 'conventions', label: '팀 컨벤션', desc: '이 프로젝트의 코딩 세션이 늘 따르는 규칙입니다. 한 줄씩 적습니다.' },
   { id: 'errors', label: '오류 추적', desc: '오류 추적 도구가 알린 오류가 버그 이슈가 됩니다. 같은 오류는 이슈 하나입니다.' },
 ]
@@ -345,7 +345,7 @@ function NewProject() {
     <div className="flex flex-col gap-2 border-t border-line pt-4">
       <p className="m-0 text-label text-ink-secondary">새 프로젝트</p>
       <LiveRegion role="alert">{err && <p className="m-0 text-body-sm text-danger">{err}</p>}</LiveRegion>
-      <LiveRegion role="status">{made && <p className="m-0 text-body-sm text-success">«{made}» 를 만들었습니다. 바로 쓸 수 있습니다.</p>}</LiveRegion>
+      <LiveRegion role="status">{made && <p className="m-0 text-body-sm text-success">'{made}'를 만들었습니다. 바로 쓸 수 있습니다.</p>}</LiveRegion>
       <div className="flex gap-2">
         <input
           value={name} onChange={(e) => setName(e.target.value)} placeholder="프로젝트 이름"
@@ -568,7 +568,7 @@ function StatusesTab({ projectId }: { projectId: string }) {
               aria-labelledby={labelId}
               className="flex-none rounded-md border border-border bg-inset px-2 py-1 text-body-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-50"
             >
-              <option value="" disabled>—</option>
+              <option value="" disabled>-</option>
               {rows.filter((r) => r.id).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </select>
           </div>

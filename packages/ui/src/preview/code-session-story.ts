@@ -41,7 +41,7 @@ const editGuarded: Card = card('ca-6', 'edit', {
     { kind: 'same', text: 'LLM_BASE_URL=', no: 2 },
     { kind: 'add', text: 'DOC_DIGEST=on', no: 3 },
   ],
-  safetyBlock: '«.env.example» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.',
+  safetyBlock: `'.env.example'는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`,
 })
 
 const command: Card = card('cc-1', 'command', {
@@ -84,7 +84,7 @@ const process: Card = card('cp-1', 'process', {
 const plan: Card = card('cl-1', 'plan', {
   steps: [
     { text: 'README 의 에픽 상태 표를 AGENTS.md 기준으로 맞춘다', files: ['README.md'] },
-    { text: '검증 섹션의 단언 수·스위트 수를 고친다', files: ['README.md'] },
+    { text: '검증 섹션의 단언 수, 스위트 수를 고친다', files: ['README.md'] },
     { text: '미해결 목록에서 끝난 항목을 뺀다', files: ['README.md', 'AGENTS.md'] },
   ],
   verify: ['pnpm check'],
@@ -150,7 +150,7 @@ export const cards = {
     called: accepted(mcp, { result: MCP_RESULT }),
     declined: declined(mcp),
     /** 불렀는데 실패했다 — 서버는 사유를 카드에 남기고 다시 누를 수 있게 놓아 준다. */
-    failed: { ...mcp, payload: { ...mcp.payload, error: 'sentry 가 401 을 돌려줬습니다 — 토큰이 만료됐습니다.', humanAt: AT } },
+    failed: { ...mcp, payload: { ...mcp.payload, error: 'sentry 가 401 을 돌려줬습니다. 토큰이 만료됐습니다.', humanAt: AT } },
   },
   process: { pending: process, started: accepted(process), declined: declined(process) },
   plan: {
@@ -275,10 +275,10 @@ export function openRunningSession(): void {
       steps: [
         {
           id: 'cs-1', seq: 1, kind: 'think', label: '생각하는 중', state: 'done', startedAt: started, endedAt: new Date(Date.parse(started) + 21_000).toISOString(),
-          detail: { text: '색인 상태는 `GET /api/sessions/:id/index` 가 준다. 화면은 state 를 라벨로만 바꾸고 있다.\n저하일 때 문자열 검색으로 내려가는 것은 서버가 이미 한다 — 화면이 그 사실을 말하지 않을 뿐이다.' },
+          detail: { text: '색인 상태는 `GET /api/sessions/:id/index` 가 준다. 화면은 state 를 라벨로만 바꾸고 있다.\n저하일 때 문자열 검색으로 내려가는 것은 서버가 이미 한다. 화면이 그 사실을 말하지 않을 뿐이다.' },
         },
         { id: 'cs-2', seq: 2, kind: 'read', label: 'packages/ui/src/screens/code-session.tsx 읽음 (3,106줄)', state: 'done', detail: null, startedAt: new Date(Date.parse(started) + 21_000).toISOString(), endedAt: new Date(Date.parse(started) + 24_000).toISOString() },
-        { id: 'cs-3', seq: 3, kind: 'step', label: '심볼 찾기 — INDEX_STATE_LABEL', state: stopped ? 'failed' : 'running', detail: null, startedAt: new Date(Date.parse(started) + 24_000).toISOString(), endedAt: null },
+        { id: 'cs-3', seq: 3, kind: 'step', label: '심볼 찾기: INDEX_STATE_LABEL', state: stopped ? 'failed' : 'running', detail: null, startedAt: new Date(Date.parse(started) + 24_000).toISOString(), endedAt: null },
       ],
       artifacts: [
         card('ca-t', 'todos', {
@@ -289,7 +289,7 @@ export function openRunningSession(): void {
           ],
         }),
         card('ca-1', 'answer', {
-          text: '색인 상태는 정보 판의 «코드 색인» 줄에서 그립니다. 저하일 때는 라벨만 바뀌고 있어서',
+          text: `색인 상태는 정보 판의 '코드 색인' 줄에서 그립니다. 저하일 때는 라벨만 바뀌고 있어서`,
           streaming: !stopped,
         }),
       ],

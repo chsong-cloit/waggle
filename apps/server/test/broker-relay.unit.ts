@@ -56,8 +56,8 @@ test('아무 앱도 그 폴더를 안 열었으면 거는 자리에서 말한다
   const r = routeCommand([conn('a', ['/w/b'], 0), conn('b', ['/w/c', '/w/b'], 5_000)], 'write', '/w/a', NOW, isOpen)
   assert.equal(r.ok, false)
   assert.ok(!r.ok)
-  assert.match(r.reason, /«\/w\/a» 를 열고 있지 않습니다/)
-  assert.match(r.reason, /\/w\/b · \/w\/c/, '두 앱의 폴더를 한 번씩 — 겹친 /w/b 는 한 번')
+  assert.match(r.reason, /'\/w\/a'를 열고 있지 않습니다/)
+  assert.match(r.reason, /\/w\/b, \/w\/c/, '두 앱의 폴더를 한 번씩: 겹친 /w/b 는 한 번')
 })
 
 test('폴더를 안 준 호출은 가장 최근에 폴한 앱의 가장 최근 폴더로', () => {
@@ -169,7 +169,7 @@ test('결과 알림은 Postgres 상한(8000바이트) 안으로 쪼갠다', () =
   const ids = Array.from({ length: 250 }, (_, i) => `01J${String(i).padStart(23, '0')}`)
   const parts = encodeSignal({ k: 'res', ids })
   assert.equal(parts.length, Math.ceil(250 / SIGNAL_IDS_PER_MESSAGE))
-  for (const p of parts) assert.ok(Buffer.byteLength(p) < 8_000, `${Buffer.byteLength(p)}바이트 — 넘치면 NOTIFY 가 통째로 실패한다`)
+  for (const p of parts) assert.ok(Buffer.byteLength(p) < 8_000, `${Buffer.byteLength(p)}바이트: 넘치면 NOTIFY 가 통째로 실패한다`)
   assert.deepEqual(parts.flatMap((p) => (decodeSignal(p) as { ids: string[] }).ids), ids, '한 id 도 잃지 않는다')
 })
 

@@ -224,7 +224,7 @@ const ROUTES: MockRoute[] = [
 
   ['GET', /^\/api\/reports\/events$/, () => f.reportEvents],
   ['GET', /^\/api\/reports\/([a-z]+)$/, (m) => f.reports[m[1]] ?? {}],
-  ['POST', /^\/api\/projects\/[^/]+\/retro-draft$/, () => ({ text: '스프린트 24는 34포인트로 시작해 19포인트를 끝냈습니다.\n도중에 8포인트가 추가됐습니다.\n«검토» 상태가 08-16에 새로 생겼습니다.' })],
+  ['POST', /^\/api\/projects\/[^/]+\/retro-draft$/, () => ({ text: `스프린트 24는 34포인트로 시작해 19포인트를 끝냈습니다.\n도중에 8포인트가 추가됐습니다.\n'검토' 상태가 08-16에 새로 생겼습니다.` })],
 
   ['GET', /^\/api\/admin\/llm-status$/, () => f.llmStatus],
   ['POST', /^\/api\/admin\/llm-probe$/, () => ({ ok: true, answer: '네, 응답할 수 있습니다.', latencyMs: 214 })],
@@ -278,7 +278,7 @@ const ROUTES: MockRoute[] = [
   // 않는다(가짜 서버는 상태를 들지 않는다) — 버튼이 도는지까지만 본다.
   ['POST', /^\/api\/attachments\/([^/]+)\/digest$/, (m) => ({
     ...f.docAttachments[1], id: m[1],
-    summary: '다시 읽었습니다 — 결제 취소 흐름도. 네 칸이 가로로 이어집니다.',
+    summary: '다시 읽었습니다. 결제 취소 흐름도. 네 칸이 가로로 이어집니다.',
     summaryState: 'ready', summaryBy: 'waggle-text',
   })],
 

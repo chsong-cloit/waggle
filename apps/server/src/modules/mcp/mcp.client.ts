@@ -117,7 +117,7 @@ export class McpClient {
   /* ── 한 번 부르기 ─────────────────────────────────── */
 
   private async rpc(server: McpServer, method: string, params: unknown): Promise<unknown> {
-    if (server.unusable) throw new Error(`MCP ${server.name} — ${server.unusable}`)
+    if (server.unusable) throw new Error(`MCP ${server.name}: ${server.unusable}`)
     return server.transport === 'stdio' ? this.viaBroker(server, method, params) : this.viaHttp(server, method, params)
   }
 
@@ -165,13 +165,13 @@ export class McpClient {
     try {
       onHeaders?.(res.headers)
       if (res.status >= 300 && res.status < 400) {
-        throw new Error(`MCP ${server.name} — 주소가 다른 곳으로 넘깁니다(HTTP ${res.status}). 넘어간 최종 주소로 등록해 주세요.`)
+        throw new Error(`MCP ${server.name}: 주소가 다른 곳으로 넘깁니다(HTTP ${res.status}). 넘어간 최종 주소로 등록해 주세요.`)
       }
-      if (!res.ok) throw new Error(`MCP ${server.name} — HTTP ${res.status}`)
+      if (!res.ok) throw new Error(`MCP ${server.name}: HTTP ${res.status}`)
       if (notification || res.status === 202) return null
 
       const text = await res.text().catch((e: unknown) => {
-        throw new Error(`MCP ${server.name} — ${e instanceof Error ? e.message : String(e)}`)
+        throw new Error(`MCP ${server.name}: ${e instanceof Error ? e.message : String(e)}`)
       })
       return unwrap(parseBody(text), server.name)
     } finally {
@@ -200,16 +200,16 @@ export class McpClient {
     try {
       return await guardedPost(server.url!, { headers, body, timeoutMs })
     } catch (e) {
-      throw new Error(`MCP ${server.name} — ${e instanceof Error ? e.message : String(e)}`)
+      throw new Error(`MCP ${server.name}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
   /** `stdio` — 앱이 프로세스를 들고 있고, 우리는 한 번씩 물어본다. */
   private async viaBroker(server: McpServer, method: string, params: unknown): Promise<unknown> {
-    if (!server.ownerId) throw new Error(`MCP ${server.name} — 누구 컴퓨터에서 띄울지 모릅니다.`)
+    if (!server.ownerId) throw new Error(`MCP ${server.name}: 누구 컴퓨터에서 띄울지 모릅니다.`)
     const broker = this.hub.for(server.ownerId)
     if (!this.hub.online(server.ownerId)) {
-      throw new Error(`MCP ${server.name} — 데스크탑 앱이 꺼져 있어 이 도구를 띄울 수 없습니다.`)
+      throw new Error(`MCP ${server.name}: 데스크탑 앱이 꺼져 있어 이 도구를 띄울 수 없습니다.`)
     }
     const out = await broker.mcp({
       key: server.id,
@@ -296,7 +296,7 @@ export class McpClient {
     // 사람이 승인한 호출도 «실행됨» 으로 남는다 — 실제로는 아무 일도 안 일어났는데.
     const result = out as { isError?: unknown; content?: unknown } | null
     if (result?.isError === true) {
-      throw new Error(`MCP ${server.name} · ${tool.originalName} — ${toolErrorText(result.content)}`)
+      throw new Error(`MCP ${server.name}, ${tool.originalName}: ${toolErrorText(result.content)}`)
     }
     return out
   }
@@ -342,6 +342,6 @@ function parseBody(text: string): unknown {
 /** JSON-RPC 봉투를 벗긴다. **오류를 결과처럼 돌려주지 않는다.** */
 function unwrap(body: unknown, serverName: string): unknown {
   const env = body as { error?: { message?: string; code?: number }; result?: unknown }
-  if (env?.error) throw new Error(`MCP ${serverName} — ${env.error.message ?? `오류 ${env.error.code}`}`)
+  if (env?.error) throw new Error(`MCP ${serverName}: ${env.error.message ?? `오류 ${env.error.code}`}`)
   return env?.result ?? env
 }

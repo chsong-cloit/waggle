@@ -22,7 +22,7 @@ test('한 줄 — 머리말 · 이슈 · 덧붙임. 에픽은 «새 에픽», �
   assert.equal(lineOf(news({ level: 'epic' })).head, '새 에픽')
   assert.deepEqual(
     lineOf(news({ kind: 'issue.done', from: '진행 중', to: '완료', assignee: '김지원' })),
-    { head: '완료', subject: 'WGL-1 로그인 오류', tail: '진행 중 → 완료 · 담당 김지원', url: null },
+    { head: '완료', subject: 'WGL-1 로그인 오류', tail: '진행 중 → 완료, 담당 김지원', url: null },
   )
   assert.equal(lineOf(news({ kind: 'issue.transitioned', from: null, to: '검토' })).tail, '검토')
   assert.ok(lineOf(news({ title: '가'.repeat(300) })).subject.endsWith('…'))
@@ -31,7 +31,7 @@ test('한 줄 — 머리말 · 이슈 · 덧붙임. 에픽은 «새 에픽», �
 test('Slack — 링크는 <주소|글자>, 꺾쇠와 & 는 바꿔 적는다', () => {
   const line = lineOf(news({ title: 'a < b && c > d', url: 'https://waggle.example/#/issue?key=WGL-1' }))
   assert.equal(slackBody(line).text, '*새 이슈* <https://waggle.example/#/issue?key=WGL-1|WGL-1 a &lt; b &amp;&amp; c &gt; d>')
-  assert.equal(slackBody(lineOf(news({ kind: 'issue.done', to: '완료' }))).text, '*완료* WGL-1 로그인 오류 — 완료')
+  assert.equal(slackBody(lineOf(news({ kind: 'issue.done', to: '완료' }))).text, '*완료* WGL-1 로그인 오류 (완료)')
 })
 
 test('Teams — 적응형 카드와, 옛 커넥터가 읽는 text 를 함께 싣는다', () => {

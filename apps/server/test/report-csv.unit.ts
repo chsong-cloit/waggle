@@ -36,18 +36,18 @@ test('스프린트 비교 · 에픽 — 화면처럼 «—» · «하위 이슈 
     kind: 'sprint',
     sprints: [{ name: '빈 스프린트', startsOn: new Date('2026-10-01T00:00:00Z'), endsOn: '2026-10-14T00:00:00.000Z', committed: 0, done: 0, rate: null, doneCount: 0, issueCount: 0 }],
   }))
-  assert.equal(sprint.split('\r\n')[1], '빈 스프린트,2026-10-01 ~ 2026-10-14,0,0,—,0 / 0')
+  assert.equal(sprint.split('\r\n')[1], '빈 스프린트,2026-10-01 ~ 2026-10-14,0,0,없음,0 / 0')
 
   const epic = toCsv(reportTable({
     kind: 'epic',
     epics: [{ title: '빈 에픽', progress: null, remaining: null, late: false }, { title: '에픽', progress: { done: 1, total: 4, percent: 25 }, remaining: 3, late: true }],
   }))
-  assert.deepEqual(epic.split('\r\n'), ['에픽,진척,잔여,지연', '빈 에픽,하위 이슈 없음,—,', '에픽,1/4 (25%),3,지연'])
+  assert.deepEqual(epic.split('\r\n'), ['에픽,진척,잔여,지연', '빈 에픽,하위 이슈 없음,없음,', '에픽,1/4 (25%),3,지연'])
 })
 
 test('쉼표·따옴표·줄바꿈이 든 칸은 따옴표로 묶고, 안의 따옴표는 둘로 쓴다', () => {
   assert.equal(csvCell('로그인, 회원가입'), '"로그인, 회원가입"')
-  assert.equal(csvCell('«"큰" 따옴표»'), '"«""큰"" 따옴표»"')
+  assert.equal(csvCell(`'"큰" 따옴표'`), `"'""큰"" 따옴표'"`)
   assert.equal(csvCell('두\n줄'), '"두\n줄"')
   assert.equal(csvCell(3), '3')
   assert.equal(csvCell(-1), '-1', '숫자 칸은 건드리지 않는다')

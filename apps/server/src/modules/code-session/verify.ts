@@ -96,7 +96,7 @@ export function verifyCheck(line: string): { ok: true } | { ok: false; reason: s
   const full = String(line ?? '').trim()
   if (!full) return { ok: false, reason: '명령이 비어 있습니다.' }
   if (SHELL_SYNTAX.test(full)) {
-    return { ok: false, reason: '셸 연산자(&&, |, ;, > …)가 들어 있습니다 — 확인 명령은 하나만 돌립니다.' }
+    return { ok: false, reason: '셸 연산자(&&, |, ;, > …)가 들어 있습니다. 확인 명령은 하나만 돌립니다.' }
   }
   if (!REVERSIBLE.some((re) => re.test(full))) {
     return { ok: false, reason: '확인 명령으로 분류되지 않았습니다.' }
@@ -115,7 +115,7 @@ export function verifyCheck(line: string): { ok: true } | { ok: false; reason: s
   const writes = rest.find((a) =>
     WRITES_ANYWHERE.some((re) => re.test(a)) ||
     WRITES_BY_TOOL.some((t) => t.tool.test(tool) && t.args.some((re) => re.test(a))))
-  if (writes) return { ok: false, reason: `«${writes}» 는 파일을 바꾸는 인자입니다 — 확인이 아닙니다.` }
+  if (writes) return { ok: false, reason: `'${writes}'는 파일을 바꾸는 인자입니다. 확인이 아닙니다.` }
 
   if (tool === 'git' && rest[0] === 'branch') {
     const args = rest.slice(1)
@@ -124,13 +124,13 @@ export function verifyCheck(line: string): { ok: true } | { ok: false; reason: s
       const a = args[i]
       if (GIT_BRANCH_TAKES.test(a)) { i++; continue }
       if (a.startsWith('-') ? !GIT_BRANCH_LIST.test(a) : !listing) {
-        return { ok: false, reason: `«git branch ${a}» 는 가지를 만들거나 바꿉니다 — 확인이 아닙니다.` }
+        return { ok: false, reason: `'git branch ${a}'는 가지를 만들거나 바꿉니다. 확인이 아닙니다.` }
       }
     }
   }
 
   const far = rest.find(outside)
-  if (far) return { ok: false, reason: `«${far}» 는 작업 폴더 밖을 겨눕니다.` }
+  if (far) return { ok: false, reason: `'${far}'는 작업 폴더 밖을 겨눕니다.` }
 
   return { ok: true }
 }

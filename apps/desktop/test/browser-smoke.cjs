@@ -124,7 +124,7 @@ const server = createServer((req, res) => {
 const results = []
 function check(name, ok, extra) {
   results.push(ok)
-  const line = extra === undefined ? '' : ` — ${String(extra).slice(0, 110).replace(/\n/g, ' ')}`
+  const line = extra === undefined ? '' : `: ${String(extra).slice(0, 110).replace(/\n/g, ' ')}`
   console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}${line}`)
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -148,7 +148,7 @@ async function run(port, lan) {
     const before = await bv.browserOp({ action: 'state' })
     check('넘기기 전 state 는 주소조차 숨긴다', before.open === true && before.url === null && before.granted === false)
     const blocked = await bv.browserOp({ action: 'snapshot' })
-    check('넘기기 전 읽기는 «대기»로 돌아온다(실패가 아니다)', blocked.ok === false && blocked.needs === 'cross-origin')
+    check(`넘기기 전 읽기는 '대기'로 돌아온다(실패가 아니다)`, blocked.ok === false && blocked.needs === 'cross-origin')
     const mismatched = bv.grantBrowser(true, 'http://elsewhere.example')
     check('화면이 보여 주던 오리진과 다르면 넘기지 않는다', mismatched.granted === false)
     bv.grantBrowser(true, lanOrigin)
@@ -158,7 +158,7 @@ async function run(port, lan) {
     bv.closeBrowser()
     await sleep(200)
   } else {
-    console.log('건너뜀  넘기기 경계 3항목 — 이 기계에 LAN 주소가 없습니다')
+    console.log('건너뜀  넘기기 경계 3항목: 이 기계에 LAN 주소가 없습니다')
   }
 
   /* ── 자기 컴퓨터는 AI 가 스스로 연다 ─────────────────── */
@@ -196,7 +196,7 @@ async function run(port, lan) {
   const stale = await bv.browserOp({ action: 'click', ref: 'ref_9999' })
   check('사라진 ref 는 도구 오류로 돌아온다(던지지 않는다)', !!stale.error, stale.error)
   const staleScroll = await bv.browserOp({ action: 'scroll', ref: 'ref_9999' })
-  check('사라진 ref 로 굴려도 «했다»고 하지 않는다', !!staleScroll.error)
+  check(`사라진 ref 로 굴려도 '했다'고 하지 않는다`, !!staleScroll.error)
 
   const snap2 = await bv.browserOp({ action: 'snapshot' })
   const file = snap2.nodes.find((n) => n.role === 'file')
@@ -219,9 +219,9 @@ async function run(port, lan) {
   if (lan) {
     // 바깥 페이지도 같은 글을 콘솔에 찍고 같은 /ping 을 불렀다 — 넘기기를 거둔 뒤에는 안 보여야 한다.
     check(
-      '넘기기를 거둔 사이트의 콘솔·네트워크 기록은 AI 에 안 간다',
+      '넘기기를 거둔 사이트의 콘솔, 네트워크 기록은 AI 에 안 간다',
       !con.lines.some((l) => l.origin === lanOrigin) && !net.requests.some((r) => r.url.startsWith(lanOrigin)),
-      `${con.lines.length}줄 · ${net.requests.length}건`,
+      `${con.lines.length}줄, ${net.requests.length}건`,
     )
   }
 
@@ -229,7 +229,7 @@ async function run(port, lan) {
 
   const ck = await bv.browserOp({ action: 'storage', kind: 'cookie' })
   const sid = ck.entries.find((e) => e.name === 'sid')
-  check('쿠키는 값 없이 온다 — 길이만', !!sid && sid.value === undefined && sid.size > 0, sid && `size=${sid.size}`)
+  check('쿠키는 값 없이 온다. 길이만', !!sid && sid.value === undefined && sid.size > 0, sid && `size=${sid.size}`)
 
   const reveal = await bv.browserOp({ action: 'storage', kind: 'cookie', reveal: true })
   check('값을 보려면 사람이 따로 켜야 한다', reveal.ok === false && reveal.needs === 'reveal')
@@ -265,7 +265,7 @@ async function run(port, lan) {
 
     const bounced = await bv.browserOp({ action: 'navigate', url: `127.0.0.1:${port}/bounce` })
     check(
-      '넘긴 주소가 남의 오리진으로 넘기면 «대기»로 돌아오고 주소는 새지 않는다',
+      `넘긴 주소가 남의 오리진으로 넘기면 '대기'로 돌아오고 주소는 새지 않는다`,
       bounced.needs === 'cross-origin' && bounced.origin === lanOrigin && !JSON.stringify(bounced).includes('token=leak') &&
         bv.browserState().origin === loopOrigin,
       JSON.stringify(bounced),
@@ -276,7 +276,7 @@ async function run(port, lan) {
     await bv.browserOp({ action: 'navigate', url: base })
     const back = await bv.browserOp({ action: 'navigate', url: 'back' })
     check(
-      '«뒤로» 도 넘겨받지 않은 곳으로는 안 가고, 그 주소를 말하지 않는다',
+      `'뒤로'도 넘겨받지 않은 곳으로는 안 가고, 그 주소를 말하지 않는다`,
       back.needs === 'cross-origin' && back.origin === undefined && !String(back.note).includes(lan) && bv.browserState().origin === loopOrigin,
       JSON.stringify(back),
     )
@@ -297,7 +297,7 @@ async function run(port, lan) {
     check('띄운 적 있는 루프백으로 돌아오는 것은 된다(로그인 콜백)', bv.browserState().origin === loopOrigin, bv.browserState().origin)
     bv.grantBrowser(false, lanOrigin)
   } else {
-    console.log('건너뜀  경계 밖 이동 6항목 — 이 기계에 LAN 주소가 없습니다')
+    console.log('건너뜀  경계 밖 이동 6항목: 이 기계에 LAN 주소가 없습니다')
   }
 
   /* ── 타임라인이 거짓말하지 않는다 ───────────────────── */
@@ -322,7 +322,7 @@ async function run(port, lan) {
   const afterOff = await bv.browserOp({ action: 'eval', script: '1' })
   check('끈 뒤에는 스크립트가 다시 막힌다', afterOff.ok === false && afterOff.needs === 'eval')
   const stillReadable = await bv.browserOp({ action: 'snapshot' })
-  check('값을 꺼도 읽기는 남는다 — 루프백이므로', Array.isArray(stillReadable.nodes))
+  check('값을 꺼도 읽기는 남는다. 루프백이므로', Array.isArray(stillReadable.nodes))
 }
 
 app.whenReady().then(async () => {

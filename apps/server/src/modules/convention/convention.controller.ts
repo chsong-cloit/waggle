@@ -7,7 +7,7 @@ import { assertLeadOrAdmin } from '../work/guards.js'
 import { ConventionService } from './convention.service.js'
 
 /** 화면이 버튼을 감추는 것은 규칙이 아니다 — 서버가 같은 판정으로 막는다(`work/guards.ts`). */
-export const CONVENTION_DENIED = '팀 컨벤션은 팀장·관리자가 정합니다.'
+export const CONVENTION_DENIED = '팀 컨벤션은 팀장, 관리자가 정합니다.'
 
 /**
  * 팀 컨벤션 — 읽기는 누구나(코딩 세션의 정보 판), 적고 받아들이는 것은 팀장·관리자(프로젝트 설정),

@@ -122,7 +122,7 @@ test.describe('조직 설정 — 관리자', () => {
       const cells = r.getByRole('cell')
       // 이름 · 출처 · 만든 사람 · 배포일 · 실행 수 · 작업
       if (s.publishedAt) await expect(cells.nth(3)).toHaveText(/^\d{4}\. \d{1,2}\. \d{1,2}\.$/)
-      else await expect(cells.nth(3)).toHaveText('—')
+      else await expect(cells.nth(3)).toHaveText('-')
       await expect(cells.nth(4)).toHaveText(String(s.runCount))
     }
   })
@@ -200,15 +200,15 @@ test.describe('조직 설정 — 관리자', () => {
       await expect(ai.getByRole('term').filter({ hasText: k }).first()).toBeVisible()
       await expect(ai.getByRole('definition').filter({ hasText: v }).first()).toBeVisible()
     }
-    await expect(ai.getByText(/^연결됨 · \d+ms$/)).toBeVisible()
+    await expect(ai.getByText(/^연결됨, \d+ms$/)).toBeVisible()
     await expect(ai).toContainText('이 값들은 서버 설정입니다.')
     await expect(ai.getByRole('textbox')).toHaveCount(0)
     await expect(ai.getByRole('combobox')).toHaveCount(0)
 
     await ai.getByRole('button', { name: '이 모델로 한 번 시험', exact: true }).click()
-    await expect(ai.getByText(/^답했습니다 \(\d+ms\) — /)).toBeVisible()
+    await expect(ai.getByText(/^답했습니다 \(\d+ms\): /)).toBeVisible()
     await ai.getByRole('button', { name: '그림을 읽는지 확인', exact: true }).click()
-    await expect(ai.getByText(/^(그림을 읽습니다 — 한 번에 \d+장까지 싣습니다\.|그림을 읽지 못합니다\. 스크린샷을 붙여도 글자만 갑니다\.)$/)).toBeVisible()
+    await expect(ai.getByText(/^(그림을 읽습니다. 한 번에 \d+장까지 싣습니다\.|그림을 읽지 못합니다\. 스크린샷을 붙여도 글자만 갑니다\.)$/)).toBeVisible()
   })
 
   test('«사람» 칸 — 시드 계정 셋이 역할과 함께 있고, 아이디 · 이름 없이 «팀원 추가» 를 누르면 무엇이 빠졌는지 말한다 (§4 #7 · #8)', async ({ page, sessions }) => {

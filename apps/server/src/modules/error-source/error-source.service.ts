@@ -159,7 +159,7 @@ export class ErrorSourceService {
     const secret = openSecret(ERROR_HOOK_BOX, source.hookSecret)
     // 원문 바이트가 없으면 서명을 볼 수 없다 — 통과시키지 않는다
     if (secret === null || !raw || !verify(source.provider, headers, raw, secret)) {
-      throw new UnauthorizedException({ code: 'forbidden', message: '웹훅의 서명이 맞지 않습니다 — 비밀 값을 확인하세요.' })
+      throw new UnauthorizedException({ code: 'forbidden', message: '웹훅의 서명이 맞지 않습니다. 비밀 값을 확인하세요.' })
     }
     await this.prisma.errorSource.updateMany({ where: { id: source.id }, data: { lastEventAt: new Date() } })
     if (!source.enabled) return { ignored: true }
@@ -257,7 +257,7 @@ export class ErrorSourceService {
     } catch (e) {
       // 이슈를 못 세웠으면 잡아 둔 자리를 걷는다 — 다음에 같은 오류가 오면 다시 해 본다
       await this.prisma.errorGroup.delete({ where: { id: groupId } }).catch(() => undefined)
-      await this.note(source.id, `이슈를 만들지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`)
+      await this.note(source.id, `이슈를 만들지 못했습니다. ${e instanceof Error ? e.message : String(e)}`)
       this.logger.warn(`오류를 이슈로 세우지 못했습니다(${source.name}): ${String(e)}`)
       throw e
     }

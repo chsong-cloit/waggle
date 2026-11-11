@@ -15,7 +15,7 @@ export const WORK_PERMISSION_DENIED = {
   issue_delete: '이 프로젝트에서 이슈를 지울 권한이 없습니다.',
   issue_transition: '이 프로젝트에서 이슈 상태를 옮길 권한이 없습니다.',
   comment_create: '이 프로젝트에서 코멘트를 남길 권한이 없습니다.',
-  sprint_manage: '스프린트는 팀장·관리자만 관리할 수 있습니다.',
+  sprint_manage: '스프린트는 팀장, 관리자만 관리할 수 있습니다.',
 } as const satisfies Partial<Record<PermissionAction, string>>
 
 export type WorkAction = keyof typeof WORK_PERMISSION_DENIED

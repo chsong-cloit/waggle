@@ -74,7 +74,7 @@ function who(req: FastifyRequest): { userId: string; connectionId: string } {
   const userId = (req as unknown as { userId: string }).userId
   const connectionId = connectionIdOf(userId, req.headers[BROKER_INSTANCE_HEADER])
   if (connectionId === null) {
-    throw new BadRequestException(`${BROKER_INSTANCE_HEADER} 헤더가 올바르지 않습니다 — 영숫자·-·_ 8~64자여야 합니다`)
+    throw new BadRequestException(`${BROKER_INSTANCE_HEADER} 헤더가 올바르지 않습니다. 영숫자, -, _ 8~64자여야 합니다`)
   }
   return { userId, connectionId }
 }

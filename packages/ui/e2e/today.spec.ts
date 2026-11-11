@@ -229,7 +229,7 @@ test.describe('홈 — 스탠드업', () => {
     const page = await pageAs(me.session)
     await gotoSurface(page, 'today')
     const card = sectionByHeading(page, '스탠드업')
-    await expect(card.getByText('기록에서 뽑은 초안입니다. 나만 봅니다 — 고쳐서 쓰세요.', { exact: true })).toBeVisible()
+    await expect(card.getByText('기록에서 뽑은 초안입니다. 나만 봅니다. 고쳐서 쓰세요.', { exact: true })).toBeVisible()
 
     // 새 계정이라 어제 한 일이 없다 — 빠뜨린 것이 아니라 없는 것이라고 말한다
     await expect(card.getByText(/^(어제|지난 .요일부터) 한 일$/)).toBeVisible()
@@ -249,8 +249,8 @@ test.describe('홈 — 스탠드업', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await toggle.click()
     const box = card.getByRole('textbox', { name: '보낼 글' })
-    await expect(box).toHaveValue(new RegExp(`- ${doing.key} ${escapeRe(doing.title)} — ${escapeRe(doingName)}`))
-    await expect(box).toHaveValue(/막힌 것\n- .+ — 기한이 3일 지났습니다/)
+    await expect(box).toHaveValue(new RegExp(`- ${doing.key} ${escapeRe(doing.title)} \\(${escapeRe(doingName)}\\)`))
+    await expect(box).toHaveValue(/막힌 것\n- .+ \(기한이 3일 지났습니다\)/)
     // 글 끝에 덧붙인다 — 커서를 끝으로 옮기고 친다
     await box.focus()
     await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length))
@@ -278,7 +278,7 @@ test.describe('홈 — 스탠드업', () => {
     await expect(sectionByHeading(page, '내 이슈')).toBeVisible()
     fail = false
     await card.getByRole('button', { name: '다시 시도', exact: true }).click()
-    await expect(card.getByText('기록에서 뽑은 초안입니다. 나만 봅니다 — 고쳐서 쓰세요.', { exact: true })).toBeVisible()
+    await expect(card.getByText('기록에서 뽑은 초안입니다. 나만 봅니다. 고쳐서 쓰세요.', { exact: true })).toBeVisible()
   })
 })
 
@@ -291,7 +291,7 @@ test.describe('홈 — 나를 기다리는 것', () => {
     const me = await account('member')
     // 「전체 공통」 팀 문서는 남의 AI 맥락에 실린다 — 개인 문서로 둔다(작성자 본인이 연다).
     const doc = await me.api.createDoc({ title: `홈 알림 ${tag}`, content: `# 알림 ${tag}\n\n본문` })
-    const title = `«${doc.title}» 를 확인하세요`
+    const title = `'${doc.title}'를 확인하세요`
     const notice = `홈 시험이 채운 알림입니다 ${tag}`
 
     const page = await pageAs(me.session)
@@ -375,8 +375,8 @@ test.describe('홈 — 오늘 일정과 스프린트', () => {
     await gotoSurface(page, 'today')
 
     const sprint = sectionByHeading(page, '이번 스프린트')
-    await expect(sprint).toContainText(`스프린트 ${tag} · 남은 4일`)
-    await expect(sprint).toContainText('담긴 크기 13 · 완료 5')
+    await expect(sprint).toContainText(`스프린트 ${tag}, 남은 4일`)
+    await expect(sprint).toContainText('담긴 크기 13, 완료 5')
     await sprint.getByRole('link', { name: '보드로', exact: true }).click()
     await expectSurface(page, 'board')
   })
@@ -462,7 +462,7 @@ test.describe('홈 — 오류 · 저하 · AI 미연결', () => {
     await goOffline(page, '/api/home')
     await schedule.getByRole('button', { name: '다시 시도', exact: true }).click()
 
-    await expect(page.getByText(/^오프라인 — 마지막으로 받은 내용입니다\./)).toBeVisible()
+    await expect(page.getByText(/^오프라인입니다. 마지막으로 받은 내용입니다\./)).toBeVisible()
     await expect(row).toBeVisible()
   })
 
@@ -472,7 +472,7 @@ test.describe('홈 — 오류 · 저하 · AI 미연결', () => {
     const page = await pageAs(me.session)
     await goOffline(page, '/api/home')
     await gotoSurface(page, 'today')
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.', { exact: true })).toBeVisible()
   })
 
   test('AI 미연결이면 배너만 뜨고 재연결 단추가 없다 — 나머지는 그대로 동작한다 (§4-13 · §5 · §9-14)', async ({ account, pageAs }) => {

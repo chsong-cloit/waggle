@@ -30,7 +30,7 @@ test('모르는 op 는 그 명령만 실패로 돌아가고, 같이 온 명령�
     ],
   })
 
-  assert.ok(got, '봉투는 멀쩡하다 — 통째로 버리면 안 된다')
+  assert.ok(got, '봉투는 멀쩡하다. 통째로 버리면 안 된다')
   assert.deepEqual(got.commands.map((c) => c.callId), ['a', 'c'])
   assert.equal(got.rejected.length, 1)
   assert.equal(got.rejected[0]!.callId, 'b', '짝지을 수 있어야 서버가 150초를 기다리지 않는다')

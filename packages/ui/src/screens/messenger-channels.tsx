@@ -25,8 +25,8 @@ const primaryCls = 'rounded-md bg-accent px-3 py-1 text-label font-medium text-a
 
 const PROVIDER_LABEL: Record<MessengerProvider, string> = { slack: 'Slack', teams: 'Teams' }
 const URL_HINT: Record<MessengerProvider, string> = {
-  slack: 'Slack 앱의 Incoming Webhooks 에서 받은 주소입니다 — https://hooks.slack.com/services/ 로 시작합니다.',
-  teams: 'Teams 채널의 «워크플로» 에서 «웹후크 요청을 받으면 채널에 게시» 를 만들고 받은 주소입니다.',
+  slack: 'Slack 앱의 Incoming Webhooks 에서 받은 주소입니다. https://hooks.slack.com/services/ 로 시작합니다.',
+  teams: `Teams 채널의 '워크플로'에서 '웹후크 요청을 받으면 채널에 게시'를 만들고 받은 주소입니다.`,
 }
 const EVENT_LABEL: Record<MessengerEvent, string> = {
   'issue.created': '이슈가 생겼을 때',
@@ -71,7 +71,7 @@ export function MessengerChannels({ projectId, locked }: { projectId: string; lo
     <section className="mt-8 flex flex-col gap-3" aria-label="채팅방으로 보내기">
       <SectionHeading>채팅방으로 보내기</SectionHeading>
       <p className="m-0 text-body-sm text-ink-secondary">
-        Slack · Teams 채팅방의 수신 웹훅 주소를 걸면, 고른 일이 생길 때 그 방에 한 줄이 올라갑니다. 이슈의 키 · 제목 · 상태만 나갑니다.
+        Slack, Teams 채팅방의 수신 웹훅 주소를 걸면, 고른 일이 생길 때 그 방에 한 줄이 올라갑니다. 이슈의 키, 제목, 상태만 나갑니다.
       </p>
 
       {note && (
@@ -97,7 +97,7 @@ export function MessengerChannels({ projectId, locked }: { projectId: string; lo
           onCancel={() => setAdding(false)}
           onSave={async (body) => {
             // 거절되면 적던 칸을 닫지 않는다 — 주소만 고쳐 다시 낼 수 있게
-            if (await act(() => api.post(base, body), `«${body.name}» 을 연결했습니다. «시험 메시지 보내기» 로 확인하세요.`)) setAdding(false)
+            if (await act(() => api.post(base, body), `'${body.name}'을 연결했습니다. '시험 메시지 보내기'로 확인하세요.`)) setAdding(false)
           }}
         />
       )}
@@ -148,7 +148,7 @@ function ChannelRow({ channel: c, locked, act }: {
               (v) => {
                 const r = v as MessengerTestResult
                 return r.ok
-                  ? { tone: 'ok', text: '시험 메시지를 보냈습니다 — 채팅방을 확인하세요.' }
+                  ? { tone: 'ok', text: '시험 메시지를 보냈습니다. 채팅방을 확인하세요.' }
                   : { tone: 'bad', text: r.message ?? '시험 메시지를 보내지 못했습니다.' }
               },
             )
@@ -221,7 +221,7 @@ function ChannelRow({ channel: c, locked, act }: {
           <p className="m-0 min-w-0 flex-1 text-body-sm text-danger">연결을 해제하면 이 채팅방에 더는 올라가지 않습니다. 이미 올라간 글은 그대로 남습니다.</p>
           <button onClick={() => setMode('idle')} className={btnCls}>취소</button>
           <button
-            onClick={() => void act(() => api.delete(`/api/messenger-channels/${c.id}`), `«${c.name}» 연결을 해제했습니다.`)}
+            onClick={() => void act(() => api.delete(`/api/messenger-channels/${c.id}`), `'${c.name}' 연결을 해제했습니다.`)}
             className="rounded-md bg-danger px-3 py-1 text-label font-medium text-danger-fg hover:opacity-90"
           >
             해제

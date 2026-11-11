@@ -10,7 +10,7 @@ import { RepoService } from './repo.service.js'
 import { RepoReviewService } from './repo-review.service.js'
 
 /** 화면이 버튼을 감추는 것은 규칙이 아니다 — 서버가 같은 판정으로 막는다(`work/guards.ts`). */
-export const REPO_DENIED = '코드 저장소는 팀장·관리자가 연결합니다.'
+export const REPO_DENIED = '코드 저장소는 팀장, 관리자가 연결합니다.'
 
 /**
  * 코드 저장소 — 연결은 프로젝트 설정(팀장·관리자), 붙은 것은 이슈 한 장(누구나).

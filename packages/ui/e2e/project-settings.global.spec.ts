@@ -320,7 +320,7 @@ test.describe('프로젝트 설정 저장 — 권한 · 알림 · 자동화 · �
   test('권한 — «팀원 — 코멘트» 를 끄면 팀원의 권한에서 빠지고, 다시 켜면 돌아온다', async ({ page, api, me }) => {
     const pid = me!.projectId
     const { grants } = await api.lead.ok('GET', `/api/projects/${pid}/permission-scheme`)
-    const box = page.getByRole('checkbox', { name: '팀원 — 코멘트', exact: true })
+    const box = page.getByRole('checkbox', { name: '팀원: 코멘트', exact: true })
     try {
       await openTab(page, '권한')
       await expect(box).toBeChecked()
@@ -344,7 +344,7 @@ test.describe('프로젝트 설정 저장 — 권한 · 알림 · 자동화 · �
     const pid = me!.projectId
     const { routes } = await api.lead.ok('GET', `/api/projects/${pid}/notification-scheme`)
     // 아무도 쓰지 않는 칸 하나 — 마감 임박 → 팀장.
-    const box = page.getByRole('checkbox', { name: '마감 임박 — 팀장', exact: true })
+    const box = page.getByRole('checkbox', { name: '마감 임박: 팀장', exact: true })
     const had = (routes['issue.due'] ?? []).includes('lead')
     try {
       await openTab(page, '알림')
@@ -386,7 +386,7 @@ test.describe('프로젝트 설정 저장 — 권한 · 알림 · 자동화 · �
 
       // 줄의 버튼 이름에는 그 규칙의 이름이 붙는다(§8).
       await page.getByRole('button', { name: `${name} 시험 실행`, exact: true }).click()
-      await expect(page.getByText(`규칙 «${name}» — 시험 실행 결과`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`규칙 '${name}': 시험 실행 결과`, { exact: true })).toBeVisible()
       await expect(page.getByText('실제로 바꾸지 않음', { exact: true })).toBeVisible()
       await expect(page.getByText(/^영향받을 이슈 \d+건$/)).toBeVisible()
       await page.getByRole('button', { name: '닫기', exact: true }).click()
@@ -462,19 +462,19 @@ test.describe('프로젝트 설정 저장 — 권한 · 알림 · 자동화 · �
       const res = await made
       expect(res.ok()).toBe(true)
       const serverId = (await res.json()).id as string
-      await expect(page.getByText(`«${name}» 을 등록했습니다.`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`'${name}'을 등록했습니다.`, { exact: true })).toBeVisible()
       const item = page.getByRole('listitem').filter({ hasText: name })
       await expect(item).toContainText(`https://mcp-${tag}.invalid/mcp`)
       await expect(item).toContainText('헤더 authorization')
       await expect(item).not.toContainText('시험값')
 
       await item.getByRole('button', { name: '끄기', exact: true }).click()
-      await expect(page.getByText(`«${name}» 을 껐습니다.`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`'${name}'을 껐습니다.`, { exact: true })).toBeVisible()
       await expect(item.getByText('꺼짐', { exact: true })).toBeVisible()
       await item.getByRole('button', { name: '켜기', exact: true }).click()
-      await expect(page.getByText(`«${name}» 을 켰습니다.`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`'${name}'을 켰습니다.`, { exact: true })).toBeVisible()
       await item.getByRole('button', { name: '삭제', exact: true }).click()
-      await expect(page.getByText(`«${name}» 등록을 지웠습니다.`, { exact: true })).toBeVisible()
+      await expect(page.getByText(`'${name}' 등록을 지웠습니다.`, { exact: true })).toBeVisible()
       await expect(page.getByRole('listitem').filter({ hasText: name })).toHaveCount(0)
 
       await openAudit(page)
@@ -499,7 +499,7 @@ test.describe('프로젝트 설정 저장 — 권한 · 알림 · 자동화 · �
     const res = await made
     expect(res.ok()).toBe(true)
     const project = await res.json()
-    await expect(page.getByText(`«${name}» 를 만들었습니다. 바로 쓸 수 있습니다.`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`'${name}'를 만들었습니다. 바로 쓸 수 있습니다.`, { exact: true })).toBeVisible()
     const statuses = await api.lead.ok<Array<{ category: string }>>('GET', `/api/projects/${project.id}/statuses`)
     expect(statuses.map((s) => s.category)).toEqual(['todo', 'doing', 'done'])
   })

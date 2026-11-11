@@ -213,13 +213,13 @@ export function parseQuery(src: string): ParseResult {
     }
     if (nameTok.kind !== 'word' && nameTok.kind !== 'string') {
       p++
-      errors.push({ message: `«${nameTok.text}»는 필드 이름이 아닙니다.`, from: nameTok.from, to: nameTok.to })
+      errors.push({ message: `'${nameTok.text}'는 필드 이름이 아닙니다.`, from: nameTok.from, to: nameTok.to })
       return null
     }
     p++
     const def = findField(nameTok.text)
     if (!def) {
-      errors.push({ message: `«${nameTok.text}»는 알 수 없는 필드입니다.`, from: nameTok.from, to: nameTok.to })
+      errors.push({ message: `'${nameTok.text}'는 알 수 없는 필드입니다.`, from: nameTok.from, to: nameTok.to })
     }
 
     // 값 없는 연산자 — `비어 있음` · `is empty`
@@ -234,21 +234,21 @@ export function parseQuery(src: string): ParseResult {
       p++
       const map: Record<string, QueryOp> = { '=': '=', '!=': '!=', '>': '>', '<': '<', '>=': '>=', '<=': '<=', '~': '~' }
       op = map[opTok.text] ?? null
-      if (!op) errors.push({ message: `«${opTok.text}»는 알 수 없는 연산자입니다.`, from: opTok.from, to: opTok.to })
+      if (!op) errors.push({ message: `'${opTok.text}'는 알 수 없는 연산자입니다.`, from: opTok.from, to: opTok.to })
     } else if (isKeyword(opTok, 'in')) {
       p++; op = 'in'
     } else if (isKeyword(opTok, 'not') && isKeyword(toks[p + 1], 'in')) {
       p += 2; op = 'not in'
     } else {
       const at = opTok ?? nameTok
-      errors.push({ message: `«${nameTok.text}» 다음에 연산자가 없습니다.`, from: at.from, to: at.to })
+      errors.push({ message: `'${nameTok.text}' 다음에 연산자가 없습니다.`, from: at.from, to: at.to })
       return null
     }
     if (!op) return null
 
     if (def && !def.ops.includes(op)) {
       errors.push({
-        message: `«${def.label}»에는 «${OP_LABEL[op]}»를 쓸 수 없습니다.`,
+        message: `'${def.label}'에는 '${OP_LABEL[op]}'를 쓸 수 없습니다.`,
         from: opTok!.from, to: opTok!.to,
       })
     }
@@ -259,7 +259,7 @@ export function parseQuery(src: string): ParseResult {
       const open = peek()
       if (open?.kind !== 'lparen') {
         const at = open ?? nameTok
-        errors.push({ message: '«~중 하나»는 괄호로 값을 묶습니다.', from: at.from, to: at.to })
+        errors.push({ message: `'~중 하나'는 괄호로 값을 묶습니다.`, from: at.from, to: at.to })
         return null
       }
       p++
@@ -284,7 +284,7 @@ export function parseQuery(src: string): ParseResult {
       const v = parseValue()
       if (!v) {
         const at = opTok ?? nameTok
-        errors.push({ message: `«${nameTok.text}»의 값이 없습니다.`, from: at.from, to: at.to })
+        errors.push({ message: `'${nameTok.text}'의 값이 없습니다.`, from: at.from, to: at.to })
         return null
       }
       values.push(v.text)
@@ -296,9 +296,9 @@ export function parseQuery(src: string): ParseResult {
   function checkEnum(def: QueryFieldDef | undefined, v: { text: string; tok: Tok }): void {
     if (!def || def.kind !== 'enum' || !def.values) return
     if (!(v.text in def.values)) {
-      const choices = Object.keys(def.values).join(' · ')
+      const choices = Object.keys(def.values).join(', ')
       errors.push({
-        message: `«${v.text}»는 «${def.label}»의 값이 아닙니다. 쓸 수 있는 값: ${choices}`,
+        message: `'${v.text}'는 '${def.label}'의 값이 아닙니다. 쓸 수 있는 값: ${choices}`,
         from: v.tok.from, to: v.tok.to,
       })
     }
@@ -360,7 +360,7 @@ export function parseQuery(src: string): ParseResult {
   const root = parseOr()
   const rest = peek()
   if (rest) {
-    errors.push({ message: `«${rest.text}»부터는 읽을 수 없습니다.`, from: rest.from, to: eof() })
+    errors.push({ message: `'${rest.text}'부터는 읽을 수 없습니다.`, from: rest.from, to: eof() })
   }
 
   const node: QueryGroup | null = root

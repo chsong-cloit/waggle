@@ -31,7 +31,7 @@ test('세션 주인은 그 세션의 실행을 보고 손댄다 — 만든 사�
 test('팀장·관리자는 팀 일의 실행을 본다 — 손대지는 못한다', () => {
   for (const role of ['lead', 'admin']) {
     assert.equal(canSeeRun(teamRun, { id: '팀장', role }), true, `${role} 은 실행 이력 전체를 본다`)
-    assert.equal(canActOnRun(teamRun, '팀장'), false, '격리 실행·되묻기 답은 주인만 — 남의 세션 파일이 실려 간다')
+    assert.equal(canActOnRun(teamRun, '팀장'), false, '격리 실행, 되묻기 답은 주인만: 남의 세션 파일이 실려 간다')
   }
 })
 

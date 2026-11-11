@@ -72,7 +72,7 @@ test('사람 행위의 행위자 — 비웠을 때만 요청의 사람, 직접 �
   const { actorId: _drop, ...noActor } = approved
   assert.equal(auditRow(noActor, 'u-request').actorId, 'u-request')
   assert.equal(auditRow({ ...approved, actorId: 'u-explicit' }, 'u-request').actorId, 'u-explicit')
-  assert.equal(auditRow({ ...approved, actorId: null }, 'u-request').actorId, null, '«모른다» 를 요청의 사람으로 덮지 않는다')
+  assert.equal(auditRow({ ...approved, actorId: null }, 'u-request').actorId, null, `'모른다'를 요청의 사람으로 덮지 않는다`)
   assert.equal(auditRow(noActor, null).actorId, null, '요청 밖에서는 지어내지 않는다')
 })
 
@@ -154,7 +154,7 @@ test('행위 전 기록 — 적지 못하면 행위를 부르지 않는다', asy
   let ran = 0
   const act = async () => { ran++; return '결과' }
   await assert.rejects(new AuditLog(fakeDb(new Error('down'))).before({ ...approved }, act), AuditFailedError)
-  assert.equal(ran, 0, '기록 없이 격리 실행·브로커 쓰기가 나가면 안 된다')
+  assert.equal(ran, 0, '기록 없이 격리 실행, 브로커 쓰기가 나가면 안 된다')
 
   const db = fakeDb()
   const order: string[] = []
@@ -247,7 +247,7 @@ test('AI 길의 기록 — 계약을 지나고, 행위자는 세션 주인이며
     for (const e of events) {
       const row = auditRow(e)
       assert.equal(row.actorKind, 'ai')
-      assert.equal(row.actorId, 'u-owner', `${e.action} — worker 에는 요청의 사람이 없다, 직접 준 세션 주인이어야 한다`)
+      assert.equal(row.actorId, 'u-owner', `${e.action}: worker 에는 요청의 사람이 없다, 직접 준 세션 주인이어야 한다`)
       assert.equal(row.runId, 'r-1')
       assert.equal(row.stepId, 'st-1')
       assert.ok(Object.values(AUTO_VIA).includes((row.detail as { via: never }).via), `${e.action} 의 via 가 닫힌 목록 밖이다`)
@@ -304,7 +304,7 @@ test('카드 없이 만든 격리 트리 — 세션을 가리키고, 사람 길(
     const row = auditRow(e)
     assert.equal(row.action, 'coding.worktree_created')
     assert.equal(row.actorKind, 'ai')
-    assert.equal(row.actorId, 'u-owner', '세션 주인 — 요청의 사람으로 덮이지 않는다')
+    assert.equal(row.actorId, 'u-owner', '세션 주인: 요청의 사람으로 덮이지 않는다')
     assert.equal(row.targetKind, 'session')
     assert.equal(row.targetId, 's-1')
     assert.equal(row.runId, 'r-1')
@@ -341,11 +341,11 @@ test('에이전트가 사람 클릭 없이 내보내는 쓰기·명령·MCP 호�
   const file = join(SRC, 'modules', 'code-session', 'agent.service.ts')
   const lines = readFileSync(file, 'utf8').split('\n')
   const UNAUDITED: Array<{ re: RegExp; why: string }> = [
-    { re: /broker\.exec\('git', wt\.path \? \['-C', wt\.path, \.\.\.argv\] : argv\)/, why: 'git_status · git_diff · git_log — 읽기' },
+    { re: /broker\.exec\('git', wt\.path \? \['-C', wt\.path, \.\.\.argv\] : argv\)/, why: 'git_status, git_diff, git_log: 읽기' },
     { re: /broker\.exec\('git', \[\.\.\.\(wt\.path \? \['-C', wt\.path\] : \[\]\), '(status|diff|log)'/, why: '조사 갈래(probe)의 읽기 전용 git' },
-    { re: /broker\.write\(path, before\)/, why: '막힌 경로 되돌리기 — 명령이 고친 것을 서버가 원래대로 쓴다' },
-    { re: /broker\.exec\(command, \[\.\.\.args, JSON\.stringify\(input\)\]\)/, why: '팀 훅(.waggle/hooks.json) — 팀이 저장소에 적은 명령' },
-    { re: /^\s*: await this\.mcp\.call\(servers, tool, args\)$/, why: '읽기 전용이라고 밝힌 MCP 도구 — 읽기' },
+    { re: /broker\.write\(path, before\)/, why: '막힌 경로 되돌리기: 명령이 고친 것을 서버가 원래대로 쓴다' },
+    { re: /broker\.exec\(command, \[\.\.\.args, JSON\.stringify\(input\)\]\)/, why: '팀 훅(.waggle/hooks.json): 팀이 저장소에 적은 명령' },
+    { re: /^\s*: await this\.mcp\.call\(servers, tool, args\)$/, why: '읽기 전용이라고 밝힌 MCP 도구: 읽기' },
   ]
   const audited: number[] = []
   const unknown: string[] = []
@@ -354,7 +354,7 @@ test('에이전트가 사람 클릭 없이 내보내는 쓰기·명령·MCP 호�
     if (line.includes('this.audit.before(')) audited.push(i + 1)
     else if (!UNAUDITED.some((u) => u.re.test(line))) unknown.push(`${i + 1}: ${line.trim()}`)
   })
-  assert.deepEqual(unknown, [], '기록부를 거치지 않는 바깥 행위가 있다 — 감싸거나 이유와 함께 목록에 더한다')
+  assert.deepEqual(unknown, [], '기록부를 거치지 않는 바깥 행위가 있다. 감싸거나 이유와 함께 목록에 더한다')
   // 파일 쓰기 · allow 규칙 명령 · 확인 명령 · 자동 승인 MCP · 격리 트리 만들기 · 권한 무시 모드의 프로세스 띄우기 — 여섯이 기록부를 거친다
   assert.equal(audited.length, 6, `기록부를 거치는 자리: ${audited.join(', ')}`)
   const text = lines.join('\n')

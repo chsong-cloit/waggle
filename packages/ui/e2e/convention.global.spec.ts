@@ -101,12 +101,12 @@ test.describe('팀 컨벤션', () => {
     await field.fill('')
 
     // 고치기 — 칸이 열리고 포커스가 선다. 안 바꾸면 «저장» 이 눌리지 않는다
-    await row.getByRole('button', { name: `고치기 — ${rule}`, exact: true }).click()
+    await row.getByRole('button', { name: `고치기: ${rule}`, exact: true }).click()
     // 고치는 동안 그 줄의 문장은 칸 안에 있다 — 목록에서 하나뿐인 그 칸으로 잡는다
     const edit = rules(page).getByRole('textbox', { name: '컨벤션 고치기' })
     await expect(edit).toBeFocused()
     await expect(rules(page).getByRole('button', { name: '저장', exact: true })).toBeDisabled()
-    const next = `${rule} — 로그도`
+    const next = `${rule}: 로그도`
     await edit.fill(next)
     await edit.press('Enter')
     await expectAnnounced(page, '고쳤습니다.')
@@ -114,11 +114,11 @@ test.describe('팀 컨벤션', () => {
     await expect(changed).toBeVisible()
 
     // 삭제 — 무슨 일이 생기는지 말하고 한 번 더 묻는다. «취소» 는 그대로 둔다
-    await changed.getByRole('button', { name: `삭제 — ${next}`, exact: true }).click()
+    await changed.getByRole('button', { name: `삭제: ${next}`, exact: true }).click()
     await expect(changed.getByText('삭제하면 다음 턴부터 코딩 세션이 이 컨벤션을 따르지 않습니다.', { exact: true })).toBeVisible()
     await changed.getByRole('button', { name: '취소', exact: true }).click()
     await expect(changed).toBeVisible()
-    await changed.getByRole('button', { name: `삭제 — ${next}`, exact: true }).click()
+    await changed.getByRole('button', { name: `삭제: ${next}`, exact: true }).click()
     await changed.getByRole('button', { name: '삭제', exact: true }).click()
     await expectAnnounced(page, '삭제했습니다.')
     await expect(rules(page).getByRole('listitem').filter({ hasText: next })).toHaveCount(0)
@@ -131,7 +131,7 @@ test.describe('팀 컨벤션', () => {
     await gotoSurface(page, 'my-settings', { section: 'conventions' })
     await expect(page.getByText('여러 코딩 세션에서 되풀이한 말입니다. 팀 컨벤션으로 제안하면 팀장이 받아들인 뒤부터 모든 세션의 AI 가 따릅니다. 제안하기 전에는 나만 봅니다.', { exact: true })).toBeInViewport()
     const mine = await rowHolding(candidates(page), made.latest)
-    const sentence = mine.getByRole('textbox', { name: '제안할 문장 · 세션 2개에서' })
+    const sentence = mine.getByRole('textbox', { name: '제안할 문장 (세션 2개에서)' })
     await expect(sentence).toHaveValue(made.latest)
 
     // 한 말 보기 — 그 말을 한 세션과 그 말. 세션 제목은 그 세션으로 가는 링크다
@@ -145,22 +145,22 @@ test.describe('팀 컨벤션', () => {
     await mine.getByRole('button', { name: '팀 컨벤션으로 제안', exact: true }).click()
     await expectAnnounced(page, '팀 컨벤션으로 제안했습니다.')
     const sent = candidates(page).getByRole('listitem').filter({ hasText: polished })
-    await expect(sent.getByText('제안함 — 팀장이 보고 있습니다 · 세션 2개에서', { exact: true })).toBeVisible()
+    await expect(sent.getByText('제안했습니다. 팀장이 보고 있습니다 (세션 2개에서)', { exact: true })).toBeVisible()
     await expect(sent.getByRole('button', { name: '팀 컨벤션으로 제안' })).toHaveCount(0)
 
     // 프로젝트 설정 — 제안된 컨벤션에 다듬은 문장과 세션 수가 보인다. 고쳐서 받아들인다
     await openTab(page)
     const offer = await rowHolding(proposed(page), polished)
-    await expect(offer.getByText(/님이 제안 · 세션 2개에서 되풀이/)).toBeVisible()
-    const final = `${polished} — 예외 없이`
+    await expect(offer.getByText(/님이 제안, 세션 2개에서 되풀이/)).toBeVisible()
+    const final = `${polished}: 예외 없이`
     await offer.getByRole('textbox').fill(final)
     await offer.getByRole('button', { name: '받아들이기', exact: true }).click()
     await expectAnnounced(page, '컨벤션으로 받아들였습니다.')
     const accepted = rules(page).getByRole('listitem').filter({ hasText: final })
     await expect(accepted).toBeVisible()
-    await expect(accepted.getByText(/^제안에서 · /)).toBeVisible()
-    await expect(proposed(page)).toHaveCount(0)
-    await expect(page.getByText('제안된 것이 없습니다.', { exact: true })).toBeVisible()
+    await expect(accepted.getByText(/^제안에서, /)).toBeVisible()
+    // 받아들인 제안은 제안 목록에서 빠진다(끊긴 실행이 남긴 다른 제안이 있을 수 있어 그 줄만 본다)
+    await expect(page.locator(`input[value="${polished}"]`)).toHaveCount(0)
 
     // 코딩 세션 — 정보 판 «AI 가 읽는 것» 에서 펴 본다(이미 열려 있던 세션이다)
     await openSession(page, 'code-session', made.a.id, made.a.title)
@@ -172,7 +172,7 @@ test.describe('팀 컨벤션', () => {
 
     // 내 설정 — 어떻게 됐는지가 글자로 남는다
     await gotoSurface(page, 'my-settings', { section: 'conventions' })
-    await expect(candidates(page).getByRole('listitem').filter({ hasText: polished }).getByText('팀 컨벤션이 됐습니다 · 세션 2개에서', { exact: true })).toBeVisible()
+    await expect(candidates(page).getByRole('listitem').filter({ hasText: polished }).getByText('팀 컨벤션이 됐습니다 (세션 2개에서)', { exact: true })).toBeVisible()
   })
 
   test('후보를 넘기면 목록에서 빠진다 — 팀장의 «제안된 컨벤션» 에는 간 적이 없다 (my-settings §10)', async ({ page, api, tag }) => {

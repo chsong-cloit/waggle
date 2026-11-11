@@ -280,8 +280,8 @@ export class ReportReleaseService {
         .map((o) => (o.after as { reason?: string } | null)?.reason)
         .filter((r): r is string => !!r)
       facts.push({
-        text: `예외 완료가 ${overridden.length}건 있었다.${reasons.length ? ` 사유 — ${reasons.join(' / ')}` : ''}`,
-        ground: overridden.map((o) => keyOf.get(o.issueId ?? '') ?? '').filter(Boolean).join(' · ') || '활동 이력',
+        text: `예외 완료가 ${overridden.length}건 있었다.${reasons.length ? ` 사유: ${reasons.join(' / ')}` : ''}`,
+        ground: overridden.map((o) => keyOf.get(o.issueId ?? '') ?? '').filter(Boolean).join(', ') || '활동 이력',
       })
     }
 
@@ -289,7 +289,7 @@ export class ReportReleaseService {
       sprintId,
       sprintName: sprint.name,
       facts,
-      note: '평가·해석은 쓰지 않습니다. 판단은 회고에서 사람이 합니다.',
+      note: '평가, 해석은 쓰지 않습니다. 판단은 회고에서 사람이 합니다.',
     }
   }
 

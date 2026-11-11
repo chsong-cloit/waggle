@@ -46,7 +46,7 @@ try {
   const mine = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `스탠드업 진행 ${tag}`, assigneeId: me.user.id })).body
   const now = (await call(tokens.member, 'GET', `/api/issues/${mine.id}`)).body
   const moved = await call(tokens.member, 'POST', `/api/issues/${mine.id}/transition`, { to: doing.id, version: now.version })
-  check(moved.status === 200 || moved.status === 201, '내 이슈를 «진행 중» 범주로 옮긴다', `받은 것: ${moved.status} ${moved.text?.slice(0, 160)}`)
+  check(moved.status === 200 || moved.status === 201, `내 이슈를 '진행 중' 범주로 옮긴다`, `받은 것: ${moved.status} ${moved.text?.slice(0, 160)}`)
 
   const late = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `스탠드업 기한 ${tag}`, assigneeId: me.user.id })).body
   const lateNow = (await call(tokens.member, 'GET', `/api/issues/${late.id}`)).body
@@ -59,26 +59,26 @@ try {
   check(
     /^\d{4}-\d{2}-\d{2}$/.test(s?.date ?? '') && /^\d{4}-\d{2}-\d{2}$/.test(s?.since ?? '') && s.since < s.date
       && Array.isArray(s.did) && Array.isArray(s.today) && Array.isArray(s.blocked),
-    '세 묶음과 오늘 · «어제» 의 날짜가 온다',
+    `세 묶음과 오늘, '어제'의 날짜가 온다`,
     `받은 것: ${JSON.stringify(s)?.slice(0, 200)}`,
   )
   const sinceDay = new Date(`${s.since}T00:00:00.000Z`).getUTCDay()
-  check(sinceDay !== 0 && sinceDay !== 6 && (s.sinceLabel === '어제' || /^지난 .요일부터$/.test(s.sinceLabel)), '«어제» 는 근무일이다 — 주말을 건너면 그 요일을 말한다', `받은 것: ${s.since} ${s.sinceLabel}`)
+  check(sinceDay !== 0 && sinceDay !== 6 && (s.sinceLabel === '어제' || /^지난 .요일부터$/.test(s.sinceLabel)), `'어제'는 근무일이다. 주말을 건너면 그 요일을 말한다`, `받은 것: ${s.since} ${s.sinceLabel}`)
 
   const todayLine = s.today.find((l) => l.issueKey === mine.key)
-  check(todayLine?.note === doing.name && todayLine.title === `스탠드업 진행 ${tag}`, '지금 진행 중인 내 이슈가 «오늘 할 일» 에 선다 — 상태 이름과 함께', `받은 것: ${JSON.stringify(todayLine)}`)
+  check(todayLine?.note === doing.name && todayLine.title === `스탠드업 진행 ${tag}`, `지금 진행 중인 내 이슈가 '오늘 할 일'에 선다. 상태 이름과 함께`, `받은 것: ${JSON.stringify(todayLine)}`)
   const blockedLine = s.blocked.find((l) => l.issueKey === late.key)
-  check(/^기한이 \d+일 지났습니다$/.test(blockedLine?.note ?? ''), '기한을 넘긴 내 이슈가 «막힌 것» 에 선다 — 며칠 지났는지와 함께', `받은 것: ${JSON.stringify(blockedLine)}`)
-  check(!s.did.some((l) => l.issueKey === mine.key), '방금(오늘) 한 일은 «어제 한 일» 에 서지 않는다')
+  check(/^기한이 \d+일 지났습니다$/.test(blockedLine?.note ?? ''), `기한을 넘긴 내 이슈가 '막힌 것'에 선다. 며칠 지났는지와 함께`, `받은 것: ${JSON.stringify(blockedLine)}`)
+  check(!s.did.some((l) => l.issueKey === mine.key), `방금(오늘) 한 일은 '어제 한 일'에 서지 않는다`)
   check(!JSON.stringify(s).includes(theirs.key), '남의 이슈는 내 초안에 없다')
   check(
     s.text.includes(`${s.sinceLabel} 한 일`) && s.text.includes('오늘 할 일') && s.text.includes('막힌 것')
-      && s.text.includes(`- ${mine.key} 스탠드업 진행 ${tag} — ${doing.name}`),
+      && s.text.includes(`- ${mine.key} 스탠드업 진행 ${tag} (${doing.name})`),
     '보낼 글이 세 묶음을 담는다',
     s.text.slice(0, 300),
   )
   const leads = await standup('lead')
-  check(!JSON.stringify(leads).includes(mine.key) && !JSON.stringify(leads).includes(late.key), '팀장의 초안에 내 이슈가 섞이지 않는다 — 초안은 그 사람의 것이다')
+  check(!JSON.stringify(leads).includes(mine.key) && !JSON.stringify(leads).includes(late.key), '팀장의 초안에 내 이슈가 섞이지 않는다. 초안은 그 사람의 것이다')
   const anon = await call(null, 'GET', '/api/me/standup')
   check(anon.status === 401, '로그인 없이는 받지 못한다', `받은 것: ${anon.status}`)
 
@@ -90,21 +90,21 @@ try {
   const withChannels = await standup()
   check(
     withChannels.channels.length === 1 && withChannels.channels[0].id === open.body?.id && !('urlHint' in withChannels.channels[0]),
-    '팀장이 «스탠드업» 을 켠 채팅방만 보낼 곳으로 온다 — 주소의 흔적은 내려오지 않는다',
+    `팀장이 '스탠드업'을 켠 채팅방만 보낼 곳으로 온다. 주소의 흔적은 내려오지 않는다`,
     JSON.stringify(withChannels.channels),
   )
 
   const text = `${withChannels.text}\n\n덧붙임: 기한 건은 오늘 오전에 정리 ${tag}`
   const sent = await call(tokens.member, 'POST', '/api/me/standup/post', { channelId: open.body?.id, text })
-  check((sent.status === 200 || sent.status === 201) && sent.body?.channel === `#스탠드업-${tag}`, '고친 글을 채팅방에 보낸다 — 어느 방에 보냈는지 돌려준다', `받은 것: ${sent.status} ${sent.text?.slice(0, 160)}`)
+  check((sent.status === 200 || sent.status === 201) && sent.body?.channel === `#스탠드업-${tag}`, '고친 글을 채팅방에 보낸다. 어느 방에 보냈는지 돌려준다', `받은 것: ${sent.status} ${sent.text?.slice(0, 160)}`)
   const arrived = got.find((g) => g.path === `/standup/${tag}`)
   check(
-    String(arrived?.body?.text).includes(`${me.user.name} 님의 스탠드업 — `) && arrived.body.text.includes(`덧붙임: 기한 건은 오늘 오전에 정리 ${tag}`),
+    String(arrived?.body?.text).includes(`${me.user.name} 님의 스탠드업 (`) && arrived.body.text.includes(`덧붙임: 기한 건은 오늘 오전에 정리 ${tag}`),
     '채팅방에 보낸 사람의 이름과 고친 글이 그대로 닿는다',
     JSON.stringify(arrived?.body)?.slice(0, 240),
   )
   const log = ((await call(tokens.lead, 'GET', '/api/audit?action=messenger.standup_posted')).body ?? []).filter((e) => e.targetId === open.body?.id)
-  check(log.length === 1 && log[0].detail?.chars === text.length && !JSON.stringify(log).includes('덧붙임'), '보낸 것이 기록에 남는다 — 글은 싣지 않는다(글자 수만)', JSON.stringify(log).slice(0, 200))
+  check(log.length === 1 && log[0].detail?.chars === text.length && !JSON.stringify(log).includes('덧붙임'), '보낸 것이 기록에 남는다. 글은 싣지 않는다(글자 수만)', JSON.stringify(log).slice(0, 200))
 
   const wrongRoom = await call(tokens.member, 'POST', '/api/me/standup/post', { channelId: plain.body?.id, text })
   check(wrongRoom.status === 422 && !got.some((g) => g.path === `/news/${tag}` && String(g.body?.text).includes('덧붙임')), '스탠드업을 받기로 하지 않은 채팅방으로는 보내지 못한다', `받은 것: ${wrongRoom.status}`)

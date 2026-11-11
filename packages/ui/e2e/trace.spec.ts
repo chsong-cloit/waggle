@@ -67,7 +67,7 @@ async function makeRun(api: any, g3Epic: { id: string }, tag: string) {
   expect(state).toBe('done')
   const run = await api.member.ok('GET', `/api/runs/${runId}`)
   /** 목록 줄 · 상세 머리의 이름 — «종류 · 대상»(§7-2). 대상은 세션 제목이다. */
-  const name = `${RUN_KIND_LABEL.session_turn} · ${session.title}`
+  const name = `${RUN_KIND_LABEL.session_turn}, ${session.title}`
   return { doc, prompt, runId, run, name }
 }
 
@@ -144,7 +144,7 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await filterKind(page, RUN_KIND_LABEL.session_turn, 'session_turn')
     await openRun(page, name)
 
-    await expect(page.getByText(new RegExp(` · ${me!.user.name} · [\\d.]+초$`))).toBeVisible()
+    await expect(page.getByText(new RegExp(`, ${me!.user.name}, [\\d.]+초$`))).toBeVisible()
     // 절마다 이름이 있다(머리 글자) — 화면 읽기 도구가 절 사이를 건너뛸 수 있다.
     for (const title of ['그때 실린 근거', '그때의 스킬', '입력값', `도구 호출 ${run.steps.length}건`, '산출물']) {
       await expect(page.getByRole('region', { name: title, exact: true })).toBeVisible()
@@ -184,7 +184,7 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await expect(typed.getByRole('button', { name: '승인 당시 원문', exact: true })).toHaveCount(0)
 
     const { panel, then, now } = await openCompare(page, `롤백은 오류율 5% 넘으면 한다 ${tag}`)
-    await expect(panel).toContainText(`실행 근거 문서 ${tag} · 배포표식${tag}`)
+    await expect(panel).toContainText(`실행 근거 문서 ${tag}, 배포표식${tag}`)
     await expect(then).toBeVisible()
     await expect(now).toBeVisible()
     await panel.getByRole('button', { name: '닫기', exact: true }).click()
@@ -245,10 +245,10 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await page.route(`**/api/runs/${run.id}`, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(run) }))
     await page.route(`**/api/runs/${run.id}/grounds/FAKEART`, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(grounds) }))
     await gotoSurface(page, 'trace')
-    await openRun(page, `${RUN_KIND_LABEL.session_turn} · 가짜 세션`)
+    await openRun(page, `${RUN_KIND_LABEL.session_turn}, 가짜 세션`)
 
     const { panel, then, now } = await openCompare(page, '그때 읽은 절')
-    await expect(panel).toContainText('배포 절차 · 롤백')
+    await expect(panel).toContainText('배포 절차, 롤백')
     await expect(then).toContainText('오류율 5% 넘으면 되돌린다')
     await expect(then).toContainText(/\d+\. \d+\. .+ 승인본/)
     await expect(now).toContainText('지금은 승인본이 없습니다.')
@@ -271,7 +271,7 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     }
     await gotoSurface(page, 'trace')
 
-    await openRun(page, `${RUN_KIND_LABEL.epic_draft} · 온보딩 개선`)
+    await openRun(page, `${RUN_KIND_LABEL.epic_draft}, 온보딩 개선`)
     await expect(page.getByText('AI 답을 읽지 못했습니다. 다시 시도하세요.', { exact: true })).toBeVisible()
     await expect(page.getByText('llm_format')).toHaveCount(0)
 
@@ -312,7 +312,7 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await page.unroute('**/api/runs*')
     await page.route('**/api/runs*', (route) => route.abort('connectionrefused'))
     await page.reload()
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.', { exact: true })).toBeVisible()
   })
 })
 
@@ -336,8 +336,8 @@ test.describe('실행 이력 — 팀장 · 관리자의 전체 조회', () => {
     await filterKind(page, RUN_KIND_LABEL.epic_draft, 'epic_draft')
     await openRunWithInput(page, instruction)
     // 머리는 «종류 · 대상» — 대상은 에픽 제목이다(§7-2).
-    await expect(page.getByRole('heading', { level: 2, name: `${RUN_KIND_LABEL.epic_draft} · ${g3Epic.title}`, exact: true })).toBeVisible()
-    await expect(page.getByText(new RegExp(` · ${sessions.member.user.name}( · [\\d.]+초)?$`))).toBeVisible()
+    await expect(page.getByRole('heading', { level: 2, name: `${RUN_KIND_LABEL.epic_draft}, ${g3Epic.title}`, exact: true })).toBeVisible()
+    await expect(page.getByText(new RegExp(`, ${sessions.member.user.name}(, [\\d.]+초)?$`))).toBeVisible()
   })
 
   test('팀원의 개인 대화(문서 세션) 실행은 팀장의 목록에도 없다 — 세션은 개인 소유다 (A-10)', async ({ api, sessions, tag, g3Epic }) => {
@@ -432,7 +432,7 @@ test.describe('실행 이력 — 전체 기록(감사)', () => {
         ['mcp_server', mcp.id, 'MCP 서버 지움'],
       ]
       for (const [kind, id, label] of expected) {
-        await expect(auditRowWith(page, kind, id, label), `${kind} · ${id.slice(-6)} 에 «${label}»`).not.toHaveCount(0)
+        await expect(auditRowWith(page, kind, id, label), `${kind}, ${id.slice(-6)} 에 '${label}'`).not.toHaveCount(0)
       }
       // 주체 칸 — 팀원이 한 일은 팀원 이름, 팀장이 한 저장은 팀장 이름.
       await expect(auditRowWith(page, 'doc', doc.id, '팀 문서로 올림')).toContainText(sessions.member.user.name)

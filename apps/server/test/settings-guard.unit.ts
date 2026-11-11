@@ -23,9 +23,9 @@ const read = (name: string) => readFileSync(join(WORK, name), 'utf8')
 
 /** 설정 쓰기 검사를 **지나지 않아도 되는** 쓰기 — 사유가 없으면 여기 넣지 않는다. */
 const OPEN: Record<string, string> = {
-  'POST projects/:id/statuses/impact': '저장 전 영향을 세기만 한다 — 아무것도 쓰지 않는다',
-  'POST projects/:id/workflow/impact': '저장 전 영향을 세기만 한다 — 아무것도 쓰지 않는다',
-  'PATCH issues/:id/custom-fields': '이슈 한 장에 값을 적는 것 — 설정이 아니라 이슈 편집이다',
+  'POST projects/:id/statuses/impact': '저장 전 영향을 세기만 한다. 아무것도 쓰지 않는다',
+  'POST projects/:id/workflow/impact': '저장 전 영향을 세기만 한다. 아무것도 쓰지 않는다',
+  'PATCH issues/:id/custom-fields': '이슈 한 장에 값을 적는 것: 설정이 아니라 이슈 편집이다',
 }
 
 interface Route { key: string; firstLine: string }
@@ -50,11 +50,11 @@ function writeRoutes(src: string): Route[] {
 for (const file of ['project.controller.ts', 'board-advanced.controller.ts']) {
   test(`${file} — 쓰기 라우트는 전부 먼저 팀장·관리자 검사를 지난다`, () => {
     const routes = writeRoutes(read(file))
-    assert.ok(routes.length > 0, '쓰기 라우트를 하나도 못 찾았다 — 검사가 소스 모양을 놓쳤다')
+    assert.ok(routes.length > 0, '쓰기 라우트를 하나도 못 찾았다. 검사가 소스 모양을 놓쳤다')
     const missing = routes
       .filter((r) => !(r.key in OPEN))
       .filter((r) => r.firstLine !== 'await this.leadOnly(req)')
-      .map((r) => `${r.key} — 첫 줄: ${r.firstLine}`)
+      .map((r) => `${r.key}: 첫 줄: ${r.firstLine}`)
     assert.deepEqual(missing, [], '팀원에게 열려 있는 설정 쓰기')
   })
 
@@ -72,7 +72,7 @@ test('이 묶음에서 지켜야 하는 설정 쓰기가 전부 목록에 잡힌
     'POST projects/:id/components', 'PATCH projects/:id/components/:componentId', 'DELETE projects/:id/components/:componentId',
     'PUT projects/:id/screens/:typeId', 'PUT projects/:id/board-config',
     'POST projects/:id/custom-fields', 'PATCH projects/:id/custom-fields/:fieldId', 'DELETE projects/:id/custom-fields/:fieldId',
-  ]) assert.ok(keys.has(k), `${k} 가 소스에서 안 보인다 — 라우트가 옮겨졌으면 이 목록도 고친다`)
+  ]) assert.ok(keys.has(k), `${k} 가 소스에서 안 보인다. 라우트가 옮겨졌으면 이 목록도 고친다`)
 })
 
 test('면제 목록의 라우트는 실제로 있다 — 없어진 라우트가 면제로 남지 않는다', () => {
@@ -84,7 +84,7 @@ test('검사는 매 요청 DB 의 역할 — 활성인 팀장·관리자만 지�
   const guards = read('guards.ts')
   assert.match(guards, /select: \{ role: true, active: true \}/)
   assert.match(guards, /if \(user\?\.active && \(user\.role === 'lead' \|\| user\.role === 'admin'\)\) return/)
-  assert.match(guards, /export const PROJECT_SETTINGS_DENIED = '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다\.'/)
+  assert.match(guards, /export const PROJECT_SETTINGS_DENIED = '프로젝트 설정은 팀장, 관리자만 바꿀 수 있습니다\.'/)
 })
 
 test('없는 컴포넌트 · 필드를 고치거나 지우면 500 이 아니라 404 target_gone — 주소의 프로젝트 안에서만 찾는다', () => {

@@ -29,10 +29,10 @@ export function DocReport({ detail }: { detail: unknown }) {
           <a href={`#/knowledge?doc=${l.docId}`} className="min-w-0 truncate text-foreground no-underline hover:underline">
             {l.title}
           </a>
-          {l.sections.length > 0 && <span className="min-w-0 truncate">§ {l.sections.join(' · ')}</span>}
+          {l.sections.length > 0 && <span className="min-w-0 truncate">§ {l.sections.join(', ')}</span>}
           <span className="flex-none">
-            {l.reason === 'pinned' ? '고정' : l.reason === 'expand' ? '펼침' : l.matched.length > 0 ? `«${l.matched.slice(0, 3).join('» «')}»` : ''}
-            {l.cut ? ' · 일부' : ''}
+            {l.reason === 'pinned' ? '고정' : l.reason === 'expand' ? '펼침' : l.matched.length > 0 ? `'${l.matched.slice(0, 3).join(`' '`)}'` : ''}
+            {l.cut ? ', 일부' : ''}
           </span>
         </li>
       ))}

@@ -81,7 +81,7 @@ const draft = await call(tokens.member, 'POST', '/api/docs', {
 check(draft.status === 201 || draft.status === 200, '개인 문서를 만든다', `받은 것: ${draft.status}`)
 check(
   draft.body?.state === 'personal' && draft.body?.currentSnapshotId === null,
-  '올릴 때 고르지 않으면 **개인 문서**다 — 게시본이 없다',
+  '올릴 때 고르지 않으면 **개인 문서**다. 게시본이 없다',
   `받은 것: ${JSON.stringify(draft.body)?.slice(0, 200)}`,
 )
 const docId = draft.body?.id
@@ -89,7 +89,7 @@ const docId = draft.body?.id
 const badState = await call(tokens.member, 'POST', '/api/docs', { title: `E2E 없는 자리 ${stamp}`, content: 'x', state: 'review' })
 check(
   badState.status === 422 && badState.body?.detail === '개인 문서와 팀 문서 중에서 고르세요.',
-  '자리는 개인 문서 · 팀 문서 둘뿐이다 — «검토 중» 으로는 못 올린다 (422)',
+  `자리는 개인 문서, 팀 문서 둘뿐이다. '검토 중' 으로는 못 올린다 (422)`,
   `받은 것: ${badState.status} ${badState.text?.slice(0, 160)}`,
 )
 
@@ -122,7 +122,7 @@ if (docId) {
   )
 
   // 쓴 사람의 눈으로 물어도 없다 — 범위는 «누가 보나» 가 아니라 «팀에 나갔나» 로 정한다.
-  check(!(await inAiScope(docId)), '개인 문서는 **AI 가 읽는 범위에 들지 않는다** — 쓴 사람에게도')
+  check(!(await inAiScope(docId)), '개인 문서는 **AI 가 읽는 범위에 들지 않는다**: 쓴 사람에게도')
 }
 
 /* ── ③ 팀 문서로 올리면 그 자리에서 팀에 나간다 — 승인 절차는 없다 ──── */
@@ -136,19 +136,19 @@ if (docId) {
   const up = await call(tokens.member, 'PATCH', `/api/docs/${docId}`, { state: 'team', version: draft.body?.version })
   check(
     up.status === 200 && up.body?.state === 'team' && !!up.body?.currentSnapshotId,
-    '작성자가 개인 문서를 팀 문서로 올린다 — 응답에 게시본 id 가 온다',
+    '작성자가 개인 문서를 팀 문서로 올린다. 응답에 게시본 id 가 온다',
     `받은 것: ${up.status} ${up.text?.slice(0, 160)}`,
   )
 
   const asLead = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
   check(
     asLead.status === 200 && asLead.body?.state === 'team',
-    '팀 문서는 올리는 순간 **남에게 보인다** — 기다리는 사람이 없다',
+    '팀 문서는 올리는 순간 **남에게 보인다**: 기다리는 사람이 없다',
     `받은 것: ${asLead.status} ${asLead.body?.state}`,
   )
   check(
     String(asLead.body?.approvedBody ?? '').includes(`비밀표식-${stamp}`) && asLead.body?.currentSnapshotId === up.body?.currentSnapshotId,
-    '그 자리에서 **게시본이 선다** — AI 가 읽는 판이 올린 본문 그대로다',
+    '그 자리에서 **게시본이 선다**: AI 가 읽는 판이 올린 본문 그대로다',
     `받은 것: ${JSON.stringify(asLead.body?.approvedBody)?.slice(0, 120)}`,
   )
 
@@ -170,14 +170,14 @@ if (docId) {
   // 예전에는 여기서 팀장·관리자의 「나를 기다리는 것」에 승인 요청이 섰다. 이제 줄이 생기지 않는다.
   check(
     !(await inboxOf('lead')).some((i) => i.refId === docId) && !(await inboxOf('admin')).some((i) => i.refId === docId),
-    '팀장·관리자의 「나를 기다리는 것」에 **승인 요청 줄이 생기지 않는다**',
+    '팀장, 관리자의 「나를 기다리는 것」에 **승인 요청 줄이 생기지 않는다**',
   )
 
   const hist = await call(tokens.lead, 'GET', `/api/docs/${docId}/history`)
   check(
     Array.isArray(hist.body) && hist.body.length === 1 && hist.body[0].kind === 'published'
       && hist.body[0].actorId === memberId && hist.body[0].snapshotId === up.body?.currentSnapshotId,
-    '이력에 «팀에 나간 판» 한 줄이 올린 사람 이름으로 선다 (kind: published)',
+    `이력에 '팀에 나간 판' 한 줄이 올린 사람 이름으로 선다 (kind: published)`,
     `받은 것: ${hist.status} ${JSON.stringify(hist.body)?.slice(0, 240)}`,
   )
 
@@ -196,14 +196,14 @@ if (docId) {
   for (const action of ['doc.review_requested', 'doc.approved', 'doc.rejected', 'doc.review_withdrawn', 'doc.revision_discarded']) {
     if ((await auditOf(action, docId)).length > 0) oldActions.push(action)
   }
-  check(oldActions.length === 0, '승인 절차의 행위(검토 요청 · 승인 · 반려 …)는 더 이상 적히지 않는다', oldActions.join(' · '))
+  check(oldActions.length === 0, '승인 절차의 행위(검토 요청, 승인, 반려 …)는 더 이상 적히지 않는다', oldActions.join(', '))
 
   // 없어진 라우트 — 팀장 토큰으로 불러도(예전에는 승인하던 사람) 받는 곳이 없다.
   const alive = []
   for (const [method, path, body] of [
     ['POST', `/api/docs/${docId}/promote`, undefined],
     ['POST', `/api/docs/${docId}/approve`, undefined],
-    ['POST', `/api/docs/${docId}/reject`, { reason: 'E2E — 없는 라우트' }],
+    ['POST', `/api/docs/${docId}/reject`, { reason: 'E2E: 없는 라우트' }],
     ['POST', `/api/docs/${docId}/withdraw`, undefined],
     ['GET', `/api/docs/${docId}/diff`, undefined],
     ['DELETE', `/api/docs/${docId}/revision`, undefined],
@@ -213,7 +213,7 @@ if (docId) {
     const r = await call(tokens.lead, method, path, body)
     if (r.status !== 404) alive.push(`${method} ${path.replace(docId, ':id')} → ${r.status}`)
   }
-  check(alive.length === 0, '승인 절차의 라우트는 없다 — 올리기 요청 · 승인 · 반려 · 요청 취소 · 대조 · 수정본 버리기 · 스냅샷 목록 모두 404', alive.join(' · '))
+  check(alive.length === 0, '승인 절차의 라우트는 없다. 올리기 요청, 승인, 반려, 요청 취소, 대조, 수정본 버리기, 스냅샷 목록 모두 404', alive.join(', '))
   const untouched = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
   check(
     untouched.body?.state === 'team' && untouched.body?.currentSnapshotId === up.body?.currentSnapshotId && untouched.body?.version === up.body?.version,
@@ -224,7 +224,7 @@ if (docId) {
 
 /* ── ③-2 팀 문서를 고치면 게시본이 바뀐다 · 자리는 작성자만 바꾼다 ──── */
 
-console.log('\n③-2 팀 문서 고치기 · 자리 바꾸기')
+console.log('\n③-2 팀 문서 고치기, 자리 바꾸기')
 
 if (docId) {
   const teamTitle = `E2E 팀 문서 ${stamp}`
@@ -243,7 +243,7 @@ if (docId) {
   const seen = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
   check(
     String(seen.body?.approvedBody ?? '').includes(`개정-${stamp}`) && seen.body?.currentSnapshotId === edited.body?.currentSnapshotId,
-    '고친 본문은 저장하는 순간 팀에 나간다 — 검토를 기다리는 수정본이 없다',
+    '고친 본문은 저장하는 순간 팀에 나간다. 검토를 기다리는 수정본이 없다',
     `받은 것: ${JSON.stringify(seen.body?.approvedBody)?.slice(0, 160)}`,
   )
 
@@ -261,14 +261,14 @@ if (docId) {
   })
   check(
     byLead.status === 200 && !!byLead.body?.currentSnapshotId && byLead.body.currentSnapshotId !== edited.body?.currentSnapshotId,
-    '팀 문서는 **작성자가 아니어도** 고친다 — 그것도 새 게시본이다',
+    '팀 문서는 **작성자가 아니어도** 고친다. 그것도 새 게시본이다',
     `받은 것: ${byLead.status} ${byLead.text?.slice(0, 160)}`,
   )
 
   const stale = await call(tokens.member, 'PATCH', `/api/docs/${docId}`, { content: '낡은 판으로 덮어쓰기', version: cur.body?.version })
   check(
     stale.status === 422 && stale.body?.code === 'conflict',
-    '낡은 version 으로는 못 고친다 (422 conflict) — 남이 고친 것을 덮지 않는다',
+    '낡은 version 으로는 못 고친다 (422 conflict): 남이 고친 것을 덮지 않는다',
     `받은 것: ${stale.status} ${stale.text?.slice(0, 160)}`,
   )
 
@@ -276,14 +276,14 @@ if (docId) {
   check(
     Array.isArray(hist.body) && hist.body.length === 3 && hist.body.every((h) => h.kind === 'published')
       && hist.body[0].snapshotId === byLead.body?.currentSnapshotId && hist.body[0].actorId === leadId,
-    '이력은 **본문을 저장할 때마다 한 줄**이다 — 올림 · 고침 · 팀장이 고침 (최근 것이 위)',
+    '이력은 **본문을 저장할 때마다 한 줄**이다. 올림, 고침, 팀장이 고침 (최근 것이 위)',
     `받은 것: ${JSON.stringify(hist.body)?.slice(0, 300)}`,
   )
   const updated = await auditOf('doc.updated', docId)
   check(
     updated.some((e) => e.actorId === leadId && e.actorKind === 'human' && e.detail?.title === teamTitle
       && e.detail?.snapshotId === byLead.body?.currentSnapshotId && e.detail?.previousSnapshotId === edited.body?.currentSnapshotId),
-    '팀 문서를 고친 기록이 남는다 (doc.updated — 누가 · 제목 · 새 게시본 · 앞 게시본)',
+    '팀 문서를 고친 기록이 남는다 (doc.updated: 누가, 제목, 새 게시본, 앞 게시본)',
     `받은 것: ${JSON.stringify(updated.map((e) => e.detail)).slice(0, 300)}`,
   )
 
@@ -298,7 +298,7 @@ if (docId) {
   const noSuchState = await call(tokens.member, 'PATCH', `/api/docs/${docId}`, { state: 'review', version: v })
   check(
     noSuchState.status === 422 && noSuchState.body?.detail === '개인 문서와 팀 문서 중에서 고르세요.',
-    '작성자도 «검토 중» 으로는 못 돌린다 (422)',
+    `작성자도 '검토 중' 으로는 못 돌린다 (422)`,
     `받은 것: ${noSuchState.status} ${noSuchState.text?.slice(0, 160)}`,
   )
   const still = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
@@ -311,7 +311,7 @@ if (docId) {
   const down = await call(tokens.member, 'PATCH', `/api/docs/${docId}`, { state: 'personal', version: v })
   check(
     down.status === 200 && down.body?.state === 'personal' && down.body?.currentSnapshotId === null,
-    '작성자가 개인 문서로 돌린다 — 게시본을 가리키지 않는다 (currentSnapshotId: null)',
+    '작성자가 개인 문서로 돌린다. 게시본을 가리키지 않는다 (currentSnapshotId: null)',
     `받은 것: ${down.status} ${down.text?.slice(0, 160)}`,
   )
   const gone = await call(tokens.lead, 'GET', `/api/docs/${docId}`)
@@ -322,20 +322,20 @@ if (docId) {
   const mine = await call(tokens.member, 'GET', `/api/docs/${docId}`)
   check(
     mine.status === 200 && String(mine.body?.body ?? '').includes(`팀장이 보탬-${stamp}`) && mine.body?.approvedBody === null,
-    '내 글은 그대로 남는다 — 본문은 있고, AI 가 읽는 판은 없다',
+    '내 글은 그대로 남는다. 본문은 있고, AI 가 읽는 판은 없다',
     `받은 것: ${mine.status} ${JSON.stringify(mine.body?.approvedBody)?.slice(0, 80)}`,
   )
   const unpublished = await auditOf('doc.unpublished', docId)
   check(
     unpublished.length === 1 && unpublished[0].actorId === memberId && unpublished[0].detail?.title === teamTitle,
-    '팀에서 내린 기록은 **제목을 남긴다** — 내리기 전에는 팀 문서였다 (doc.unpublished)',
+    '팀에서 내린 기록은 **제목을 남긴다**: 내리기 전에는 팀 문서였다 (doc.unpublished)',
     `받은 것: ${JSON.stringify(unpublished).slice(0, 240)}`,
   )
 }
 
 /* ── ③-3 파일로 올리면 그 파일이 문서다 · 삭제 권한 ───────────────── */
 
-console.log('\n③-3 파일로 올리기 · 삭제 권한')
+console.log('\n③-3 파일로 올리기, 삭제 권한')
 
 {
   const b64 = (s) => Buffer.from(s, 'utf8').toString('base64')
@@ -351,12 +351,12 @@ console.log('\n③-3 파일로 올리기 · 삭제 권한')
   const fid = up.body?.id
   check(
     (up.status === 200 || up.status === 201) && up.body?.title === fileTitle && up.body?.state === 'team' && !!up.body?.currentSnapshotId,
-    '파일을 팀 문서로 올린다 — 제목을 비우면 **파일 이름**(확장자 뗌)이 제목이고, 그 자리에서 게시본이 선다',
+    '파일을 팀 문서로 올린다. 제목을 비우면 **파일 이름**(확장자 뗌)이 제목이고, 그 자리에서 게시본이 선다',
     `받은 것: ${up.status} ${up.text?.slice(0, 200)}`,
   )
   check(
     up.body?.file?.filename === fileName && up.body?.file?.readable === true && up.body?.file?.partial === false,
-    '파일에서 글을 다 꺼냈는지 응답이 말한다 (file.readable · file.partial)',
+    '파일에서 글을 다 꺼냈는지 응답이 말한다 (file.readable, file.partial)',
     JSON.stringify(up.body?.file ?? null),
   )
 
@@ -376,7 +376,7 @@ console.log('\n③-3 파일로 올리기 · 삭제 권한')
     check(
       created.length === 1 && created[0].actorKind === 'human' && created[0].actorId === memberId
         && created[0].detail?.title === fileTitle && created[0].detail?.file === fileName,
-      '화면에서 올린 팀 문서는 감사 기록에 남는다 (doc.created — 제목 · 파일 이름)',
+      '화면에서 올린 팀 문서는 감사 기록에 남는다 (doc.created: 제목, 파일 이름)',
       `받은 것: ${JSON.stringify(created).slice(0, 240)}`,
     )
 
@@ -384,7 +384,7 @@ console.log('\n③-3 파일로 올리기 · 삭제 권한')
     const none = await call(tokens.member, 'GET', `/api/docs/${fid}/attachments`)
     check(
       none.status === 200 && Array.isArray(none.body) && none.body.length === 0,
-      '문서 자체인 파일은 «딸린 파일» 목록에 **안 나온다**',
+      `문서 자체인 파일은 '딸린 파일' 목록에 **안 나온다**`,
       `받은 것: ${none.status} ${JSON.stringify(none.body)?.slice(0, 160)}`,
     )
     const extra = await call(tokens.member, 'POST', `/api/docs/${fid}/attachments`, {
@@ -414,14 +414,14 @@ console.log('\n③-3 파일로 올리기 · 삭제 권한')
     check(
       after.body?.body === nextText && after.body?.approvedBody === nextText && after.body?.file?.filename === nextName
         && !!after.body?.currentSnapshotId && after.body.currentSnapshotId !== detail.body?.currentSnapshotId,
-      '파일을 바꾸면 본문 · 파일 · 게시본이 새 판으로 바뀐다',
+      '파일을 바꾸면 본문, 파일, 게시본이 새 판으로 바뀐다',
       `받은 것: ${JSON.stringify({ body: after.body?.body, file: after.body?.file?.filename })?.slice(0, 200)}`,
     )
-    check(after.body?.title === fileTitle, '제목은 그대로다 — 파일 이름을 따라 바뀌지 않는다', `받은 것: ${after.body?.title}`)
+    check(after.body?.title === fileTitle, '제목은 그대로다. 파일 이름을 따라 바뀌지 않는다', `받은 것: ${after.body?.title}`)
     const afterSwap = await call(tokens.member, 'GET', `/api/docs/${fid}/attachments`)
     check(
       Array.isArray(afterSwap.body) && afterSwap.body.length === 1 && afterSwap.body[0].id === extra.body?.id,
-      '앞 파일은 딸린 파일로 남지 않는다 — 문서 한 장에 원본은 하나다',
+      '앞 파일은 딸린 파일로 남지 않는다. 문서 한 장에 원본은 하나다',
       JSON.stringify(afterSwap.body)?.slice(0, 200),
     )
     const staleFile = await call(tokens.member, 'POST', `/api/docs/${fid}/file`, {
@@ -453,12 +453,12 @@ console.log('\n③-3 파일로 올리기 · 삭제 권한')
     check(byAuthor.status === 200 && byAuthor.body?.id === leadDoc.body?.id, '작성자는 제 문서를 지운다', `받은 것: ${byAuthor.status}`)
 
     const byLead = await call(tokens.lead, 'DELETE', `/api/docs/${fid}`)
-    check(byLead.status === 200, '팀 문서는 **팀장도 지운다** — 작성자가 아니어도', `받은 것: ${byLead.status} ${byLead.text?.slice(0, 160)}`)
+    check(byLead.status === 200, '팀 문서는 **팀장도 지운다**: 작성자가 아니어도', `받은 것: ${byLead.status} ${byLead.text?.slice(0, 160)}`)
     check((await call(tokens.member, 'GET', `/api/docs/${fid}`)).status === 404, '지운 문서는 작성자에게도 없다 (404)')
     const deleted = await auditOf('doc.deleted', fid)
     check(
       deleted.length === 1 && deleted[0].actorId === leadId && deleted[0].detail?.title === fileTitle,
-      '팀 문서를 지운 기록은 **누가 · 무엇을**(제목) 남긴다 (doc.deleted)',
+      '팀 문서를 지운 기록은 **누가, 무엇을**(제목) 남긴다 (doc.deleted)',
       `받은 것: ${JSON.stringify(deleted).slice(0, 240)}`,
     )
   }
@@ -466,13 +466,13 @@ console.log('\n③-3 파일로 올리기 · 삭제 권한')
   // 개인 문서 — ③-2 에서 개인으로 돌려 둔 그 문서다. 남에게는 없는 문서라 팀장도 지우지 못한다.
   if (docId) {
     const byLead = await call(tokens.lead, 'DELETE', `/api/docs/${docId}`)
-    check(byLead.status === 404, '남의 개인 문서는 팀장도 못 지운다 — 없는 것이다 (404)', `받은 것: ${byLead.status}`)
+    check(byLead.status === 404, '남의 개인 문서는 팀장도 못 지운다. 없는 것이다 (404)', `받은 것: ${byLead.status}`)
     const byOwner = await call(tokens.member, 'DELETE', `/api/docs/${docId}`)
     check(byOwner.status === 200, '작성자는 제 개인 문서를 지운다', `받은 것: ${byOwner.status} ${byOwner.text?.slice(0, 160)}`)
     const rows = await auditOf('doc.deleted', docId)
     check(
       rows.length === 1 && rows[0].actorId === memberId && !JSON.stringify(rows[0].detail ?? {}).includes(String(stamp)),
-      '개인 문서의 감사 기록에는 **제목이 없다** — 문서 id 만',
+      '개인 문서의 감사 기록에는 **제목이 없다**: 문서 id 만',
       JSON.stringify(rows[0]?.detail ?? null),
     )
   }
@@ -547,7 +547,7 @@ if (anyIssue?.id) {
   })
   check(empty.status === 422 || empty.status === 400, '빈 파일은 거절된다', `받은 것: ${empty.status}`)
 } else {
-  check(false, '첨부를 붙일 이슈가 없습니다 — 시드가 이슈를 만들지 않았습니까?')
+  check(false, '첨부를 붙일 이슈가 없습니다. 시드가 이슈를 만들지 않았습니까?')
 }
 
 /* ── ⑤ 이벤트 스트림 ────────────────────────────────────────────────── */
@@ -592,7 +592,7 @@ console.log('\n⑥ 기록')
 
 /* ── ⑦ 스킬 묶음과 바깥 도구 ────────────────────────────────────────── */
 
-console.log('\n⑦ 스킬·바깥 도구')
+console.log('\n⑦ 스킬, 바깥 도구')
 
 {
   // 함께 실려 오는 스킬은 **본문과 딸린 파일까지** 있어야 한다. 단계 칸만 옮기면
@@ -655,7 +655,7 @@ console.log('\n⑦ 스킬·바깥 도구')
       ['지난 판', 'GET', `/api/skills/${sid}/versions/1`],
     ]) {
       const r = await call(tokens.lead, method, path, method === 'POST' ? {} : undefined)
-      check(r.status === 404, `남의 개인 스킬 «${door}» 은 없는 것이다 (404)`, `받은 것: ${r.status} ${r.status === 200 ? JSON.stringify(r.body).slice(0, 200) : ''}`)
+      check(r.status === 404, `남의 개인 스킬 '${door}'은 없는 것이다 (404)`, `받은 것: ${r.status} ${r.status === 200 ? JSON.stringify(r.body).slice(0, 200) : ''}`)
     }
     // 주인은 제 스킬의 모든 길을 지난다 — 막는 것이 과해지지 않았는지 본다.
     const ownerDoors = await Promise.all([
@@ -737,7 +737,7 @@ console.log('\n⑬ 첨부 펼치기')
     check(state === 'done', '펼치기를 거친 턴이 끝난다', `받은 것: ${state}`)
     check(expandShown === null, '펼치기 요청은 쓰이는 중인 답으로 보이지 않는다', String(expandShown).slice(0, 80))
     // 쓰이는 중인 답 — 칸은 늘 있고, 턴이 끝나면 비어 있다(최종 답은 실행의 산출물이다).
-    check(!!finished && 'draft' in finished, '턴에 «쓰이는 중인 답» 칸(draft)이 있다', JSON.stringify(Object.keys(finished ?? {})))
+    check(!!finished && 'draft' in finished, `턴에 '쓰이는 중인 답' 칸(draft)이 있다`, JSON.stringify(Object.keys(finished ?? {})))
     check(finished?.draft === null, '끝난 턴의 draft 는 null 이다', `받은 것: ${JSON.stringify(finished?.draft)?.slice(0, 80)}`)
 
     const run = await call(tokens.member, 'GET', `/api/runs/${turn.body.runId}`)
@@ -750,7 +750,7 @@ console.log('\n⑬ 첨부 펼치기')
     const grounds = (run.body?.artifacts ?? []).flatMap((a) => a.grounds ?? [])
     const mine = grounds.find((g) => g.kind === 'attachment')
     check(!!mine, '읽은 첨부가 근거로 남는다', JSON.stringify(grounds.map((g) => g.kind)))
-    check(/원문도 함께 실렸습니다/.test(String(mine?.quote ?? '')), '펼친 뒤에는 근거가 «원문도 봤다» 로 바뀐다', String(mine?.quote ?? '').slice(0, 160))
+    check(/원문도 함께 실렸습니다/.test(String(mine?.quote ?? '')), `펼친 뒤에는 근거가 '원문도 봤다'로 바뀐다`, String(mine?.quote ?? '').slice(0, 160))
 
     // 진행 판 — 팀 문서 말고도 이슈·첨부를 무엇을 실었는지 실행 단계로 남는다
     const labels = (run.body?.steps ?? []).map((x) => String(x.label))
@@ -773,7 +773,7 @@ console.log('\n⑬ 첨부 펼치기')
         a.kind === 'sandbox_result' ? `sandbox:${String(a.payload?.stdout ?? '').trim()}` : a.kind)))
     }
     const expected = JSON.stringify(['note', 'sandbox:order-1', 'sandbox:order-2'])
-    check(shapes.every((x) => x === expected), '산출물은 만든 순서다 — 답 · 격리 실행 1 · 격리 실행 2 (몇 번 읽어도 같다)', shapes.join(' / '))
+    check(shapes.every((x) => x === expected), '산출물은 만든 순서다. 답, 격리 실행 1, 격리 실행 2 (몇 번 읽어도 같다)', shapes.join(' / '))
 
     // 목록 — 어느 에픽의 세션인지 이름까지 온다(세션마다 에픽을 따로 묻지 않게)
     const list = await call(tokens.member, 'GET', '/api/doc-sessions')
@@ -800,7 +800,7 @@ console.log('\n⑬ 첨부 펼치기')
 
 /* ── ⑭ 팀 문서 — 올릴 때 색인 · 본문으로 찾기 · 맞는 것만 싣기 ────────── */
 
-console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
+console.log('\n⑭ 팀 문서 색인, 검색, 맥락 선별')
 
 {
   const tag = Math.random().toString(36).slice(2, 7)
@@ -813,7 +813,7 @@ console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
     const d = await call(tokens.member, 'POST', '/api/docs', { title, epicId, content, state: 'team' })
     check(
       (d.status === 200 || d.status === 201) && d.body?.state === 'team' && !!d.body?.currentSnapshotId,
-      `«${title}» 를 팀 문서로 올린다`,
+      `'${title}'를 팀 문서로 올린다`,
       `받은 것: ${d.status} ${d.text?.slice(0, 120)}`,
     )
     return d.body?.id
@@ -834,10 +834,10 @@ console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
     if (digest?.state === 'ready') break
     await new Promise((r) => setTimeout(r, 300))
   }
-  check(digest?.state === 'ready', '팀 문서로 올리면 요약·핵심어가 적힌다', JSON.stringify(digest))
+  check(digest?.state === 'ready', '팀 문서로 올리면 요약, 핵심어가 적힌다', JSON.stringify(digest))
   check(String(digest?.keywords ?? '').includes('롤백'), '절 제목의 말이 핵심어에 든다(모델이 빠뜨려도)', String(digest?.keywords))
   const redo = await call(tokens.member, 'POST', `/api/docs/${deployA}/digest`, {})
-  check(redo.status === 200 || redo.status === 201, '«다시 읽기» 로 다시 적는다', `받은 것: ${redo.status} ${redo.text?.slice(0, 120)}`)
+  check(redo.status === 200 || redo.status === 201, `'다시 읽기'로 다시 적는다`, `받은 것: ${redo.status} ${redo.text?.slice(0, 120)}`)
 
   // ② 제목에 없는 말 — 본문으로 찾힌다. 대소문자도 가리지 않는다.
   const found = await call(tokens.member, 'GET', `/api/search?q=${encodeURIComponent(`고유표식${tag.toUpperCase()}`)}`)
@@ -869,7 +869,7 @@ console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
   const scope = await call(tokens.member, 'GET', `/api/doc-sessions/${sess.body?.id}/docs`)
   const ids = (scope.body?.candidates ?? []).map((c) => c.id)
   check(ids.includes(deployA) && ids.includes(minutesA), '이 에픽의 팀 문서가 고를 거리다')
-  check(!ids.includes(privateA), '**개인 문서는 고를 거리에 없다** — 쓴 사람의 세션에서도')
+  check(!ids.includes(privateA), '**개인 문서는 고를 거리에 없다**: 쓴 사람의 세션에서도')
   check(!ids.includes(deployB), '**다른 에픽의 문서는 범위 밖이다** (A-9)')
 
   const first = await runTurn(sess.body?.id, '롤백 기준이 뭐였지')
@@ -883,11 +883,11 @@ console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
   const sectionsLoaded = (first.report?.loaded ?? []).find((l) => l.docId === deployA)?.sections ?? []
   check(sectionsLoaded.includes('롤백 기준') && !sectionsLoaded.includes('개요'), '맞는 **절만** 싣는다', JSON.stringify(sectionsLoaded))
   const kinds = (first.run?.artifacts ?? []).flatMap((a) => a.grounds ?? []).map((g) => g.kind)
-  check(kinds.includes('doc_section') && !kinds.includes('doc_summary'), '근거는 본문을 실은 절이다 — 목록 줄은 근거 행이 아니다', JSON.stringify(kinds))
+  check(kinds.includes('doc_section') && !kinds.includes('doc_summary'), '근거는 본문을 실은 절이다. 목록 줄은 근거 행이 아니다', JSON.stringify(kinds))
 
   // ④ 고정 — 요청과 안 맞아도 싣는다. 범위 밖 문서는 고정되지 않는다.
   const pin = await call(tokens.member, 'PUT', `/api/doc-sessions/${sess.body?.id}/docs`, { docIds: [minutesA, deployB, privateA] })
-  check(JSON.stringify(pin.body?.picked) === JSON.stringify([minutesA]), '범위 밖 문서(다른 에픽 · 개인 문서)는 고정되지 않는다', JSON.stringify(pin.body))
+  check(JSON.stringify(pin.body?.picked) === JSON.stringify([minutesA]), '범위 밖 문서(다른 에픽, 개인 문서)는 고정되지 않는다', JSON.stringify(pin.body))
   const second = await runTurn(sess.body?.id, '로그인 버그 이야기')
   check((second.report?.loaded ?? []).some((l) => l.docId === minutesA && l.reason === 'pinned'), '고정한 문서는 요청과 안 맞아도 실린다', JSON.stringify(second.report?.loaded))
 
@@ -914,14 +914,14 @@ console.log('\n⑭ 팀 문서 색인 · 검색 · 맥락 선별')
   const csRow = (csList.body ?? []).find?.((s) => s.id === cs.body?.id)
   check(csRow?.epicTitle === `문서 선별 A ${tag}`, '코딩 세션 목록에 에픽 이름(epicTitle)이 온다', `받은 것: ${csRow?.epicTitle}`)
   // 이 시험에는 데스크톱 앱이 없어 턴이 카드를 세우지 못한다 — 칸이 있고 0 인 것까지만 본다.
-  check(csRow?.pendingCount === 0, '코딩 세션 목록에 승인 대기 수(pendingCount)가 온다 — 카드가 없으면 0', `받은 것: ${csRow?.pendingCount}`)
-  check((csList.body ?? []).every?.((s) => typeof s.pendingCount === 'number' && 'epicTitle' in s), '목록의 모든 행에 pendingCount · epicTitle 이 있다')
+  check(csRow?.pendingCount === 0, '코딩 세션 목록에 승인 대기 수(pendingCount)가 온다. 카드가 없으면 0', `받은 것: ${csRow?.pendingCount}`)
+  check((csList.body ?? []).every?.((s) => typeof s.pendingCount === 'number' && 'epicTitle' in s), '목록의 모든 행에 pendingCount, epicTitle 이 있다')
 
   // ⑧ 코딩 세션 이름 바꾸기 — 문서 세션과 같은 규칙
   const csRenamed = await call(tokens.member, 'PATCH', `/api/sessions/${cs.body?.id}`, { title: `  고친 이름 ${tag} ` })
   check(csRenamed.status === 200 && csRenamed.body?.title === `고친 이름 ${tag}`, '코딩 세션 이름을 바꾼다 (앞뒤 공백 제거)', `받은 것: ${csRenamed.status} ${JSON.stringify(csRenamed.body)?.slice(0, 160)}`)
   const csBlank = await call(tokens.member, 'PATCH', `/api/sessions/${cs.body?.id}`, { title: '' })
-  check(csBlank.status === 400, '코딩 세션 — 빈 이름은 400', `받은 것: ${csBlank.status}`)
+  check(csBlank.status === 400, '코딩 세션: 빈 이름은 400', `받은 것: ${csBlank.status}`)
   const csOther = await call(tokens.lead, 'PATCH', `/api/sessions/${cs.body?.id}`, { title: '남이 바꾼 이름' })
   check(csOther.status === 403 || csOther.status === 404, '남의 코딩 세션 이름은 못 바꾼다 (A-10)', `받은 것: ${csOther.status}`)
   const csAfter = (await call(tokens.member, 'GET', '/api/sessions')).body?.find?.((s) => s.id === cs.body?.id)
@@ -982,7 +982,7 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   const anon = await mcp(null, 'tools/list')
   check(anon.status === 401 && /Bearer/.test(anon.headers.get('www-authenticate') ?? ''), '토큰 없이는 401 + WWW-Authenticate', `받은 것: ${anon.status}`)
   const bySession = await mcp(tokens.member, 'tools/list')
-  check(bySession.status === 401, '로그인 세션 토큰으로는 못 붙는다 — 개인 토큰만', `받은 것: ${bySession.status}`)
+  check(bySession.status === 401, '로그인 세션 토큰으로는 못 붙는다. 개인 토큰만', `받은 것: ${bySession.status}`)
 
   const init = await mcp(writeTok?.token, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '0' } })
   check(init.json?.result?.serverInfo?.name === 'waggle', '2025 판 클라이언트가 붙는다 (initialize)', JSON.stringify(init.json).slice(0, 200))
@@ -990,7 +990,7 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   const guide = String(init.json?.result?.instructions ?? '')
   check(
     /개인 문서/.test(guide) && /publish_doc/.test(guide) && /start_work/.test(guide) && /finish_work/.test(guide) && !/request_review|승인/.test(guide),
-    '붙을 때 주는 안내가 지금 규칙이다 — 초안은 개인 문서 · 팀에는 publish_doc · 일은 start_work 로 시작해 finish_work 로 · 승인 이야기가 없다',
+    '붙을 때 주는 안내가 지금 규칙이다. 초안은 개인 문서, 팀에는 publish_doc, 일은 start_work 로 시작해 finish_work 로, 승인 이야기가 없다',
     guide.slice(0, 240),
   )
 
@@ -999,19 +999,19 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   const writeTools = toolNames(await mcp(writeTok?.token, 'tools/list'))
   check(
     JSON.stringify([...readTools].sort()) === JSON.stringify(['list_docs', 'my_work', 'read_doc', 'search_docs']),
-    '읽기 토큰 — 읽는 도구만(문서 셋 · 내 일)',
+    '읽기 토큰: 읽는 도구만(문서 셋, 내 일)',
     readTools.join(' '),
   )
   check(
     JSON.stringify([...writeTools].sort()) === JSON.stringify([
       'create_doc', 'finish_work', 'list_docs', 'my_work', 'publish_doc', 'read_doc', 'search_docs', 'start_work', 'update_doc', 'update_work',
     ]),
-    '쓰기 토큰 — 쓰는 도구까지, 모두 **열**(문서 여섯 · 일 넷)',
+    '쓰기 토큰: 쓰는 도구까지, 모두 **열**(문서 여섯, 일 넷)',
     writeTools.join(' '),
   )
   check(
     !writeTools.some((n) => /review|approve|reject/.test(n)),
-    '**검토 요청 · 승인 도구는 없다**',
+    '**검토 요청, 승인 도구는 없다**',
     writeTools.join(' '),
   )
 
@@ -1029,13 +1029,13 @@ console.log('\n⑮ 바깥 도구 (MCP)')
 
   // ④ 고치기 — 남이 먼저 고쳤으면(version 이 다르면) 거절한다
   const stale = await mcp(writeTok?.token, 'tools/call', { name: 'update_doc', arguments: { doc: newId, version: 99, content: '덮어쓰기' } })
-  check(stale.json?.result?.isError === true && /먼저 수정/.test(textOf(stale)), '낡은 version 으로는 못 고친다 — 사람 말로 이유를 준다', textOf(stale))
+  check(stale.json?.result?.isError === true && /먼저 수정/.test(textOf(stale)), '낡은 version 으로는 못 고친다. 사람 말로 이유를 준다', textOf(stale))
   const fixed = await mcp(writeTok?.token, 'tools/call', { name: 'update_doc', arguments: { doc: newId, version: 0, content: `# 개요\n고쳤다 ${stamp}\n\n# 롤백\n되돌리는 기준` } })
   check(!fixed.json?.result?.isError, '맞는 version 으로 고친다', textOf(fixed))
   const mcpDraft = await mcp(writeTok?.token, 'tools/call', { name: 'read_doc', arguments: { doc: newId } })
   check(
     /이 글은 \*\*개인 문서\*\*입니다/.test(textOf(mcpDraft)) && /팀의 결정으로 읽지 마세요/.test(textOf(mcpDraft)) && textOf(mcpDraft).includes(`고쳤다 ${stamp}`),
-    '개인 문서는 «팀의 결정이 아니다»라고 적어 준다',
+    `개인 문서는 '팀의 결정이 아니다'라고 적어 준다`,
     textOf(mcpDraft).slice(0, 200),
   )
   const noPublished = await mcp(writeTok?.token, 'tools/call', { name: 'read_doc', arguments: { doc: newId, which: 'approved' } })
@@ -1049,7 +1049,7 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   check(
     (await call(tokens.member, 'GET', `/api/docs/${newId}`)).body?.state === 'personal'
       && !((await call(tokens.lead, 'GET', '/api/inbox')).body ?? []).some?.((i) => i.refId === newId),
-    'create_doc · update_doc 으로는 팀에 나가지 않는다 — 문서는 개인 문서 그대로이고 팀장의 「나를 기다리는 것」에도 줄이 없다',
+    'create_doc, update_doc 으로는 팀에 나가지 않는다. 문서는 개인 문서 그대로이고 팀장의 「나를 기다리는 것」에도 줄이 없다',
   )
 
   // ⑤ 사람이 Waggle 에서 팀 문서로 올린다 → 바깥 도구에서 팀 문서로 읽히고, update_doc 으로는 못 고친다(팀 문서의 문은 publish_doc)
@@ -1068,17 +1068,17 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   )
   const listedTeam = await mcp(leadTok?.token, 'tools/call', { name: 'list_docs', arguments: { state: 'team', limit: 200 } })
   const listLine = textOf(listedTeam).split('\n').find((l) => l.includes(`(id: ${newId})`)) ?? ''
-  check(/팀 문서 · .* · 저장 \d{4}-\d{2}-\d{2}/.test(listLine), '목록 줄이 «팀 문서 · … · 저장 날짜» 로 온다', listLine || textOf(listedTeam).slice(0, 200))
+  check(/팀 문서 · .* · 저장 \d{4}-\d{2}-\d{2}/.test(listLine), `목록 줄이 '팀 문서 · … · 저장 날짜'로 온다`, listLine || textOf(listedTeam).slice(0, 200))
   const teamEdit = await mcp(writeTok?.token, 'tools/call', { name: 'update_doc', arguments: { doc: newId, version: published.body?.version, content: '바깥 도구가 팀 문서를 덮어쓴다' } })
   check(
     teamEdit.json?.result?.isError === true && /팀 문서는 publish_doc/.test(textOf(teamEdit)),
-    '**update_doc 은 팀 문서를 고치지 않는다** — publish_doc 을 가리킨다',
+    '**update_doc 은 팀 문서를 고치지 않는다**: publish_doc 을 가리킨다',
     textOf(teamEdit),
   )
   const afterEdit = await call(tokens.lead, 'GET', `/api/docs/${newId}`)
   check(
     afterEdit.body?.currentSnapshotId === published.body?.currentSnapshotId && afterEdit.body?.version === published.body?.version,
-    '거절된 고치기 뒤에도 게시본 · version 이 그대로다',
+    '거절된 고치기 뒤에도 게시본, version 이 그대로다',
     `받은 것: v${afterEdit.body?.version}`,
   )
 
@@ -1093,7 +1093,7 @@ console.log('\n⑮ 바깥 도구 (MCP)')
       && afterPublish.body?.version === (published.body?.version ?? 0) + 1
       && afterPublish.body?.currentSnapshotId !== published.body?.currentSnapshotId,
     'publish_doc 으로 팀 문서를 고치면 새 게시본이 선다',
-    `${textOf(republished)} · v${afterPublish.body?.version}`,
+    `${textOf(republished)}, v${afterPublish.body?.version}`,
   )
   const freshTitle = `MCP 가 올린 팀 문서 ${stamp}`
   const lifted = await mcp(writeTok?.token, 'tools/call', { name: 'publish_doc', arguments: { title: freshTitle, content: `# 규칙\n바깥 도구가 올렸다 ${stamp}` } })
@@ -1101,8 +1101,8 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   const liftedDoc = await call(tokens.lead, 'GET', `/api/docs/${liftedId}`)
   check(
     !lifted.json?.result?.isError && liftedDoc.body?.state === 'team' && !!liftedDoc.body?.currentSnapshotId,
-    'publish_doc 으로 새 팀 문서를 올린다 — 다른 사람(팀장)이 바로 본다',
-    `${textOf(lifted)} · 받은 것: ${liftedDoc.status} ${liftedDoc.body?.state}`,
+    'publish_doc 으로 새 팀 문서를 올린다. 다른 사람(팀장)이 바로 본다',
+    `${textOf(lifted)}, 받은 것: ${liftedDoc.status} ${liftedDoc.body?.state}`,
   )
   const again = await mcp(writeTok?.token, 'tools/call', { name: 'publish_doc', arguments: { title: freshTitle, content: `# 규칙\n두 번째 판 ${stamp}` } })
   check(
@@ -1114,10 +1114,10 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   check(!!publishByRead.json?.error || publishByRead.json?.result?.isError === true, '읽기 토큰으로는 팀에 올리지 못한다', JSON.stringify(publishByRead.json).slice(0, 200))
 
   // ⑤-3 일 — 바깥 도구에서 코딩해도 이슈·스프린트가 움직인다(start_work → update_work → finish_work)
-  const request = `MCP 작업 ${stamp} — 환불 금액 계산을 고친다`
+  const request = `MCP 작업 ${stamp}: 환불 금액 계산을 고친다`
   const started = await mcp(writeTok?.token, 'tools/call', { name: 'start_work', arguments: { request, folder: `/tmp/mcp-e2e-${stamp}` } })
   const workKey = textOf(started).match(/이슈 ([A-Z][A-Z0-9]*-\d+) 을/)?.[1]
-  check(!started.json?.result?.isError && !!workKey, 'start_work — 이슈가 정해진다(세우거나 잇는다)', textOf(started).slice(0, 240))
+  check(!started.json?.result?.isError && !!workKey, 'start_work: 이슈가 정해진다(세우거나 잇는다)', textOf(started).slice(0, 240))
   const workIssue = await call(tokens.member, 'GET', `/api/issues/${workKey}`)
   check(
     workIssue.status === 200 && workIssue.body?.assigneeId === memberId && !!workIssue.body?.epicId,
@@ -1127,21 +1127,21 @@ console.log('\n⑮ 바깥 도구 (MCP)')
   check(/finish_work\(issue: "/.test(textOf(started)) && /완료 조건/.test(textOf(started)), '답이 완료 조건과 다음에 부를 도구를 말한다', textOf(started).slice(-240))
 
   const mine = await mcp(readTok?.token, 'tools/call', { name: 'my_work', arguments: {} })
-  check(!mine.json?.result?.isError && textOf(mine).includes(workKey ?? '—'), 'my_work — 읽기 토큰으로도 내 일이 보인다', textOf(mine).slice(0, 240))
+  check(!mine.json?.result?.isError && textOf(mine).includes(workKey ?? '-'), 'my_work: 읽기 토큰으로도 내 일이 보인다', textOf(mine).slice(0, 240))
 
   const noted = await mcp(writeTok?.token, 'tools/call', { name: 'update_work', arguments: { issue: workKey, note: `중간 기록 ${stamp}` } })
-  check(!noted.json?.result?.isError && /코멘트를 남겼습니다/.test(textOf(noted)), 'update_work — 코멘트를 남긴다', textOf(noted))
+  check(!noted.json?.result?.isError && /코멘트를 남겼습니다/.test(textOf(noted)), 'update_work: 코멘트를 남긴다', textOf(noted))
   const finished = await mcp(writeTok?.token, 'tools/call', { name: 'finish_work', arguments: { issue: workKey, summary: `마무리 ${stamp}` } })
   check(
     !finished.json?.result?.isError && /코멘트를 남겼습니다/.test(textOf(finished)) && /상태/.test(textOf(finished)),
-    'finish_work — 요약을 남기고 상태를 다음 단계로 옮기거나, 막혔으면 무엇이 막았는지 말한다',
+    'finish_work: 요약을 남기고 상태를 다음 단계로 옮기거나, 막혔으면 무엇이 막았는지 말한다',
     textOf(finished),
   )
   const workComments = await call(tokens.member, 'GET', `/api/issues/${workIssue.body?.id}/comments`)
   const bodies = (Array.isArray(workComments.body) ? workComments.body : workComments.body?.items ?? []).map((c) => String(c.body ?? ''))
   check(
     bodies.some((b) => b.includes(`중간 기록 ${stamp}`) && /바깥 도구\(.*토큰\)의 AI 가 남겼습니다/.test(b)) && bodies.some((b) => b.includes(`마무리 ${stamp}`)),
-    '코멘트 둘이 이슈에 붙고, 끝에 «바깥 도구의 AI 가 남겼다» 가 적힌다',
+    `코멘트 둘이 이슈에 붙고, 끝에 '바깥 도구의 AI 가 남겼다'가 적힌다`,
     bodies.join(' | ').slice(0, 240),
   )
   const workByRead = await mcp(readTok?.token, 'tools/call', { name: 'start_work', arguments: { request: 'x' } })
@@ -1202,9 +1202,9 @@ console.log('\n⑯ 프로젝트 설정 쓰기 권한')
   const open = []
   for (const [method, path, body] of probes) {
     const r = await call(tokens.member, method, path, body)
-    if (r.status !== 403 || r.body?.detail !== '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.') open.push(`${method} ${path.replace(pid, ':id')} → ${r.status}`)
+    if (r.status !== 403 || r.body?.detail !== '프로젝트 설정은 팀장, 관리자만 바꿀 수 있습니다.') open.push(`${method} ${path.replace(pid, ':id')} → ${r.status}`)
   }
-  check(open.length === 0, `팀원은 프로젝트 설정 쓰기 ${probes.length}곳 모두 403 — 같은 문구`, open.join(' · '))
+  check(open.length === 0, `팀원은 프로젝트 설정 쓰기 ${probes.length}곳 모두 403: 같은 문구`, open.join(', '))
 
   // 없는 id 를 고치거나 지우면 500 이 아니라 404 target_gone (팀장 토큰)
   const gone = []
@@ -1218,14 +1218,14 @@ console.log('\n⑯ 프로젝트 설정 쓰기 권한')
     const r = await call(tokens.lead, method, path, body)
     if (r.status !== 404 || r.body?.code !== 'target_gone') gone.push(`${method} ${path.replace(pid, ':id')} → ${r.status} ${r.body?.code}`)
   }
-  check(gone.length === 0, '없는 컴포넌트 · 필드 · 타입을 고치거나 지우면 404 target_gone', gone.join(' · '))
+  check(gone.length === 0, '없는 컴포넌트, 필드, 타입을 고치거나 지우면 404 target_gone', gone.join(', '))
 
   // 알림 스킴 — 읽으면 contracts 의 이벤트 이름으로만 온다(옛 이름은 읽을 때 접힌다)
   const scheme = await call(tokens.lead, 'GET', `/api/projects/${pid}/notification-scheme`)
   const keys = Object.keys(scheme.body?.routes ?? {})
   check(
     scheme.status === 200 && keys.every((k) => /^(issue|doc|run)\./.test(k)),
-    '알림 스킴은 «issue.assigned» 같은 지금 이름으로만 온다 — 옛 이름(assigned · comment_added) 없음',
+    `알림 스킴은 'issue.assigned' 같은 지금 이름으로만 온다. 옛 이름(assigned, comment_added) 없음`,
     `받은 것: ${keys.join(' ')}`,
   )
 
@@ -1234,7 +1234,7 @@ console.log('\n⑯ 프로젝트 설정 쓰기 권한')
   const dist = await call(tokens.admin, 'GET', '/api/skills/distribution')
   check(
     dist.status === 200 && (dist.body ?? []).some?.((s) => s.id === mine.body?.id && s.published === false && typeof s.runCount === 'number' && s.publishedAt === null),
-    '관리자의 배포 목록에 팀원이 만든 스킬이 후보로 온다 (실행 수 · 배포일 칸 포함)',
+    '관리자의 배포 목록에 팀원이 만든 스킬이 후보로 온다 (실행 수, 배포일 칸 포함)',
     `받은 것: ${dist.status}`,
   )
   for (const who of ['lead', 'member']) {
@@ -1246,7 +1246,7 @@ console.log('\n⑯ 프로젝트 설정 쓰기 권한')
 
 /* ── ⑰ 홈 · 캘린더 · 리포트 · 릴리스 (UI 시험이 잡은 결함) ───────────────────── */
 
-console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
+console.log('\n⑰ 홈, 캘린더, 리포트, 릴리스')
 
 {
   const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
@@ -1263,11 +1263,11 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
     const rows = (await call(tokens[who], 'GET', '/api/inbox')).body ?? []
     if (rows.some?.((i) => i.refId === d.body?.id || (i.kind === 'promotion' && String(i.title ?? '').includes(tag)))) waitingOn.push(who)
   }
-  check(waitingOn.length === 0, '팀 문서를 올려도 팀장·관리자의 「나를 기다리는 것」에 **승인 요청 줄이 생기지 않는다**', waitingOn.join(' · '))
+  check(waitingOn.length === 0, '팀 문서를 올려도 팀장, 관리자의 「나를 기다리는 것」에 **승인 요청 줄이 생기지 않는다**', waitingOn.join(', '))
   const noItem = await call(tokens.lead, 'POST', '/api/inbox/01ZZZZZZZZZZZZZZZZZZZZZZZZ/approve')
   check(
     noItem.status === 404 && noItem.body?.code === 'target_gone',
-    '없는 수신함 줄을 승인하면 404 target_gone — «알 수 없는 오류» 가 아니다',
+    `없는 수신함 줄을 승인하면 404 target_gone: '알 수 없는 오류'가 아니다`,
     `받은 것: ${noItem.status} ${JSON.stringify(noItem.body)}`,
   )
   await call(tokens.member, 'DELETE', `/api/docs/${d.body?.id}`)
@@ -1283,10 +1283,10 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
   const inSchedule = async (tz) => ((await call(tokens.member, 'GET', `/api/home?tz=${encodeURIComponent(tz)}`)).body?.schedule ?? []).some((x) => x.id === ev.body?.id)
   check(
     !(await inSchedule(first.tz)) && (await inSchedule(other.tz)),
-    `홈 «오늘 일정» 은 tz 의 하루로 자른다 — ${first.tz} 에는 내일, ${other.tz} 에는 오늘`,
+    `홈 '오늘 일정'은 tz 의 하루로 자른다. ${first.tz} 에는 내일, ${other.tz} 에는 오늘`,
   )
   const unknownTz = await call(tokens.member, 'GET', '/api/home?tz=Mars/Olympus')
-  check(unknownTz.status === 200 && Array.isArray(unknownTz.body?.schedule), '모르는 시간대 이름이면 런타임 기본값으로 — 500 이 아니다', `받은 것: ${unknownTz.status}`)
+  check(unknownTz.status === 200 && Array.isArray(unknownTz.body?.schedule), '모르는 시간대 이름이면 런타임 기본값으로: 500 이 아니다', `받은 것: ${unknownTz.status}`)
   await call(tokens.member, 'DELETE', `/api/calendar/events/${ev.body?.id}`)
 
   // ── 마감 당일은 «마감 지남» 이 아니다 (보는 사람의 날짜끼리 견준다)
@@ -1296,7 +1296,7 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
   const cur = await call(tokens.lead, 'GET', `/api/issues/${dueToday.body?.id}`)
   await call(tokens.lead, 'PATCH', `/api/issues/${dueToday.body?.id}`, { dueOn: seoulToday, version: cur.body?.version })
   const row = ((await call(tokens.member, 'GET', '/api/home?tz=Asia/Seoul')).body?.myIssues ?? []).find((i) => i.id === dueToday.body?.id)
-  check(row && row.dueOn === seoulToday && row.overdue === false, '마감이 오늘(그 사람의 날짜)이면 «마감 지남» 이 아니다', JSON.stringify(row))
+  check(row && row.dueOn === seoulToday && row.overdue === false, `마감이 오늘(그 사람의 날짜)이면 '마감 지남'이 아니다`, JSON.stringify(row))
 
   // ── 캘린더 — 만든 사람 · 팀장 · 관리자만 고친다 / «내 이슈 기간» 은 담당 = 나
   const day = '2033-11-17'
@@ -1305,7 +1305,7 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
   const denied = await call(tokens.member, 'PATCH', `/api/calendar/events/${leadEv.body?.id}`, { title: '가로채기' })
   const deniedDel = await call(tokens.member, 'DELETE', `/api/calendar/events/${leadEv.body?.id}`)
   check(
-    denied.status === 403 && denied.body?.detail === '일정은 만든 사람과 팀장·관리자만 고칠 수 있습니다.' && deniedDel.status === 403,
+    denied.status === 403 && denied.body?.detail === '일정은 만든 사람과 팀장, 관리자만 고칠 수 있습니다.' && deniedDel.status === 403,
     '팀원은 남이 만든 일정을 고치지도 지우지도 못한다 (403)',
     `받은 것: ${denied.status} ${deniedDel.status}`,
   )
@@ -1320,11 +1320,11 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
   const leadList = await listOf('lead')
   check(
     memberList.find((x) => x.id === leadEv.body?.id)?.canEdit === false && memberList.find((x) => x.id === memberEv.body?.id)?.canEdit === true,
-    '캘린더 목록의 팀 일정마다 canEdit — 팀원에게 남의 일정은 false, 제 일정은 true',
+    '캘린더 목록의 팀 일정마다 canEdit: 팀원에게 남의 일정은 false, 제 일정은 true',
   )
   check(
     !memberList.some((x) => x.id === `issue:${theirs.body?.id}`) && leadList.some((x) => x.id === `issue:${theirs.body?.id}`),
-    '«내 이슈 기간» 겹은 담당 = 나 — 남에게 맡긴 이슈는 내 달력에 없다',
+    `'내 이슈 기간' 겹은 담당 = 나: 남에게 맡긴 이슈는 내 달력에 없다`,
   )
   check((await call(tokens.member, 'DELETE', `/api/calendar/events/${memberEv.body?.id}`)).status === 200, '만든 사람은 제 일정을 지운다')
   await call(tokens.lead, 'DELETE', `/api/calendar/events/${leadEv.body?.id}`)
@@ -1340,16 +1340,16 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
     exported.status === 201 || exported.status === 200
       ? lines[0] === '일차,날짜,담긴 양,남은 양' && lines.some((l) => l.startsWith(`1,${utcDay(-2)},`))
       : false,
-    '내보낸 CSV 는 화면 표의 열 이름이 첫 줄이고, 고른 스프린트의 날짜가 들어 있다 — JSON 이 아니다',
+    '내보낸 CSV 는 화면 표의 열 이름이 첫 줄이고, 고른 스프린트의 날짜가 들어 있다. JSON 이 아니다',
     `받은 것: ${exported.status} ${lines.slice(0, 2).join(' / ')}`,
   )
   const oldShape = await call(tokens.member, 'POST', '/api/reports/burndown/export', { projectId: pid, params: { sprintId: sprint.body?.id } })
-  check(oldShape.status === 422, '내보내기 본문은 contracts ReportExportInput 하나 — 옛 모양(params)은 422', `받은 것: ${oldShape.status}`)
+  check(oldShape.status === 422, '내보내기 본문은 contracts ReportExportInput 하나: 옛 모양(params)은 422', `받은 것: ${oldShape.status}`)
   const noProject = await call(tokens.member, 'GET', `/api/reports/burndown?sprintId=${sprint.body?.id}`)
   const withProject = await call(tokens.member, 'GET', `/api/reports/burndown?projectId=${pid}&sprintId=${sprint.body?.id}`)
   check(
     noProject.status === 200 && JSON.stringify(noProject.body?.points) === JSON.stringify(withProject.body?.points),
-    '지표 요청에 projectId 가 없으면 «지금 프로젝트» 로 센다 — 프로젝트 구분 없이 세지 않는다',
+    `지표 요청에 projectId 가 없으면 '지금 프로젝트'로 센다. 프로젝트 구분 없이 세지 않는다`,
   )
   await call(tokens.lead, 'POST', `/api/issues/${inSprint.body?.id}/archive`)
   await call(tokens.lead, 'DELETE', `/api/sprints/${sprint.body?.id}`)
@@ -1358,14 +1358,14 @@ console.log('\n⑰ 홈 · 캘린더 · 리포트 · 릴리스')
   const relName = `E2E 릴리스 ${tag}`
   const byMember = await call(tokens.member, 'POST', `/api/projects/${pid}/releases`, { name: relName })
   check(
-    byMember.status === 403 && byMember.body?.detail === '릴리스는 팀장·관리자만 관리할 수 있습니다.',
-    '팀원은 릴리스를 만들지 못한다 (403 — release_manage)',
+    byMember.status === 403 && byMember.body?.detail === '릴리스는 팀장, 관리자만 관리할 수 있습니다.',
+    '팀원은 릴리스를 만들지 못한다 (403: release_manage)',
     `받은 것: ${byMember.status} ${JSON.stringify(byMember.body)}`,
   )
   const rel = await call(tokens.lead, 'POST', `/api/projects/${pid}/releases`, { name: relName })
   check(rel.status === 201 || rel.status === 200, '팀장은 릴리스를 만든다', `받은 것: ${rel.status}`)
   const dup = await call(tokens.lead, 'POST', `/api/projects/${pid}/releases`, { name: relName })
-  check(dup.status === 409 && dup.body?.detail === '같은 이름의 릴리스가 있습니다.', '같은 이름이면 409 — 사유는 detail «같은 이름의 릴리스가 있습니다.»', `받은 것: ${dup.status} ${JSON.stringify(dup.body)}`)
+  check(dup.status === 409 && dup.body?.detail === '같은 이름의 릴리스가 있습니다.', `같은 이름이면 409: 사유는 detail '같은 이름의 릴리스가 있습니다.'`, `받은 것: ${dup.status} ${JSON.stringify(dup.body)}`)
   const memberPatch = await call(tokens.member, 'PATCH', `/api/releases/${rel.body?.id}`, { notes: '가로채기' })
   const memberRelease = await call(tokens.member, 'POST', `/api/releases/${rel.body?.id}/release`, {})
   check(memberPatch.status === 403 && memberRelease.status === 403, '팀원은 릴리스를 고치지도 내보내지도 못한다 (403)', `받은 것: ${memberPatch.status} ${memberRelease.status}`)
@@ -1386,25 +1386,25 @@ console.log('\n⑰ 이슈 쓰기 권한 스킴')
   const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
   const DENIED = '이 프로젝트에서 이슈를 지울 권한이 없습니다.'
   const narrowed = await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_delete: ['admin', 'lead'] } })
-  check(narrowed.status === 200 || narrowed.status === 201, '팀장이 «이슈 삭제»를 팀장·관리자로 좁힌다', `받은 것: ${narrowed.status}`)
+  check(narrowed.status === 200 || narrowed.status === 201, `팀장이 '이슈 삭제'를 팀장, 관리자로 좁힌다`, `받은 것: ${narrowed.status}`)
   try {
     const it = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `권한 삭제 ${stamp}` })).body
     const del = await call(tokens.member, 'DELETE', `/api/issues/${it?.id}`, { subtaskAction: 'detach', confirmKey: 'DELETE' })
-    check(del.status === 403 && del.body?.detail === DENIED, '팀원은 이슈를 못 지운다 — 403 · 사유', `받은 것: ${del.status} ${JSON.stringify(del.body)}`)
+    check(del.status === 403 && del.body?.detail === DENIED, '팀원은 이슈를 못 지운다. 403, 사유', `받은 것: ${del.status} ${JSON.stringify(del.body)}`)
     const bulk = await call(tokens.member, 'POST', '/api/issues/bulk-update', { ids: [it?.id], patch: { deleted: true } })
-    check(bulk.status === 403 && bulk.body?.detail === DENIED, '팀원은 일괄 삭제도 못 한다 — 403', `받은 것: ${bulk.status}`)
+    check(bulk.status === 403 && bulk.body?.detail === DENIED, '팀원은 일괄 삭제도 못 한다. 403', `받은 것: ${bulk.status}`)
     const arch = await call(tokens.member, 'POST', `/api/issues/${it?.id}/archive`)
-    check(arch.status === 403, '팀원은 보관으로 비켜 가지 못한다 — 403', `받은 것: ${arch.status}`)
+    check(arch.status === 403, '팀원은 보관으로 비켜 가지 못한다. 403', `받은 것: ${arch.status}`)
     const still = await call(tokens.member, 'GET', `/api/issues/${it?.key}`)
     check(still.status === 200, '거절된 이슈는 그대로 있다', `받은 것: ${still.status}`)
     const meNow = await call(tokens.member, 'GET', '/api/me')
-    check(!(meNow.body?.permissions ?? []).includes('issue_delete'), '팀원의 /me 권한에서 «이슈 삭제»가 빠진다 — 화면과 같은 표', `받은 것: ${meNow.body?.permissions}`)
+    check(!(meNow.body?.permissions ?? []).includes('issue_delete'), `팀원의 /me 권한에서 '이슈 삭제'가 빠진다. 화면과 같은 표`, `받은 것: ${meNow.body?.permissions}`)
     const edit = await call(tokens.member, 'PATCH', `/api/issues/${it?.id}`, { title: `권한 고침 ${stamp}`, version: still.body?.version })
-    check(edit.status === 200, '좁히지 않은 «이슈 편집»은 그대로 된다', `받은 것: ${edit.status}`)
+    check(edit.status === 200, `좁히지 않은 '이슈 편집'은 그대로 된다`, `받은 것: ${edit.status}`)
     const byLead = await call(tokens.lead, 'DELETE', `/api/issues/${it?.id}`, { subtaskAction: 'detach', confirmKey: 'DELETE' })
     check(byLead.status === 200, '팀장은 지운다', `받은 것: ${byLead.status}`)
     const sprint = await call(tokens.member, 'POST', '/api/sprints', { name: `팀원 스프린트 ${stamp}`, goal: '', startsOn: '2026-01-05', endsOn: '2026-01-16' })
-    check(sprint.status === 403 && sprint.body?.detail === '스프린트는 팀장·관리자만 관리할 수 있습니다.', '팀원은 스프린트를 못 만든다 — 스킴의 «스프린트 관리»', `받은 것: ${sprint.status}`)
+    check(sprint.status === 403 && sprint.body?.detail === '스프린트는 팀장, 관리자만 관리할 수 있습니다.', `팀원은 스프린트를 못 만든다. 스킴의 '스프린트 관리'`, `받은 것: ${sprint.status}`)
   } finally {
     await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_delete: ['admin', 'lead', 'member'] } })
   }
@@ -1422,13 +1422,13 @@ console.log('\n⑰ 이슈 쓰기 권한 스킴')
   const ok = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { startsOn: '2026-03-02', endsOn: '2026-03-20', version: v0 })
   check(ok.status === 200, '에픽 기간을 순서대로 주면 저장된다', `받은 것: ${ok.status}`)
   const back = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { endsOn: '2026-02-27', version: ok.body?.version })
-  check(back.status === 422 && back.body?.detail === '종료일이 시작일보다 앞설 수 없습니다.', '종료일만 시작일 앞으로 보내도 422 · 사유', `받은 것: ${back.status} ${JSON.stringify(back.body)}`)
+  check(back.status === 422 && back.body?.detail === '종료일이 시작일보다 앞설 수 없습니다.', '종료일만 시작일 앞으로 보내도 422, 사유', `받은 것: ${back.status} ${JSON.stringify(back.body)}`)
   check((await list())?.endsOn === '2026-03-20', '거절된 종료일은 저장되지 않는다')
   const bad = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { startsOn: '2026-13-40', version: ok.body?.version })
   check(bad.status === 422, '날짜 꼴이 아닌 값은 500 이 아니라 422', `받은 것: ${bad.status}`)
 
   const docs = await call(tokens.member, 'GET', `/api/epics/${epic?.id}/docs`)
-  check(docs.status === 200 && Array.isArray(docs.body) && docs.body.every((d) => d.scope === 'epic' || d.scope === 'common'), '«이 에픽의 문서» — 이 에픽 · 전체 공통의 팀 문서 목록', `받은 것: ${docs.status}`)
+  check(docs.status === 200 && Array.isArray(docs.body) && docs.body.every((d) => d.scope === 'epic' || d.scope === 'common'), `'이 에픽의 문서': 이 에픽, 전체 공통의 팀 문서 목록`, `받은 것: ${docs.status}`)
 
   const child = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `E2E 겹침 ${stamp}`, epicId: epic?.id })).body
   const dd = await call(tokens.member, 'POST', `/api/epics/${epic?.id}/split/dedupe`, { candidates: [{ title: ` E2E 겹침 ${stamp} ` }, { title: `E2E 새것 ${stamp}` }] })
@@ -1436,22 +1436,22 @@ console.log('\n⑰ 이슈 쓰기 권한 스킴')
   const twice = await call(tokens.member, 'POST', '/api/issues/bulk', {
     epicId: epic?.id, runId: '', items: [{ title: `E2E 새것 ${stamp}`, dod: [], size: null, type: 'task' }, { title: `E2E 겹침 ${stamp}`, dod: [], size: null, type: 'task' }],
   })
-  check(twice.status === 422 && String(twice.body?.detail ?? '').includes(child?.key), '이미 있는 제목을 고른 일괄 만들기는 422 — 겹친 키를 말한다', `받은 것: ${twice.status} ${JSON.stringify(twice.body)}`)
+  check(twice.status === 422 && String(twice.body?.detail ?? '').includes(child?.key), '이미 있는 제목을 고른 일괄 만들기는 422: 겹친 키를 말한다', `받은 것: ${twice.status} ${JSON.stringify(twice.body)}`)
   const none = (await call(tokens.member, 'POST', '/api/issues/query', { q: { kind: 'group', join: 'and', nodes: [{ kind: 'cond', field: 'text', op: '~', values: [`E2E 새것 ${stamp}`] }] }, limit: 100 })).body?.items ?? []
-  check(!none.some((i) => i.title === `E2E 새것 ${stamp}`), '거절되면 한 건도 만들지 않는다 — 일부만 서지 않는다')
+  check(!none.some((i) => i.title === `E2E 새것 ${stamp}`), '거절되면 한 건도 만들지 않는다. 일부만 서지 않는다')
 
   // 에픽 쓰기도 권한 스킴을 지난다 — «이슈 편집»·«이슈 만들기»를 팀장 이상으로 좁히면 팀원의 에픽 고치기·일괄 만들기가 403
   const pid = (await call(tokens.lead, 'GET', '/api/me')).body?.projectId
   const narrowed = await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_edit: ['admin', 'lead'], issue_create: ['admin', 'lead'] } })
-  check(narrowed.status === 200 || narrowed.status === 201, '팀장이 «이슈 편집»·«이슈 만들기»를 좁힌다', `받은 것: ${narrowed.status}`)
+  check(narrowed.status === 200 || narrowed.status === 201, `팀장이 '이슈 편집'·'이슈 만들기'를 좁힌다`, `받은 것: ${narrowed.status}`)
   try {
     const cur = await list()
     const edit = await call(tokens.member, 'PATCH', `/api/epics/${epic?.id}`, { goal: '좁힌 뒤', version: cur?.version })
-    check(edit.status === 403, '팀원은 에픽을 못 고친다 — 403', `받은 것: ${edit.status}`)
+    check(edit.status === 403, '팀원은 에픽을 못 고친다. 403', `받은 것: ${edit.status}`)
     const made = await call(tokens.member, 'POST', '/api/epics', { title: `좁힌 뒤 에픽 ${stamp}` })
-    check(made.status === 403, '팀원은 에픽을 못 만든다 — 403', `받은 것: ${made.status}`)
+    check(made.status === 403, '팀원은 에픽을 못 만든다. 403', `받은 것: ${made.status}`)
     const bulk = await call(tokens.member, 'POST', '/api/issues/bulk', { epicId: epic?.id, runId: '', items: [{ title: `좁힌 뒤 ${stamp}`, dod: [], size: null, type: 'task' }] })
-    check(bulk.status === 403, '팀원은 쪼개기 일괄 만들기도 못 한다 — 403', `받은 것: ${bulk.status}`)
+    check(bulk.status === 403, '팀원은 쪼개기 일괄 만들기도 못 한다. 403', `받은 것: ${bulk.status}`)
   } finally {
     await call(tokens.lead, 'POST', `/api/projects/${pid}/permission-scheme`, { rules: { issue_edit: ['admin', 'lead', 'member'], issue_create: ['admin', 'lead', 'member'] } })
   }

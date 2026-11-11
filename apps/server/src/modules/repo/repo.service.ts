@@ -333,7 +333,7 @@ export class RepoService {
   }
 }
 
-const TOKEN_UNREADABLE = '저장된 토큰을 읽지 못했습니다 — «토큰 바꾸기» 로 다시 넣어 주세요.'
+const TOKEN_UNREADABLE = `저장된 토큰을 읽지 못했습니다. '토큰 바꾸기'로 다시 넣어 주세요.`
 
 function invalid(message: string): UnprocessableEntityException {
   return new UnprocessableEntityException({ code: 'validation_failed', message })

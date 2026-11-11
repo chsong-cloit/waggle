@@ -64,7 +64,7 @@ check(byMember.status === 403, '팀원은 컨벤션을 적지 못한다', `받�
 const seen = await listAs('member')
 check(
   seen?.rules?.some((r) => r.id === added.body?.id) && seen.canEdit === false && seen.candidates.length === 0,
-  '팀원도 컨벤션을 읽는다 — 고칠 수는 없고, 제안된 후보는 내려오지 않는다',
+  '팀원도 컨벤션을 읽는다. 고칠 수는 없고, 제안된 후보는 내려오지 않는다',
   `받은 것: ${JSON.stringify({ canEdit: seen?.canEdit, candidates: seen?.candidates?.length })}`,
 )
 const edited = await call(tokens.lead, 'PATCH', `/api/conventions/${added.body?.id}`, { rule: `e2e ${tag} 에러 메시지와 로그는 한국어로 쓴다` })
@@ -90,14 +90,14 @@ await settle(s1.id)
 await say(s2.id, `${chore} 돌려 줘`)
 await settle(s2.id)
 await new Promise((r) => setTimeout(r, 800))
-check(!(await mine()).some((c) => c.evidence.some((e) => e.text.includes(tag))), '한 세션에서 여러 번 한 정정 · 정정이 아닌 말은 후보가 아니다')
+check(!(await mine()).some((c) => c.evidence.some((e) => e.text.includes(tag))), '한 세션에서 여러 번 한 정정, 정정이 아닌 말은 후보가 아니다')
 
 const latest = `${topic} 말고 이름 붙여서 내보내`
 await say(s2.id, latest)
 const cand = await candidateWith(`${tag}모듈`)
 check(
   cand?.state === 'suggested' && cand.sessions === 2 && cand.rule === latest,
-  '서로 다른 세션 둘에서 한 같은 정정이 후보가 된다 — 문장은 가장 최근에 한 말',
+  '서로 다른 세션 둘에서 한 같은 정정이 후보가 된다. 문장은 가장 최근에 한 말',
   `받은 것: ${JSON.stringify(cand)?.slice(0, 300)}`,
 )
 check(
@@ -107,15 +107,15 @@ check(
 )
 const inbox = (await call(tokens.member, 'GET', '/api/inbox')).body ?? []
 const row = (Array.isArray(inbox) ? inbox : inbox.items ?? []).find((i) => i.kind === 'suggestion' && String(i.notice ?? '').includes(`${tag}모듈`))
-check(!!row && row.deepLink === '#/my-settings?section=conventions', '주인의 «나를 기다리는 것» 에 한 줄이 선다 — 내 설정의 그 절로', `받은 것: ${JSON.stringify(row)?.slice(0, 200)}`)
+check(!!row && row.deepLink === '#/my-settings?section=conventions', `주인의 '나를 기다리는 것'에 한 줄이 선다. 내 설정의 그 절로`, `받은 것: ${JSON.stringify(row)?.slice(0, 200)}`)
 
 // 팀장에게는 보이지 않는다 — 세션에서 한 말이 주인 모르게 나가지 않는다
 const leadBefore = await listAs('lead')
 check(!JSON.stringify(leadBefore).includes(`${tag}모듈`), '제안하기 전에는 팀장의 목록에 없다 (A-10)')
-check(!(await mine('lead')).some((c) => c.id === cand?.id), '팀장의 «컨벤션 후보» 에도 없다')
+check(!(await mine('lead')).some((c) => c.id === cand?.id), `팀장의 '컨벤션 후보' 에도 없다`)
 const leadPropose = await call(tokens.lead, 'POST', `/api/convention-candidates/${cand?.id}/propose`, { rule: '남이 내놓는 문장' })
 const leadAccept = await call(tokens.lead, 'POST', `/api/convention-candidates/${cand?.id}/accept`, {})
-check(leadPropose.status === 404 && leadAccept.status === 404, '남의 후보는 제안도 받아들이기도 못 한다 — 아직 주인만 아는 것이다', `받은 것: ${leadPropose.status} · ${leadAccept.status}`)
+check(leadPropose.status === 404 && leadAccept.status === 404, '남의 후보는 제안도 받아들이기도 못 한다. 아직 주인만 아는 것이다', `받은 것: ${leadPropose.status}, ${leadAccept.status}`)
 
 console.log('\n③ 제안 → 받아들이기')
 
@@ -128,7 +128,7 @@ check(again.status === 422, '이미 제안한 후보는 다시 제안하지 못�
 const leadSees = (await listAs('lead'))?.candidates?.find((c) => c.id === cand?.id)
 check(
   leadSees?.rule === polished && leadSees.sessions === 2 && !!leadSees.proposedBy?.name,
-  '팀장의 목록에 다듬은 문장 · 세션 수 · 제안한 사람이 보인다',
+  '팀장의 목록에 다듬은 문장, 세션 수, 제안한 사람이 보인다',
   `받은 것: ${JSON.stringify(leadSees)}`,
 )
 check(
@@ -137,10 +137,10 @@ check(
 )
 const leadInbox = (await call(tokens.lead, 'GET', '/api/inbox')).body ?? []
 const leadRow = (Array.isArray(leadInbox) ? leadInbox : leadInbox.items ?? []).find((i) => i.kind === 'suggestion' && i.notice === polished)
-check(!!leadRow && leadRow.deepLink === '#/project-settings?tab=conventions', '팀장의 «나를 기다리는 것» 에 한 줄이 선다 — 프로젝트 설정의 그 탭으로', `받은 것: ${JSON.stringify(leadRow)?.slice(0, 200)}`)
+check(!!leadRow && leadRow.deepLink === '#/project-settings?tab=conventions', `팀장의 '나를 기다리는 것'에 한 줄이 선다. 프로젝트 설정의 그 탭으로`, `받은 것: ${JSON.stringify(leadRow)?.slice(0, 200)}`)
 
 const memberAccept = await call(tokens.member, 'POST', `/api/convention-candidates/${cand?.id}/accept`, {})
-check(memberAccept.status === 403, '팀원은 받아들이지 못한다 — 자기가 제안한 것이어도', `받은 것: ${memberAccept.status}`)
+check(memberAccept.status === 403, '팀원은 받아들이지 못한다. 자기가 제안한 것이어도', `받은 것: ${memberAccept.status}`)
 
 const final = `e2e ${tag} 모듈은 default 가 아니라 이름을 붙여 내보낸다`
 const accepted = await call(tokens.lead, 'POST', `/api/convention-candidates/${cand?.id}/accept`, { rule: final })
@@ -151,7 +151,7 @@ check(
 )
 const after = await listAs('lead')
 check(after?.rules?.some((r) => r.id === accepted.body?.id) && !after.candidates.some((c) => c.id === cand?.id), '컨벤션 목록에 서고, 제안 목록에서는 빠진다')
-check((await mine()).find((c) => c.id === cand?.id)?.state === 'accepted', '제안한 사람의 후보에 «받아들여졌다» 가 보인다')
+check((await mine()).find((c) => c.id === cand?.id)?.state === 'accepted', `제안한 사람의 후보에 '받아들여졌다'가 보인다`)
 const ctx = (await call(tokens.member, 'GET', `/api/sessions/${s1.id}/context`)).body
 check((ctx?.conventions ?? []).some((c) => c.rule === final), '이미 열려 있던 코딩 세션의 맥락에도 그 컨벤션이 선다', `받은 것: ${JSON.stringify(ctx?.conventions)?.slice(0, 200)}`)
 
@@ -160,7 +160,7 @@ const acceptedLog = (await audit('convention.accepted')).filter((e) => e.targetI
 check(
   proposedLog.length === 1 && acceptedLog.length === 1 && acceptedLog[0].detail?.candidateId === cand?.id
     && !JSON.stringify([proposedLog, acceptedLog]).includes(s1.id) && !JSON.stringify([proposedLog, acceptedLog]).includes('말고 이름 붙여서'),
-  '제안과 받아들임이 기록에 남는다 — 세션도 그때 한 말도 싣지 않는다',
+  '제안과 받아들임이 기록에 남는다. 세션도 그때 한 말도 싣지 않는다',
   JSON.stringify([proposedLog, acceptedLog]).slice(0, 300),
 )
 
@@ -171,7 +171,7 @@ await new Promise((r) => setTimeout(r, 1000))
 check((await mine()).filter((c) => c.evidence.some((e) => e.text.includes(`${tag}모듈`)) || c.id === cand?.id).length === 1, '이미 올린 말은 또 해도 후보가 새로 서지 않는다')
 await settle(s3.id)
 
-console.log('\n④ 넘기기 · 받지 않기')
+console.log('\n④ 넘기기, 받지 않기')
 
 const skipTopic = `${tag}주석 ${tag}영어`
 await say(s1.id, `${skipTopic} 로 달지 마`)
@@ -194,21 +194,21 @@ const no = await candidateWith(`${tag}로그`)
 await call(tokens.member, 'POST', `/api/convention-candidates/${no?.id}/propose`, { rule: `e2e ${tag} 콘솔 대신 로거를 쓴다` })
 const declined = await call(tokens.lead, 'POST', `/api/convention-candidates/${no?.id}/decline`, {})
 check((declined.status === 200 || declined.status === 201) && declined.body?.state === 'declined', '팀장이 받지 않는다', `받은 것: ${declined.status} ${declined.text?.slice(0, 160)}`)
-check((await mine()).find((c) => c.id === no?.id)?.state === 'declined', '제안한 사람의 후보에 «받지 않았다» 가 보인다')
+check((await mine()).find((c) => c.id === no?.id)?.state === 'declined', `제안한 사람의 후보에 '받지 않았다'가 보인다`)
 check(!(await listAs('lead')).rules.some((r) => r.rule.includes(`${tag} 콘솔`)), '받지 않은 것은 컨벤션이 되지 않는다')
 const twice = await call(tokens.lead, 'POST', `/api/convention-candidates/${no?.id}/accept`, {})
 check(twice.status === 422, '이미 처리한 제안은 다시 받아들이지 못한다', `받은 것: ${twice.status}`)
 const leadInboxAfter = (await call(tokens.lead, 'GET', '/api/inbox')).body ?? []
 check(
   !(Array.isArray(leadInboxAfter) ? leadInboxAfter : leadInboxAfter.items ?? []).some((i) => i.kind === 'suggestion' && String(i.notice ?? '').includes(tag)),
-  '처리한 제안은 팀장의 «나를 기다리는 것» 에서 빠진다',
+  `처리한 제안은 팀장의 '나를 기다리는 것'에서 빠진다`,
 )
 
 // 치운다 — 프로젝트의 컨벤션은 50개까지다
 const removed = await call(tokens.lead, 'DELETE', `/api/conventions/${accepted.body?.id}`)
 await call(tokens.lead, 'DELETE', `/api/conventions/${added.body?.id}`)
 const removeLog = (await audit('convention.removed')).filter((e) => e.targetId === accepted.body?.id)
-check(removed.status === 200 && removeLog.length === 1 && removeLog[0].detail?.rule === final, '컨벤션을 삭제한다 — 무엇이었는지 기록에 남는다', `받은 것: ${removed.status}`)
+check(removed.status === 200 && removeLog.length === 1 && removeLog[0].detail?.rule === final, '컨벤션을 삭제한다. 무엇이었는지 기록에 남는다', `받은 것: ${removed.status}`)
 const ctxAfter = (await call(tokens.member, 'GET', `/api/sessions/${s1.id}/context`)).body
 check(!(ctxAfter?.conventions ?? []).some((c) => c.rule === final), '삭제하면 세션의 맥락에서도 빠진다')
 

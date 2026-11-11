@@ -213,7 +213,7 @@ export class CalendarService {
     if (isSynthetic(id)) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '스프린트·이슈 기간에서 자동으로 생긴 일정입니다. 그 스프린트나 이슈에서 고치세요.',
+        message: '스프린트, 이슈 기간에서 자동으로 생긴 일정입니다. 그 스프린트나 이슈에서 고치세요.',
       })
     }
     const event = await this.prisma.calendarEvent.findUnique({ where: { id } })

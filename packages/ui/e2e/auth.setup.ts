@@ -20,7 +20,7 @@ setup('E2E 스택에 닿고, 역할별 세션을 만든다', async ({ request })
     else last = health instanceof Error ? health.message.split('\n')[0] : `health ${health.status()}`
   }
   if (!reached) {
-    throw new Error(`개발 서버를 거쳐 API 에 닿지 못했습니다 — ${last}\n  E2E 스택을 먼저 띄우세요: pnpm e2e:up`)
+    throw new Error(`개발 서버를 거쳐 API 에 닿지 못했습니다. ${last}\n  E2E 스택을 먼저 띄우세요: pnpm e2e:up`)
   }
 
   for (const role of ROLES) writeSessionFile(await loginSession(request, role))
@@ -40,7 +40,7 @@ setup('E2E 스택에 닿고, 역할별 세션을 만든다', async ({ request })
   await request.post('/api/auth/logout', { headers: { authorization: `Bearer ${viaProxy.token}` } })
   expect(
     sameStack,
-    `화면 서버(${new URL(setup.info().project.use.baseURL ?? '').port})의 /api 가 E2E 스택(${API_DIRECT})이 아닌 곳을 보고 있습니다 — ` +
+    `화면 서버(${new URL(setup.info().project.use.baseURL ?? '').port})의 /api 가 E2E 스택(${API_DIRECT})이 아닌 곳을 보고 있습니다. ` +
       '그 포트의 vite 를 끄고 다시 돌리면 실행기가 API_PORT=53000 으로 띄웁니다(얼린 빌드면 test:ui:frozen 이 띄운 것만 쓰세요).',
   ).toBe(true)
 })

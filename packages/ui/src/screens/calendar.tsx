@@ -276,7 +276,7 @@ function DayItem({ item, layer, day, onEdit }: { item: CalItem; layer: Layer; da
   // 달력에서 «WGL-142» 여덟 줄을 보고 어느 것이 무엇인지 알 수 없다.
   const name = layer === 'issue' && item.subtitle ? `${item.title} ${item.subtitle}` : item.title
   const label = spans
-    ? isStart ? `${name} · 시작` : isEnd ? `${name} · 종료` : `${name} · 계속`
+    ? isStart ? `${name}, 시작` : isEnd ? `${name}, 종료` : `${name}, 계속`
     : name
 
   const href = layer === 'issue' ? `#/issue?key=${item.title}` : layer === 'sprint' ? '#/board' : undefined
@@ -417,7 +417,7 @@ function NewEvent({ date, onCancel, onCreated }: { date: string; onCancel: () =>
         </div>
         <label htmlFor={issueId} className="mt-2 block text-label text-ink-secondary">관련 이슈 (키)</label>
         <input id={issueId} value={issueKey} onChange={(e) => setIssueKey(e.target.value)} placeholder="WGL-142" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
-        <p className="m-0 mt-1 text-label text-ink-secondary">그 이슈의 상세에도 «관련 일정»으로 함께 뜹니다.</p>
+        <p className="m-0 mt-1 text-label text-ink-secondary">그 이슈의 상세에도 '관련 일정'으로 함께 뜹니다.</p>
         <div className="mt-3 flex justify-end gap-2">
           <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
           <button
@@ -435,7 +435,7 @@ function NewEvent({ date, onCancel, onCreated }: { date: string; onCancel: () =>
               const key = issueKey.trim()
               if (!key) { onCreated(); return }
               // 일정은 이미 생겼다 — 이슈를 못 걸면 창을 닫고 그 사실을 달력 위에 남긴다(다시 누르면 일정이 둘이 된다).
-              const missed = `«${key}» 이슈를 찾지 못해 일정만 만들었습니다.`
+              const missed = `'${key}' 이슈를 찾지 못해 일정만 만들었습니다.`
               const issue = await api.get<{ id: string }>(`/api/issues/${key}`).catch(() => null)
               if (!issue) { onCreated(missed); return }
               try { await api.post(`/api/calendar/events/${ev.id}/links`, { issueId: issue.id }) }

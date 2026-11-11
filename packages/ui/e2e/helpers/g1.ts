@@ -250,7 +250,7 @@ export async function patchIssue(api: WaggleApi, id: string, patch: Record<strin
 export async function moveToCategory(api: WaggleApi, id: string, category: 'todo' | 'doing' | 'done'): Promise<string> {
   const statuses: Array<{ id: string; category: string; order: number }> = await api.statuses()
   const to = [...statuses].sort((a, b) => a.order - b.order).find((s) => s.category === category)
-  if (!to) throw new Error(`«${category}» 범주 상태가 없습니다`)
+  if (!to) throw new Error(`'${category}' 범주 상태가 없습니다`)
   const cur = await api.ok('GET', `/api/issues/${id}`)
   const plain = await api.call('POST', `/api/issues/${id}/transition`, { to: to.id, version: cur.version })
   if (plain.ok) return to.id
@@ -265,7 +265,7 @@ export async function moveToCategory(api: WaggleApi, id: string, category: 'todo
 export async function statusName(api: WaggleApi, category: 'todo' | 'doing' | 'done'): Promise<string> {
   const statuses: Array<{ name: string; category: string; order: number }> = await api.statuses()
   const s = [...statuses].sort((a, b) => a.order - b.order).find((x) => x.category === category)
-  if (!s) throw new Error(`«${category}» 범주 상태가 없습니다`)
+  if (!s) throw new Error(`'${category}' 범주 상태가 없습니다`)
   return s.name
 }
 
@@ -291,5 +291,5 @@ export async function expectBothThemesRender(page: Page, open: () => Promise<voi
     expect(colors.fg, `${scheme}: 제목 글자색이 레일 바탕과 같습니다`).not.toBe(colors.bg)
     seen[scheme] = colors.bg
   }
-  expect(seen.light, '라이트·다크의 바탕이 같습니다 — 테마가 칠해지지 않았습니다').not.toBe(seen.dark)
+  expect(seen.light, '라이트, 다크의 바탕이 같습니다. 테마가 칠해지지 않았습니다').not.toBe(seen.dark)
 }

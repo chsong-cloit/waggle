@@ -32,7 +32,7 @@ test('물을 글 — 후보에 번호를 붙이고, 이 폴더에서 쓰던 에�
 test('하던 이슈를 이으면 그 이슈에 붙고, 에픽은 그 이슈의 에픽이 이긴다', () => {
   const got = resolvePlacement({ issue: 'I1', epic: 'E2' }, input, epics, issues)
   assert.deepEqual(got.issue, { existing: issues[0] })
-  assert.deepEqual(got.epic, { existing: epics[0] }, '이슈가 이미 그 에픽에 있다 — 모델이 다른 에픽을 말해도 옮기지 않는다')
+  assert.deepEqual(got.epic, { existing: epics[0] }, '이슈가 이미 그 에픽에 있다. 모델이 다른 에픽을 말해도 옮기지 않는다')
   assert.equal(got.by, 'model')
 })
 

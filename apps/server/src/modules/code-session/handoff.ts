@@ -61,7 +61,7 @@ function capped(lines: string[]): string[] {
  * 차례는 다음 사람이 읽는 차례다 — 무엇을 하려 했나 → 무엇이 바뀌었나 → **무엇이 남았나**.
  */
 export function handoffDraft(input: HandoffInput): string {
-  const out: string[] = [`## 인계 — ${input.title}`]
+  const out: string[] = [`## 인계: ${input.title}`]
 
   if (input.turns.length > 0) {
     out.push('', '**요청한 것**', ...capped(input.turns.map((t) => `${t.seq}. ${oneLine(t.input)}${TURN_STATE[t.state] ?? ''}`)))
@@ -83,12 +83,12 @@ export function handoffDraft(input: HandoffInput): string {
   if (waiting.length > 0 || unfinished.length > 0) {
     out.push('', '**남은 것**')
     out.push(...capped(waiting.map((c) => (
-      c.kind === 'edit' ? `- 아직 반영하지 않은 변경 — \`${c.path ?? '?'}\``
-        : c.kind === 'command' ? `- 아직 돌리지 않은 명령 — \`${oneLine(c.command ?? '?', 120)}\``
-        : c.kind === 'process' ? `- 아직 띄우지 않은 프로세스 — \`${oneLine(c.command ?? '?', 120)}\``
+      c.kind === 'edit' ? `- 아직 반영하지 않은 변경: \`${c.path ?? '?'}\``
+        : c.kind === 'command' ? `- 아직 돌리지 않은 명령: \`${oneLine(c.command ?? '?', 120)}\``
+        : c.kind === 'process' ? `- 아직 띄우지 않은 프로세스: \`${oneLine(c.command ?? '?', 120)}\``
         : '- 아직 처리하지 않은 제안'
     ))))
-    if (unfinished.length > 0) out.push(`- 끝나지 못한 요청 ${unfinished.length}건 — 위 «요청한 것» 에 표시`)
+    if (unfinished.length > 0) out.push(`- 끝나지 못한 요청 ${unfinished.length}건: 위 '요청한 것'에 표시`)
   }
 
   const skipped = [...new Set(input.cards.filter((c) => c.kind === 'edit' && c.declined && c.path).map((c) => c.path!))]

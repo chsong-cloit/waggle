@@ -35,7 +35,7 @@ export const Empty: Story = {
 }
 
 export const NewDocDialog: Story = {
-  name: '«문서 올리기» 대화상자',
+  name: `'문서 올리기' 대화상자`,
   play: async ({ canvasElement }) => {
     await userEvent.click(await within(canvasElement).findByRole('button', { name: '문서 올리기' }))
   },
@@ -55,13 +55,13 @@ export const TeamDoc: Story = {
 }
 
 export const FileDocRead: Story = {
-  name: '파일로 올린 문서 — 글을 읽은 것',
+  name: '파일로 올린 문서: 글을 읽은 것',
   args: { docId: docs.fileRead.id },
   beforeEach: () => openDoc(docs.fileRead, { history: [f.docHistory[0]] }),
 }
 
 export const FileDocImage: Story = {
-  name: '파일로 올린 문서 — 글을 못 읽은 그림',
+  name: '파일로 올린 문서: 글을 못 읽은 그림',
   args: { docId: docs.fileImage.id },
   beforeEach: () => openDoc(docs.fileImage, { history: [f.docHistory[0]] }),
 }

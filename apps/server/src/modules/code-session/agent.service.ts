@@ -859,7 +859,7 @@ export class AgentService {
       if (m.raw) rawOf.set(msg, `[진행 중에 사람이 덧붙였습니다] ${m.raw}`)
       messages.push(msg)
       const shown = m.raw ?? m.text
-      await step('note', `끼어듦 — ${shown.slice(0, 40)}${shown.length > 40 ? '…' : ''}`, { text: shown })
+      await step('note', `끼어듦: ${shown.slice(0, 40)}${shown.length > 40 ? '…' : ''}`, { text: shown })
     }
     const fail = async (reason: string) => {
       /**
@@ -1030,12 +1030,12 @@ export class AgentService {
       try {
         servers = await this.mcpServers.forSession(session.ownerId, await this.sessionProjectId(sessionId))
       } catch (e) {
-        await mcpNote(`MCP 등록을 읽지 못해 이 턴에는 MCP 도구가 없습니다 — ${e instanceof Error ? e.message : String(e)}`)
+        await mcpNote(`MCP 등록을 읽지 못해 이 턴에는 MCP 도구가 없습니다. ${e instanceof Error ? e.message : String(e)}`)
       }
       const mcpTools = servers.length ? await this.mcp.load(sessionId, servers) : []
       const silent = servers.filter((s) => !mcpTools.some((t) => t.serverId === s.id))
       if (silent.length > 0) {
-        await mcpNote(`MCP 서버에서 도구를 받지 못했습니다 — ${silent.map((s) => s.name).join(' · ')}. 붙지 못했거나 내놓은 도구가 없습니다.`)
+        await mcpNote(`MCP 서버에서 도구를 받지 못했습니다. ${silent.map((s) => s.name).join(', ')}. 붙지 못했거나 내놓은 도구가 없습니다.`)
       }
 
       /**
@@ -1088,7 +1088,7 @@ export class AgentService {
          */
         if ((await this.turnFlags(turnId)).state === 'cancelled') {
           cancelled = true
-          const id = await step('note', '사람이 턴을 중단했습니다 — 여기서 멈춥니다')
+          const id = await step('note', '사람이 턴을 중단했습니다. 여기서 멈춥니다')
           await finish(id, 'done')
           break
         }
@@ -1116,7 +1116,7 @@ export class AgentService {
             role: 'user',
             content: `[사람이 ${s.what}를 접었습니다] 더 부르지 마세요. 지금까지 안 것으로 판단하고 이어가세요.`,
           })
-          await step('note', `${s.what} 접음 — 사람이 눌렀습니다`)
+          await step('note', `${s.what} 접음: 사람이 눌렀습니다`)
         }
         const banned = stoppedTools(await this.stoppedOf(turnId))
 
@@ -1244,7 +1244,7 @@ export class AgentService {
           // 중단된 턴은 방금 받은 도구 호출을 돌리지 않는다 — 짝 없는 호출도 기록에 남기지 않는다
           if (reply.content) messages.push({ role: 'assistant', content: reply.content })
           cancelled = true
-          const id = await step('note', '사람이 턴을 중단했습니다 — 받은 도구 호출을 돌리지 않았습니다')
+          const id = await step('note', '사람이 턴을 중단했습니다. 받은 도구 호출을 돌리지 않았습니다')
           await finish(id, 'done')
           break
         }
@@ -1260,7 +1260,7 @@ export class AgentService {
            */
           const parsed = parseArgs(call.function?.arguments)
           if ('error' in parsed) {
-            const id = await step('check', `인자를 읽지 못했습니다 — ${name}`, { error: parsed.error })
+            const id = await step('check', `인자를 읽지 못했습니다. ${name}`, { error: parsed.error })
             await finish(id, 'failed')
             messages.push({
               role: 'tool', tool_call_id: call.id, name,
@@ -1275,7 +1275,7 @@ export class AgentService {
           repeats = signature === lastSignature ? repeats + 1 : 0
           lastSignature = signature
           if (repeats >= REPEAT_LIMIT) {
-            stopReason = `같은 호출이 ${REPEAT_LIMIT + 1}번 반복되어 멈췄습니다 — ${name}`
+            stopReason = `같은 호출이 ${REPEAT_LIMIT + 1}번 반복되어 멈췄습니다. ${name}`
             const id = await step('check', stopReason)
             await finish(id, 'failed')
             messages.push({
@@ -1297,7 +1297,7 @@ export class AgentService {
           }
 
           if (bannedNow.has(name)) {
-            const id = await step('note', `접힌 도구 호출을 막았습니다 — ${name}`)
+            const id = await step('note', `접힌 도구 호출을 막았습니다. ${name}`)
             await finish(id, 'done')
             messages.push({
               role: 'tool', tool_call_id: call.id, name,
@@ -1318,7 +1318,7 @@ export class AgentService {
           const post = await this.runHooks(broker, hooks, 'PostToolUse', { event: 'PostToolUse', tool: name, args, sessionId, result })
           for (const f of post.failed) {
             await this.prisma.artifact.create({
-              data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
+              data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\`: ${f.error}` } as any },
             })
           }
 
@@ -1380,7 +1380,7 @@ export class AgentService {
         messages.push({
           role: 'user',
           content:
-            `[도구 호출을 멈췄습니다 — ${stopReason}] 더 도구를 부르지 말고, 지금까지 확인한 것만으로 ` +
+            `[도구 호출을 멈췄습니다. ${stopReason}] 더 도구를 부르지 말고, 지금까지 확인한 것만으로 ` +
             '사용자에게 답하세요. 확인하지 못한 것은 확인하지 못했다고 밝히세요.',
         })
         try {
@@ -1420,8 +1420,8 @@ export class AgentService {
       // 답 없이 멈췄으면 왜 멈췄는지 한 줄을 붙인다 — 다음 턴의 모델이 «끝냈다» 로 읽지 않게.
       const note = stopReason
         ? answered
-          ? `[이 턴은 도구 호출을 멈추고 확인한 것만으로 답했습니다 — ${stopReason}]`
-          : `[이 턴은 답을 내지 못하고 멈췄습니다 — ${stopReason}]`
+          ? `[이 턴은 도구 호출을 멈추고 확인한 것만으로 답했습니다. ${stopReason}]`
+          : `[이 턴은 답을 내지 못하고 멈췄습니다. ${stopReason}]`
         : null
       /**
        * **사람이 먼저 끝낸 것을 덮지 않는다.** 중단(`cancelled`)은 루프가 도는 중에 따로 쓰인다.
@@ -1478,7 +1478,7 @@ export class AgentService {
      * 앞 턴에서 본 도구 이름을 그대로 부를 수 있고, 그러면 목록에 없는 쓰기가 그냥 돌았다.
      */
     if (gate.planMode && !PLAN_ALLOWED.has(name)) {
-      const id = await step('check', `계획 모드라 막음 — ${name}`)
+      const id = await step('check', `계획 모드라 막음: ${name}`)
       await finish(id, 'failed')
       return { blocked: true, note: '계획 모드입니다. 지금은 바꾸는 도구를 쓸 수 없습니다 — 계획을 세우고 exit_plan_mode 로 승인을 받으세요.' }
     }
@@ -1520,7 +1520,7 @@ export class AgentService {
 
     // 막힌 것은 **제안조차 세우지 않는다** — 사람이 실수로 누를 자리를 안 만든다
     if (verdict.decision === 'deny') {
-      const id = await step('check', `막힘 — ${name}`, { rule: verdict.rule })
+      const id = await step('check', `막힘: ${name}`, { rule: verdict.rule })
       await finish(id, 'failed', { reason: verdict.reason })
       return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
     }
@@ -1541,7 +1541,7 @@ export class AgentService {
       const skill = String(args.skill ?? '').trim()
       const path = String(args.path ?? '').trim()
       if (!skill || !path) return { error: 'skill 과 path 가 둘 다 있어야 합니다.' }
-      const id = await step('step', `스킬 파일 읽기 — ${skill} · ${path}`)
+      const id = await step('step', `스킬 파일 읽기: ${skill}, ${path}`)
       const out = await readSkillFile(this.prisma, userId, skill, path)
       await finish(id, 'error' in out ? 'failed' : 'done', 'error' in out ? { error: out.error } : undefined)
       return out
@@ -1554,7 +1554,7 @@ export class AgentService {
     if (name === 'search_docs') {
       const queries = manyArgs(args, 'query', 'queries')
       if (queries.length === 0) return { error: '찾을 말이 없습니다.' }
-      const id = await step('step', `팀 문서 찾기 — ${queries.join(' · ')}`, { queries })
+      const id = await step('step', `팀 문서 찾기: ${queries.join(', ')}`, { queries })
       try {
         const allowed = await this.docScope(sessionId)
         const found = await Promise.all(queries.map(async (q) => {
@@ -1578,7 +1578,7 @@ export class AgentService {
       const ref = String(args.doc ?? '').trim()
       const part = String(args.section ?? '').trim()
       if (!ref) return { error: '읽을 문서(목록 이름 D3 · 제목 · id)가 없습니다.' }
-      const id = await step('step', `팀 문서 읽기 — ${ref}${part ? ` § ${part}` : ''}`)
+      const id = await step('step', `팀 문서 읽기: ${ref}${part ? ` § ${part}` : ''}`)
       try {
         const doc = await this.resolveDoc(sessionId, ref)
         if ('error' in doc) {
@@ -1621,7 +1621,7 @@ export class AgentService {
     if (name === 'read_issue') {
       const key = String(args.key ?? '').trim().toUpperCase()
       if (!key) return { error: '이슈 키가 없습니다.' }
-      const id = await step('step', `이슈 읽기 — ${key}`)
+      const id = await step('step', `이슈 읽기: ${key}`)
       try {
         const scope = await this.sessionProjectId(sessionId)
         const issue = await this.prisma.issue.findFirst({
@@ -1688,7 +1688,7 @@ export class AgentService {
       const queries = manyArgs(args, 'query', 'queries')
       if (queries.length === 0) return { error: '찾을 문자열이 없습니다.' }
 
-      const id = await step('step', `검색 — ${queries.join(' · ')}`, { queries })
+      const id = await step('step', `검색: ${queries.join(', ')}`, { queries })
       // 브로커로 나란히 나간다 — 순서대로 보내면 한 번에 담은 뜻이 없다
       // 읽기를 막은 파일의 줄은 결과에서 뺀다 — 검색이 막힌 파일을 읽는 길이 되면 안 된다
       const found: Array<{ query: string; matches?: string[]; truncated?: boolean; error?: string }> =
@@ -1717,7 +1717,7 @@ export class AgentService {
       const paths = manyArgs(args, 'path', 'paths')
       if (paths.length === 0) return { error: '읽을 경로가 없습니다.' }
 
-      const id = await step('step', `읽기 — ${paths.join(' · ')}`, { paths })
+      const id = await step('step', `읽기: ${paths.join(', ')}`, { paths })
 
       // 하나면 예전 길로 — 오류 문구가 그대로여야 막힌 이유가 안 뭉개진다
       if (paths.length === 1) {
@@ -1771,7 +1771,7 @@ export class AgentService {
      */
     if (name === 'read_image') {
       const path = String(args.path ?? '')
-      const id = await step('step', `그림 보기 — ${path}`)
+      const id = await step('step', `그림 보기: ${path}`)
       try {
         const r = await broker.readImage(at(path))
         await finish(id, 'done', { path, bytes: r.bytes })
@@ -1799,7 +1799,7 @@ export class AgentService {
       if (!raw) return { error: '브랜치 이름이 필요합니다.' }
       const branch = raw.startsWith('agent/') ? raw : `agent/${raw}`
       const dir = `.waggle/wt/${branch.replace(/\//g, '-')}`
-      const id = await step('step', `격리 트리 만들기 — ${branch}`)
+      const id = await step('step', `격리 트리 만들기: ${branch}`)
       try {
         /*
           **만들기 전에 적는다**(A-7) — 승인 카드가 없는 도구지만 사람 컴퓨터의 저장소를 바꾸는 명령이다
@@ -1851,7 +1851,7 @@ export class AgentService {
        */
       if (danger) {
         const line = [head, ...rest].join(' ')
-        const id = await step('check', `명령 제안 — ${line}`, { why: '검증', irreversible: true })
+        const id = await step('check', `명령 제안: ${line}`, { why: '검증', irreversible: true })
         await this.prisma.artifact.create({
           data: {
             id: ulid(), runId, kind: 'command', accepted: false,
@@ -1861,7 +1861,7 @@ export class AgentService {
         await finish(id, 'done', { irreversible: true })
         return { proposed: true, note: `${danger} 사람이 «실행»을 눌러야 나갑니다. 결과를 기다리지 말고 그 사실을 답에 적으세요.` }
       }
-      const id = await step('check', `검증 — ${cmd}`)
+      const id = await step('check', `검증: ${cmd}`)
       // 결과를 담을 검사 산출물 — 기록이 그 행을 가리키도록 id 를 먼저 정한다(돌리지 못하면 행은 생기지 않는다)
       const verifyId = ulid()
       try {
@@ -1969,7 +1969,7 @@ export class AgentService {
     if (name === 'exit_plan_mode') {
       const plan = Array.isArray(args.plan) ? args.plan : []
       const verify = Array.isArray(args.verify) ? args.verify.map(String) : []
-      const id = await step('ask', `계획 승인 요청 — ${plan.length}단계`)
+      const id = await step('ask', `계획 승인 요청: ${plan.length}단계`)
       await this.prisma.artifact.create({
         data: { id: ulid(), runId, kind: 'plan', payload: { steps: plan, verify } as any },
       })
@@ -1988,7 +1988,7 @@ export class AgentService {
         search: String(e?.search ?? ''),
         replace: String(e?.replace ?? ''),
       }))
-      const id = await step('check', `부분 수정 제안 — ${path}`, { why, count: edits.length })
+      const id = await step('check', `부분 수정 제안: ${path}`, { why, count: edits.length })
 
       let before: string
       try {
@@ -2024,7 +2024,7 @@ export class AgentService {
       const path = String(args.path ?? '')
       const content = String(args.content ?? '')
       const why = String(args.why ?? '')
-      const id = await step('check', `변경 제안 — ${path}`, { why })
+      const id = await step('check', `변경 제안: ${path}`, { why })
 
       // 전/후를 함께 세워 둔다 — 「무엇이 바뀌나」를 사람이 보고 판단해야 한다
       let before: string | null = null
@@ -2057,7 +2057,7 @@ export class AgentService {
             output: st.output.slice(-4000),
           })
         } catch (e) {
-          out.push({ command: r.command, note: `브로커가 모릅니다 — ${e instanceof Error ? e.message : ''}` })
+          out.push({ command: r.command, note: `브로커가 모릅니다. ${e instanceof Error ? e.message : ''}` })
         }
       }
       await finish(id, 'done', { count: out.length })
@@ -2114,7 +2114,7 @@ export class AgentService {
       const norm = normalizeCommand(String(args.command ?? ''), [])
       const why = String(args.why ?? '')
       const line = [norm.command, ...norm.args].join(' ')
-      const id = await step('check', `프로세스 시작 제안 — ${line}`, { why })
+      const id = await step('check', `프로세스 시작 제안: ${line}`, { why })
 
       if (norm.shellSyntax) {
         await finish(id, 'failed', { reason: 'shell' })
@@ -2184,7 +2184,7 @@ export class AgentService {
       if (content.length > 100_000) return { error: '본문이 너무 깁니다(100,000자까지). 문서를 나누세요.' }
       const session = await this.prisma.workSession.findUnique({ where: { id: sessionId }, select: { epicId: true, title: true } })
       const epicId = session?.epicId ?? null
-      const id = await step('step', `팀 문서 올리기 — ${title}`)
+      const id = await step('step', `팀 문서 올리기: ${title}`)
       try {
         const audit = (action: 'doc.created' | 'doc.updated', extra: Record<string, unknown> = {}) => ({
           actorKind: 'ai' as const, actorId: userId, action,
@@ -2204,7 +2204,7 @@ export class AgentService {
         await this.prisma.artifact.create({
           data: {
             id: ulid(), runId, kind: 'note',
-            payload: { text: `팀 문서 «${title}» 을 ${existing ? '고쳤습니다' : '올렸습니다'} — [문서 열기](#/knowledge?doc=${done.id})` } as any,
+            payload: { text: `팀 문서 '${title}'을 ${existing ? '고쳤습니다' : '올렸습니다'}: [문서 열기](#/knowledge?doc=${done.id})` } as any,
           },
         })
         await finish(id, 'done', { docId: done.id, updated: !!existing })
@@ -2222,7 +2222,7 @@ export class AgentService {
       const target = await this.resolveIssue(sessionId, args.key)
       if ('error' in target) return target
 
-      const id = await step('check', `코멘트 제안 — ${target.key}`)
+      const id = await step('check', `코멘트 제안: ${target.key}`)
       await this.prisma.artifact.create({
         data: {
           id: ulid(), runId, kind: 'issue_comment', accepted: false,
@@ -2262,7 +2262,7 @@ export class AgentService {
         }
       }
 
-      const id = await step('check', `상태 이동 제안 — ${target.key} · ${current ?? '?'} → ${hit.name}`, { why })
+      const id = await step('check', `상태 이동 제안: ${target.key}, ${current ?? '?'} → ${hit.name}`, { why })
       /**
        * **근거를 같이 남긴다(A-12).** 전에는 산출물만 바로 써서 근거 행이 하나도 없었다 —
        * 공유 상태를 바꾸자는 제안이 «무엇을 보고» 낸 것인지 되짚을 길이 없었다.
@@ -2295,7 +2295,7 @@ export class AgentService {
       const rawArgs = norm.args
       const why = String(args.why ?? '')
       const irreversible = isIrreversible(command, rawArgs)
-      const id = await step('check', `명령 제안 — ${[command, ...rawArgs].join(' ')}`, { why, irreversible })
+      const id = await step('check', `명령 제안: ${[command, ...rawArgs].join(' ')}`, { why, irreversible })
 
       // **명령은 자동 승인으로 지나가지 않는다.** 세션의 자동 승인은 「파일 쓰기」에만
       // 걸린다(화면 문구가 그렇게 적혀 있다). 명령을 지나가게 하려면 팀이 규칙에
@@ -2486,7 +2486,7 @@ ${context || '(없음)'}`
 
     // 계획 모드에서는 부작용을 밝힌 도구가 목록에 없다 — 불려도 돌지 않는다(목록만으로는 못 막는다)
     if (gate.planMode && tool.gated) {
-      const id = await step('check', `계획 모드라 막음 — ${tool.server} · ${tool.originalName}`)
+      const id = await step('check', `계획 모드라 막음: ${tool.server}, ${tool.originalName}`)
       await finish(id, 'failed')
       return { blocked: true, note: '계획 모드입니다. 지금은 바꾸는 도구를 쓸 수 없습니다 — 계획을 세우고 exit_plan_mode 로 승인을 받으세요.' }
     }
@@ -2504,14 +2504,14 @@ ${context || '(없음)'}`
     args = pre.args
     const verdict = decide('mcp', { server: tool.server, tool: tool.originalName }, rules)
     if (verdict.decision === 'deny') {
-      const id = await step('check', `막힘 — ${tool.server} · ${tool.originalName}`, { rule: verdict.rule })
+      const id = await step('check', `막힘: ${tool.server}, ${tool.originalName}`, { rule: verdict.rule })
       await finish(id, 'failed', { reason: verdict.reason })
       return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
     }
     const danger = gate.bypass ? null : verdict.decision === 'ask' ? verdict.reason : gate.locked
 
     if ((tool.gated && !gate.bypass) || danger) {
-      const id = await step('check', `승인 대기 — ${tool.server} · ${tool.originalName}`, { args })
+      const id = await step('check', `승인 대기: ${tool.server}, ${tool.originalName}`, { args })
       await this.prisma.artifact.create({
         data: {
           id: ulid(), runId, kind: 'mcp_call', accepted: false,
@@ -2528,7 +2528,7 @@ ${context || '(없음)'}`
       }
     }
 
-    const id = await step('step', `${tool.server} · ${tool.originalName}`, { args })
+    const id = await step('step', `${tool.server}, ${tool.originalName}`, { args })
     try {
       /*
         여기까지 온 것은 읽기 전용이라고 **밝힌** 도구이거나, 등록의 «자동 승인»이 사람 대신 통과시킨 도구다.
@@ -2572,11 +2572,11 @@ ${context || '(없음)'}`
     const pre = await this.runHooks(broker, hooks, 'PreToolUse', { event: 'PreToolUse', tool: name, args, sessionId })
     for (const f of pre.failed) {
       await this.prisma.artifact.create({
-        data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\` — ${f.error}` } as any },
+        data: { id: ulid(), runId, kind: 'note', payload: { text: `훅 실패(통과 처리): \`${f.command}\`: ${f.error}` } as any },
       })
     }
     if (pre.blocked) {
-      const id = await step('check', `훅이 막음 — ${name}`, { reason: pre.reason })
+      const id = await step('check', `훅이 막음: ${name}`, { reason: pre.reason })
       await finish(id, 'failed', { reason: pre.reason })
       return { blocked: { blocked: true, reason: pre.reason, note: '프로젝트 훅이 막았습니다. 다른 길을 찾으세요.' } }
     }
@@ -2898,7 +2898,7 @@ ${context || '(없음)'}`
     } catch (e) {
       // 쓰다 실패하면 승인 대기로 되돌린다 — 반영됐다고 말해 놓고 안 된 상태가 제일 나쁘다
       await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
-      return { applied: false, note: `쓰지 못했습니다 — ${e instanceof Error ? e.message : '알 수 없는 오류'}` }
+      return { applied: false, note: `쓰지 못했습니다. ${e instanceof Error ? e.message : '알 수 없는 오류'}` }
     }
   }
 
@@ -3670,7 +3670,7 @@ ${context || '(없음)'}`
         }
       })
 
-    const id = await step('check', `완료 조건 대조 — ${issue.key}`)
+    const id = await step('check', `완료 조건 대조: ${issue.key}`)
     try {
       const text = await this.judge(
         userId,

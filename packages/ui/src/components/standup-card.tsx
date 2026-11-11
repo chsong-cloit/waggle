@@ -53,7 +53,7 @@ export function StandupCard() {
     setSending(true); setNote(null)
     try {
       const r = await api.post<{ channel: string }>(`/api/me/standup/post${tzQuery()}`, { channelId, text })
-      setNote({ tone: 'ok', text: `«${r.channel}» 에 보냈습니다.` })
+      setNote({ tone: 'ok', text: `'${r.channel}'에 보냈습니다.` })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) })
     } finally {
@@ -79,7 +79,7 @@ export function StandupCard() {
 
       {data && (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
-          <p className="m-0 text-label text-ink-secondary">기록에서 뽑은 초안입니다. 나만 봅니다 — 고쳐서 쓰세요.</p>
+          <p className="m-0 text-label text-ink-secondary">기록에서 뽑은 초안입니다. 나만 봅니다. 고쳐서 쓰세요.</p>
           <Group title={`${data.sinceLabel} 한 일`} lines={data.did} />
           <Group title="오늘 할 일" lines={data.today} />
           <Group title="막힌 것" lines={data.blocked} />
@@ -124,7 +124,7 @@ export function StandupCard() {
                   >
                     {sending
                       ? '보내는 중'
-                      : data.channels.length === 1 ? `«${data.channels[0]!.name}» 에 보내기` : '채팅방에 보내기'}
+                      : data.channels.length === 1 ? `'${data.channels[0]!.name}'에 보내기` : '채팅방에 보내기'}
                   </button>
                 )}
               </div>

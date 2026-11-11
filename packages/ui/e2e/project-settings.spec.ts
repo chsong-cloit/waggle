@@ -67,7 +67,7 @@ test.describe('프로젝트 설정 — 권한', () => {
     const project = await api.member.project()
     const general = await api.member.call('PATCH', `/api/projects/${pid}`, { name: project.name, version: project.version })
     expect(general.status).toBe(403)
-    expect(general.body.detail).toBe('프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.')
+    expect(general.body.detail).toBe('프로젝트 설정은 팀장, 관리자만 바꿀 수 있습니다.')
     const statuses = await api.member.call('PUT', `/api/projects/${pid}/statuses`, { statuses: await api.member.statuses(), version: project.version })
     expect(statuses.status).toBe(403)
     // 지금 전이 그대로 보낸다 — 막히지 않았더라도 바뀌는 것이 없게.
@@ -83,7 +83,7 @@ test.describe('프로젝트 설정 — 권한', () => {
     expect(rule.status).toBe(403)
     const mcp = await api.member.call('POST', `/api/projects/${pid}/mcp-servers`, { name: 'g3-no', transport: 'http', url: 'https://no.invalid/mcp' })
     expect(mcp.status).toBe(403)
-    expect(mcp.body.detail).toBe('팀 공용 도구는 팀장·관리자가 등록합니다.')
+    expect(mcp.body.detail).toBe('팀 공용 도구는 팀장, 관리자가 등록합니다.')
     const newProject = await api.member.call('POST', '/api/projects', { name: '팀원 프로젝트', key: 'GNO' })
     expect(newProject.status).toBe(403)
   })
@@ -111,7 +111,7 @@ test.describe('프로젝트 설정 — 권한', () => {
     const got: string[] = []
     for (const [method, path, body] of probes) {
       const r = await api.member.call(method, path, body)
-      const ok = r.status === 403 && r.body?.detail === '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.'
+      const ok = r.status === 403 && r.body?.detail === '프로젝트 설정은 팀장, 관리자만 바꿀 수 있습니다.'
       got.push(`${method} ${path.replace(pid, ':id')} → ${r.status}${ok ? '' : ' ✗'}`)
     }
     expect(got.filter((g) => g.endsWith('✗')), '팀원에게 열려 있는 쓰기').toEqual([])
@@ -150,16 +150,16 @@ test.describe('프로젝트 설정 — 탭', () => {
   test('탭마다 제목과 한 줄 설명이 바뀌고, 어느 탭도 터지지 않는다 — Tab · Enter 로도 옮겨 간다', async ({ page }) => {
     const desc: Record<string, string> = {
       워크플로: '어느 상태에서 어느 상태로 옮길 수 있는지 정합니다.',
-      '이슈 타입': '스토리·태스크·버그 같은 이슈 종류를 정합니다.',
+      '이슈 타입': '스토리, 태스크, 버그 같은 이슈 종류를 정합니다.',
       필드: '팀이 직접 만드는 입력 칸입니다.',
       '화면 배치': '이슈 타입마다 어떤 칸을 어느 순서로 보일지 정합니다.',
-      보드: '보드의 묶음 기준·상한·카드에 보일 값을 정합니다.',
+      보드: '보드의 묶음 기준, 상한, 카드에 보일 값을 정합니다.',
       권한: '역할마다 무엇을 할 수 있는지 정합니다.',
       알림: '어떤 일이 누구에게 가는지 정합니다.',
       자동화: '어떤 일이 생겼을 때 자동으로 할 것을 정합니다.',
       컴포넌트: '프로젝트를 나누는 이름표입니다.',
       MCP: '팀의 코딩 세션이 함께 쓰는 바깥 도구입니다.',
-      '코드 저장소': '이 프로젝트의 코드가 있는 저장소입니다. 브랜치·커밋·PR 이 이슈에 붙습니다.',
+      '코드 저장소': '이 프로젝트의 코드가 있는 저장소입니다. 브랜치, 커밋, PR 이 이슈에 붙습니다.',
     }
     await gotoSurface(page, 'project-settings')
     for (const [label, text] of Object.entries(desc)) {
@@ -408,7 +408,7 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
     const t0 = wf.transitions[0]
     await expect(page.getByRole('textbox', { name: '전이 1 이름' })).toHaveValue(t0.name)
     await page.getByRole('row').filter({ has: page.getByRole('textbox', { name: '전이 1 이름' }) }).getByRole('cell').nth(1).click()
-    await expect(page.getByRole('heading', { level: 3, name: `«${t0.name}» 상세` })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 3, name: `'${t0.name}' 상세` })).toBeVisible()
     await expect(page.getByLabel('시작 상태').locator('option:checked')).toHaveText(names.get(t0.fromStatusId)!)
     await expect(page.getByLabel('도착 상태').locator('option:checked')).toHaveText(names.get(t0.toStatusId)!)
     const detail = page.getByRole('group', { name: '전이 상세' })
@@ -504,8 +504,8 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
   test('권한 — 행위 × 역할 표가 지금 스킴 그대로이고, 관리자 칸은 «잠김», 회색 세 줄은 모든 역할이 «우회 불가»', async ({ page, api, me }) => {
     const { grants } = await api.lead.ok('GET', `/api/projects/${me!.projectId}/permission-scheme`)
     const rows: Array<[string, string[]]> = [
-      ['이슈 생성 · 편집', ['issue_create', 'issue_edit']], ['이슈 삭제', ['issue_delete']], ['상태 전이', ['issue_transition']],
-      ['코멘트', ['comment_create']], ['스프린트 생성 · 닫기', ['sprint_manage']], ['프로젝트 설정 변경', ['workflow_edit']],
+      ['이슈 생성, 편집', ['issue_create', 'issue_edit']], ['이슈 삭제', ['issue_delete']], ['상태 전이', ['issue_transition']],
+      ['코멘트', ['comment_create']], ['스프린트 생성, 닫기', ['sprint_manage']], ['프로젝트 설정 변경', ['workflow_edit']],
       ['팀 문서 승격 승인', ['doc_approve']],
     ]
     await gotoSurface(page, 'project-settings')
@@ -514,7 +514,7 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
       const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: label, exact: true }) })
       await expect(row.getByText('잠김', { exact: true })).toBeVisible()
       for (const [role, roleLabel] of [['lead', '팀장'], ['member', '팀원']] as const) {
-        const box = page.getByRole('checkbox', { name: `${roleLabel} — ${label}`, exact: true })
+        const box = page.getByRole('checkbox', { name: `${roleLabel}: ${label}`, exact: true })
         const on = keys.every((k) => (grants[k] ?? []).includes(role))
         if (on) await expect(box).toBeChecked()
         else await expect(box).not.toBeChecked()
@@ -535,12 +535,12 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
     const events: Array<[string, string]> = [['issue.created', '이슈 생성'], ['issue.transitioned', '상태 전이'], ['issue.commented', '코멘트'], ['issue.assigned', '담당 변경']]
     for (const [id, label] of events) {
       for (const [who, whoLabel] of [['assignee', '담당자'], ['watchers', '지켜보는 사람']] as const) {
-        const box = page.getByRole('checkbox', { name: `${label} — ${whoLabel}`, exact: true })
+        const box = page.getByRole('checkbox', { name: `${label}: ${whoLabel}`, exact: true })
         if ((routes[id] ?? []).includes(who)) await expect(box).toBeChecked()
         else await expect(box).not.toBeChecked()
       }
     }
-    await expect(page.getByText('여기서 정한 것이 «나를 기다리는 것»에 뜹니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText(`여기서 정한 것이 '나를 기다리는 것'에 뜹니다.`, { exact: true })).toBeVisible()
   })
 
   /*
@@ -555,7 +555,7 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
     await gotoSurface(page, 'project-settings')
     await openTab(page, '알림')
     for (const [who, whoLabel] of [['assignee', '담당자'], ['reporter', '보고자'], ['watchers', '지켜보는 사람']] as const) {
-      const box = page.getByRole('checkbox', { name: `담당 변경 — ${whoLabel}`, exact: true })
+      const box = page.getByRole('checkbox', { name: `담당 변경: ${whoLabel}`, exact: true })
       if (assigned.includes(who)) await expect(box).toBeChecked()
       else await expect(box).not.toBeChecked()
     }
@@ -568,7 +568,7 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
     await page.getByRole('button', { name: '규칙 추가', exact: true }).click()
     await expect(page.getByLabel('언제').getByRole('option')).toHaveText(['이슈가 생겼을 때', '상태가 바뀌었을 때'])
     await expect(page.getByLabel('무엇을').getByRole('option')).toHaveText(['필드 값 바꾸기', '코멘트 남기기'])
-    await expect(page.getByText('꺼진 채로 만들어집니다. «시험 실행»으로 영향을 본 뒤 켜세요.', { exact: true })).toBeVisible()
+    await expect(page.getByText(`꺼진 채로 만들어집니다. '시험 실행'으로 영향을 본 뒤 켜세요.`, { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '만들기', exact: true }).click()
     await expect(page.getByText('규칙 이름을 적으세요.', { exact: true })).toBeVisible()
     await page.getByLabel('이름', { exact: true }).fill('만들지 않을 규칙')
@@ -606,7 +606,7 @@ test.describe('프로젝트 설정 — 나머지 탭 (저장된 값이 그대로
     await expect(register).toBeEnabled()
     await page.getByLabel(/^헤더/).fill('모양이 틀린 줄')
     await register.click()
-    await expect(page.getByText('«모양이 틀린 줄» 은 «이름=값» 모양이 아닙니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText(`'모양이 틀린 줄'은 '이름=값' 모양이 아닙니다.`, { exact: true })).toBeVisible()
     expect(posted).toBe(false)
     await page.getByRole('button', { name: '취소', exact: true }).click()
   })

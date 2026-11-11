@@ -82,7 +82,7 @@ export function TeamConventions({ projectId, locked }: { projectId: string; lock
         </label>
         <button type="submit" disabled={locked || full || !draft.trim()} className={primaryCls}>더하기</button>
       </form>
-      {full && <p className="m-0 text-label text-ink-secondary">컨벤션은 {MAX_CONVENTIONS}개까지입니다 — 안 쓰는 것을 삭제한 뒤 더하세요.</p>}
+      {full && <p className="m-0 text-label text-ink-secondary">컨벤션은 {MAX_CONVENTIONS}개까지입니다. 안 쓰는 것을 삭제한 뒤 더하세요.</p>}
 
       {data === null && !note && <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>}
 
@@ -142,12 +142,12 @@ function RuleRow({ rule: r, locked, act }: {
         : (
           <div className="flex flex-wrap items-start gap-2">
             <p className="m-0 min-w-0 flex-1 text-body-sm text-foreground">{r.rule}</p>
-            <button onClick={() => setMode('edit')} disabled={locked} className={btnCls} aria-label={`고치기 — ${r.rule}`}>고치기</button>
-            <button onClick={() => setMode(mode === 'remove' ? 'idle' : 'remove')} disabled={locked} className={btnCls} aria-label={`삭제 — ${r.rule}`}>삭제</button>
+            <button onClick={() => setMode('edit')} disabled={locked} className={btnCls} aria-label={`고치기: ${r.rule}`}>고치기</button>
+            <button onClick={() => setMode(mode === 'remove' ? 'idle' : 'remove')} disabled={locked} className={btnCls} aria-label={`삭제: ${r.rule}`}>삭제</button>
           </div>
         )}
       <p className="m-0 mt-1 text-label text-ink-secondary">
-        {r.source === 'correction' ? '제안에서 · ' : ''}{r.createdBy ? `${r.createdBy.name} · ` : ''}{localYmd(new Date(r.createdAt))}
+        {r.source === 'correction' ? '제안에서, ' : ''}{r.createdBy ? `${r.createdBy.name}, ` : ''}{localYmd(new Date(r.createdAt))}
       </p>
       {mode === 'remove' && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-danger-surface p-3">
@@ -175,7 +175,7 @@ function CandidateRow({ candidate: c, locked, act }: {
     <li className="rounded-lg border border-line bg-card px-3 py-2">
       <label className="block">
         <span className="text-label text-ink-secondary">
-          {c.proposedBy ? `${c.proposedBy.name} 님이 제안` : '제안'} · 세션 {c.sessions}개에서 되풀이 · {localYmd(new Date(c.proposedAt))}
+          {c.proposedBy ? `${c.proposedBy.name} 님이 제안` : '제안'}, 세션 {c.sessions}개에서 되풀이, {localYmd(new Date(c.proposedAt))}
         </span>
         <input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} disabled={locked} className={cn(inputCls, 'mt-1')} />
       </label>

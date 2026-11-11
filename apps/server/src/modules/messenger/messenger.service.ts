@@ -224,7 +224,7 @@ export class MessengerService implements OnModuleInit {
 
   private async attempt(ch: ChannelRow, body: Record<string, unknown>): Promise<string | null> {
     const url = openSecret(MESSENGER_URL_BOX, ch.url)
-    if (url === null) return '저장된 웹훅 주소를 읽지 못했습니다 — «주소 바꾸기» 로 다시 넣어야 합니다.'
+    if (url === null) return `저장된 웹훅 주소를 읽지 못했습니다. '주소 바꾸기'로 다시 넣어야 합니다.`
     try {
       const res = await guardedPost(url, {
         headers: { 'content-type': 'application/json' },
@@ -237,13 +237,13 @@ export class MessengerService implements OnModuleInit {
       }
       // 채팅방이 답한 사유를 조금 — Slack 은 `invalid_payload` · `channel_is_archived` 같은 한 낱말을 준다
       const said = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 120)
-      if (res.status === 404 || res.status === 410) return `채팅방의 웹훅을 찾지 못했습니다 (HTTP ${res.status}) — 주소가 바뀌었거나 지워졌습니다.`
-      return `채팅방이 받지 않았습니다 (HTTP ${res.status})${said ? ` — ${said}` : ''}`
+      if (res.status === 404 || res.status === 410) return `채팅방의 웹훅을 찾지 못했습니다 (HTTP ${res.status}): 주소가 바뀌었거나 지워졌습니다.`
+      return `채팅방이 받지 않았습니다 (HTTP ${res.status})${said ? `: ${said}` : ''}`
     } catch (e) {
       const code = (e as { code?: string })?.code
-      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '웹훅 호스트의 이름을 찾지 못했습니다 — 주소를 확인하세요.'
+      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '웹훅 호스트의 이름을 찾지 못했습니다. 주소를 확인하세요.'
       if (code === 'ECONNREFUSED') return '웹훅 호스트가 연결을 받지 않았습니다.'
-      return `채팅방에 닿지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`
+      return `채팅방에 닿지 못했습니다. ${e instanceof Error ? e.message : String(e)}`
     }
   }
 
@@ -279,9 +279,9 @@ const dedupe = (events: readonly string[]): string[] => [...new Set(events)]
 function assertUrl(url: string): void {
   let u: URL
   try { u = new URL(url) } catch { throw invalid('웹훅 주소를 확인하세요.') }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw invalid('http · https 주소만 적습니다.')
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw invalid('http, https 주소만 적습니다.')
   if (egressBlockReason(u.hostname)) {
-    throw invalid('이 주소로는 보내지 않습니다 — 서버 자신(localhost)이나 링크 로컬·클라우드 메타데이터 주소입니다. 채팅방의 수신 웹훅 주소를 적으세요.')
+    throw invalid('이 주소로는 보내지 않습니다. 서버 자신(localhost)이나 링크 로컬, 클라우드 메타데이터 주소입니다. 채팅방의 수신 웹훅 주소를 적으세요.')
   }
 }
 

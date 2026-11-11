@@ -149,7 +149,7 @@ test('④ 턴 큐는 다시 돌리지 않고, 같은 턴이 두 번 줄에 서�
   for (const name of ['code-session.turn', 'doc-session.turn'] as const) {
     assert.equal(QUEUES[name].retryLimit, 0, name)
     assert.equal(QUEUES[name].policy, 'exclusive', name)
-    assert.ok((QUEUES[name].heartbeatSeconds ?? 0) >= 10, `${name} — 죽은 워커는 하트비트로 안다`)
+    assert.ok((QUEUES[name].heartbeatSeconds ?? 0) >= 10, `${name}: 죽은 워커는 하트비트로 안다`)
   }
   // 규칙도 다시 돌리지 않는다 — 코멘트 액션이 두 번 달린다
   assert.equal(QUEUES['automation.rule'].retryLimit, 0)
@@ -165,11 +165,11 @@ test('④ 요약 큐는 다시 돌려도 되고, 한 번에 하나씩 읽는다'
 
 test('④ 시간 상한은 pg-boss 의 범위 안이고, 하트비트로 죽음을 아는 시간보다 훨씬 길다', () => {
   for (const [name, spec] of Object.entries(QUEUES)) {
-    assert.ok(spec.expireInSeconds >= 1 && spec.expireInSeconds < 24 * 3_600, `${name} — 24시간 미만`)
+    assert.ok(spec.expireInSeconds >= 1 && spec.expireInSeconds < 24 * 3_600, `${name}: 24시간 미만`)
     assert.ok(spec.concurrency >= 1, name)
     if (spec.heartbeatSeconds !== undefined) {
-      assert.ok(spec.heartbeatSeconds >= 10, `${name} — pg-boss 하한`)
-      assert.ok(spec.heartbeatSeconds * HEARTBEAT_MISSES * 10 <= spec.expireInSeconds, `${name} — 상한이 하트비트보다 넉넉해야 산 턴이 닫히지 않는다`)
+      assert.ok(spec.heartbeatSeconds >= 10, `${name}: pg-boss 하한`)
+      assert.ok(spec.heartbeatSeconds * HEARTBEAT_MISSES * 10 <= spec.expireInSeconds, `${name}: 상한이 하트비트보다 넉넉해야 산 턴이 닫히지 않는다`)
     }
   }
 })

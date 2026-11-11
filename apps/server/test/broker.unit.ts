@@ -39,7 +39,7 @@ test('폴 요청 상한은 서버가 붙잡는 시간보다 길다', () => {
 test('죽음 판정은 폴 요청 상한의 세 배 이상이다', () => {
   assert.ok(
     BROKER_STALE_MS >= BROKER_POLL_TIMEOUT_MS * 3,
-    '연속으로 세 번 놓쳐야 죽었다고 한다 — 한 번 끊겼다고 연결을 버리면 안 된다',
+    '연속으로 세 번 놓쳐야 죽었다고 한다. 한 번 끊겼다고 연결을 버리면 안 된다',
   )
 })
 
@@ -87,7 +87,7 @@ test('한 묶음이 앱의 상한을 넘지 않는다', () => {
   for (const c of calls) {
     assert.ok(
       c.length <= BROKER_READ_MANY_CAP,
-      `앱은 ${BROKER_READ_MANY_CAP}개를 넘으면 말없이 잘라 낸다 — 그 파일들은 영영 안 읽힌다`,
+      `앱은 ${BROKER_READ_MANY_CAP}개를 넘으면 말없이 잘라 낸다. 그 파일들은 영영 안 읽힌다`,
     )
   }
   assert.equal(calls.flat().length, 500, '한 경로도 빠뜨리지 않는다')
@@ -98,7 +98,7 @@ test('4천 개를 파일 수만큼 왕복하지 않는다 — 이게 원래 사�
   const calls = chunkReads(many, new Map(many.map((p) => [p, 2_000])))
 
   assert.ok(calls.length <= 4_000 / BROKER_READ_MANY_CAP + 1, `왕복 ${calls.length}번`)
-  assert.ok(calls.length < 100, `예전에는 4000번이었다 — 지금 ${calls.length}번`)
+  assert.ok(calls.length < 100, `예전에는 4000번이었다. 지금 ${calls.length}번`)
 })
 
 test('큰 파일이 몰리면 개수가 아니라 용량에서 끊는다', () => {
@@ -106,7 +106,7 @@ test('큰 파일이 몰리면 개수가 아니라 용량에서 끊는다', () =>
   // 한 개가 1MB — 개수 상한(64)에 닿기 훨씬 전에 용량 상한(2MB)이 먼저 온다.
   const calls = chunkReads(big, new Map(big.map((p) => [p, 1024 * 1024])))
 
-  assert.ok(calls.length >= 20, `용량으로 끊어야 한다 — 지금 ${calls.length}묶음`)
+  assert.ok(calls.length >= 20, `용량으로 끊어야 한다. 지금 ${calls.length}묶음`)
   for (const c of calls) assert.ok(c.length <= 2, `한 묶음이 2MB 를 넘었다 (${c.length}개)`)
 })
 
@@ -114,7 +114,7 @@ test('크기를 모르면 보수적으로 잡는다', () => {
   const calls = chunkReads(paths(100))
 
   for (const c of calls) {
-    assert.ok(c.length <= 16, `크기를 모를 때는 16개씩 — 지금 ${c.length}개`)
+    assert.ok(c.length <= 16, `크기를 모를 때는 16개씩: 지금 ${c.length}개`)
   }
   assert.equal(calls.flat().length, 100)
 })

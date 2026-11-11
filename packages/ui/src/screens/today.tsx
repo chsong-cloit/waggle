@@ -263,7 +263,7 @@ export function Today() {
 
                   {failed[w.id] && (
                     <span className="flex flex-none items-center gap-1 text-label text-danger">
-                      <Icon paths={icons.warning} size={14} />처리하지 못했습니다 — {failed[w.id]}
+                      <Icon paths={icons.warning} size={14} />처리하지 못했습니다. {failed[w.id]}
                     </span>
                   )}
 
@@ -365,14 +365,14 @@ export function Today() {
                         <a href={`#/issue?key=${i.key}`} className="block truncate text-foreground hover:text-accent-strong" title={i.title}>{i.title}</a>
                       </td>
                       <td className="truncate px-3 py-2 text-ink-secondary">{i.statusName}</td>
-                      <td className="truncate px-3 py-2 text-ink-secondary" title={i.epicTitle ?? undefined}>{i.epicTitle ?? '—'}</td>
+                      <td className="truncate px-3 py-2 text-ink-secondary" title={i.epicTitle ?? undefined}>{i.epicTitle ?? '-'}</td>
                       <td className="whitespace-nowrap px-3 py-2">
                         {i.overdue ? (
                           <span className="inline-flex items-center gap-1 text-label text-danger">
                             <Icon paths={icons.warning} size={13} className="flex-none" />마감 지남
                           </span>
                         ) : (
-                          <span className="font-mono text-mono-sm text-ink-secondary">{i.dueOn ?? '—'}</span>
+                          <span className="font-mono text-mono-sm text-ink-secondary">{i.dueOn ?? '-'}</span>
                         )}
                       </td>
                     </tr>
@@ -428,7 +428,7 @@ export function Today() {
                               onClick={async () => {
                                 try {
                                   const made = await api.post<{ key: string }>('/api/issues', {
-                                    type: 'task', title: s.title, description: `일정 «${s.title}» 에서 만들었습니다.`,
+                                    type: 'task', title: s.title, description: `일정 '${s.title}'에서 만들었습니다.`,
                                   })
                                   window.location.hash = `#/issue?key=${made.key}`
                                 } catch (e) { setFailed((f) => ({ ...f, [s.id]: errorText(e) })) }
@@ -439,7 +439,7 @@ export function Today() {
                             </button>
                             {/* 못 만들었으면 그 줄에서 말한다 — 예전에는 사유를 적어 두고 아무 데도 안 그렸다 */}
                             {failed[s.id] && (
-                              <span className="mt-1 block text-left text-label text-danger">처리하지 못했습니다 — {failed[s.id]}</span>
+                              <span className="mt-1 block text-left text-label text-danger">처리하지 못했습니다. {failed[s.id]}</span>
                             )}
                           </td>
                         </tr>
@@ -568,11 +568,11 @@ export function Today() {
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
                   <div className="min-w-0">
                     <div className="truncate text-body-sm text-foreground">
-                      {home.sprint.name} · 남은 {home.sprint.daysLeft}일
+                      {home.sprint.name}, 남은 {home.sprint.daysLeft}일
                     </div>
                     <div className="font-mono text-mono-sm text-ink-secondary">
-                      {home.sprint.issueCount !== undefined && <>이슈 {home.sprint.issueDone ?? 0} / {home.sprint.issueCount} · </>}
-                      담긴 크기 {home.sprint.sizeCommitted} · 완료 {home.sprint.sizeDone}
+                      {home.sprint.issueCount !== undefined && <>이슈 {home.sprint.issueDone ?? 0} / {home.sprint.issueCount}, </>}
+                      담긴 크기 {home.sprint.sizeCommitted}, 완료 {home.sprint.sizeDone}
                     </div>
                   </div>
                   <a

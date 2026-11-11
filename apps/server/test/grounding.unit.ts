@@ -26,7 +26,7 @@ const sec = (n: number, over: Partial<Section> = {}): Section => ({
   snapshotId: `snap${n}`,
   anchor: `s${n}`,
   heading: `제목${n}`,
-  body: `본문${n} — 결제 취소는 승인 후 24시간 이내에만 가능하다.`,
+  body: `본문${n}: 결제 취소는 승인 후 24시간 이내에만 가능하다.`,
   ...over,
 })
 

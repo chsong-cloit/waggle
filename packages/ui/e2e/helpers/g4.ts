@@ -76,7 +76,7 @@ export async function pickEpic(page: Page, scope: Locator, title: string): Promi
   const button = scope.getByRole('button', { name: /^에픽/ })
   await button.click()
   await page.getByRole('listbox', { name: '에픽' }).getByRole('option', { name: title, exact: true }).click()
-  await expect(button).toContainText(`에픽 · ${title}`)
+  await expect(button).toContainText(`에픽: ${title}`)
 }
 
 /**

@@ -111,7 +111,7 @@ test.describe('백로그 — 들어가기', () => {
     await expect(row.getByRole('button', { name: `${it.key} 에픽 바꾸기` })).toHaveText('에픽 없음')
     await expect(row.getByRole('button', { name: `${it.key} 진행 상태 바꾸기` })).toHaveText(todo.name)
     await expect(row.getByRole('button', { name: `${it.key} 담당 바꾸기` })).toHaveText('담당 없음')
-    await expect(row.getByRole('button', { name: `${it.key} 크기 바꾸기` })).toHaveText('—')
+    await expect(row.getByRole('button', { name: `${it.key} 크기 바꾸기` })).toHaveText('-')
   })
 
   test('줄의 제목을 누르면 이슈 한 장으로 간다', async ({ page, api, tag }) => {
@@ -203,7 +203,7 @@ test.describe('백로그 — 스프린트 만들기 · 고치기 · 지우기', 
       const gone = waitForApi(page, 'DELETE', `/api/sprints/${sprint.id}`)
       await g.getByRole('button', { name: '삭제', exact: true }).click()
       expect((await gone).ok()).toBe(true)
-      await expect(note(page)).toContainText(`«${sprint.name}»을 지웠습니다. 담겨 있던 1건은 백로그로 돌아갔습니다.`)
+      await expect(note(page)).toContainText(`'${sprint.name}'을 지웠습니다. 담겨 있던 1건은 백로그로 돌아갔습니다.`)
       await expect(group(page, sprint.name)).toHaveCount(0)
       await expect(rowIn(group(page, '백로그'), it.key)).toBeVisible()
       expect((await getIssue(api.lead, it.key)).sprintId).toBeNull()
@@ -220,7 +220,7 @@ test.describe('백로그 — 스프린트 만들기 · 고치기 · 지우기', 
       const g = group(page, sprint.name)
       await g.getByRole('button', { name: '삭제', exact: true }).click()
       await g.getByRole('button', { name: '삭제', exact: true }).click()
-      await expect(note(page)).toContainText(`«${sprint.name}»를 지웠습니다.`)
+      await expect(note(page)).toContainText(`'${sprint.name}'를 지웠습니다.`)
     } finally {
       await api.lead.call('DELETE', `/api/sprints/${sprint.id}`)
     }
@@ -240,7 +240,7 @@ test.describe('백로그 — 스프린트 만들기 · 고치기 · 지우기', 
       await expect(rowIn(g, it.key).getByRole('button', { name: `${it.key} 아래로` })).toBeVisible()
       const denied = await api.member.call('POST', '/api/sprints', { name: `G2 팀원 스프린트 ${tag}`, goal: '', startsOn: '2026-01-05', endsOn: '2026-01-16' })
       expect(denied.status).toBe(403)
-      expect(denied.body?.detail).toBe('스프린트는 팀장·관리자만 관리할 수 있습니다.')
+      expect(denied.body?.detail).toBe('스프린트는 팀장, 관리자만 관리할 수 있습니다.')
       const all = await api.lead.ok<any[]>('GET', '/api/sprints')
       expect(all.some((s) => s.name === `G2 팀원 스프린트 ${tag}`)).toBe(false)
     } finally {
@@ -261,7 +261,7 @@ test.describe('백로그 — 스프린트 만들기 · 고치기 · 지우기', 
     const dlg = dialog(page, '스프린트 만들기')
     await dlg.getByLabel('이름').fill(`G2 팀원 사유 ${tag}`)
     await dlg.getByRole('button', { name: '만들기' }).click()
-    await expect(dlg.getByText('스프린트는 팀장·관리자만 관리할 수 있습니다.')).toBeVisible()
+    await expect(dlg.getByText('스프린트는 팀장, 관리자만 관리할 수 있습니다.')).toBeVisible()
   })
 })
 
@@ -275,14 +275,14 @@ test.describe('백로그 — 담기 · 빼기', () => {
       const moved = waitForApi(page, 'POST', '/api/issues/bulk-update')
       await rowMenu(page).getByRole('button', { name: sprint.name, exact: true }).click()
       expect((await moved).ok()).toBe(true)
-      await expect(note(page)).toContainText(new RegExp(`1건을 «${sprint.name}»(으로|로) 옮겼습니다\\.`))
+      await expect(note(page)).toContainText(new RegExp(`1건을 '${sprint.name}'(으로|로) 옮겼습니다\\.`))
       await expect(rowIn(group(page, sprint.name), it.key)).toBeVisible()
       await expect(rowIn(group(page, '백로그'), it.key)).toHaveCount(0)
       expect((await getIssue(api.lead, it.key)).sprintId).toBe(sprint.id)
 
       await rowIn(group(page, sprint.name), it.key).getByRole('button', { name: `${it.key} 더 보기` }).click()
       await rowMenu(page).getByRole('button', { name: '백로그', exact: true }).click()
-      await expect(note(page)).toContainText('1건을 «백로그»로 옮겼습니다.')
+      await expect(note(page)).toContainText(`1건을 '백로그'로 옮겼습니다.`)
       await expect(rowIn(group(page, '백로그'), it.key)).toBeVisible()
     } finally {
       await api.lead.call('DELETE', `/api/sprints/${sprint.id}`)
@@ -303,7 +303,7 @@ test.describe('백로그 — 담기 · 빼기', () => {
       const moved = waitForApi(page, 'POST', '/api/issues/bulk-update')
       await pickBar(page).getByRole('button', { name: sprint.name, exact: true }).click()
       expect((await moved).ok()).toBe(true)
-      await expect(note(page)).toContainText(new RegExp(`2건을 «${sprint.name}»(으로|로) 옮겼습니다\\.`))
+      await expect(note(page)).toContainText(new RegExp(`2건을 '${sprint.name}'(으로|로) 옮겼습니다\\.`))
       await expect(rowIn(group(page, sprint.name), a.key)).toBeVisible()
       await expect(rowIn(group(page, sprint.name), b.key)).toBeVisible()
       await expect(page.getByText(/건 선택됨$/)).toHaveCount(0)
@@ -328,7 +328,7 @@ test.describe('백로그 — 행에서 값 바꾸기', () => {
     const saved = waitForApi(page, 'POST', '/api/issues/bulk-update')
     await menu.getByRole('menuitemradio', { name: '3', exact: true }).click()
     expect((await saved).request().postDataJSON()).toEqual({ ids: [it.id], patch: { size: 3 } })
-    await expect(note(page)).toContainText('1건의 크기를 «3»으로 바꿨습니다.')
+    await expect(note(page)).toContainText(`1건의 크기를 '3'으로 바꿨습니다.`)
     await expect(rowIn(group(page, '백로그'), it.key).getByRole('button', { name: `${it.key} 크기 바꾸기` })).toHaveText('3')
   })
 
@@ -339,7 +339,7 @@ test.describe('백로그 — 행에서 값 바꾸기', () => {
     let row = rowIn(group(page, '백로그'), it.key)
     await row.getByRole('button', { name: `${it.key} 담당 바꾸기` }).click()
     await row.getByRole('menu').getByRole('menuitemradio', { name: sessions.member.user.name }).click()
-    await expect(note(page)).toContainText(new RegExp(`1건의 담당을 «${sessions.member.user.name}»(으로|로) 바꿨습니다\\.`))
+    await expect(note(page)).toContainText(new RegExp(`1건의 담당을 '${sessions.member.user.name}'(으로|로) 바꿨습니다\\.`))
 
     row = rowIn(group(page, '백로그'), it.key)
     await row.getByRole('button', { name: `${it.key} 에픽 바꾸기` }).click()
@@ -358,7 +358,7 @@ test.describe('백로그 — 행에서 값 바꾸기', () => {
     const row = rowIn(group(page, '백로그'), it.key)
     await row.getByRole('button', { name: `${it.key} 진행 상태 바꾸기` }).click()
     await row.getByRole('menu').getByRole('menuitemradio', { name: free.to.name }).click()
-    await expect(note(page)).toContainText(new RegExp(`1건의 진행 상태를 «${free.to.name}»(으로|로) 바꿨습니다\\.`))
+    await expect(note(page)).toContainText(new RegExp(`1건의 진행 상태를 '${free.to.name}'(으로|로) 바꿨습니다\\.`))
     expect((await getIssue(api.lead, it.key)).statusId).toBe(free.to.id)
   })
 
@@ -370,7 +370,7 @@ test.describe('백로그 — 행에서 값 바꾸기', () => {
     const row = rowIn(group(page, '백로그'), it.key)
     await row.getByRole('button', { name: `${it.key} 진행 상태 바꾸기` }).click()
     await row.getByRole('menu').getByRole('menuitemradio', { name: guard.to.name }).click()
-    await expect(note(page)).toContainText(`바꾸지 못했습니다 — ${it.key} `)
+    await expect(note(page)).toContainText(`바꾸지 못했습니다. ${it.key} `)
     await expect(note(page)).toContainText('(전이 검증)')
     expect((await getIssue(api.lead, it.key)).statusId).toBe(guard.from.id)
   })
@@ -387,7 +387,7 @@ test.describe('백로그 — 행에서 값 바꾸기', () => {
     const saved = waitForApi(page, 'POST', '/api/issues/bulk-update')
     await bar.getByRole('menu').getByRole('menuitemradio', { name: sessions.lead.user.name }).click()
     expect((await saved).request().postDataJSON().ids.sort()).toEqual([a.id, b.id].sort())
-    await expect(note(page)).toContainText(new RegExp(`2건의 담당을 «${sessions.lead.user.name}»(으로|로) 바꿨습니다\\.`))
+    await expect(note(page)).toContainText(new RegExp(`2건의 담당을 '${sessions.lead.user.name}'(으로|로) 바꿨습니다\\.`))
     expect((await getIssue(api.lead, a.key)).assigneeId).toBe(sessions.lead.user.id)
     expect((await getIssue(api.lead, b.key)).assigneeId).toBe(sessions.lead.user.id)
   })
@@ -419,13 +419,13 @@ test.describe('백로그 — 행에서 값 바꾸기', () => {
     const row = rowIn(group(page, '백로그'), mine.key)
     await row.getByRole('button', { name: `${mine.key} 크기 바꾸기` }).click()
     await row.getByRole('menu').getByRole('menuitemradio', { name: '5', exact: true }).click()
-    await expect(note(page)).toContainText('1건의 크기를 «5»로 바꿨습니다.')
+    await expect(note(page)).toContainText(`1건의 크기를 '5'로 바꿨습니다.`)
 
     // 팀원이 다른 이슈를 옮긴다 → 이 화면이 이벤트를 받아 다시 읽는다 → 그 이슈의 상태 칸이 바뀐다
     await transitionIssue(api.member, elsewhere.key, free.to.id)
     await expect(rowIn(group(page, '백로그'), elsewhere.key).getByRole('button', { name: `${elsewhere.key} 진행 상태 바꾸기` }))
       .toHaveText(free.to.name, { timeout: 15_000 })
-    await expect(note(page)).toContainText('1건의 크기를 «5»로 바꿨습니다.')
+    await expect(note(page)).toContainText(`1건의 크기를 '5'로 바꿨습니다.`)
   })
 })
 
@@ -510,7 +510,7 @@ test.describe('백로그 — 묶음 · 합계', () => {
     try {
       await gotoSurface(page, 'backlog')
       const g = group(page, sprint.name)
-      await expect(g).toContainText('3건 · 크기 8 · 완료 1')
+      await expect(g).toContainText('3건, 크기 8, 완료 1')
       await expect(g.getByText('크기 미입력 1건')).toBeVisible()
       await expect(g.getByText('포인트', { exact: true })).toBeVisible()
       await expect(g.getByText('이번', { exact: true }).locator('..')).toContainText('8')
@@ -548,7 +548,7 @@ test.describe('백로그 — 오류 · 저하', () => {
   test('연결이 끊기면 «오프라인» 안내 — «스프린트 만들기»가 잠긴다 (저하)', async ({ page }) => {
     await cutOff(page, 'GET', '/api/sprints')
     await gotoSurface(page, 'backlog')
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.')).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.')).toBeVisible()
     await expect(page.getByRole('button', { name: '스프린트 만들기' })).toBeDisabled()
   })
 })

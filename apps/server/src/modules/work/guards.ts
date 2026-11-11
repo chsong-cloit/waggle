@@ -9,7 +9,7 @@ import { InvalidInput } from './work-rules.js'
  * 필드는 검사 없이 열려 있었다 — 팀원 토큰으로 이슈 타입이 실제로 만들어졌다(UI 시험 2026-10-24).
  * 어느 라우트가 이 검사를 지나는지는 `test/settings-guard.unit.ts` 가 소스로 지킨다.
  */
-export const PROJECT_SETTINGS_DENIED = '프로젝트 설정은 팀장·관리자만 바꿀 수 있습니다.'
+export const PROJECT_SETTINGS_DENIED = '프로젝트 설정은 팀장, 관리자만 바꿀 수 있습니다.'
 
 /**
  * **설정성 쓰기는 팀장·관리자만 한다** — 프로젝트 생성·수정, 상태·워크플로 저장,

@@ -206,7 +206,7 @@ test('연결 단계의 lookup 도 루프백 답을 거절한다 — 등록 뒤�
   assert.equal((await lookupOnce(dns, true)).err, null)
   const second = await lookupOnce(dns, false)
   assert.equal((second.err as NodeJS.ErrnoException).code, 'EGRESS_BLOCKED')
-  assert.match(second.err!.message, /127\.0\.0\.1 로 풀립니다 — 루프백/)
+  assert.match(second.err!.message, /127\.0\.0\.1 로 풀립니다. 루프백/)
 })
 
 test('검사한 답과 붙는 답이 같은 한 번의 풀기다 — 두 번째 답이 바뀌어도 그 답으로 판정한다', async () => {
@@ -310,7 +310,7 @@ test('연결 때 답이 루프백이면 서버가 자기 자신에게 붙지 않
   const srv = await serve((_req, res) => res.end('{}'))
   try {
     // 판정한 답을 **그대로** 소켓에 넘긴다(바꿔 주지 않는다) — 판정이 통과시키면 시험 서버에 실제로 붙는다.
-    await assert.rejects(post(srv.url, guardedLookup(rebinding('127.0.0.1'))), /127\.0\.0\.1 로 풀립니다 — 루프백/)
+    await assert.rejects(post(srv.url, guardedLookup(rebinding('127.0.0.1'))), /127\.0\.0\.1 로 풀립니다. 루프백/)
     await assert.rejects(post(srv.url, guardedLookup(rebinding('::ffff:127.0.0.1'))), /루프백/)
     assert.equal(srv.connections, 0, '루프백 답으로는 한 번도 붙지 않았다')
   } finally {
@@ -322,7 +322,7 @@ test('글자로 적은 IP 는 이름 풀기를 지나지 않으므로 앞에서 
   const dns = rebinding('10.0.0.5')
   await assert.rejects(post('http://169.254.169.254/latest', guardedLookup(dns)), /메타데이터/)
   await assert.rejects(post('http://[fe80::1]:8080/', guardedLookup(dns)), /메타데이터/)
-  await assert.rejects(post('ftp://mcp/x', guardedLookup(dns)), /http · https/)
+  await assert.rejects(post('ftp://mcp/x', guardedLookup(dns)), /http, https/)
   assert.equal(dns.asked, 0)
 })
 

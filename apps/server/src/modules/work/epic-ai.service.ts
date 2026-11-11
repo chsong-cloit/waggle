@@ -486,11 +486,11 @@ JSON 만 출력하세요.
       .map((i, n) => ({ title: i.title, dup: findDuplicate(i.title, existingChildren), twin: items.slice(0, n).some((o) => sameTitle(o.title, i.title)) }))
       .filter((x) => x.dup || x.twin)
     if (clash.length > 0) {
-      const what = clash.map((x) => (x.dup ? `«${x.title.trim()}»(${x.dup.key})` : `«${x.title.trim()}»`)).join(', ')
+      const what = clash.map((x) => (x.dup ? `'${x.title.trim()}'(${x.dup.key})` : `'${x.title.trim()}'`)).join(', ')
       throw new UnprocessableEntityException({
         code: 'validation_failed',
         message: '이미 있는 이슈와 제목이 같은 후보가 있습니다.',
-        detail: `이미 있는 이슈와 제목이 같은 후보가 있습니다 — ${what}`,
+        detail: `이미 있는 이슈와 제목이 같은 후보가 있습니다. ${what}`,
       })
     }
 

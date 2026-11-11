@@ -108,11 +108,11 @@ test.describe('팀 문서 — 목록', () => {
     await search.fill(`본문표식${tag}`)
     const row = rowOf(page, byBody.title)
     await expect(row).toHaveCount(1)
-    await expect(row).toContainText(`본문 · `)
+    await expect(row).toContainText(`본문: `)
     await expect(page.getByRole('button', { name: byTitle.title, exact: true })).toHaveCount(0)
 
     await search.fill(`없는말${tag}`)
-    await expect(page.getByText(`«없는말${tag}» 을 찾지 못했습니다.`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`'없는말${tag}'을 찾지 못했습니다.`, { exact: true })).toBeVisible()
   })
 
   test('상태 거르개로 거른다 — 단추의 수는 거른 결과를 세고, 배지는 글자로도 말한다 (SURFACES §3.9 상태 배지)', async ({ page, api, tag, g3Epic }) => {
@@ -167,7 +167,7 @@ test.describe('팀 문서 — 목록', () => {
     const leads = await api.lead.createDoc({ title: `팀장 초안 ${tag}`, content: '비공개', epicId: g3Epic.id })
     await gotoSurface(page, 'knowledge')
     await page.getByRole('textbox', { name: '팀 문서 찾기' }).fill(tag)
-    await expect(page.getByText(`«${tag}» 을 찾지 못했습니다.`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`'${tag}'을 찾지 못했습니다.`, { exact: true })).toBeVisible()
 
     const r = await api.member.call('GET', `/api/docs/${leads.id}`)
     expect(r.status).toBe(404)
@@ -206,7 +206,7 @@ test.describe('팀 문서 — 목록', () => {
   test('서버가 끊기면 «오프라인» 띠가 뜨고 «문서 올리기» 가 잠긴다', async ({ page }) => {
     await page.route('**/api/docs', (route) => route.abort('connectionrefused'))
     await gotoSurface(page, 'knowledge')
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.', { exact: true })).toBeVisible()
     await expect(uploadButton(page)).toBeDisabled()
   })
 
@@ -236,7 +236,7 @@ test.describe('팀 문서 — 올리기', () => {
     await expect(place.getByText('나만 봅니다.', { exact: true })).toBeVisible()
     await expect(place.getByText('팀 전원이 보고, 전원의 AI 세션에 들어갑니다.', { exact: true })).toBeVisible()
     await expect(d.getByText('파일을 끌어다 놓거나 눌러서 선택하세요', { exact: true })).toBeVisible()
-    await expect(d.getByText('올린 파일이 곧 문서가 됩니다 · 한 건에 10MB 까지', { exact: true })).toBeVisible()
+    await expect(d.getByText('올린 파일이 곧 문서가 됩니다. 한 건에 10MB 까지', { exact: true })).toBeVisible()
 
     // 파일도 제목도 없으면 올릴 것이 없다.
     const submit = d.getByRole('button', { name: '올리기', exact: true })
@@ -331,7 +331,7 @@ test.describe('팀 문서 — 올리기', () => {
 
     await d.getByLabel('문서로 올릴 파일', { exact: true }).setInputFiles({ name: filename, mimeType: 'text/markdown', buffer: Buffer.from(text, 'utf8') })
     await expect(d.getByText(filename, { exact: true })).toBeVisible()
-    await expect(d).toContainText('· 이 파일이 문서가 됩니다')
+    await expect(d).toContainText('이 파일이 문서가 됩니다')
     // 파일을 고르면 글로 쓰는 칸은 사라지고, 제목은 비워 둬도 된다(파일 이름이 제목이 된다).
     await expect(d.getByLabel('본문', { exact: true })).toHaveCount(0)
     await expect(d.getByLabel('제목', { exact: true })).toHaveAttribute('placeholder', `배포-절차-${tag}`)
@@ -401,7 +401,7 @@ test.describe('팀 문서 — 올리기', () => {
 
     await expect(docTitle(page, `화면-캡처-${tag}`)).toBeVisible()
     // 조용히 넘기지 않는다 — 무엇을 못 읽었는지 올린 자리에서 말한다.
-    await expect(note(page, '개인 문서로 올렸습니다. 이 파일에서는 글을 읽지 못했습니다 — AI 는 파일 요약으로 압니다.')).toBeVisible()
+    await expect(note(page, '개인 문서로 올렸습니다. 이 파일에서는 글을 읽지 못했습니다. AI 는 파일 요약으로 압니다.')).toBeVisible()
     await expect(page.getByRole('link', { name: filename, exact: true })).toBeVisible()
     await expect(fileBody(page)).toHaveValue('')
     await expect(fileBody(page)).toHaveAttribute('placeholder', '이 파일에서는 글을 읽지 못했습니다.')
@@ -782,7 +782,7 @@ test.describe('팀 문서 — 삭제', () => {
 
     await deleteButton(page).click()
     const d = dialog(page, '문서 삭제')
-    await expect(d.getByText(`«${doc.title}» 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.`, { exact: true })).toBeVisible()
+    await expect(d.getByText(`'${doc.title}' 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.`, { exact: true })).toBeVisible()
     // 개인 문서라 팀에 미치는 것은 말하지 않는다.
     await expect(d.getByText('팀 전원의 AI 세션에서도 빠집니다.', { exact: true })).toHaveCount(0)
     await d.getByRole('button', { name: '취소', exact: true }).click()
@@ -796,9 +796,9 @@ test.describe('팀 문서 — 삭제', () => {
     expect((await removed).ok()).toBe(true)
 
     await expect(page.getByRole('heading', { level: 1, name: '팀 문서', exact: true })).toBeVisible()
-    await expect(note(page, `«${doc.title}» 문서를 삭제했습니다.`)).toBeVisible()
+    await expect(note(page, `'${doc.title}' 문서를 삭제했습니다.`)).toBeVisible()
     await page.getByRole('textbox', { name: '팀 문서 찾기' }).fill(tag)
-    await expect(page.getByText(`«${tag}» 을 찾지 못했습니다.`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`'${tag}'을 찾지 못했습니다.`, { exact: true })).toBeVisible()
     expect((await api.member.call('GET', `/api/docs/${doc.id}`)).status).toBe(404)
   })
 
@@ -811,12 +811,12 @@ test.describe('팀 문서 — 삭제', () => {
 
     await deleteButton(lead).click()
     const d = dialog(lead, '문서 삭제')
-    await expect(d.getByText(`«${doc.title}» 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.`, { exact: true })).toBeVisible()
+    await expect(d.getByText(`'${doc.title}' 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.`, { exact: true })).toBeVisible()
     await expect(d.getByText('팀 전원의 AI 세션에서도 빠집니다.', { exact: true })).toBeVisible()
     const removed = waitForApi(lead, 'DELETE', `/api/docs/${doc.id}`)
     await d.getByRole('button', { name: '삭제', exact: true }).click()
     expect((await removed).ok()).toBe(true)
-    await expect(note(lead, `«${doc.title}» 문서를 삭제했습니다.`)).toBeVisible()
+    await expect(note(lead, `'${doc.title}' 문서를 삭제했습니다.`)).toBeVisible()
     // 작성자에게도 사라졌다.
     expect((await api.member.call('GET', `/api/docs/${doc.id}`)).status).toBe(404)
   })

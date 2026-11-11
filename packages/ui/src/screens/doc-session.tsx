@@ -138,7 +138,7 @@ export function DocSession() {
                   title={s.title}
                   sub={epicName(s)}
                   running={!!s.running}
-                  runningText="도는 중 — "
+                  runningText="도는 중 "
                   closed={!!s.closedAt}
                   on={openId === s.id}
                   onOpen={() => open(s.id)}
@@ -220,7 +220,7 @@ function DocStart({
                 onChange={setInput}
                 onSubmit={() => void send()}
                 disabled={offline}
-                placeholder="무엇을 만들지 입력하세요 · / 로 스킬"
+                placeholder="무엇을 만들지 입력하세요. / 로 스킬"
                 slash={slash}
                 top={(
                   <Picker
@@ -228,7 +228,7 @@ function DocStart({
                     // 보이는 글이 «에픽 · …» 로 이미 이름을 말한다 — 낭독이 «에픽 에픽 · …» 이 되지 않게
                     hideLabel
                     placement="down"
-                    display={<>에픽 · {epic?.title ?? ''}</>}
+                    display={<>에픽: {epic?.title ?? ''}</>}
                     options={epics.map((e) => ({ key: e.id, value: e.id, label: e.title, selected: e.id === epicId }))}
                     onPick={(v) => setEpicId(v)}
                   />
@@ -257,7 +257,7 @@ function DocStart({
                     {busy ? '보내는 중' : '보내기'}
                   </ComposerButton>
                 )}
-                hint="엔터로 보냅니다 · 줄바꿈은 Shift+Enter"
+                hint="엔터로 보냅니다. 줄바꿈은 Shift+Enter"
               />
               {shortcuts.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -525,7 +525,7 @@ function SessionView({
           onChange={setInput}
           onSubmit={() => void send()}
           disabled={closed || offline}
-          placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 입력하세요 · / 로 스킬'}
+          placeholder={closed ? '닫힌 세션입니다.' : '무엇을 만들지 입력하세요. / 로 스킬'}
           slash={slash}
           left={(
             <UploadButton
@@ -548,7 +548,7 @@ function SessionView({
                 {busy ? '보내는 중' : '보내기'}
               </ComposerButton>
             )}
-          hint={running ? undefined : '엔터로 보냅니다 · 줄바꿈은 Shift+Enter'}
+          hint={running ? undefined : '엔터로 보냅니다. 줄바꿈은 Shift+Enter'}
         />
       )}
       pane={pane && (
@@ -617,7 +617,7 @@ function TurnBlock({
       <div className="mt-3 flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2 text-body-sm text-ink-secondary">
           <RunTag state={state} />
-          {reason && <span className="text-warning">— {reason}</span>}
+          {reason && <span className="text-warning">{reason}</span>}
         </div>
 
         {/* 되묻기 — 답하지 않으면 실행이 대기 상태로 남는다(홈에도 뜬다) */}
@@ -697,7 +697,7 @@ function AskStep({
           답하기
         </button>
       </div>
-      <p className="m-0 mt-1 text-label text-ink-secondary">답할 때까지 기다립니다. «홈»에도 뜹니다.</p>
+      <p className="m-0 mt-1 text-label text-ink-secondary">답할 때까지 기다립니다. '홈'에도 뜹니다.</p>
     </div>
   )
 }
@@ -802,7 +802,7 @@ function ArtifactBlock({
           {artifact.grounds.map((g) => (
             <span key={g.id} className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-ink-secondary">
               <Icon paths={icons.link} size={10} className="flex-none" />
-              근거 · {g.quote || g.kind}
+              근거: {g.quote || g.kind}
             </span>
           ))}
         </div>
@@ -849,7 +849,7 @@ function ArtifactBlock({
           <a href={`#/knowledge?doc=${savedDocId}`} className="text-accent-on-surface underline-offset-2 hover:underline">문서 열기</a>
         </p>
       )}
-      <p className="m-0 mt-1 text-label text-ink-secondary">팀 문서로 올리려면 문서를 열어 «팀 문서로 올리기» 를 누르세요.</p>
+      <p className="m-0 mt-1 text-label text-ink-secondary">팀 문서로 올리려면 문서를 열어 '팀 문서로 올리기'를 누르세요.</p>
     </section>
   )
 }
@@ -870,7 +870,7 @@ function Charts({ charts }: { charts: Array<Record<string, unknown>> }) {
     <>
       {charts.map((a) => (
         <figure key={String(a.name)} className="m-0 mt-2">
-          <img src={String(a.preview)} alt={`격리 실행이 만든 그림 — ${String(a.name)}`} className="max-w-full rounded-md border border-line bg-canvas" />
+          <img src={String(a.preview)} alt={`격리 실행이 만든 그림: ${String(a.name)}`} className="max-w-full rounded-md border border-line bg-canvas" />
           <figcaption className="mt-1 text-label text-ink-secondary">{String(a.name)}</figcaption>
         </figure>
       ))}
@@ -945,7 +945,7 @@ function ProgressPane({ turn, run }: { turn: Turn | null; run: RunDetail | undef
           {/* 팀 문서를 무엇을 실었나 — 「그 문서를 왜 안 봤지」를 여기서 본다 */}
           {s.kind === 'note' && <DocReport detail={s.detail} />}
           {s.kind === 'ask' && s.state === 'running' && (
-            <p className="m-0 mt-0.5 pl-6 text-label text-ink-secondary">답할 때까지 기다립니다. «홈»에도 뜹니다.</p>
+            <p className="m-0 mt-0.5 pl-6 text-label text-ink-secondary">답할 때까지 기다립니다. '홈'에도 뜹니다.</p>
           )}
         </li>
       ))}
@@ -962,11 +962,11 @@ function ProgressPane({ turn, run }: { turn: Turn | null; run: RunDetail | undef
           <span className="min-w-0 flex-1 text-foreground">
             {RUN_STATE_LABEL[endState] ?? endState}
             {/* 이유는 실패에만 — 멈춘 턴의 `cancelled` 는 서버의 코드값이다(턴 상태 줄과 같은 규칙) */}
-            {endState === 'failed' && run.terminalReason ? ` — ${runReasonLabel(run.terminalReason)}` : ''}
+            {endState === 'failed' && run.terminalReason ? `: ${runReasonLabel(run.terminalReason)}` : ''}
           </span>
           {run.startedAt && run.endedAt && (
             <span className="flex-none text-caption text-ink-secondary">
-              이 턴에 걸린 시간 — <Elapsed from={run.startedAt} to={run.endedAt} live={false} inline />
+              이 턴에 걸린 시간: <Elapsed from={run.startedAt} to={run.endedAt} live={false} inline />
             </span>
           )}
         </li>
@@ -1021,7 +1021,7 @@ function ResultsPane({
               <span className="w-full truncate text-body-sm text-foreground">
                 {a.kind === 'sandbox_result' ? '격리 실행 결과' : headline(String(a.payload.text ?? ''))}
               </span>
-              {charts.length > 0 && <span className="w-full truncate font-mono text-mono-sm text-ink-secondary">{charts.join(' · ')}</span>}
+              {charts.length > 0 && <span className="w-full truncate font-mono text-mono-sm text-ink-secondary">{charts.join(', ')}</span>}
               {(a.accepted || saved[a.id]) && <span className="text-caption text-success">개인 문서로 저장함</span>}
             </button>
           </li>
@@ -1069,7 +1069,7 @@ function CodeReading({ sessionId, repos, on, disabled, onChanged, onError }: {
         <span>코드 저장소도 읽기</span>
       </label>
       <p className="m-0 text-caption text-ink-muted">
-        켜면 물음과 맞는 코드를 <span className="font-mono">{repos.join(' · ')}</span> 에서 찾아 근거로 싣습니다. 함수·파일 이름을 적으면 더 잘 찾습니다.
+        켜면 물음과 맞는 코드를 <span className="font-mono">{repos.join(', ')}</span> 에서 찾아 근거로 싣습니다. 함수, 파일 이름을 적으면 더 잘 찾습니다.
       </p>
     </PaneSection>
   )
@@ -1215,7 +1215,7 @@ function DataSection({ data, disabled }: { data: ReturnType<typeof useDataFiles>
         {data.busy ? '올리는 중' : '파일 올리기'}
       </UploadButton>
       {data.files.length === 0 && (
-        <p className="m-0 text-label text-ink-secondary">올리면 «정리해 줘» 라고 시킬 수 있습니다.</p>
+        <p className="m-0 text-label text-ink-secondary">올리면 '정리해 줘'라고 시킬 수 있습니다.</p>
       )}
     </PaneSection>
   )

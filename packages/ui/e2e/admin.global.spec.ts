@@ -60,7 +60,7 @@ test.describe('조직 설정 — 배포 · 내리기', () => {
       await confirmDialog(page, skill.name).getByRole('button', { name: '전원에게 배포', exact: true }).click()
       expect((await published).ok()).toBe(true)
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(note(page, `«${skill.name}»${josa(skill.name, '을/를')} 전원에게 배포했습니다.`)).toBeVisible()
+      await expect(note(page, `'${skill.name}'${josa(skill.name, '을/를')} 전원에게 배포했습니다.`)).toBeVisible()
       await expect(rowWith(page, '배포됨', skill.name).getByRole('button', { name: '내리기', exact: true })).toBeVisible()
       await expect(rowWith(page, '배포 후보', skill.name)).toHaveCount(0)
 
@@ -78,12 +78,12 @@ test.describe('조직 설정 — 배포 · 내리기', () => {
       const unpublished = waitForApi(page, 'DELETE', `/api/skills/${skill.id}/publish`)
       await confirmDialog(page, skill.name).getByRole('button', { name: '내리기', exact: true }).click()
       expect((await unpublished).ok()).toBe(true)
-      await expect(note(page, `«${skill.name}»${josa(skill.name, '을/를')} 내렸습니다.`)).toBeVisible()
+      await expect(note(page, `'${skill.name}'${josa(skill.name, '을/를')} 내렸습니다.`)).toBeVisible()
       await expect(rowWith(page, '배포 후보', skill.name)).toBeVisible()
 
       await member.reload()
       await member.getByRole('textbox', { name: '스킬 찾기' }).fill(skill.name)
-      await expect(member.getByRole('navigation', { name: '스킬' }).getByText(`«${skill.name}» 에 맞는 스킬이 없습니다.`, { exact: true })).toBeVisible()
+      await expect(member.getByRole('navigation', { name: '스킬' }).getByText(`'${skill.name}'에 맞는 스킬이 없습니다.`, { exact: true })).toBeVisible()
 
       // 감사 — trace.md §7 이름표 그대로.
       await openAudit(page)
@@ -197,7 +197,7 @@ test.describe('조직 설정 — 계정 («사람» 칸 · §4 #7 ~ #10)', () =>
     const added = waitForApi(page, 'POST', '/api/members')
     await people.getByRole('button', { name: '팀원 추가', exact: true }).click()
     expect((await added).status()).toBe(400)
-    await expect(page.getByText('loginId: 아이디는 영소문자·숫자·. _ - 만 쓸 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText('loginId: 아이디는 영소문자, 숫자, . _ - 만 쓸 수 있습니다.', { exact: true })).toBeVisible()
     const members = await api.admin.ok<Array<{ name: string }>>('GET', '/api/members')
     expect(members.some((m) => m.name === `거절 ${tag}`)).toBe(false)
   })

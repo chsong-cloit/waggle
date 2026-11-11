@@ -57,7 +57,7 @@ export class QueryService {
     ): string => {
       const hit = list.find(match)
       if (hit) return hit.id
-      notices.push(`«${raw}»${josa(raw, '이라는/라는')} ${label}${josa(label, '이/가')} 없습니다.`)
+      notices.push(`'${raw}'${josa(raw, '이라는/라는')} ${label}${josa(label, '이/가')} 없습니다.`)
       return NONE.id
     }
 
@@ -133,12 +133,12 @@ export class QueryService {
       const cast = (v: string): unknown => {
         if (def.kind === 'number') {
           const n = Number(v)
-          if (Number.isNaN(n)) { notices.push(`«${v}»는 숫자가 아닙니다.`); return -1 }
+          if (Number.isNaN(n)) { notices.push(`'${v}'는 숫자가 아닙니다.`); return -1 }
           return n
         }
         if (def.kind === 'date') {
           const d = new Date(v)
-          if (Number.isNaN(d.getTime())) { notices.push(`«${v}»는 날짜가 아닙니다. YYYY-MM-DD 로 씁니다.`); return new Date(0) }
+          if (Number.isNaN(d.getTime())) { notices.push(`'${v}'는 날짜가 아닙니다. YYYY-MM-DD 로 씁니다.`); return new Date(0) }
           return d
         }
         return v

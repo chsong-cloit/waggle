@@ -476,7 +476,7 @@ export class CodeSessionService implements OnModuleInit {
           throw new UnprocessableEntityException({
             code: 'validation_failed',
             message: '변경을 옮기지 못했습니다.',
-            detail: `변경을 옮기지 못했습니다 — ${applied.stderr.slice(0, 300)}`,
+            detail: `변경을 옮기지 못했습니다. ${applied.stderr.slice(0, 300)}`,
           })
         }
         done.push('변경을 작업 트리로 옮겼습니다')
@@ -490,7 +490,7 @@ export class CodeSessionService implements OnModuleInit {
       await broker.exec('git', ['branch', '-D', branch])
       done.push('격리 트리를 정리했습니다')
     } else {
-      done.push(`격리 트리는 «${branch}» 로 남겨 두었습니다`)
+      done.push(`격리 트리는 '${branch}'로 남겨 두었습니다`)
     }
 
     await this.prisma.workSession.update({
@@ -629,14 +629,14 @@ export class CodeSessionService implements OnModuleInit {
       ? await this.prisma.issue.findFirst({ where: { id: session.currentIssueId, archived: false }, select: { id: true, key: true } })
       : null
     if (!issue) {
-      throw new UnprocessableEntityException({ code: 'validation_failed', message: '이 세션이 가리키는 이슈가 없습니다 — «지금 이 이슈» 를 고른 뒤 남기세요.' })
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: `이 세션이 가리키는 이슈가 없습니다. '지금 이 이슈'를 고른 뒤 남기세요.` })
     }
     // 코멘트 쓰기는 `CommentService` 의 트랜잭션이라 같이 묶지 못한다 — 쓰기 **전에** 적는다(A-7). 본문은 싣지 않는다
     await this.audit.record({
       action: 'coding.handoff_posted', actorKind: 'human', actorId: userId,
       targetKind: 'issue', targetId: issue.id, detail: { sessionId: id, issueKey: issue.key, chars: text.length },
     })
-    const comment = await this.comments.create(issue.id, userId, `${text}\n\n— 코딩 세션 «${session.title}» 의 인계입니다.`)
+    const comment = await this.comments.create(issue.id, userId, `${text}\n\n코딩 세션 '${session.title}'의 인계입니다.`)
     return { issueKey: issue.key, commentId: comment.id }
   }
 
@@ -655,7 +655,7 @@ export class CodeSessionService implements OnModuleInit {
       if (turns.length === 0) return
       const session = await this.prisma.workSession.findUnique({ where: { id } })
       const lines = [
-        `# 진행 상황 — ${session?.title ?? '코딩 세션'}`,
+        `# 진행 상황: ${session?.title ?? '코딩 세션'}`,
         '',
         `마지막 갱신: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
         '',
@@ -1163,7 +1163,7 @@ export class CodeSessionService implements OnModuleInit {
       failed,
       /** 이 되돌리기를 다시 되돌릴 체크포인트. */
       undoCheckpointId: undoId,
-      note: '승인된 명령이 바꾼 것과 빌드 산출물은 되돌아가지 않습니다 — 반영된 파일만 복구합니다.',
+      note: '승인된 명령이 바꾼 것과 빌드 산출물은 되돌아가지 않습니다. 반영된 파일만 복구합니다.',
     }
   }
 
@@ -1214,7 +1214,7 @@ export class CodeSessionService implements OnModuleInit {
     } catch (e) {
       throw new BadRequestException({
         code: 'validation_failed', message: '입력을 확인해 주세요.',
-        detail: `띄우지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`,
+        detail: `띄우지 못했습니다. ${e instanceof Error ? e.message : String(e)}`,
       })
     }
 
@@ -1424,8 +1424,8 @@ export class CodeSessionService implements OnModuleInit {
       '승인한 계획대로 진행하세요.',
       '',
       ...picked.map((t, i) => `${i + 1}. ${t}`),
-      ...(picked.length < proposed.length ? ['', '나머지 단계는 사람이 뺀 것입니다 — 하지 마세요.'] : []),
-      ...(verify.length > 0 ? ['', `끝나면 검증 — ${verify.join(' · ')}`] : []),
+      ...(picked.length < proposed.length ? ['', '나머지 단계는 사람이 뺀 것입니다. 하지 마세요.'] : []),
+      ...(verify.length > 0 ? ['', `끝나면 검증: ${verify.join(', ')}`] : []),
     ].join('\n'))
 
     return { turnId, approved: true, steps: picked, next }
@@ -1466,7 +1466,7 @@ export class CodeSessionService implements OnModuleInit {
 
     const next = await this.createTurn(session.id, userId, [
       '이 계획으로는 진행하지 않습니다. 다시 세워 주세요.',
-      ...(reason ? ['', `이유 — ${reason}`] : []),
+      ...(reason ? ['', `이유: ${reason}`] : []),
     ].join('\n'))
 
     return { turnId, rejected: true, next }
@@ -1653,7 +1653,7 @@ export class CodeSessionService implements OnModuleInit {
   private localFailure(e: unknown, what: string): Error {
     if (e instanceof HttpException) return e
     const why = e instanceof Error ? e.message : String(e)
-    return new UnprocessableEntityException({ code: 'validation_failed', message: '입력을 확인해 주세요.', detail: `${what} — ${why}` })
+    return new UnprocessableEntityException({ code: 'validation_failed', message: '입력을 확인해 주세요.', detail: `${what}: ${why}` })
   }
 
   /**
@@ -1728,7 +1728,7 @@ export class CodeSessionService implements OnModuleInit {
     })
     if (!issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
 
-    const body = `${String(payload?.body ?? '').trim()}\n\n— 코딩 세션 «${session.title}» ${auto ? '의 AI 가 남겼습니다.' : '에서 옮겨 적었습니다.'}`
+    const body = `${String(payload?.body ?? '').trim()}\n\n코딩 세션 '${session.title}'${auto ? '의 AI 가 남겼습니다.' : '에서 옮겨 적었습니다.'}`
     await this.claim(artifact.id)
     let comment: { id: string }
     try {
@@ -1976,7 +1976,7 @@ export class CodeSessionService implements OnModuleInit {
     if (!server) {
       throw new UnprocessableEntityException({
         code: 'target_gone',
-        message: `«${p.server}» 등록이 더는 없습니다. 설정에서 다시 등록한 뒤 다시 시켜 주세요.`,
+        message: `'${p.server}' 등록이 더는 없습니다. 설정에서 다시 등록한 뒤 다시 시켜 주세요.`,
       })
     }
 
@@ -2020,7 +2020,7 @@ export class CodeSessionService implements OnModuleInit {
     await this.prisma.artifact.create({
       data: {
         id: ulid(), runId: artifact.runId, kind: 'note',
-        payload: { text: `«${p.server} · ${p.tool}» 을 사람이 승인해 불렀습니다. 결과:\n\n\`\`\`json\n${JSON.stringify(result).slice(0, 4000)}\n\`\`\`` } as any,
+        payload: { text: `'${p.server}, ${p.tool}'을 사람이 승인해 불렀습니다. 결과:\n\n\`\`\`json\n${JSON.stringify(result).slice(0, 4000)}\n\`\`\`` } as any,
       },
     })
     return { turnId, artifactId, approved: true, result, next: await this.continueAfter(turn, userId) }
@@ -2365,7 +2365,7 @@ export class CodeSessionService implements OnModuleInit {
       const msg = e instanceof Error ? e.message : String(e)
       if (/작업공간 밖|경로/.test(msg)) {
         await this.prisma.deniedAccess.create({ data: { id: ulid(), sessionId: id, path, reason: 'out_of_scope' } })
-        throw new ForbiddenException({ code: 'out_of_scope', message: `승인 범위 밖입니다 — ${path}` })
+        throw new ForbiddenException({ code: 'out_of_scope', message: `승인 범위 밖입니다. ${path}` })
       }
       throw new UnprocessableEntityException({ code: 'validation_failed', message: msg, detail: msg })
     }
@@ -2430,7 +2430,7 @@ export class CodeSessionService implements OnModuleInit {
     // 세션에 거는 제외는 그 세션 주인만 — 남의 세션 목록에 줄을 끼울 길이 없어야 한다(A-10).
     // 전역 제외는 **모든 세션**에 걸리는 설정이라 팀장·관리자만 넣는다.
     if (sessionId) await this.ownSession(sessionId, userId, '추가')
-    else await assertLeadOrAdmin(this.prisma, userId, '모든 세션에 걸리는 제외 경로는 팀장·관리자만 추가할 수 있습니다.')
+    else await assertLeadOrAdmin(this.prisma, userId, '모든 세션에 걸리는 제외 경로는 팀장, 관리자만 추가할 수 있습니다.')
     const clean = String(pattern ?? '').trim()
     if (!clean) {
       throw new UnprocessableEntityException({ code: 'validation_failed', message: '읽지 않을 경로나 무늬를 적어야 합니다.' })
@@ -2449,7 +2449,7 @@ export class CodeSessionService implements OnModuleInit {
     if (!x) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     // **남의 세션에 건 제외를 지우면 그 세션의 AI 가 그 파일을 읽게 된다.** 세션 주인만 지운다.
     if (x.sessionId) await this.ownSession(x.sessionId, userId, '삭제')
-    else if (!x.builtin) await assertLeadOrAdmin(this.prisma, userId, '모든 세션에 걸리는 제외 경로는 팀장·관리자만 지울 수 있습니다.')
+    else if (!x.builtin) await assertLeadOrAdmin(this.prisma, userId, '모든 세션에 걸리는 제외 경로는 팀장, 관리자만 지울 수 있습니다.')
     if (x.builtin) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',

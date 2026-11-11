@@ -47,11 +47,11 @@ export function reportTable(data: any): Table {
         header: ['스프린트', '기간', '담긴 크기', '끝낸 크기', '끝낸 비율', '이슈'],
         rows: (data.sprints ?? []).map((s: any) => [
           s.name,
-          `${ymd(s.startsOn) || '—'} ~ ${ymd(s.endsOn) || '—'}`,
+          `${ymd(s.startsOn) || '미정'} ~ ${ymd(s.endsOn) || '미정'}`,
           s.committed,
           s.done,
-          // 담은 것이 0이면 «0%» 가 아니라 «—» 다(화면과 같다).
-          s.rate === null || s.rate === undefined ? '—' : `${s.rate}%`,
+          // 담은 것이 0이면 «0%» 가 아니라 «없음» 이다 — 붙임표로 시작하는 칸은 수식 막기에 걸려 따옴표가 붙는다.
+          s.rate === null || s.rate === undefined ? '없음' : `${s.rate}%`,
           `${s.doneCount} / ${s.issueCount}`,
         ]),
       }
@@ -62,7 +62,7 @@ export function reportTable(data: any): Table {
           e.title,
           // 하위가 없으면 0% 가 아니라 «하위 이슈 없음»(화면과 같다).
           e.progress ? `${e.progress.done}/${e.progress.total} (${e.progress.percent}%)` : '하위 이슈 없음',
-          e.remaining ?? '—',
+          e.remaining ?? '없음',
           e.late ? '지연' : '',
         ]),
       }

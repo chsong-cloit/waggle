@@ -43,7 +43,7 @@ export const TURN_TIMED_OUT = '실행 시간 상한을 넘겨 멈췄습니다'
 /** 잡은 끝났는데 턴이 «도는 중» 으로 남았다 — 처리기가 턴을 닫기 전에 넘어졌다. */
 export const TURN_UNCLOSED = '실행은 끝났지만 턴을 닫지 못했습니다'
 /** 요약 잡이 몇 번을 실패해 더는 넣지 않는다. */
-export const DIGEST_GAVE_UP = '여러 번 읽으려 했지만 끝내지 못했습니다 — «다시 읽기» 를 눌러 주세요.'
+export const DIGEST_GAVE_UP = `여러 번 읽으려 했지만 끝내지 못했습니다. '다시 읽기'를 눌러 주세요.`
 
 /** 이 잡을 지금 누가 돌리고 있거나 곧 돌릴 것인가. */
 export function jobAlive(job: JobView, now: Date): boolean {

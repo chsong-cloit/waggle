@@ -74,7 +74,7 @@ export const ERROR_MESSAGE: Readonly<Record<ErrorCode, string>> = Object.freeze(
   llm_key_missing: '내 AI 키가 없습니다. 내 설정에서 등록해 주세요.',
   out_of_scope: '승인 범위 밖입니다.',
   audit_failed: '기록에 실패해 실행을 중단했습니다.',
-  deferred: '보내지 못했습니다 — 연결되면 다시 보냅니다.',
+  deferred: '보내지 못했습니다. 연결되면 다시 보냅니다.',
   target_gone: '대상이 사라졌습니다.',
   validation_failed: '입력을 확인해 주세요.',
   tool_failed: 'MCP 도구가 답하지 못했습니다.',

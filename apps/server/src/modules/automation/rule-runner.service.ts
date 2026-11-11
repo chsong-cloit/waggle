@@ -131,7 +131,7 @@ export class RuleRunnerService implements OnModuleInit {
         const shape = StoredRule.safeParse({ trigger: rule.trigger, condition: rule.condition, actions: rule.actions })
         if (!shape.success) {
           await this.record(rule.id, event, 'failed', Date.now() - began, {
-            error: `규칙을 읽을 수 없어 돌리지 않았습니다 — ${describeRuleIssues(shape.error)}`,
+            error: `규칙을 읽을 수 없어 돌리지 않았습니다. ${describeRuleIssues(shape.error)}`,
           })
           continue
         }
@@ -163,7 +163,7 @@ export class RuleRunnerService implements OnModuleInit {
    * 실행기가 생길 때까지 저장 단계에서 받지 않는다(`RuleAction`).
    */
   private apply(ruleId: string, ruleName: string, actions: StoredRuleAction[], issueId: string): Promise<string[]> {
-    const label = `자동화 규칙 «${ruleName}»`
+    const label = `자동화 규칙 '${ruleName}'`
 
     return this.prisma.$transaction(async (tx) => {
       const done: string[] = []
@@ -203,7 +203,7 @@ export class RuleRunnerService implements OnModuleInit {
 
         // a.kind === 'comment'
         const c = await tx.comment.create({
-          data: { id: ulid(), issueId, authorId: a.authorId ?? LEGACY_AUTHOR, body: `${a.body}\n\n— ${label}` },
+          data: { id: ulid(), issueId, authorId: a.authorId ?? LEGACY_AUTHOR, body: `${a.body}\n\n(${label})` },
         })
         await tx.activity.create({
           data: {
@@ -249,7 +249,7 @@ export class RuleRunnerService implements OnModuleInit {
           select: { level: true, projectId: true, archived: true },
         })
         if (!epic || epic.level !== 'epic' || epic.projectId !== issue.projectId || epic.archived) {
-          throw new RuleActionError('에픽을 찾을 수 없습니다 — 없거나 보관됐거나 다른 프로젝트의 것입니다.')
+          throw new RuleActionError('에픽을 찾을 수 없습니다. 없거나 보관됐거나 다른 프로젝트의 것입니다.')
         }
         return value
       }

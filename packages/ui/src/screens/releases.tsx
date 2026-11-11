@@ -97,7 +97,7 @@ export function Releases() {
               <span className={cn('block text-body-sm', openId === r.id && 'font-semibold')}>{r.name}</span>
               <span className="block font-mono text-mono-sm text-ink-secondary">
                 {STATE_LABEL[r.state] ?? r.state}
-                {r.releasedAt ? ` · ${new Date(r.releasedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : r.dueOn ? ` · ${day(r.dueOn)} 예정` : ''}
+                {r.releasedAt ? `, ${new Date(r.releasedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}` : r.dueOn ? `, ${day(r.dueOn)} 예정` : ''}
               </span>
             </button>
           ))}
@@ -324,7 +324,7 @@ function ReleaseDetail({
                           <a href={`#/issue?key=${i.key}`} className="font-mono text-mono-sm text-ink-secondary hover:text-foreground">{i.key}</a>
                         </td>
                         <td className="px-2 py-1.5 text-foreground">{i.title}</td>
-                        <td className="px-2 py-1.5 text-ink-secondary">{st?.name ?? '—'}</td>
+                        <td className="px-2 py-1.5 text-ink-secondary">{st?.name ?? '-'}</td>
                         <td className="px-2 py-1.5">
                           {editable && (
                             <button
@@ -448,7 +448,7 @@ function IssuePicker({
                       </td>
                       <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{i.key}</td>
                       <td className="px-2 py-1.5 text-foreground">{i.title}</td>
-                      <td className="px-2 py-1.5 text-ink-secondary">{statuses.find((s) => s.id === i.statusId)?.name ?? '—'}</td>
+                      <td className="px-2 py-1.5 text-ink-secondary">{statuses.find((s) => s.id === i.statusId)?.name ?? '-'}</td>
                     </tr>
                   ))}
                 </tbody>

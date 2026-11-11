@@ -116,7 +116,7 @@ export async function editDocBody(author: WaggleApi, docId: string, content: str
  * 남의 기록과 섞이지 않게 내가 만든 대상의 id 로만 고른다.
  */
 export function auditRows(page: Page, targetKind: string, targetId: string): Locator {
-  return page.getByRole('row').filter({ hasText: `${targetKind} · ${targetId.slice(-6)}` })
+  return page.getByRole('row').filter({ hasText: `${targetKind}, ${targetId.slice(-6)}` })
 }
 
 /** 감사 표의 줄 가운데 행위 칸이 정확히 그 이름표인 것. */
@@ -152,7 +152,7 @@ export async function openRunWithInput(page: Page, needle: string, max = 25): Pr
     const found = await expect.poll(() => input.count(), { timeout: 1_500 }).toBeGreaterThan(0).then(() => true, () => false)
     if (found) return
   }
-  throw new Error(`실행 목록 앞 ${n}건 가운데 입력값에 «${needle}» 이 든 실행이 없습니다`)
+  throw new Error(`실행 목록 앞 ${n}건 가운데 입력값에 '${needle}'이 든 실행이 없습니다`)
 }
 
 /** 실행 상세의 한 절(머리 `h3`). 절에는 이름이 없어 머리로 고른다. */
@@ -171,7 +171,7 @@ export async function runDocTurn(who: WaggleApi, sessionId: string, input: strin
     const got = await who.ok<{ turns?: Array<{ id: string; state: string }> }>('GET', `/api/doc-sessions/${sessionId}`)
     state = got.turns?.find((x) => x.id === t.turnId)?.state ?? 'running'
     return state
-  }, { timeout: 30_000, message: '문서 세션 턴이 끝나지 않습니다 — E2E 스택의 worker 가 살아 있는지 보세요' }).toMatch(/^(done|failed|cancelled)$/)
+  }, { timeout: 30_000, message: '문서 세션 턴이 끝나지 않습니다. E2E 스택의 worker 가 살아 있는지 보세요' }).toMatch(/^(done|failed|cancelled)$/)
   return { runId: t.runId, state }
 }
 

@@ -55,7 +55,7 @@ const note = (page: Page, text: string) => liveRegions(page).getByText(text, { e
 async function seedSkill(who: WaggleApi): Promise<{ id: string; name: string }> {
   const all = await who.ok<Array<{ id: string; name: string; origin: string | null; published: boolean }>>('GET', '/api/skills')
   const s = all.find((x) => x.published && (x.origin === 'waggle' || x.origin?.startsWith('waggle/')))
-  if (!s) throw new Error('시드의 공통(Waggle) 스킬이 없습니다 — E2E 스택 시드를 확인하세요')
+  if (!s) throw new Error('시드의 공통(Waggle) 스킬이 없습니다. E2E 스택 시드를 확인하세요')
   return s
 }
 
@@ -90,7 +90,7 @@ test.describe('스킬 — 목록', () => {
       await search.fill(`설명표식${tag}`)
       await expect(navList(page).getByRole('button', { name: mine.name, exact: true })).toBeVisible()
       await search.fill(`없는스킬${tag}`)
-      await expect(navList(page).getByText(`«없는스킬${tag}» 에 맞는 스킬이 없습니다.`, { exact: true })).toBeVisible()
+      await expect(navList(page).getByText(`'없는스킬${tag}'에 맞는 스킬이 없습니다.`, { exact: true })).toBeVisible()
     } finally {
       await deleteSkill(api.member, mine.id)
     }
@@ -148,11 +148,11 @@ test.describe('스킬 — 만들기', () => {
       const d = dialog(page, '새 스킬')
       await d.getByLabel('이름', { exact: true }).fill(mine.name)
       await d.getByRole('button', { name: '만들기', exact: true }).click()
-      await expect(d.getByRole('alert').getByText(`같은 이름의 스킬이 이미 있습니다 — ${mine.name}`, { exact: true })).toBeVisible()
+      await expect(d.getByRole('alert').getByText(`같은 이름의 스킬이 이미 있습니다. ${mine.name}`, { exact: true })).toBeVisible()
 
       await d.getByLabel('이름', { exact: true }).fill(`빗금/이름 ${tag}`)
       await d.getByRole('button', { name: '만들기', exact: true }).click()
-      await expect(d.getByRole('alert').getByText('name: 이름은 64자 이하로, 줄바꿈·빗금 없이 적습니다.', { exact: true })).toBeVisible()
+      await expect(d.getByRole('alert').getByText('name: 이름은 64자 이하로, 줄바꿈, 빗금 없이 적습니다.', { exact: true })).toBeVisible()
       await d.getByRole('button', { name: '취소', exact: true }).click()
       await expect(d).toHaveCount(0)
     } finally {
@@ -232,10 +232,10 @@ test.describe('스킬 — 단계 · 검사 · 시험 실행 · 버전', () => {
     try {
       await openSkill(page, broken)
       await page.getByRole('button', { name: '검사', exact: true }).click()
-      await expect(page.getByText('검사 결과 — 2건', { exact: true })).toBeVisible()
-      await expect(page.getByText('1단계 — 근거 선언이 비어 있습니다.', { exact: true })).toBeVisible()
-      await expect(page.getByText('근거 없는 단계는 «근거 없음»만 반환하게 됩니다.', { exact: true })).toBeVisible()
-      await expect(page.getByText('1단계 — 검사 규칙이 없습니다.', { exact: true })).toBeVisible()
+      await expect(page.getByText('검사 결과: 2건', { exact: true })).toBeVisible()
+      await expect(page.getByText('1단계: 근거 선언이 비어 있습니다.', { exact: true })).toBeVisible()
+      await expect(page.getByText(`근거 없는 단계는 '근거 없음'만 반환하게 됩니다.`, { exact: true })).toBeVisible()
+      await expect(page.getByText('1단계: 검사 규칙이 없습니다.', { exact: true })).toBeVisible()
       await expect(page.getByText('산출물이 형식을 지켰는지 판정할 방법이 없습니다.', { exact: true })).toBeVisible()
       const jumps = page.getByRole('link', { name: '그 줄로 이동', exact: true })
       await expect(jumps).toHaveCount(2)
@@ -243,7 +243,7 @@ test.describe('스킬 — 단계 · 검사 · 시험 실행 · 버전', () => {
 
       await openSkill(page, good)
       await page.getByRole('button', { name: '검사', exact: true }).click()
-      await expect(page.getByText('검사 결과 — 문제 없음', { exact: true })).toBeVisible()
+      await expect(page.getByText('검사 결과: 문제 없음', { exact: true })).toBeVisible()
     } finally {
       await deleteSkill(api.member, broken.id)
       await deleteSkill(api.member, good.id)
@@ -287,7 +287,7 @@ test.describe('스킬 — 단계 · 검사 · 시험 실행 · 버전', () => {
       await expect(grounds).toHaveValue('이슈 목록, 팀 문서')
       await page.getByRole('textbox', { name: '1단계 되묻기', exact: true }).fill('초안 확인')
       await page.getByRole('textbox', { name: '1단계 검사', exact: true }).fill('0건이면 중단')
-      await expect(page.getByText('입력·근거는 쉼표로 나눠 여러 개를 적습니다.', { exact: true })).toBeVisible()
+      await expect(page.getByText('입력, 근거는 쉼표로 나눠 여러 개를 적습니다.', { exact: true })).toBeVisible()
       // 보이는 라벨을 누르면 그 칸으로 간다.
       await page.getByText('근거', { exact: true }).click()
       await expect(grounds).toBeFocused()
@@ -302,7 +302,7 @@ test.describe('스킬 — 단계 · 검사 · 시험 실행 · 버전', () => {
       await expect(grounds).toHaveValue('이슈 목록, 팀 문서')
 
       await page.getByRole('button', { name: '검사', exact: true }).click()
-      await expect(page.getByText('검사 결과 — 문제 없음', { exact: true })).toBeVisible()
+      await expect(page.getByText('검사 결과: 문제 없음', { exact: true })).toBeVisible()
     } finally {
       await deleteSkill(api.member, mine.id)
     }
@@ -438,13 +438,13 @@ test.describe('스킬 — 가져오기', () => {
       const dry = waitForApi(page, 'POST', '/api/skills/import')
       await preview.click()
       expect((await dry).ok()).toBe(true)
-      await expect(d.getByText('붙여넣기 — 새로 1개 · 새 버전 0개 · 건너뜀 0개', { exact: true })).toBeVisible()
+      await expect(d.getByText('붙여넣기: 새로 1개, 새 버전 0개, 건너뜀 0개', { exact: true })).toBeVisible()
       await expect(d.getByRole('row').filter({ hasText: name })).toContainText('새로')
       // 미리 보기는 아무것도 만들지 않는다.
       expect(await ownedSkillsNamed(api.member, name)).toHaveLength(0)
 
       await d.getByRole('button', { name: '가져오기', exact: true }).click()
-      await expect(d.getByText('새로 1개 · 새 버전 0개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
+      await expect(d.getByText('새로 1개, 새 버전 0개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
       await d.getByRole('button', { name: '닫기', exact: true }).last().click()
       await expect(d).toHaveCount(0)
       await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
@@ -468,7 +468,7 @@ test.describe('스킬 — 가져오기', () => {
       // 내용이 달라야 새 판 거리가 된다 — 같은 내용이면 서버가 «내용이 같습니다.» 로 건너뛴다.
       await d.getByLabel('붙여넣기', { exact: true }).fill(pasted(name, `2. 고친 줄 ${tag}\n`))
       await d.getByRole('button', { name: '미리 보기', exact: true }).click()
-      await expect(d.getByText('붙여넣기 — 새로 0개 · 새 버전 0개 · 건너뜀 1개', { exact: true })).toBeVisible()
+      await expect(d.getByText('붙여넣기: 새로 0개, 새 버전 0개, 건너뜀 1개', { exact: true })).toBeVisible()
       await expect(d.getByRole('row').filter({ hasText: name })).toContainText('건너뜀')
       await expect(d.getByRole('button', { name: '가져오기', exact: true })).toBeDisabled()
 
@@ -476,9 +476,9 @@ test.describe('스킬 — 가져오기', () => {
       await d.getByRole('button', { name: '다시 고르기', exact: true }).click()
       await d.getByRole('checkbox', { name: '같은 이름이 있으면 새 버전으로 얹기', exact: true }).check()
       await d.getByRole('button', { name: '미리 보기', exact: true }).click()
-      await expect(d.getByText('붙여넣기 — 새로 0개 · 새 버전 1개 · 건너뜀 0개', { exact: true })).toBeVisible()
+      await expect(d.getByText('붙여넣기: 새로 0개, 새 버전 1개, 건너뜀 0개', { exact: true })).toBeVisible()
       await d.getByRole('button', { name: '가져오기', exact: true }).click()
-      await expect(d.getByText('새로 0개 · 새 버전 1개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
+      await expect(d.getByText('새로 0개, 새 버전 1개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
 
       const [skill] = await ownedSkillsNamed(api.member, name)
       expect((await api.member.ok('GET', `/api/skills/${skill.id}`)).versions).toHaveLength(2)
@@ -503,18 +503,18 @@ test.describe('스킬 — 가져오기', () => {
       // 내용이 달라야 새 판 거리가 된다 — 같은 내용이면 서버가 «내용이 같습니다.» 로 건너뛴다.
       await d.getByLabel('붙여넣기', { exact: true }).fill(pasted(name, `2. 고친 줄 ${tag}\n`))
       await d.getByRole('button', { name: '미리 보기', exact: true }).click()
-      await expect(d.getByText('붙여넣기 — 새로 0개 · 새 버전 0개 · 건너뜀 1개', { exact: true })).toBeVisible()
+      await expect(d.getByText('붙여넣기: 새로 0개, 새 버전 0개, 건너뜀 1개', { exact: true })).toBeVisible()
 
       const again = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/skills/import')
       await d.getByRole('checkbox', { name: '같은 이름이 있으면 새 버전으로 얹기', exact: true }).check()
       expect((await again).postDataJSON().onConflict).toBe('replace')
-      await expect(d.getByText('붙여넣기 — 새로 0개 · 새 버전 1개 · 건너뜀 0개', { exact: true })).toBeVisible()
+      await expect(d.getByText('붙여넣기: 새로 0개, 새 버전 1개, 건너뜀 0개', { exact: true })).toBeVisible()
       await expect(d.getByRole('button', { name: '가져오기', exact: true })).toBeEnabled()
 
       const back = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/skills/import')
       await d.getByRole('checkbox', { name: '같은 이름이 있으면 새 버전으로 얹기', exact: true }).uncheck()
       expect((await back).postDataJSON().onConflict).toBe('skip')
-      await expect(d.getByText('붙여넣기 — 새로 0개 · 새 버전 0개 · 건너뜀 1개', { exact: true })).toBeVisible()
+      await expect(d.getByText('붙여넣기: 새로 0개, 새 버전 0개, 건너뜀 1개', { exact: true })).toBeVisible()
       await expect(d.getByRole('button', { name: '가져오기', exact: true })).toBeDisabled()
     } finally {
       for (const s of await ownedSkillsNamed(api.member, name)) await deleteSkill(api.member, s.id)
@@ -535,12 +535,12 @@ test.describe('스킬 — 가져오기', () => {
       const chooser = page.waitForEvent('filechooser')
       await d.getByRole('button', { name: '폴더 고르기', exact: true }).click()
       await (await chooser).setFiles(root)
-      await expect(d.getByText(`g3-pack-${tag} — 새로 1개 · 새 버전 0개 · 건너뜀 0개`, { exact: true })).toBeVisible()
+      await expect(d.getByText(`g3-pack-${tag}: 새로 1개, 새 버전 0개, 건너뜀 0개`, { exact: true })).toBeVisible()
       const row = d.getByRole('row').filter({ hasText: name })
       await expect(row).toContainText('새로')
       await expect(row).toContainText('2')
       await d.getByRole('button', { name: '가져오기', exact: true }).click()
-      await expect(d.getByText('새로 1개 · 새 버전 0개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
+      await expect(d.getByText('새로 1개, 새 버전 0개를 가져왔습니다. 건너뛴 것 0개.', { exact: true })).toBeVisible()
       await d.getByRole('button', { name: '닫기', exact: true }).last().click()
 
       await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
@@ -566,7 +566,7 @@ test.describe('스킬 — 가져오기', () => {
       const chooser = page.waitForEvent('filechooser')
       await d.getByRole('button', { name: '.md 파일 고르기', exact: true }).click()
       await (await chooser).setFiles(file)
-      await expect(d.getByText(`weekly-${tag}.md — 새로 1개 · 새 버전 0개 · 건너뜀 0개`, { exact: true })).toBeVisible()
+      await expect(d.getByText(`weekly-${tag}.md: 새로 1개, 새 버전 0개, 건너뜀 0개`, { exact: true })).toBeVisible()
       await expect(d.getByRole('row').filter({ hasText: name })).toContainText('새로')
       // 고르기 화면으로 돌아가면 아무것도 들어가지 않았다.
       await d.getByRole('button', { name: '다시 고르기', exact: true }).click()

@@ -112,7 +112,7 @@ export class ProjectService {
     if (!PROJECT_KEY_RE.test(key)) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '키는 영문 대문자로 시작하는 2~10자(영문 대문자·숫자)여야 합니다.',
+        message: '키는 영문 대문자로 시작하는 2~10자(영문 대문자, 숫자)여야 합니다.',
       })
     }
 

@@ -48,7 +48,7 @@ test.afterEach(async ({ api }) => {
 test('«시작»하면 «진행 중»이 되고 «보드로»·«스프린트 종료»가 서며, 다른 계획 스프린트는 시작이 잠긴다 — 종료 창을 거쳐 닫으면 백로그로 돌아온다 (§3.17)', async ({ page, api, tag }) => {
   await tidy(api)
   const active = (await sprintsOf(api.lead)).find((s) => s.state === 'active')
-  expect(active, `이미 진행 중인 스프린트 «${active?.name}» 가 있습니다 — 시작을 시험할 수 없습니다(만든 시험이 정리하지 않았습니다).`).toBeUndefined()
+  expect(active, `이미 진행 중인 스프린트 '${active?.name}'가 있습니다. 시작을 시험할 수 없습니다(만든 시험이 정리하지 않았습니다).`).toBeUndefined()
 
   // 이름 끝이 받침 있는 글자 — 시작 안내는 «을»(조사는 `josa()` 가 이름을 따른다).
   const a = await sprint(api, `${PREFIX}${tag} 1반`)
@@ -62,7 +62,7 @@ test('«시작»하면 «진행 중»이 되고 «보드로»·«스프린트 �
   const started = waitForApi(page, 'POST', `/api/sprints/${a.id}/start`)
   await ga.getByRole('button', { name: '시작', exact: true }).click()
   expect((await started).ok()).toBe(true)
-  await expect(page.locator('p[aria-live="polite"]')).toContainText(`«${a.name}»을 시작했습니다.`)
+  await expect(page.locator('p[aria-live="polite"]')).toContainText(`'${a.name}'을 시작했습니다.`)
 
   await expect(ga).toContainText('진행 중')
   await expect(ga.getByRole('link', { name: '보드로', exact: true })).toHaveAttribute('href', '#/board')
@@ -96,7 +96,7 @@ test('«시작»하면 «진행 중»이 되고 «보드로»·«스프린트 �
 test('진행 중 스프린트의 «보드로»는 판으로 간다 (SURFACES §2)', async ({ page, api, tag }) => {
   await tidy(api)
   const active = (await sprintsOf(api.lead)).find((s) => s.state === 'active')
-  expect(active, `이미 진행 중인 스프린트 «${active?.name}» 가 있습니다.`).toBeUndefined()
+  expect(active, `이미 진행 중인 스프린트 '${active?.name}'가 있습니다.`).toBeUndefined()
   const a = await sprint(api, `${PREFIX}${tag} 보드로`)
   await api.lead.createIssue({ type: 'task', title: `보드로 갈 일 ${tag}`, sprintId: a.id })
   await api.lead.ok('POST', `/api/sprints/${a.id}/start`)
@@ -104,5 +104,5 @@ test('진행 중 스프린트의 «보드로»는 판으로 간다 (SURFACES §2
   await gotoSurface(page, 'backlog')
   await group(page, a.name).getByRole('link', { name: '보드로', exact: true }).click()
   await expectSurface(page, 'board')
-  await expect(page.getByText(`· ${a.name}`)).toBeVisible()
+  await expect(page.getByText(`${a.name}`)).toBeVisible()
 })

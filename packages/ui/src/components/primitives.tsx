@@ -27,7 +27,7 @@ export function OfflineNotice({ then }: { then?: string } = {}) {
   return (
     <p className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warning-surface px-4 py-2 text-body-sm text-warning">
       <Icon paths={icons.warning} size={14} className="flex-none" />
-      {then ? `오프라인 — 마지막으로 받은 내용입니다. ${then}` : '오프라인 — 마지막으로 받은 내용입니다.'}
+      {then ? `오프라인입니다. 마지막으로 받은 내용입니다. ${then}` : '오프라인입니다. 마지막으로 받은 내용입니다.'}
     </p>
   )
 }
@@ -238,7 +238,7 @@ export function DueChip({ due, compact = false }: {
   due: string | null
   compact?: boolean
 }) {
-  if (!due) return <span className="text-ink-secondary">—</span>
+  if (!due) return <span className="text-ink-secondary">-</span>
   const over = due < todayLocal()
   const label = due.slice(5).replace('-', '/')
   return (

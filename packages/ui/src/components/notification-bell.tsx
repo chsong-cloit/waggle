@@ -98,7 +98,7 @@ export function NotificationBell() {
             {/* 실시간이 아닐 때 조용히 낡지 않는다 — 지금 무엇을 보고 있는지 말한다. */}
             {status !== 'open' && (
               <span className="text-label text-ink-secondary">
-                {offline || status === 'retrying' ? '연결 끊김 — 다시 붙는 중' : '연결 중'}
+                {offline || status === 'retrying' ? '연결이 끊겨 다시 붙는 중' : '연결 중'}
               </span>
             )}
           </div>

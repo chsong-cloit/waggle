@@ -76,7 +76,7 @@ function stale(dir: string, owner: LockOwner | null): boolean {
 }
 
 export function describeOwner(o: LockOwner | null): string {
-  return o ? `${o.by} pid ${o.pid} · 실행 ${o.runId} · ${o.since} 부터` : '주인 정보 없음'
+  return o ? `${o.by} pid ${o.pid}, 실행 ${o.runId}, ${o.since} 부터` : '주인 정보 없음'
 }
 
 /**
@@ -135,7 +135,7 @@ export async function acquireGlobalLock(opts: {
     const waited = Date.now() - started
     if (waited > waitMs) {
       throw new Error(
-        `전역 시험 잠금을 ${Math.round(waitMs / 1000)}초 안에 얻지 못했습니다 — ${describeOwner(owner)}\n` +
+        `전역 시험 잠금을 ${Math.round(waitMs / 1000)}초 안에 얻지 못했습니다. ${describeOwner(owner)}\n` +
           `  다른 실행이 같은 스택에서 전역 시험을 돌리는 중입니다. 잠금 폴더: ${dir}`,
       )
     }

@@ -31,12 +31,12 @@ export type RawGet = (url: string, headers: Record<string, string>, timeoutMs: n
 export function refusal(status: number, headers: RawReply['headers']): string {
   // GitHub 은 호출 한도를 넘으면 403 을 준다 — «권한이 없다» 로 읽히면 토큰을 다시 만들게 된다
   if ((status === 403 || status === 429) && (headers['x-ratelimit-remaining'] === '0' || status === 429)) {
-    return '저장소 호스트의 호출 한도를 넘었습니다 — 조금 뒤에 다시 맞춥니다.'
+    return '저장소 호스트의 호출 한도를 넘었습니다. 조금 뒤에 다시 맞춥니다.'
   }
-  if (status === 401) return '저장소가 토큰을 받아 주지 않았습니다(401) — 토큰을 확인하세요.'
-  if (status === 403) return '저장소가 읽기를 거절했습니다(403) — 토큰에 이 저장소를 읽을 권한이 있는지 확인하세요.'
-  if (status === 404) return '저장소를 찾지 못했습니다(404) — 이름과 토큰의 범위를 확인하세요.'
-  if (status >= 300 && status < 400) return `저장소가 다른 주소로 넘겼습니다(${status}) — 주소를 확인하세요.`
+  if (status === 401) return '저장소가 토큰을 받아 주지 않았습니다(401): 토큰을 확인하세요.'
+  if (status === 403) return '저장소가 읽기를 거절했습니다(403): 토큰에 이 저장소를 읽을 권한이 있는지 확인하세요.'
+  if (status === 404) return '저장소를 찾지 못했습니다(404): 이름과 토큰의 범위를 확인하세요.'
+  if (status >= 300 && status < 400) return `저장소가 다른 주소로 넘겼습니다(${status}): 주소를 확인하세요.`
   return `저장소가 요청을 처리하지 못했습니다(${status}).`
 }
 
@@ -60,7 +60,7 @@ export function hostHttp(baseUrl: string, headers: Record<string, string>, timeo
       try {
         return JSON.parse(reply.body) as unknown
       } catch {
-        throw new RepoHostError('저장소의 답을 읽지 못했습니다 — 주소가 API 를 가리키는지 확인하세요.', reply.status)
+        throw new RepoHostError('저장소의 답을 읽지 못했습니다. 주소가 API 를 가리키는지 확인하세요.', reply.status)
       }
     },
   }

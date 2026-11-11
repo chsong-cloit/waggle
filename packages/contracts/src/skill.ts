@@ -22,7 +22,7 @@ export const SKILL_NAME_PATTERN = /^[^\s/][^\n/]{0,63}$/
 export const SkillName = z
   .string()
   .trim()
-  .regex(SKILL_NAME_PATTERN, '이름은 64자 이하로, 줄바꿈·빗금 없이 적습니다.')
+  .regex(SKILL_NAME_PATTERN, '이름은 64자 이하로, 줄바꿈, 빗금 없이 적습니다.')
 
 /** 설명 — 가져오기도 같은 길이에서 자른다. */
 const Descript = z.string().max(1_024)

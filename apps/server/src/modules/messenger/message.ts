@@ -68,7 +68,7 @@ export function lineOf(n: IssueNews): Line {
   const parts: string[] = []
   if (n.kind !== 'issue.created' && n.to) parts.push(n.from ? `${n.from} → ${n.to}` : n.to)
   if (n.assignee) parts.push(`담당 ${n.assignee}`)
-  return { head, subject: `${n.key} ${clip(n.title, 140)}`, tail: parts.join(' · '), url: n.url }
+  return { head, subject: `${n.key} ${clip(n.title, 140)}`, tail: parts.join(', '), url: n.url }
 }
 
 /** Slack 의 글자 규칙 — `&` `<` `>` 를 그대로 두면 링크·멘션으로 읽힌다. */
@@ -76,15 +76,15 @@ const slackEscape = (text: string): string => text.replace(/&/g, '&amp;').replac
 
 export function slackBody(line: Line): { text: string } {
   const subject = line.url ? `<${line.url}|${slackEscape(line.subject)}>` : slackEscape(line.subject)
-  return { text: `*${slackEscape(line.head)}* ${subject}${line.tail ? ` — ${slackEscape(line.tail)}` : ''}` }
+  return { text: `*${slackEscape(line.head)}* ${subject}${line.tail ? ` (${slackEscape(line.tail)})` : ''}` }
 }
 
 export function teamsBody(line: Line): Record<string, unknown> {
-  const plain = `${line.head} — ${line.subject}${line.tail ? ` — ${line.tail}` : ''}`
+  const plain = `${line.head} ${line.subject}${line.tail ? ` (${line.tail})` : ''}`
   return {
     type: 'message',
     // 옛 커넥터가 읽는 자리
-    text: line.url ? `**${line.head}** [${line.subject}](${line.url})${line.tail ? ` — ${line.tail}` : ''}` : plain,
+    text: line.url ? `**${line.head}** [${line.subject}](${line.url})${line.tail ? ` (${line.tail})` : ''}` : plain,
     attachments: [{
       contentType: 'application/vnd.microsoft.card.adaptive',
       content: {

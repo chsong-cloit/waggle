@@ -128,8 +128,8 @@ export function parseHooks(text: string): { hooks: HookSpec[]; error: string | n
         })
       }
     }
-    return { hooks: out, error: dropped > 0 ? `훅 ${dropped}개가 «command» 가 없어 무시됐습니다.` : null }
+    return { hooks: out, error: dropped > 0 ? `훅 ${dropped}개가 'command'가 없어 무시됐습니다.` : null }
   } catch (e) {
-    return { hooks: [], error: `훅 파일을 읽지 못했습니다 — ${e instanceof Error ? e.message : '형식 오류'}` }
+    return { hooks: [], error: `훅 파일을 읽지 못했습니다. ${e instanceof Error ? e.message : '형식 오류'}` }
   }
 }

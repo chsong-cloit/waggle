@@ -26,7 +26,7 @@ const RUN = '실행'
 const DONT_RUN = '실행하지 않기'
 
 const REFUSED = '사람이 이 컴퓨터에서 실행을 거절했습니다.'
-const NO_WINDOW = '물어볼 앱 창이 없어 실행하지 않았습니다 — 앱 창을 연 뒤 다시 시도해 주세요.'
+const NO_WINDOW = '물어볼 앱 창이 없어 실행하지 않았습니다. 앱 창을 연 뒤 다시 시도해 주세요.'
 
 /**
  * 한 호출이 사람의 답을 기다리는 상한. 서버는 브로커 호출 하나를 150초 기다리고, 그 안에
@@ -81,7 +81,7 @@ export async function confirmLaunch(command: string, args: readonly string[]): P
   if (verdict === 'run') return
   if (verdict === 'refused') throw new Error(REFUSED)
   if (verdict === 'no-window') throw new Error(NO_WINDOW)
-  throw new Error(`사람의 확인을 ${WAIT_MS / 1000}초 동안 기다렸지만 답이 없어 실행하지 않았습니다 — 앱 창의 확인 창에 답한 뒤 다시 시도해 주세요.`)
+  throw new Error(`사람의 확인을 ${WAIT_MS / 1000}초 동안 기다렸지만 답이 없어 실행하지 않았습니다. 앱 창의 확인 창에 답한 뒤 다시 시도해 주세요.`)
 }
 
 /* ── 대화상자 ───────────────────────────────────────────── */

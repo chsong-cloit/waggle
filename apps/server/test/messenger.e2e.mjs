@@ -69,12 +69,12 @@ try {
   check(
     made.status === 201 && made.body?.provider === 'slack' && made.body?.enabled === true
       && JSON.stringify(made.body.events) === JSON.stringify(['issue.created', 'issue.done']),
-    '팀장이 채팅방을 건다 — 겹쳐 고른 일은 하나로',
+    '팀장이 채팅방을 건다. 겹쳐 고른 일은 하나로',
     `받은 것: ${made.status} ${made.text?.slice(0, 200)}`,
   )
   check(
     made.body?.urlHint?.endsWith('/****9876') && !JSON.stringify(made.body).includes('secret-tail') && !('url' in (made.body ?? {})),
-    '주소는 다시 내려오지 않는다 — 호스트와 끝 네 글자만',
+    '주소는 다시 내려오지 않는다. 호스트와 끝 네 글자만',
     `받은 것: ${JSON.stringify(made.body)?.slice(0, 200)}`,
   )
   const listed = (await call(tokens.lead, 'GET', base)).body ?? []
@@ -82,20 +82,20 @@ try {
 
   const byMember = await call(tokens.member, 'POST', base, { provider: 'slack', name: 'x', url: `${roomBase}/x`, events: [] })
   const memberList = await call(tokens.member, 'GET', base)
-  check(byMember.status === 403 && memberList.status === 403, '팀원은 걸지도 보지도 못한다', `받은 것: ${byMember.status} · ${memberList.status}`)
+  check(byMember.status === 403 && memberList.status === 403, '팀원은 걸지도 보지도 못한다', `받은 것: ${byMember.status}, ${memberList.status}`)
 
   const loop = await call(tokens.lead, 'POST', base, { provider: 'slack', name: '자기 자신', url: 'http://localhost:3000/hook', events: [] })
   const meta = await call(tokens.lead, 'POST', base, { provider: 'slack', name: '메타데이터', url: 'http://169.254.169.254/latest', events: [] })
-  check(loop.status === 422 && meta.status === 422 && String(loop.body?.detail).includes('보내지 않습니다'), '서버 자신 · 클라우드 메타데이터 주소로는 걸지 못한다', `받은 것: ${loop.status} · ${meta.status} ${loop.text?.slice(0, 120)}`)
+  check(loop.status === 422 && meta.status === 422 && String(loop.body?.detail).includes('보내지 않습니다'), '서버 자신, 클라우드 메타데이터 주소로는 걸지 못한다', `받은 것: ${loop.status}, ${meta.status} ${loop.text?.slice(0, 120)}`)
   const junk = await call(tokens.lead, 'POST', base, { provider: 'kakao', name: 'x', url: `${roomBase}/x`, events: [] })
   const badEvent = await call(tokens.lead, 'POST', base, { provider: 'slack', name: 'x', url: `${roomBase}/x`, events: ['doc.published'] })
-  check(junk.status === 400 && badEvent.status === 400, '모르는 메신저 · 모르는 일은 400', `받은 것: ${junk.status} · ${badEvent.status}`)
+  check(junk.status === 400 && badEvent.status === 400, '모르는 메신저, 모르는 일은 400', `받은 것: ${junk.status}, ${badEvent.status}`)
 
   const connLog = (await audit('messenger.connected')).filter((e) => e.targetId === made.body?.id)
   check(
     connLog.length === 1 && connLog[0].detail?.name === `#dev-${tag}` && typeof connLog[0].detail?.host === 'string'
       && !JSON.stringify(connLog[0]).includes('secret-tail'),
-    '건 것이 기록에 남는다 — 어느 호스트인지만. 주소는 싣지 않는다',
+    '건 것이 기록에 남는다. 어느 호스트인지만. 주소는 싣지 않는다',
     JSON.stringify(connLog).slice(0, 240),
   )
 
@@ -109,7 +109,7 @@ try {
 
   const down = await call(tokens.lead, 'POST', base, { provider: 'slack', name: `#down-${tag}`, url: `${roomBase}/down/${tag}`, events: [] })
   const failed = await call(tokens.lead, 'POST', `/api/messenger-channels/${down.body?.id}/test`, {})
-  check(failed.body?.ok === false && String(failed.body?.message).includes('찾지 못했습니다') && !String(failed.body?.message).includes(roomBase), '채팅방이 받지 않으면 사유를 말한다 — 주소는 싣지 않는다', `받은 것: ${failed.text?.slice(0, 200)}`)
+  check(failed.body?.ok === false && String(failed.body?.message).includes('찾지 못했습니다') && !String(failed.body?.message).includes(roomBase), '채팅방이 받지 않으면 사유를 말한다. 주소는 싣지 않는다', `받은 것: ${failed.text?.slice(0, 200)}`)
   const downRow = ((await call(tokens.lead, 'GET', base)).body ?? []).find((c) => c.id === down.body?.id)
   check(typeof downRow?.lastError === 'string' && downRow.lastOkAt === null, '못 보낸 사유가 줄에 남는다', JSON.stringify(downRow)?.slice(0, 200))
   await call(tokens.lead, 'DELETE', `/api/messenger-channels/${down.body?.id}`)
@@ -118,14 +118,14 @@ try {
 
   const teamsPath = `/teams/${tag}/hook`
   const teams = await call(tokens.lead, 'POST', base, { provider: 'teams', name: `개발 ${tag}`, url: `${roomBase}${teamsPath}`, events: ['issue.transitioned'] })
-  check(teams.status === 201, 'Teams 채팅방을 하나 더 건다 — 상태 이동만 받는다', `받은 것: ${teams.status} ${teams.text?.slice(0, 160)}`)
+  check(teams.status === 201, 'Teams 채팅방을 하나 더 건다. 상태 이동만 받는다', `받은 것: ${teams.status} ${teams.text?.slice(0, 160)}`)
 
   const secret = `바깥에나가면안되는설명${tag}`
   const issue = (await call(tokens.member, 'POST', '/api/issues', { type: 'task', title: `채팅방 소식 ${tag} <b>&`, description: secret })).body
   const created = await waitFor(slackPath, (g) => String(g.body?.text).includes(issue.key))
   check(
     !!created && created.body.text.startsWith('*새 이슈* ') && created.body.text.includes(`채팅방 소식 ${tag} &lt;b&gt;&amp;`),
-    '이슈가 생기면 Slack 방에 «새 이슈» 한 줄이 올라간다 — 꺾쇠와 & 는 바꿔 적는다',
+    `이슈가 생기면 Slack 방에 '새 이슈' 한 줄이 올라간다. 꺾쇠와 & 는 바꿔 적는다`,
     `받은 것: ${JSON.stringify(created?.body)}`,
   )
 
@@ -139,12 +139,12 @@ try {
     return call(tokens.member, 'POST', `/api/issues/${issue.id}/transition`, { to, version: now?.version })
   }
   const m1 = await move(doing.id)
-  check(m1.status === 200 || m1.status === 201, '이슈를 «진행 중» 범주로 옮긴다', `받은 것: ${m1.status} ${m1.text?.slice(0, 160)}`)
+  check(m1.status === 200 || m1.status === 201, `이슈를 '진행 중' 범주로 옮긴다`, `받은 것: ${m1.status} ${m1.text?.slice(0, 160)}`)
   const moved = await waitFor(teamsPath, (g) => JSON.stringify(g.body).includes(issue.key))
   const card = moved?.body?.attachments?.[0]?.content
   check(
     moved?.body?.type === 'message' && card?.type === 'AdaptiveCard' && card.body?.[0]?.text === '상태 이동' && String(card.body?.[2]?.text).includes(`→ ${doing.name}`),
-    '옮겨지면 Teams 방에 카드가 올라간다 — 어디서 어디로',
+    '옮겨지면 Teams 방에 카드가 올라간다. 어디서 어디로',
     `받은 것: ${JSON.stringify(moved?.body)?.slice(0, 300)}`,
   )
 
@@ -154,17 +154,17 @@ try {
     // 완료 조건 검증이 걸린 프로젝트 — 조건이 없는 이슈라 그대로 지나야 하지만, 막히면 사유를 보인다
     console.log(`       (완료로 옮기지 못함: ${m2.text?.slice(0, 160)})`)
   }
-  check(m2.status === 200 || m2.status === 201, '이슈를 «완료» 범주로 옮긴다', `받은 것: ${m2.status} ${m2.text?.slice(0, 200)}`)
+  check(m2.status === 200 || m2.status === 201, `이슈를 '완료' 범주로 옮긴다`, `받은 것: ${m2.status} ${m2.text?.slice(0, 200)}`)
   const finished = await waitFor(slackPath, (g) => String(g.body?.text).startsWith('*완료* ') && g.body.text.includes(issue.key))
-  check(!!finished && finished.body.text.includes(`→ ${doneStatus.name}`), '완료되면 Slack 방에 «완료» 한 줄이 올라간다', `받은 것: ${JSON.stringify(finished?.body)}`)
+  check(!!finished && finished.body.text.includes(`→ ${doneStatus.name}`), `완료되면 Slack 방에 '완료' 한 줄이 올라간다`, `받은 것: ${JSON.stringify(finished?.body)}`)
   await waitFor(teamsPath, (g) => JSON.stringify(g.body).includes(`→ ${doneStatus.name}`))
   await new Promise((r) => setTimeout(r, 1500))
   const slackLines = at(slackPath).filter((g) => String(g.body?.text).includes(issue.key)).map((g) => g.body.text.split(' ')[0])
-  check(JSON.stringify(slackLines) === JSON.stringify(['*새', '*완료*']), 'Slack 방에는 고른 일만 — «진행 중» 으로 옮긴 것은 오지 않았다', `받은 것: ${JSON.stringify(slackLines)}`)
+  check(JSON.stringify(slackLines) === JSON.stringify(['*새', '*완료*']), `Slack 방에는 고른 일만: '진행 중'으로 옮긴 것은 오지 않았다`, `받은 것: ${JSON.stringify(slackLines)}`)
   const teamsLines = at(teamsPath).filter((g) => JSON.stringify(g.body).includes(issue.key))
-  check(teamsLines.length === 2 && teamsLines.every((g) => g.body.attachments[0].content.body[0].text === '상태 이동'), 'Teams 방에는 상태 이동 두 줄 — «새 이슈» 는 오지 않았다', `받은 것: ${teamsLines.length}`)
+  check(teamsLines.length === 2 && teamsLines.every((g) => g.body.attachments[0].content.body[0].text === '상태 이동'), `Teams 방에는 상태 이동 두 줄: '새 이슈'는 오지 않았다`, `받은 것: ${teamsLines.length}`)
   check(!!sub?.key && !got.some((g) => JSON.stringify(g.body).includes(`조각 ${tag}`)), '하위태스크는 올리지 않는다', `받은 것: ${JSON.stringify(sub)?.slice(0, 160)}`)
-  check(!got.some((g) => JSON.stringify(g.body).includes(secret)), '이슈의 설명은 나가지 않는다 — 키 · 제목 · 상태뿐이다')
+  check(!got.some((g) => JSON.stringify(g.body).includes(secret)), '이슈의 설명은 나가지 않는다. 키, 제목, 상태뿐이다')
   check(!got.some((g) => /https?:\/\/[^"]*#\/issue/.test(JSON.stringify(g.body))), '서버가 자기 주소를 모르면(APP_URL 없음) 링크 없이 글자만 나간다')
 
   // 꺼 둔 방에는 가지 않는다
@@ -174,7 +174,7 @@ try {
   await new Promise((r) => setTimeout(r, 2500))
   check(!at(slackPath).some((g) => String(g.body?.text).includes(quiet.key)), '꺼 둔 방에는 소식이 가지 않는다')
   const updLog = (await audit('messenger.updated')).filter((e) => e.targetId === made.body?.id)
-  check(updLog.length === 1 && JSON.stringify(updLog[0].detail?.changed) === JSON.stringify(['enabled']), '켜고 끈 것이 기록에 남는다 — 무엇을 바꿨는지와 함께', JSON.stringify(updLog).slice(0, 200))
+  check(updLog.length === 1 && JSON.stringify(updLog[0].detail?.changed) === JSON.stringify(['enabled']), '켜고 끈 것이 기록에 남는다. 무엇을 바꿨는지와 함께', JSON.stringify(updLog).slice(0, 200))
 
   const gone = await call(tokens.lead, 'DELETE', `/api/messenger-channels/${made.body?.id}`)
   await call(tokens.lead, 'DELETE', `/api/messenger-channels/${teams.body?.id}`)

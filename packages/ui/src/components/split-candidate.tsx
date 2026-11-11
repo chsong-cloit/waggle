@@ -70,14 +70,14 @@ export function CandidateCard({
           aria-label={`후보 ${index + 1} 크기`}
           className="flex-none rounded-md border border-border bg-inset px-1.5 py-1 text-label text-foreground"
         >
-          <option value="">크기 —</option>
+          <option value="">크기 -</option>
           {SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
       </div>
 
       {dup && (
         <p className="m-0 mt-1.5 flex items-center gap-1 text-label text-warning">
-          <Icon paths={icons.warning} size={12} /><span>이미 있음</span><span aria-hidden="true">·</span>
+          <Icon paths={icons.warning} size={12} /><span>이미 있음</span><span aria-hidden="true">:</span>
           <a href={`#/issue?key=${encodeURIComponent(dup)}`} className="font-mono text-mono-sm underline">{dup}</a>
         </p>
       )}
@@ -112,7 +112,7 @@ export function CandidateCard({
             className="rounded-sm border border-line bg-panel px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground"
           >
             {/* 서버가 사람 말로 된 이름을 같이 준다. ULID 는 마지막 수단이다 — 읽을 수 없다. */}
-            근거 · {g.label ?? (g.kind === 'user_input' ? '내가 적은 내용' : g.kind === 'issue' ? '이 이슈' : g.refId)}
+            근거: {g.label ?? (g.kind === 'user_input' ? '내가 적은 내용' : g.kind === 'issue' ? '이 이슈' : g.refId)}
           </button>
         ))}
       </div>

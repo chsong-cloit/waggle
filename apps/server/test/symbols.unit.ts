@@ -51,7 +51,7 @@ const msg = "callThis 도 문자열이라 안 된다"
 realCall(1)
 `)
   assert.ok(u.has('realCall'), '진짜 호출은 센다')
-  assert.ok(!u.has('callThis'), '주석·문자열은 안 센다')
+  assert.ok(!u.has('callThis'), '주석, 문자열은 안 센다')
 })
 
 test('테스트 파일과 건너뛸 경로를 가른다', () => {
@@ -72,7 +72,7 @@ test('많이 불리는 쪽이 위로 온다 — 개수만 세는 게 아니다',
     ['leaf.ts', new Set<string>()],
   ])
   const ranked = rankFiles(edges)
-  assert.equal(ranked[0].path, 'core.ts', '가장 많이·높은 곳에서 불린다')
+  assert.equal(ranked[0].path, 'core.ts', '가장 많이, 높은 곳에서 불린다')
   assert.ok(
     ranked.findIndex((r) => r.path === 'hub.ts') < ranked.findIndex((r) => r.path === 'leaf.ts'),
     '불리는 것이 안 불리는 것보다 위다',

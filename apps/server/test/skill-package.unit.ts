@@ -46,8 +46,8 @@ test('BMAD 네 모듈이 전부 실려 있고, 본문과 딸린 파일이 함께
 
   for (const s of bmad) {
     assert.ok(s.name.startsWith('bmad-'), s.name)
-    assert.ok(s.descript.length > 0, `${s.name} — 설명이 없으면 목록에서 무엇인지 모른다`)
-    assert.ok(s.body.length > 200, `${s.name} — 본문이 비었다`)
+    assert.ok(s.descript.length > 0, `${s.name}: 설명이 없으면 목록에서 무엇인지 모른다`)
+    assert.ok(s.body.length > 200, `${s.name}: 본문이 비었다`)
   }
 
   // 본문이 부르는 파일이 실제로 딸려 있는가 — 한 장씩 짚어 본다

@@ -30,7 +30,7 @@ export function originGroup(origin: string | null | undefined): OriginGroup {
   if (bmad) {
     return {
       key: `bmad/${bmad[1]}`,
-      label: `BMAD · ${BMAD_MODULE[bmad[1]] ?? bmad[1]}`,
+      label: `BMAD ${BMAD_MODULE[bmad[1]] ?? bmad[1]}`,
       version: bmad[2] ?? null,
       order: 2,
     }

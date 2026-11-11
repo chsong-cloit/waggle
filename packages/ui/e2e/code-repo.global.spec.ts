@@ -118,11 +118,11 @@ test.describe('코드 저장소 — 연결', () => {
     await page.getByLabel('저장소', { exact: true }).fill('슬래시없음')
     await page.getByLabel('읽기 토큰', { exact: true }).fill('nope')
     await page.getByRole('button', { name: '연결', exact: true }).click()
-    await expect(page.getByRole('alert').filter({ hasText: '저장소는 «조직/저장소» 모양으로 적습니다.' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: `저장소는 '조직/저장소' 모양으로 적습니다.` })).toBeVisible()
 
     await page.getByLabel('저장소', { exact: true }).fill(s.repo)
     await page.getByRole('button', { name: '연결', exact: true }).click()
-    await expectAnnounced(page, /저장소가 토큰을 받아 주지 않았습니다\(401\) — 토큰을 확인하세요\./)
+    await expectAnnounced(page, /저장소가 토큰을 받아 주지 않았습니다\(401\): 토큰을 확인하세요\./)
     // 고칠 칸이 그대로 있다 — 적은 값도
     await expect(page.getByLabel('저장소', { exact: true })).toHaveValue(s.repo)
     await expect(page.getByLabel('읽기 토큰', { exact: true })).toHaveValue('nope')
@@ -146,7 +146,7 @@ test.describe('코드 저장소 — 연결', () => {
     await page.keyboard.type(s.token)
     await page.keyboard.press('Enter')
 
-    await expectAnnounced(page, `«${s.repo}» 를 연결했습니다.`)
+    await expectAnnounced(page, `'${s.repo}'를 연결했습니다.`)
     const line = row(page, s.repo)
     await expect(line).toContainText('GitHub')
     await expect(line).toContainText('기본 브랜치 main')
@@ -174,7 +174,7 @@ test.describe('코드 저장소 — 연결', () => {
     const line = row(page, s.repo)
 
     await line.getByRole('button', { name: '연결 확인', exact: true }).click()
-    await expectAnnounced(page, `연결을 확인했습니다 — ${s.repo} · 기본 브랜치 main`)
+    await expectAnnounced(page, `연결을 확인했습니다. ${s.repo}, 기본 브랜치 main`)
 
     await line.getByRole('button', { name: '비밀 값 새로 받기', exact: true }).click()
     await expectAnnounced(page, '비밀 값을 새로 만들었습니다.')
@@ -212,7 +212,7 @@ test.describe('코드 저장소 — 맞추기 · 옮길 상태', () => {
     // 호스트가 토큰을 거절하기 시작한다
     fake.token = `rotated-${tag}`
     await line.getByRole('button', { name: '지금 맞추기', exact: true }).click()
-    await expect(line).toContainText('저장소가 토큰을 받아 주지 않았습니다(401) — 토큰을 확인하세요.', { timeout: 30_000 })
+    await expect(line).toContainText('저장소가 토큰을 받아 주지 않았습니다(401): 토큰을 확인하세요.', { timeout: 30_000 })
     await line.getByRole('button', { name: '연결 확인', exact: true }).click()
     await expect(page.getByRole('alert').filter({ hasText: /토큰을 확인하세요/ })).toBeVisible()
   })
@@ -287,7 +287,7 @@ test.describe('코드 저장소 — 이슈 한 장의 «개발» 절', () => {
     await expect(nav(page).getByRole('button', { name: /^개발/ })).toContainText('3')
 
     // PR 이 열렸으니 이슈가 «진행 중» 범주로 갔고, 활동에는 «코드 저장소» 가 옮긴 것으로 남는다(R-136)
-    await expect(page.locator('[data-section="activity"]')).toContainText('코드 저장소 · PR #41')
+    await expect(page.locator('[data-section="activity"]')).toContainText('코드 저장소, PR #41')
   })
 
   test('«연결 끊기» — 그 줄이 사라지고 같은 사건이 다시 와도 붙지 않는다. 못 옮긴 사유가 그 줄에 뜬다 (R-135 · R-136)', async ({ page, api, tag }) => {
@@ -304,7 +304,7 @@ test.describe('코드 저장소 — 이슈 한 장의 «개발» 절', () => {
     await open(page, it.key)
     const merged = dev(page).getByRole('listitem').filter({ hasText: 'PR #51' })
     await expect(merged).toContainText('머지됨')
-    await expect(merged).toContainText('옮기지 못했습니다 — 같은 이슈의 다른 PR 이 아직 열려 있습니다.')
+    await expect(merged).toContainText('옮기지 못했습니다. 같은 이슈의 다른 PR 이 아직 열려 있습니다.')
 
     // 줄마다 이름이 다른 단추 — 키보드로 누른다
     await dev(page).getByRole('button', { name: 'PR #52 연결 끊기', exact: true }).focus()
@@ -349,7 +349,7 @@ test.describe('코드 저장소 — 팀 문서에 비춰 보기', () => {
     await expect(result).toContainText('assets/logo.png')
 
     // 지적마다 근거 — 누르면 그때 원문이 펴진다
-    const chip = result.getByRole('button', { name: /^근거 · / }).first()
+    const chip = result.getByRole('button', { name: /^근거: / }).first()
     await expect(chip).toHaveAttribute('aria-expanded', 'false')
     await chip.focus()
     await page.keyboard.press('Enter')
@@ -399,9 +399,9 @@ test.describe('코드 저장소 — 코드에 묻기', () => {
     await page.keyboard.press('Enter')
 
     await paneToggle(page, '진행').click()
-    await expect(pane(page, '진행')).toContainText('저장소 코드 1곳 — «refundAmount» 로 찾음', { timeout: 30_000 })
+    await expect(pane(page, '진행')).toContainText(`저장소 코드 1곳: 'refundAmount'로 찾음`, { timeout: 30_000 })
     // 답 아래 근거 — 그때 읽은 코드가 인용문으로 선다
-    await expect(page.getByText(/근거 · export function refundAmount/).first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/근거: export function refundAmount/).first()).toBeVisible({ timeout: 30_000 })
   })
 
   test('코드 저장소가 연결돼 있지 않으면 «맥락» 판에 그 절이 없다 (§5 · A-17)', async ({ page, api, tag }) => {
@@ -411,7 +411,7 @@ test.describe('코드 저장소 — 코드에 묻기', () => {
     const session = await api.lead.createDocSession({ epicId: epic.id, title: `연결 없음 ${tag}` })
     await openSession(page, 'doc-session', session.id, session.title)
     await paneToggle(page, '맥락').click()
-    await expect(pane(page, '맥락').getByText('올리면 «정리해 줘» 라고 시킬 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(pane(page, '맥락').getByText(`올리면 '정리해 줘'라고 시킬 수 있습니다.`, { exact: true })).toBeVisible()
     await expect(pane(page, '맥락').getByRole('checkbox', { name: '코드 저장소도 읽기' })).toHaveCount(0)
   })
 })
@@ -435,7 +435,7 @@ test.describe('코드 저장소 — 문서 낡음 감지', () => {
 
     // 홈 — 문서를 올린 사람의 «나를 기다리는 것» 에 «변경 확인» 한 줄
     await gotoSurface(page, 'today')
-    const waiting = page.locator('[data-waiting-row]').filter({ hasText: `«환불 규칙 ${tag}» 이 가리키는 코드가 바뀌었습니다` })
+    const waiting = page.locator('[data-waiting-row]').filter({ hasText: `'환불 규칙 ${tag}'이 가리키는 코드가 바뀌었습니다` })
     await expect(waiting).toBeVisible()
     await expect(waiting).toContainText('변경 확인')
 
@@ -476,14 +476,14 @@ test.describe('코드 저장소 — 해제', () => {
     await openTab(page)
     const line = row(page, s.repo)
     await line.getByRole('button', { name: '연결 해제', exact: true }).click()
-    await expect(line).toContainText('연결을 해제하면 이슈에 붙어 있던 브랜치·커밋·PR 도 사라집니다.')
+    await expect(line).toContainText('연결을 해제하면 이슈에 붙어 있던 브랜치, 커밋, PR 도 사라집니다.')
     // «취소» 는 아무것도 하지 않는다
     await line.getByRole('button', { name: '취소', exact: true }).click()
     await expect(line).toBeVisible()
 
     await line.getByRole('button', { name: '연결 해제', exact: true }).click()
     await line.getByRole('button', { name: '해제', exact: true }).click()
-    await expectAnnounced(page, `«${s.repo}» 연결을 해제했습니다.`)
+    await expectAnnounced(page, `'${s.repo}' 연결을 해제했습니다.`)
     await expect(row(page, s.repo)).toHaveCount(0)
     await expect(page.getByText('연결된 저장소가 없습니다.', { exact: true })).toBeVisible()
 

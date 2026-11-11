@@ -25,7 +25,7 @@ export class AuditService extends AuditLog {
   constructor(prisma: PrismaService) {
     const logger = new Logger('audit')
     super(prisma, (cause) => {
-      logger.error(`감사 기록 실패 — 행위를 중단합니다: ${cause instanceof Error ? cause.message : String(cause)}`)
+      logger.error(`감사 기록 실패: 행위를 중단합니다: ${cause instanceof Error ? cause.message : String(cause)}`)
       return new InternalServerErrorException({ code: 'audit_failed', message: ERROR_MESSAGE.audit_failed })
     })
   }

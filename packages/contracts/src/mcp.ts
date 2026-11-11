@@ -24,7 +24,7 @@ export const McpServerName = z
   .trim()
   .min(1)
   .max(32)
-  .regex(/^[a-z0-9][a-z0-9_-]*$/, '영소문자·숫자로 시작하고 `-`·`_` 만 씁니다.')
+  .regex(/^[a-z0-9][a-z0-9_-]*$/, '영소문자, 숫자로 시작하고 `-`, `_` 만 씁니다.')
 
 export const McpTransport = z.enum(['http', 'stdio'])
 export type McpTransport = z.infer<typeof McpTransport>
@@ -119,14 +119,14 @@ export function isLinkLocalOrMetadata(host: string): boolean {
 
 /** 등록 화면이 받는 주소 — http·https 이고, 링크 로컬·메타데이터가 아닌 것. */
 function urlProblem(url: string): string | null {
-  if (!/^https?:\/\//i.test(url)) return 'http · https 주소만 받습니다.'
+  if (!/^https?:\/\//i.test(url)) return 'http, https 주소만 받습니다.'
   let host: string
   try {
     host = new URL(url).hostname
   } catch {
     return '주소를 읽지 못했습니다.'
   }
-  return isLinkLocalOrMetadata(host) ? '링크 로컬·클라우드 메타데이터 주소는 MCP 서버로 등록할 수 없습니다.' : null
+  return isLinkLocalOrMetadata(host) ? '링크 로컬, 클라우드 메타데이터 주소는 MCP 서버로 등록할 수 없습니다.' : null
 }
 
 const McpUrl = z.string().url().max(2_000)
@@ -162,7 +162,7 @@ export const McpServerInput = z
     } else {
       if (!v.command) ctx.addIssue({ code: 'custom', path: ['command'], message: '실행할 명령이 필요합니다.' })
       if (v.url) ctx.addIssue({ code: 'custom', path: ['url'], message: 'stdio 서버에는 주소를 적지 않습니다.' })
-      if (v.headers) ctx.addIssue({ code: 'custom', path: ['headers'], message: 'stdio 서버에는 헤더가 없습니다 — 환경값을 쓰세요.' })
+      if (v.headers) ctx.addIssue({ code: 'custom', path: ['headers'], message: 'stdio 서버에는 헤더가 없습니다. 환경값을 쓰세요.' })
     }
   })
 export type McpServerInput = z.infer<typeof McpServerInput>

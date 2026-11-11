@@ -60,7 +60,7 @@ export const check = (cond, m, detail) => (cond ? pass(m) : fail(m, detail))
 
 /** 스위트 끝에서 부른다 — 하나라도 틀렸으면 러너가 실패로 본다. */
 export function done(name) {
-  console.log(failures === 0 ? `\n${name} — 전부 통과` : `\n${name} — ${failures}건 실패`)
+  console.log(failures === 0 ? `\n${name}: 전부 통과` : `\n${name}: ${failures}건 실패`)
 }
 
 /**
@@ -76,7 +76,7 @@ export async function requireStack() {
     throw new Error(`health ${res.status}`)
   } catch (e) {
     console.error(
-      `\n스택에 닿지 못했습니다 (${API}) — ${e instanceof Error ? e.message : e}\n` +
+      `\n스택에 닿지 못했습니다 (${API}): ${e instanceof Error ? e.message : e}\n` +
         '  먼저 띄우세요:  pnpm e2e:up\n',
     )
     process.exit(1)

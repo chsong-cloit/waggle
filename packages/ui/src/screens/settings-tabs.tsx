@@ -273,7 +273,7 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
                   </td>
                   <td className="px-2 py-1.5 text-ink-secondary">{FIELD_KINDS.find((k) => k.id === f.kind)?.label ?? f.kind}</td>
                   <td className="px-2 py-1.5 text-ink-secondary">
-                    {f.appliesTo.length === 0 ? '전체' : f.appliesTo.map((k) => types.find((t) => t.key === k)?.name ?? k).join(' · ')}
+                    {f.appliesTo.length === 0 ? '전체' : f.appliesTo.map((k) => types.find((t) => t.key === k)?.name ?? k).join(', ')}
                   </td>
                   <td className="px-2 py-1.5">
                     <input
@@ -334,7 +334,7 @@ export function FieldsTab({ projectId, locked }: { projectId: string; locked: bo
               </label>
             )}
             <div>
-              <span className="block text-label text-ink-secondary">적용 타입 — 고르지 않으면 전체</span>
+              <span className="block text-label text-ink-secondary">적용 타입: 고르지 않으면 전체</span>
               <div className="mt-1 flex flex-wrap gap-2">
                 {types.map((t) => (
                   <label key={t.id} className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-body-sm text-foreground">
@@ -573,7 +573,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
                 min={1}
                 value={cfg.wipLimits[s.id] ?? ''}
                 disabled={locked}
-                placeholder="—"
+                placeholder="-"
                 onChange={(e) => setCfg({ ...cfg, wipLimits: { ...cfg.wipLimits, [s.id]: e.target.value ? Number(e.target.value) : 0 } })}
                 onBlur={() => {
                   const limits = { ...cfg.wipLimits }
@@ -621,11 +621,11 @@ const ROLES = [{ id: 'admin', label: '관리자' }, { id: 'lead', label: '팀장
  * 예전에는 이 화면만 역할 → 행위(점형)로 저장해서, 한 번 저장하면 `/me` 가 읽는 표가 통째로 어긋났다.
  */
 const ACTIONS: ReadonlyArray<{ keys: readonly PermissionAction[]; label: string }> = [
-  { keys: ['issue_create', 'issue_edit'], label: '이슈 생성 · 편집' },
+  { keys: ['issue_create', 'issue_edit'], label: '이슈 생성, 편집' },
   { keys: ['issue_delete'], label: '이슈 삭제' },
   { keys: ['issue_transition'], label: '상태 전이' },
   { keys: ['comment_create'], label: '코멘트' },
-  { keys: ['sprint_manage'], label: '스프린트 생성 · 닫기' },
+  { keys: ['sprint_manage'], label: '스프린트 생성, 닫기' },
   { keys: ['workflow_edit'], label: '프로젝트 설정 변경' },
   { keys: ['doc_approve'], label: '팀 문서 승격 승인' },
 ]
@@ -690,7 +690,7 @@ export function PermissionsTab({ projectId, locked }: { projectId: string; locke
                         checked={has(r.id, a.keys)}
                         disabled={locked}
                         onChange={() => void toggle(r.id, a.keys)}
-                        aria-label={`${r.label} — ${a.label}`}
+                        aria-label={`${r.label}: ${a.label}`}
                       />
                     )}
                 </td>
@@ -731,7 +731,7 @@ const NOTI_LABEL: Record<NotificationEvent, string> = {
   'issue.due': '마감 임박',
   'doc.promotion_requested': '문서 승격 요청',
   'doc.promoted': '문서 승격 결과',
-  'run.finished': '실행 완료 · 되묻기',
+  'run.finished': '실행 완료, 되묻기',
 }
 const NOTI_EVENTS = NOTIFICATION_EVENTS.map((id) => ({ id, label: NOTI_LABEL[id] }))
 
@@ -785,7 +785,7 @@ export function NotificationsTab({ projectId, locked }: { projectId: string; loc
                     checked={(routes[e.id] ?? []).includes(r.id)}
                     disabled={locked}
                     onChange={() => void toggle(e.id, r.id)}
-                    aria-label={`${e.label} — ${r.label}`}
+                    aria-label={`${e.label}: ${r.label}`}
                   />
                 </td>
               ))}
@@ -794,7 +794,7 @@ export function NotificationsTab({ projectId, locked }: { projectId: string; loc
         </tbody>
       </table>
       <p className="m-0 text-body-sm text-ink-secondary">
-        여기서 정한 것이 «나를 기다리는 것»에 뜹니다.
+        여기서 정한 것이 '나를 기다리는 것'에 뜹니다.
       </p>
     </div>
   )
@@ -842,9 +842,9 @@ function summarize(detail: unknown): string {
   const d = (detail ?? {}) as Record<string, unknown>
   if (typeof d.error === 'string') return d.error
   if (typeof d.note === 'string') return d.note
-  if (typeof d.skipped === 'string') return `건너뜀 — ${d.skipped}`
-  if (Array.isArray(d.applied)) return d.applied.length > 0 ? d.applied.join(' · ') : '바꾼 것 없음'
-  return '—'
+  if (typeof d.skipped === 'string') return `건너뜀: ${d.skipped}`
+  if (Array.isArray(d.applied)) return d.applied.length > 0 ? d.applied.join(', ') : '바꾼 것 없음'
+  return '-'
 }
 
 /**
@@ -918,7 +918,7 @@ function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel:
               {RULE_FIELDS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
             </select>
             <label htmlFor="rule-value" className="text-label text-ink-secondary">어떤 값</label>
-            <input id="rule-value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="비우면 «없음» 으로 둡니다"
+            <input id="rule-value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="비우면 '없음'으로 둡니다"
               className="rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground" />
           </>
         ) : (
@@ -932,7 +932,7 @@ function NewRule({ projectId, onCancel, onDone }: { projectId: string; onCancel:
       </div>
 
       <p className="m-0 mt-2 text-label text-ink-secondary">
-        꺼진 채로 만들어집니다. «시험 실행»으로 영향을 본 뒤 켜세요.
+        꺼진 채로 만들어집니다. '시험 실행'으로 영향을 본 뒤 켜세요.
       </p>
     </div>
   )
@@ -1054,7 +1054,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
       {history && (
         <div className="rounded-md border border-line bg-panel p-2.5">
           <div className="flex items-center gap-2">
-            <span className="text-body-sm font-semibold text-foreground">규칙 «{history.rule.name}» — 실행 이력</span>
+            <span className="text-body-sm font-semibold text-foreground">규칙 '{history.rule.name}': 실행 이력</span>
             <div className="flex-1" />
             <button onClick={() => setHistory(null)} className={btnCls}>닫기</button>
           </div>
@@ -1095,7 +1095,7 @@ export function AutomationTab({ projectId, locked }: { projectId: string; locked
       {dry && (
         <div className="rounded-lg border border-dashed border-line-strong bg-inset p-3">
           <div className="flex items-center gap-2">
-            <span className="text-body-sm font-semibold text-foreground">규칙 «{dry.rule.name}» — 시험 실행 결과</span>
+            <span className="text-body-sm font-semibold text-foreground">규칙 '{dry.rule.name}': 시험 실행 결과</span>
             <span className="rounded-sm border border-line px-1.5 py-0.5 text-label text-ink-secondary">실제로 바꾸지 않음</span>
             <div className="flex-1" />
             <button onClick={() => setDry(null)} className={btnCls}>닫기</button>

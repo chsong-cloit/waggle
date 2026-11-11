@@ -46,7 +46,7 @@ async function assertNameFree(db: SkillDb, ownerId: string, name: string, except
     where: { ownerId, name, ...(exceptId ? { id: { not: exceptId } } : {}) },
     select: { id: true },
   })
-  if (there) throw new ConflictException({ code: 'conflict', message: `같은 이름의 스킬이 이미 있습니다 — ${name}` })
+  if (there) throw new ConflictException({ code: 'conflict', message: `같은 이름의 스킬이 이미 있습니다. ${name}` })
 }
 
 /**
@@ -485,7 +485,7 @@ export class SkillService {
       if (there) {
         const cur = there.versions[0]
         if (there.ownerId === null) {
-          action = 'skip'; note = '함께 실려 온 공통 스킬과 이름이 같습니다 — 덮을 수 없습니다.'
+          action = 'skip'; note = '함께 실려 온 공통 스킬과 이름이 같습니다. 덮을 수 없습니다.'
         } else if (there.ownerId !== userId) {
           action = 'skip'; note = '다른 사람이 배포한 공통 스킬과 이름이 같습니다.'
         } else if (req.onConflict === 'skip') {
@@ -498,11 +498,11 @@ export class SkillService {
         ) {
           action = 'skip'; note = '내용이 같습니다.'
         } else {
-          action = 'update'; note = `v${(cur?.seq ?? 0) + 1} 로 얹습니다 — 지난 판은 남습니다.`
+          action = 'update'; note = `v${(cur?.seq ?? 0) + 1} 로 얹습니다. 지난 판은 남습니다.`
         }
       } else if (req.scope === 'mine') {
         const common = await db.skill.count({ where: { name: s.name, published: true } })
-        if (common > 0) note = `공통 스킬에 같은 이름이 있습니다 — /${s.name} 으로 부르면 내 것이 불립니다.`
+        if (common > 0) note = `공통 스킬에 같은 이름이 있습니다. /${s.name} 으로 부르면 내 것이 불립니다.`
       }
 
       if (!write || action === 'skip') {
@@ -563,21 +563,21 @@ export class SkillService {
       if (!step.title) {
         errors.push({
           line,
-          message: `${line}단계 — 제목이 없습니다.`,
+          message: `${line}단계: 제목이 없습니다.`,
           why: '실행 이력에서 어느 단계가 돌았는지 가리킬 이름이 없습니다.',
         })
       }
       if (isEmpty(step.grounds)) {
         errors.push({
           line,
-          message: `${line}단계 — 근거 선언이 비어 있습니다.`,
-          why: '근거 없는 단계는 «근거 없음»만 반환하게 됩니다.',
+          message: `${line}단계: 근거 선언이 비어 있습니다.`,
+          why: `근거 없는 단계는 '근거 없음'만 반환하게 됩니다.`,
         })
       }
       if (!step.check) {
         errors.push({
           line,
-          message: `${line}단계 — 검사 규칙이 없습니다.`,
+          message: `${line}단계: 검사 규칙이 없습니다.`,
           why: '산출물이 형식을 지켰는지 판정할 방법이 없습니다.',
         })
       }

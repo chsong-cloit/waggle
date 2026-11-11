@@ -156,7 +156,7 @@ export function Entry() {
                 />
                 <div>
                   <p className={`m-0 text-body-sm ${tone.fg}`}>
-                    <b>{notice.head}</b> — {notice.body}
+                    <b>{notice.head}</b>: {notice.body}
                   </p>
                 </div>
               </div>

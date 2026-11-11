@@ -11,7 +11,7 @@ import { dialog, expect, gotoSurface, test } from './fixtures.ts'
  * 줄 세우기와 비슷함 판정 자체는 서버 시험이 본다(`search-rank.unit.ts` · `search.e2e.mjs`) — 여기는 화면이 그것을 말하는지만 본다.
  */
 
-const box = (page: import('@playwright/test').Page) => page.getByRole('textbox', { name: '에픽·이슈·팀 문서·스킬 검색' })
+const box = (page: import('@playwright/test').Page) => page.getByRole('textbox', { name: '에픽, 이슈, 팀 문서, 스킬 검색' })
 
 test.describe('검색 상자', () => {
   test('낱말이 떨어져 있어도 찾고, 설명에서 맞았으면 «설명 · …» 을 보인다 (R-141)', async ({ page, api, tag }) => {
@@ -28,7 +28,7 @@ test.describe('검색 상자', () => {
 
     await box(page).fill(`${word} 반올림`)
     const hit = page.getByRole('button', { name: new RegExp(inBody.key) })
-    await expect(hit).toContainText('설명 · ')
+    await expect(hit).toContainText('설명: ')
     await expect(hit).toContainText('반올림')
     // Enter 로 그 이슈가 열린다(키보드 완주)
     await page.keyboard.press('ArrowDown')
@@ -60,7 +60,7 @@ test.describe('새 이슈 — 비슷한 이슈', () => {
 
     await dlg.getByLabel('제목', { exact: true }).fill(`${word} 환불 금액 계산이 틀린다`)
     const similar = dlg.getByRole('region', { name: '비슷한 이슈' })
-    await expect(similar).toContainText('비슷한 이슈가 있습니다 — 같은 일이면 그 이슈를 여세요.')
+    await expect(similar).toContainText('비슷한 이슈가 있습니다. 같은 일이면 그 이슈를 여세요.')
     await expect(similar.getByRole('link', { name: `${word} 환불 금액 계산` })).toHaveAttribute('href', `#/issue?key=${there.key}`)
     await expect(similar).toContainText(there.key)
 

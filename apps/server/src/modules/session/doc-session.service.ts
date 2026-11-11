@@ -163,7 +163,7 @@ export class DocSessionService implements OnModuleInit {
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 접근할 수 있습니다.' })
     if (typeof on !== 'boolean') throw new BadRequestException({ code: 'validation_failed', message: '켤지 끌지를 주세요.' })
     if (on && (await this.code.reposOf(await this.projectOf(session.epicId))).length === 0) {
-      throw new UnprocessableEntityException({ code: 'validation_failed', message: '연결된 코드 저장소가 없습니다 — 프로젝트 설정 «코드 저장소» 에서 연결합니다.' })
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: `연결된 코드 저장소가 없습니다. 프로젝트 설정 '코드 저장소'에서 연결합니다.` })
     }
     await this.prisma.workSession.update({ where: { id }, data: { readCode: on } })
     return { id, readCode: on }
@@ -481,7 +481,7 @@ export class DocSessionService implements OnModuleInit {
        */
       const catalog = await this.digests.catalogFor({ sessionId, epicId: session.epicId }, DIGEST_LIST_LIMIT)
       if (catalog.rows.length > 0) {
-        await this.runs.recordStep(runId, `첨부 ${catalog.rows.length}건 — 요약만 실림`, {
+        await this.runs.recordStep(runId, `첨부 ${catalog.rows.length}건: 요약만 실림`, {
           attachments: catalog.rows.map((r) => ({ id: r.id, summaryState: r.summaryState })),
         })
       }
@@ -522,7 +522,7 @@ export class DocSessionService implements OnModuleInit {
         const docOpened = expandDocs(docs, docWant, loadConfig().DOC_EXPAND_CHARS)
         sections = [...sections, ...docOpened.sections]
         if (docOpened.sections.length > 0) {
-          await this.runs.recordStep(runId, `팀 문서 펼침 — ${docOpened.note}`, { loaded: docs.report.loaded.filter((l) => l.reason === 'expand') })
+          await this.runs.recordStep(runId, `팀 문서 펼침: ${docOpened.note}`, { loaded: docs.report.loaded.filter((l) => l.reason === 'expand') })
         }
         const withOpened = [...images, ...opened.images]
         const nothing = !opened.text && docOpened.sections.length === 0
@@ -763,7 +763,7 @@ export class DocSessionService implements OnModuleInit {
     })
     return {
       sections: this.issueSections(issues),
-      label: total === 0 ? '이슈 — 범위 안에 이슈가 없습니다' : `이슈 ${total}건 중 실린 ${issues.length}건`,
+      label: total === 0 ? '이슈: 범위 안에 이슈가 없습니다' : `이슈 ${total}건 중 실린 ${issues.length}건`,
       detail: { total, picked: picked.length > 0, issues: issues.map((i) => ({ id: i.id, key: i.key })) },
     }
   }

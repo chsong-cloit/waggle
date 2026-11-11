@@ -297,12 +297,12 @@ async function execute(command: BrokerCommand, workdir: string, deadline: number
         const mime = imageMime(path)
         // 모델이 실제로 읽는 형식만 내보낸다. svg·pdf 를 그림이라고 보내면
         // 「보냈는데 못 봤다」가 되고, 그건 사람이 답을 믿게 만드는 제일 나쁜 결과다.
-        if (!mime) return bad(command, '그림 형식이 아닙니다 (png · jpg · webp · gif 만)')
+        if (!mime) return bad(command, '그림 형식이 아닙니다 (png, jpg, webp, gif 만)')
         try {
           const info = await stat(abs)
           if (info.isDirectory()) return bad(command, '폴더입니다. 파일 경로를 주세요.')
           if (info.size > IMAGE_BYTE_CAP) {
-            return bad(command, `그림이 너무 큽니다 (${Math.round(info.size / 1024)}KB · 상한 ${IMAGE_BYTE_CAP / 1024}KB)`)
+            return bad(command, `그림이 너무 큽니다 (${Math.round(info.size / 1024)}KB, 상한 ${IMAGE_BYTE_CAP / 1024}KB)`)
           }
           const buf = await readFile(abs)
           return ok(command, { path, mimeType: mime, base64: buf.toString('base64'), bytes: info.size })
@@ -632,7 +632,7 @@ function dispatch(commands: BrokerCommand[], gen: number, receivedAt: number): v
       // **조용히 버리지 않는다.** 기다리는 쪽은 150초 뒤 「응답이 없습니다」로 죽고,
       // 진짜 이유(그 폴더를 안 열고 있다)는 아무 데도 안 남는다.
       enqueueResult(bad(command, command.workdir
-        ? `이 앱이 «${command.workdir}» 를 열고 있지 않습니다`
+        ? `이 앱이 '${command.workdir}'를 열고 있지 않습니다`
         : '이 앱이 열어 둔 승인 폴더가 없습니다'), gen)
       continue
     }
@@ -658,7 +658,7 @@ function pump(): void {
       // 들은 일이 실제로는 일어난다. 거절 결과는 보낸다: 여유(`START_MARGIN_MS`) 안이면
       // 서버가 아직 기다리고 있어 이유를 받을 수 있다.
       if (Date.now() > job.deadline - START_MARGIN_MS) {
-        enqueueResult(bad(job.command, '서버가 기다리는 시간을 넘겨 실행하지 않았습니다 — 앞선 명령이 오래 걸리고 있습니다'), job.gen)
+        enqueueResult(bad(job.command, '서버가 기다리는 시간을 넘겨 실행하지 않았습니다. 앞선 명령이 오래 걸리고 있습니다'), job.gen)
         continue
       }
       lane.running += 1
@@ -860,7 +860,7 @@ async function loop(mine: number): Promise<void> {
 
       // 모르는 명령은 **그 명령만** 실패로 돌려준다 — 같이 온 명령은 그대로 돈다.
       for (const r of parsed.rejected) enqueueResult(r, mine)
-      if (parsed.dropped > 0) lastError = `서버가 보낸 명령 ${parsed.dropped}개를 읽지 못했습니다 — 앱을 새로 받아야 할 수 있습니다`
+      if (parsed.dropped > 0) lastError = `서버가 보낸 명령 ${parsed.dropped}개를 읽지 못했습니다. 앱을 새로 받아야 할 수 있습니다`
 
       const commands = parsed.commands
       if (commands.length === 0) continue

@@ -104,7 +104,7 @@ export function Admin() {
   const offline = list === 'offline'
   const published = skills.filter((s) => s.published)
   const candidates = skills.filter((s) => !s.published)
-  const nameOf = (id: string | null) => (id ? members.find((m) => m.id === id)?.name : undefined) ?? '—'
+  const nameOf = (id: string | null) => (id ? members.find((m) => m.id === id)?.name : undefined) ?? '-'
 
   /* ── 팀 계정 ───────────────────────────────────────
    *
@@ -159,7 +159,7 @@ export function Admin() {
     try {
       if (publish) await api.post(`/api/skills/${skill.id}/publish`, {})
       else await api.delete(`/api/skills/${skill.id}/publish`)
-      setNote({ tone: 'ok', text: publish ? `«${skill.name}»${josa(skill.name, '을/를')} 전원에게 배포했습니다.` : `«${skill.name}»${josa(skill.name, '을/를')} 내렸습니다.` })
+      setNote({ tone: 'ok', text: publish ? `'${skill.name}'${josa(skill.name, '을/를')} 전원에게 배포했습니다.` : `'${skill.name}'${josa(skill.name, '을/를')} 내렸습니다.` })
       if (preview?.id === skill.id) setPreview(null)
       await load()
     } catch (e) {
@@ -239,7 +239,7 @@ export function Admin() {
                           <td className="px-2 py-1.5 text-ink-secondary">{nameOf(s.ownerId)}</td>
                           {/* 서버가 아는 배포 시각이 없으면 지어내지 않는다 */}
                           <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
-                            {s.publishedAt ? new Date(s.publishedAt).toLocaleDateString('ko-KR') : '—'}
+                            {s.publishedAt ? new Date(s.publishedAt).toLocaleDateString('ko-KR') : '-'}
                           </td>
                           <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{s.runCount}</td>
                           <td className="px-2 py-1.5">
@@ -353,7 +353,7 @@ export function Admin() {
             <div className="mt-2 rounded-md border border-accent bg-accent-surface px-3 py-2">
               <p className="m-0 text-body-sm text-foreground">
                 <strong>{issued.name}</strong>({issued.loginId})의 초대 링크입니다.
-                <strong> 이 화면에만 보입니다</strong> — 본인에게 전달하세요. 비밀번호는 본인이 정합니다.
+                <strong> 이 화면에만 보입니다</strong>. 본인에게 전달하세요. 비밀번호는 본인이 정합니다.
               </p>
               <div className="mt-1 flex items-center gap-2">
                 <code className="min-w-0 flex-1 truncate rounded-sm bg-code-surface px-2 py-1 font-mono text-mono-sm text-foreground">{issued.url}</code>
@@ -585,7 +585,7 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
             data.reachable ? 'bg-inset text-foreground' : 'bg-danger-surface text-danger',
           )}
         >
-          {data.reachable ? `연결됨 · ${data.latencyMs}ms` : '연결 안 됨'}
+          {data.reachable ? `연결됨, ${data.latencyMs}ms` : '연결 안 됨'}
         </span>
         <span className="h-px flex-1 bg-line" />
         <button
@@ -627,15 +627,15 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
         <p className={cn('m-0 mt-2 rounded-md border border-line p-2 text-body-sm',
           probe.ok ? 'bg-panel text-foreground' : 'bg-danger-surface text-danger')}>
           {probe.ok
-            ? `답했습니다 (${probe.latencyMs}ms) — ${probe.answer}`
-            : `부르지 못했습니다 (${probe.latencyMs}ms) — ${probe.error}`}
+            ? `답했습니다 (${probe.latencyMs}ms): ${probe.answer}`
+            : `부르지 못했습니다 (${probe.latencyMs}ms): ${probe.error}`}
         </p>
       )}
 
       {vision && (
         <p className="m-0 mt-2 rounded-md border border-line bg-panel p-2 text-body-sm text-foreground">
           {vision.supported
-            ? `그림을 읽습니다 — 한 번에 ${data.visionMaxImages}장까지 싣습니다.`
+            ? `그림을 읽습니다. 한 번에 ${data.visionMaxImages}장까지 싣습니다.`
             : '그림을 읽지 못합니다. 스크린샷을 붙여도 글자만 갑니다.'}
         </p>
       )}

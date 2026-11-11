@@ -282,7 +282,7 @@ export function decide(tool: string, args: Record<string, unknown>, rules: RuleS
   if (denied) {
     return {
       decision: 'deny',
-      reason: `«${denied.subject}» 는 프로젝트 규칙 \`${denied.rule}\` 로 막혀 있습니다.`,
+      reason: `'${denied.subject}'는 프로젝트 규칙 \`${denied.rule}\` 로 막혀 있습니다.`,
       rule: denied.rule,
       builtin: false,
     }
@@ -293,7 +293,7 @@ export function decide(tool: string, args: Record<string, unknown>, rules: RuleS
   if (guarded !== undefined) {
     return {
       decision: 'ask',
-      reason: `«${guarded}» 는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`,
+      reason: `'${guarded}'는 보호 경로입니다. 자동 승인과 무관하게 사람이 확인해야 합니다.`,
       rule: null,
       builtin: true,
     }
@@ -347,10 +347,10 @@ export function parseRules(text: string): { rules: RuleSet; error: string | null
     const kept = rules.deny.length + rules.ask.length + rules.allow.length
     return {
       rules,
-      error: kept < total ? `규칙 ${total - kept}개가 «도구(무늬)» 모양이 아니라 무시됐습니다.` : null,
+      error: kept < total ? `규칙 ${total - kept}개가 '도구(무늬)' 모양이 아니라 무시됐습니다.` : null,
     }
   } catch (e) {
-    return { rules: EMPTY_RULES, error: `규칙 파일을 읽지 못했습니다 — ${e instanceof Error ? e.message : '형식 오류'}` }
+    return { rules: EMPTY_RULES, error: `규칙 파일을 읽지 못했습니다. ${e instanceof Error ? e.message : '형식 오류'}` }
   }
 }
 

@@ -348,7 +348,7 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
       where: { userId, connectionId: route.connectionId, state: 'queued' },
     })
     if (queued >= QUEUE_CAP) {
-      throw new BrokerUnavailable(`가져가지 않은 명령이 ${QUEUE_CAP}개를 넘었습니다 — 앱이 따라오지 못하고 있습니다`)
+      throw new BrokerUnavailable(`가져가지 않은 명령이 ${QUEUE_CAP}개를 넘었습니다. 앱이 따라오지 못하고 있습니다`)
     }
 
     const callId = ulid()
@@ -381,7 +381,7 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
         },
       })
     } catch (e) {
-      this.finish(callId, unavailable(`명령을 줄에 세우지 못했습니다 — ${errorText(e)}`))
+      this.finish(callId, unavailable(`명령을 줄에 세우지 못했습니다. ${errorText(e)}`))
       return promise
     }
 
@@ -444,7 +444,7 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
       // 봉투를 못 열면 앱에 보낼 것이 없다 — 「응답이 없습니다」로 150초를 끌지 않고 이유를 남긴다.
       const n = await this.prisma.brokerCommand.updateManyAndReturn({
         where: { callId: { in: unreadable } },
-        data: { state: 'failed', error: '명령 봉투를 열 수 없습니다 — 서버 비밀(SESSION_SECRET)이 바뀌었을 수 있습니다' },
+        data: { state: 'failed', error: '명령 봉투를 열 수 없습니다. 서버 비밀(SESSION_SECRET)이 바뀌었을 수 있습니다' },
         select: { callId: true },
       })
       await this.announce(n.map((r) => r.callId))
@@ -568,7 +568,7 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
       const data = row.result === null ? { value: undefined } : openBox(RESULT_BOX, row.result)
       this.finish(row.callId, data
         ? { ok: true, data: data.value }
-        : { ok: false, error: new Error('결과 봉투를 열 수 없습니다 — 서버 비밀(SESSION_SECRET)이 바뀌었을 수 있습니다') })
+        : { ok: false, error: new Error('결과 봉투를 열 수 없습니다. 서버 비밀(SESSION_SECRET)이 바뀌었을 수 있습니다') })
     }
   }
 

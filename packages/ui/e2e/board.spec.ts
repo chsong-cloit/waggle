@@ -56,7 +56,7 @@ test.describe('보드 — 오류 · 저하', () => {
     await failWith(page, 'GET', '/api/board', 500, '판을 만들지 못했습니다.')
     await gotoSurface(page, 'board')
     await expect(page.getByRole('heading', { level: 1, name: '보드', exact: true })).toBeVisible()
-    await expect(page.getByText('· 고정한 진행 중')).toBeVisible()
+    await expect(page.getByText('고정한 진행 중')).toBeVisible()
     await expect(page.getByText('판을 만들지 못했습니다.')).toBeVisible()
   })
 
@@ -64,6 +64,6 @@ test.describe('보드 — 오류 · 저하', () => {
     await fulfillJson(page, 'GET', '/api/sprints', ACTIVE)
     await cutOff(page, 'GET', '/api/board')
     await gotoSurface(page, 'board')
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.')).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.')).toBeVisible()
   })
 })

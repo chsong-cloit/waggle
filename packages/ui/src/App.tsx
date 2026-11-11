@@ -265,7 +265,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
         </div>
 
         <div className={cn('border-t border-border px-2 py-2 text-label text-ink-secondary', !expanded && 'text-center')}>
-          {expanded ? `${auth.user.name} · ${me?.user.role === 'admin' ? '관리자' : me?.user.role === 'lead' ? '팀장' : '팀원'}` : auth.user.name.slice(0, 1)}
+          {expanded ? `${auth.user.name}, ${me?.user.role === 'admin' ? '관리자' : me?.user.role === 'lead' ? '팀장' : '팀원'}` : auth.user.name.slice(0, 1)}
         </div>
       </nav>
 

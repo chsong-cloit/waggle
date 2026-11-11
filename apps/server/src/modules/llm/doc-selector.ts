@@ -221,7 +221,7 @@ export function expandDocs(ctx: DocContext, picks: number[], charBudget: number)
   }
   return {
     sections,
-    note: opened.length > 0 ? `팀 문서 ${opened.length}건을 펼쳐 읽었습니다 — ${opened.join(' · ')}.` : '',
+    note: opened.length > 0 ? `팀 문서 ${opened.length}건을 펼쳐 읽었습니다. ${opened.join(', ')}.` : '',
   }
 }
 

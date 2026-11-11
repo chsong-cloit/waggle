@@ -78,7 +78,7 @@ export const CreateMemberRequest = z
       .string()
       .min(2, '아이디는 2자 이상이어야 합니다.')
       .max(40)
-      .regex(/^[a-z0-9._-]+$/, '아이디는 영소문자·숫자·. _ - 만 쓸 수 있습니다.'),
+      .regex(/^[a-z0-9._-]+$/, '아이디는 영소문자, 숫자, . _ - 만 쓸 수 있습니다.'),
     name: z.string().min(1, '이름을 입력해 주세요.').max(40),
     role: MemberRole.default('member'),
     /** 비우면 서버가 만들어서 **한 번만** 돌려준다. */

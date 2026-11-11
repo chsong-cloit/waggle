@@ -240,7 +240,7 @@ test.describe('내 설정 — 프로필 · 테마 · 표시', () => {
     await expect(save).toBeEnabled()
     await save.click()
     await expect(page.getByText('프로필을 저장했습니다.', { exact: true })).toBeVisible()
-    await expect(rail(page).getByText(`${renamed} · 팀원`, { exact: true })).toBeVisible()
+    await expect(rail(page).getByText(`${renamed}, 팀원`, { exact: true })).toBeVisible()
     await expect(page.getByRole('banner').getByText(renamed, { exact: true })).toBeVisible()
 
     await page.reload()
@@ -348,7 +348,7 @@ test.describe('내 설정 — 외부 도구 연결(접근 토큰)', () => {
     await box.getByLabel('권한', { exact: true }).selectOption({ label: '읽고 쓰기' })
     await box.getByRole('button', { name: '토큰 만들기', exact: true }).click()
 
-    await expect(box).toContainText(`«${name}» 토큰 · 읽고 쓰기`)
+    await expect(box).toContainText(`'${name}' 토큰, 읽고 쓰기`)
     await expect(box).toContainText('이 토큰은 지금만 보입니다. 복사해 두세요.')
     const token = (await box.getByText(tokenText).textContent())!.trim()
     const url = `${baseURL}/api/mcp`
@@ -361,7 +361,7 @@ test.describe('내 설정 — 외부 도구 연결(접근 토큰)', () => {
     const row = box.getByRole('listitem').filter({ hasText: name })
     await expect(row).toContainText('읽고 쓰기')
     await expect(row).toContainText(`${token.slice(0, 'wgl_pat_'.length + 4)}…`)
-    await expect(row).toContainText('마지막 사용 —')
+    await expect(row).toContainText('마지막 사용 -')
 
     await box.getByRole('button', { name: '닫기', exact: true }).click()
     await expect(page.getByText(token)).toHaveCount(0)
@@ -379,7 +379,7 @@ test.describe('내 설정 — 외부 도구 연결(접근 토큰)', () => {
 
     await box.getByLabel('토큰 이름', { exact: true }).fill(name)
     await box.getByRole('button', { name: '토큰 만들기', exact: true }).click()
-    await expect(box).toContainText(`«${name}» 토큰 · 읽기만`)
+    await expect(box).toContainText(`'${name}' 토큰, 읽기만`)
     const token = (await box.getByText(tokenText).textContent())!.trim()
     expect(await mcpInitialize(request, token)).not.toBe(401)
 
@@ -424,7 +424,7 @@ test.describe('내 설정 — 외부 도구 연결(접근 토큰)', () => {
     await tabUntil(page, input)
     await page.keyboard.type(`키보드 ${tag}`)
     await page.keyboard.press('Enter')
-    await expect(box).toContainText(`«키보드 ${tag}» 토큰 · 읽기만`)
+    await expect(box).toContainText(`'키보드 ${tag}' 토큰, 읽기만`)
   })
 })
 
@@ -448,7 +448,7 @@ test.describe('내 설정 — 내 MCP 서버', () => {
     await box.getByLabel(/^헤더/).fill(`authorization=${secret}`)
     await save.click()
 
-    await expect(box.getByText(`«${name}» 을 등록했습니다.`, { exact: true })).toBeVisible()
+    await expect(box.getByText(`'${name}'을 등록했습니다.`, { exact: true })).toBeVisible()
     const row = box.getByRole('listitem').filter({ hasText: name })
     await expect(row).toContainText('http')
     await expect(row).toContainText(url)
@@ -456,14 +456,14 @@ test.describe('내 설정 — 내 MCP 서버', () => {
     await expect(page.getByText(secret)).toHaveCount(0)
 
     await row.getByRole('button', { name: '끄기', exact: true }).click()
-    await expect(box.getByText(`«${name}» 을 껐습니다.`, { exact: true })).toBeVisible()
+    await expect(box.getByText(`'${name}'을 껐습니다.`, { exact: true })).toBeVisible()
     await expect(row.getByText('꺼짐', { exact: true })).toBeVisible()
     await row.getByRole('button', { name: '켜기', exact: true }).click()
-    await expect(box.getByText(`«${name}» 을 켰습니다.`, { exact: true })).toBeVisible()
+    await expect(box.getByText(`'${name}'을 켰습니다.`, { exact: true })).toBeVisible()
     await expect(row.getByText('꺼짐', { exact: true })).toHaveCount(0)
 
     await row.getByRole('button', { name: '삭제', exact: true }).click()
-    await expect(box.getByText(`«${name}» 등록을 지웠습니다.`, { exact: true })).toBeVisible()
+    await expect(box.getByText(`'${name}' 등록을 지웠습니다.`, { exact: true })).toBeVisible()
     await expect(row).toHaveCount(0)
     await expect(box).toContainText('등록된 MCP 서버가 없습니다.')
   })
@@ -520,7 +520,7 @@ test.describe('내 설정 — 내 MCP 서버', () => {
     await box.getByLabel('주소', { exact: true }).fill('http://localhost:9100/mcp')
     await box.getByRole('button', { name: '등록', exact: true }).click()
     await expect(box).toContainText('루프백 주소(localhost)로는 나가지 않습니다.')
-    await expect(box).toContainText('내 컴퓨터의 MCP 서버는 내 설정 «내 MCP 서버»에 stdio 로 등록하세요.')
+    await expect(box).toContainText(`내 컴퓨터의 MCP 서버는 내 설정 '내 MCP 서버'에 stdio 로 등록하세요.`)
     await expect(box.getByRole('listitem').filter({ hasText: `local-${tag}` })).toHaveCount(0)
   })
 
@@ -545,7 +545,7 @@ test.describe('내 설정 — 내 MCP 서버', () => {
 
     await box.getByLabel('주소', { exact: true }).fill(`https://mcp-${tag}.invalid/mcp`)
     await box.getByRole('button', { name: '등록', exact: true }).click()
-    await expect(box.getByText(`«${name}» 을 등록했습니다.`, { exact: true })).toBeVisible()
+    await expect(box.getByText(`'${name}'을 등록했습니다.`, { exact: true })).toBeVisible()
     await expect(box.getByLabel('주소', { exact: true })).toHaveCount(0)
     await expect(box.getByRole('listitem').filter({ hasText: name })).toHaveCount(1)
   })
@@ -563,7 +563,7 @@ test.describe('내 설정 — 내 MCP 서버', () => {
     await box.getByLabel('주소', { exact: true }).fill(`https://mcp-${tag}.invalid/mcp`)
     await box.getByLabel(/^헤더/).fill('이름만있음')
     await box.getByRole('button', { name: '등록', exact: true }).click()
-    await expect(box.getByText('«이름만있음» 은 «이름=값» 모양이 아닙니다.', { exact: true })).toBeVisible()
+    await expect(box.getByText(`'이름만있음'은 '이름=값' 모양이 아닙니다.`, { exact: true })).toBeVisible()
     await expect(box.getByLabel('이름', { exact: true })).toHaveValue(`bad-${tag}`)
     expect(sent).toHaveLength(0)
   })

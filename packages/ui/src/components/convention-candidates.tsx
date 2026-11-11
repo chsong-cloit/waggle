@@ -18,7 +18,7 @@ const primaryCls = 'rounded-md bg-accent px-3 py-1 text-label font-medium text-a
 
 /** 제안한 뒤의 줄 — 어떻게 됐는지를 글자로. */
 const AFTER: Record<string, string> = {
-  proposed: '제안함 — 팀장이 보고 있습니다',
+  proposed: '제안했습니다. 팀장이 보고 있습니다',
   accepted: '팀 컨벤션이 됐습니다',
   declined: '팀장이 받지 않았습니다',
 }
@@ -86,14 +86,14 @@ function Row({ candidate: c, act }: {
       {editable
         ? (
           <label className="block">
-            <span className="text-label text-ink-secondary">제안할 문장 · 세션 {c.sessions}개에서</span>
+            <span className="text-label text-ink-secondary">제안할 문장 (세션 {c.sessions}개에서)</span>
             <input value={text} onChange={(e) => setText(e.target.value)} maxLength={300} className={cn(inputCls, 'mt-1')} />
           </label>
         )
         : (
           <>
             <p className="m-0 text-body-sm text-foreground">{c.rule}</p>
-            <p className="m-0 mt-1 text-label text-ink-secondary">{AFTER[c.state] ?? c.state} · 세션 {c.sessions}개에서</p>
+            <p className="m-0 mt-1 text-label text-ink-secondary">{AFTER[c.state] ?? c.state} (세션 {c.sessions}개에서)</p>
           </>
         )}
 
@@ -113,7 +113,7 @@ function Row({ candidate: c, act }: {
                   <a href={`#/code-session?session=${e.sessionId}`} className="text-ink-secondary no-underline hover:text-foreground hover:underline">
                     {e.sessionTitle || '제목 없는 세션'}
                   </a>
-                  {' — '}
+                  {': '}
                   <span className="text-foreground">{e.text}</span>
                 </li>
               ))}

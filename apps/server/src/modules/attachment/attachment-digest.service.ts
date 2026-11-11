@@ -232,7 +232,7 @@ export class AttachmentDigestService implements OnModuleInit {
       if (kind === 'image') return await this.digestImage(row, data, userId)
       if (kind === 'text') return await this.digestText(row, data, userId)
       if (kind === 'extract') return await this.digestExtract(row, data, userId)
-      return await this.mark(attachmentId, 'unsupported', `${row.mimeType} — 글도 그림도 아니라 읽지 못합니다.`, null)
+      return await this.mark(attachmentId, 'unsupported', `${row.mimeType}: 글도 그림도 아니라 읽지 못합니다.`, null)
     } catch (err) {
       /**
        * **첨부를 실패시키지 않는다.** 요약이 없을 뿐이고, 사람은 «다시 읽기» 를 누를 수 있다.
@@ -268,7 +268,7 @@ export class AttachmentDigestService implements OnModuleInit {
     userId: string,
   ) {
     if (!isRenderableImage(row.mimeType)) {
-      return this.mark(row.id, 'unsupported', `${row.mimeType} — 그림 형식이지만 모델이 그리지 못합니다(png · jpeg · webp · gif 만 읽습니다).`, null)
+      return this.mark(row.id, 'unsupported', `${row.mimeType}: 그림 형식이지만 모델이 그리지 못합니다(png, jpeg, webp, gif 만 읽습니다).`, null)
     }
     const apiKey = await this.keys.keyFor(userId)
     if (!(await visionAvailable(apiKey))) {
@@ -319,7 +319,7 @@ export class AttachmentDigestService implements OnModuleInit {
   ) {
     const got = await this.extract(row, data, loadConfig().ATTACHMENT_DIGEST_HEAD_CHARS)
     if (!got.ok) return this.mark(row.id, got.state, got.reason, null)
-    return this.summarize(row, `${got.shape} · ${row.bytes.toLocaleString('en-US')}바이트 (파이썬이 뽑은 글)`, got.text, userId)
+    return this.summarize(row, `${got.shape}, ${row.bytes.toLocaleString('en-US')}바이트 (파이썬이 뽑은 글)`, got.text, userId)
   }
 
   /**
@@ -383,7 +383,7 @@ export class AttachmentDigestService implements OnModuleInit {
     limit: number,
   ): Promise<{ ok: true; shape: string; text: string } | { ok: false; state: string; reason: string }> {
     const kind = extractKindOf(row.filename, row.mimeType)
-    if (!kind) return { ok: false, state: 'unsupported', reason: `${row.mimeType} — 글을 뽑을 수 있는 형식이 아닙니다.` }
+    if (!kind) return { ok: false, state: 'unsupported', reason: `${row.mimeType}: 글을 뽑을 수 있는 형식이 아닙니다.` }
 
     /**
      * 뽑는 양을 **실행기의 출력 상한**(64KB)에 맞춰 조인다.
@@ -405,10 +405,10 @@ export class AttachmentDigestService implements OnModuleInit {
     }
 
     if (result.timedOut) {
-      return { ok: false, state: 'failed', reason: '시간 상한 안에 다 읽지 못했습니다 — 파일이 너무 큽니다.' }
+      return { ok: false, state: 'failed', reason: '시간 상한 안에 다 읽지 못했습니다. 파일이 너무 큽니다.' }
     }
     if (result.exitCode === EXIT_NO_TEXT) {
-      return { ok: false, state: 'unsupported', reason: '열기는 했지만 글자가 없습니다 — 스캔한 그림일 수 있습니다.' }
+      return { ok: false, state: 'unsupported', reason: '열기는 했지만 글자가 없습니다. 스캔한 그림일 수 있습니다.' }
     }
     if (result.exitCode !== 0) {
       return { ok: false, state: 'failed', reason: `글을 뽑다 실패했습니다: ${result.stderr.trim().split('\n').pop() ?? ''}`.slice(0, 300) }
@@ -586,8 +586,8 @@ export class AttachmentDigestService implements OnModuleInit {
     }
 
     const note = [
-      used.length > 0 ? `첨부 ${used.length}건을 펼쳐 읽었습니다 — ${used.map((u) => u.filename).join(' · ')}.` : '',
-      missed.length > 0 ? `펼치지 못한 것: ${missed.join(' · ')}.` : '',
+      used.length > 0 ? `첨부 ${used.length}건을 펼쳐 읽었습니다. ${used.map((u) => u.filename).join(', ')}.` : '',
+      missed.length > 0 ? `펼치지 못한 것: ${missed.join(', ')}.` : '',
     ].filter(Boolean).join(' ')
 
     return {

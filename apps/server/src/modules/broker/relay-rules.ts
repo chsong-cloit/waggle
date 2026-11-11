@@ -182,8 +182,8 @@ export function routeCommand(
   const open = openFolders(live, now, isOpen)
   return {
     ok: false,
-    reason: `데스크탑 앱이 «${workdir}» 를 열고 있지 않습니다` +
-      (open.length > 0 ? ` (지금 열린 폴더: ${open.join(' · ')})` : ''),
+    reason: `데스크탑 앱이 '${workdir}'를 열고 있지 않습니다` +
+      (open.length > 0 ? ` (지금 열린 폴더: ${open.join(', ')})` : ''),
   }
 }
 

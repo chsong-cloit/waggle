@@ -35,11 +35,11 @@ import { isLinkLocalOrMetadata } from '@waggle/contracts'
  * 막는 일은 연결 단계가 한다.
  */
 
-const BLOCKED = '링크 로컬·클라우드 메타데이터 주소로는 나가지 않습니다.'
+const BLOCKED = '링크 로컬, 클라우드 메타데이터 주소로는 나가지 않습니다.'
 /** 등록 화면(422)·연결 확인에 그대로 뜬다 — 사람이 할 일(개인 `stdio`)까지 말한다. */
 const LOOPBACK =
   '루프백 주소(localhost)로는 나가지 않습니다. 이 주소는 서버가 부르므로 내 컴퓨터가 아니라 서버 자신을 가리킵니다. '
-  + '내 컴퓨터의 MCP 서버는 내 설정 «내 MCP 서버»에 stdio 로 등록하세요.'
+  + `내 컴퓨터의 MCP 서버는 내 설정 '내 MCP 서버'에 stdio 로 등록하세요.`
 
 /** 등록 화면용 — 이름을 한 번 풀어 본다. 실제로 막는 것은 연결 단계(`guardedLookup`)다. */
 export async function egressProblem(url: string): Promise<string | null> {
@@ -105,7 +105,7 @@ export function blockedAmong(addresses: readonly { address: string }[]): string 
 
 /** 이름이 막을 주소로 풀렸다 — 어느 주소인지까지 말한다(이름만 보면 왜 막혔는지 모른다). */
 function resolvesTo(hostname: string, address: string): string {
-  return `«${hostname}» 이 ${address} 로 풀립니다 — ${egressBlockReason(address) ?? BLOCKED}`
+  return `'${hostname}'이 ${address} 로 풀립니다. ${egressBlockReason(address) ?? BLOCKED}`
 }
 
 export type ConnectAnswer =
@@ -124,7 +124,7 @@ export function connectAnswer(hostname: string, addresses: readonly LookupAddres
   const blocked = blockedAmong(addresses)
   if (blocked) return { ok: false, code: 'EGRESS_BLOCKED', message: resolvesTo(hostname, blocked) }
   const first = addresses[0]
-  if (!first) return { ok: false, code: 'ENOTFOUND', message: `«${hostname}» 의 주소를 찾지 못했습니다.` }
+  if (!first) return { ok: false, code: 'ENOTFOUND', message: `'${hostname}'의 주소를 찾지 못했습니다.` }
   return all ? { ok: true, all: [...addresses] } : { ok: true, address: first.address, family: first.family }
 }
 
@@ -202,7 +202,7 @@ export function guardedPost(url: string, init: GuardedPostInit): Promise<Guarded
     return Promise.reject(new Error('주소를 읽지 못했습니다.'))
   }
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    return Promise.reject(new Error('http · https 주소만 부릅니다.'))
+    return Promise.reject(new Error('http, https 주소만 부릅니다.'))
   }
   // 글자로 적은 IP 는 이름 풀기를 지나지 않는다 — 여기서 본다. `localhost` 도 이름 풀기 전에 막는다.
   const blocked = egressBlockReason(target.hostname)

@@ -222,13 +222,13 @@ export class McpServerService {
 
   private assertNotManagedName(name: string): void {
     if (envServers().some((s) => s.name === name)) {
-      throw new UnprocessableEntityException({ code: 'validation_failed', message: `«${name}» 은 서버 설정에 이미 있는 이름입니다.` })
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: `'${name}'은 서버 설정에 이미 있는 이름입니다.` })
     }
   }
 
   private guard(scope: McpScope, role: string): void {
     if (scope === 'project' && role !== 'admin' && role !== 'lead') {
-      throw new ForbiddenException({ code: 'forbidden', message: '팀 공용 도구는 팀장·관리자가 등록합니다.' })
+      throw new ForbiddenException({ code: 'forbidden', message: '팀 공용 도구는 팀장, 관리자가 등록합니다.' })
     }
   }
 
@@ -253,7 +253,7 @@ export class McpServerService {
       },
       select: { id: true },
     })
-    if (there) throw new UnprocessableEntityException({ code: 'validation_failed', message: `«${name}» 은 이미 있는 이름입니다.` })
+    if (there) throw new UnprocessableEntityException({ code: 'validation_failed', message: `'${name}'은 이미 있는 이름입니다.` })
   }
 }
 
@@ -383,7 +383,7 @@ function toConfig(r: Row): McpServer {
     version: r.updatedAt.toISOString(),
     ...(r.ownerId ? { ownerId: r.ownerId } : {}),
     // 못 연 비밀로 **인증 없이 부르지 않는다** — 부르는 자리가 이 이유로 실패한다.
-    ...(opened.ok ? {} : { unusable: '저장된 헤더·환경값을 열 수 없습니다(서버 열쇠가 바뀌었을 수 있습니다). 헤더·환경값을 다시 넣거나 등록을 다시 해 주세요.' }),
+    ...(opened.ok ? {} : { unusable: '저장된 헤더, 환경값을 열 수 없습니다(서버 열쇠가 바뀌었을 수 있습니다). 헤더, 환경값을 다시 넣거나 등록을 다시 해 주세요.' }),
   }
 }
 

@@ -40,7 +40,7 @@ export const docs = {
     digest: { summary: '상태를 삭제하기 전에 영향 미리보기를 보고, 고립 이슈가 있으면 교체를 막는 절차.', keywords: '상태 교체, 영향 미리보기, 고립 이슈', state: 'ready' as const, by: 'waggle-text', at: '2026-08-20T23:40:10.000Z' },
     file: {
       id: 'da-2', filename: '상태 교체 안전 절차.pdf', mimeType: 'application/pdf', bytes: 412_880, createdAt: '2026-08-20T23:40:00.000Z',
-      summary: 'PDF · 3쪽 · 412,880바이트 (파이썬이 뽑은 글)\n상태를 삭제하거나 교체하기 전의 확인 절차입니다. 영향 미리보기, 고립 이슈 판정, 되돌리기 순서를 다룹니다.',
+      summary: 'PDF, 3쪽, 412,880바이트 (파이썬이 뽑은 글)\n상태를 삭제하거나 교체하기 전의 확인 절차입니다. 영향 미리보기, 고립 이슈 판정, 되돌리기 순서를 다룹니다.',
       summaryState: 'ready' as const, summaryBy: 'waggle-text',
     },
   },

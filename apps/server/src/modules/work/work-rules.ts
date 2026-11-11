@@ -37,11 +37,11 @@ export function boardFilterWhere(filters: unknown): Record<string, unknown> {
   const where: Record<string, unknown> = {}
   for (const [field, value] of Object.entries(filters as Record<string, unknown>)) {
     if (!BOARD_FILTER_FIELDS.has(field)) {
-      throw new InvalidInput(`보드 조건으로 쓸 수 없는 칸입니다 — ${field}`)
+      throw new InvalidInput(`보드 조건으로 쓸 수 없는 칸입니다. ${field}`)
     }
     const list = Array.isArray(value) ? value : [value]
     if (list.some((v) => v !== null && typeof v !== 'string')) {
-      throw new InvalidInput(`보드 조건 «${field}»의 값이 올바르지 않습니다.`)
+      throw new InvalidInput(`보드 조건 '${field}'의 값이 올바르지 않습니다.`)
     }
     const strings = list.filter((v): v is string => typeof v === 'string')
     if (field === 'labels') where.labels = { hasSome: strings }
@@ -90,7 +90,7 @@ export function planStatusSave(
     const name = typeof s.name === 'string' ? s.name.trim() : ''
     if (!name || name.length > 40) throw new InvalidInput('상태 이름은 1~40자여야 합니다.')
     if (typeof s.category !== 'string' || !STATUS_CATEGORIES.has(s.category)) {
-      throw new InvalidInput(`«${name}»의 범주를 알 수 없습니다.`)
+      throw new InvalidInput(`'${name}'의 범주를 알 수 없습니다.`)
     }
     return {
       id: typeof s.id === 'string' && s.id ? s.id : undefined,
@@ -103,7 +103,7 @@ export function planStatusSave(
   // 이름은 프로젝트 안에서 하나뿐이다(DB 유일 제약). 저장 도중 500 으로 떨어지기 전에 말한다.
   const names = new Set<string>()
   for (const r of rows) {
-    if (names.has(r.name)) throw new InvalidInput(`같은 이름의 상태가 둘 있습니다 — «${r.name}»`)
+    if (names.has(r.name)) throw new InvalidInput(`같은 이름의 상태가 둘 있습니다. '${r.name}'`)
     names.add(r.name)
   }
   if (!rows.some((r) => r.category === 'done')) {
@@ -163,14 +163,14 @@ const ROLES: readonly string[] = ['admin', 'lead', 'member']
 export function checkTransitionRules(name: string, t: { conditions?: unknown; validators?: unknown; postFunctions?: unknown }): {
   conditions: unknown[]; validators: unknown[]; postFunctions: unknown[]
 } {
-  const conditions = ruleList(t.conditions, CONDITION_TYPES, `«${name}»의 옮길 수 있는 사람`)
-  const validators = ruleList(t.validators, VALIDATOR_TYPES, `«${name}»의 채워져야 하는 것`)
-  const postFunctions = ruleList(t.postFunctions, POST_FUNCTION_TYPES, `«${name}»의 옮긴 뒤 할 일`)
+  const conditions = ruleList(t.conditions, CONDITION_TYPES, `'${name}'의 옮길 수 있는 사람`)
+  const validators = ruleList(t.validators, VALIDATOR_TYPES, `'${name}'의 채워져야 하는 것`)
+  const postFunctions = ruleList(t.postFunctions, POST_FUNCTION_TYPES, `'${name}'의 옮긴 뒤 할 일`)
   if ((conditions as Array<{ type: string; role?: unknown }>).some((c) => c.type === 'role' && !ROLES.includes(String(c.role)))) {
-    throw new InvalidInput(`«${name}»의 역할 조건에 역할이 없습니다.`)
+    throw new InvalidInput(`'${name}'의 역할 조건에 역할이 없습니다.`)
   }
   if ((validators as Array<{ type: string; field?: unknown }>).some((v) => v.type === 'field_required' && (typeof v.field !== 'string' || !v.field))) {
-    throw new InvalidInput(`«${name}»의 필수 칸 검사에 칸이 없습니다.`)
+    throw new InvalidInput(`'${name}'의 필수 칸 검사에 칸이 없습니다.`)
   }
   return { conditions, validators, postFunctions }
 }
@@ -181,7 +181,7 @@ function ruleList(list: unknown, known: readonly string[], where: string): unkno
   for (const item of list) {
     const type = (item as { type?: unknown } | null)?.type
     if (typeof type !== 'string' || !known.includes(type)) {
-      throw new InvalidInput(`${where}에 실행할 수 없는 종류가 있습니다 — ${String(type ?? '(종류 없음)')}`)
+      throw new InvalidInput(`${where}에 실행할 수 없는 종류가 있습니다. ${String(type ?? '(종류 없음)')}`)
     }
   }
   return list

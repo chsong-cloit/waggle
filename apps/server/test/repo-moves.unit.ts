@@ -106,6 +106,6 @@ test('이름표와 사유 — 호스트의 말을 쓰고 조사를 맞춘다', (
   assert.equal(changeLabel('gitlab', 128), 'MR !128')
   assert.equal(changeWord('github'), 'PR')
   assert.equal(changeWord('gitlab'), 'MR')
-  assert.equal(blockedNote('완료', '막혔습니다.'), '«완료» 로 옮기지 못했습니다 — 막혔습니다.')
-  assert.equal(blockedNote('진행 중', '막혔습니다.'), '«진행 중» 으로 옮기지 못했습니다 — 막혔습니다.')
+  assert.equal(blockedNote('완료', '막혔습니다.'), `'완료'로 옮기지 못했습니다. 막혔습니다.`)
+  assert.equal(blockedNote('진행 중', '막혔습니다.'), `'진행 중'으로 옮기지 못했습니다. 막혔습니다.`)
 })

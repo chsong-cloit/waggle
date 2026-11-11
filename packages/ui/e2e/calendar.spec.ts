@@ -290,7 +290,7 @@ test.describe('캘린더 — 팀 일정 만들기·고치기·지우기', () => 
 
     const patched = await api.member.call('PATCH', `/api/calendar/events/${ev.id}`, { title: `가로챈 ${tag}` })
     expect(patched.status).toBe(403)
-    expect(patched.body?.detail).toBe('일정은 만든 사람과 팀장·관리자만 고칠 수 있습니다.')
+    expect(patched.body?.detail).toBe('일정은 만든 사람과 팀장, 관리자만 고칠 수 있습니다.')
     expect((await api.member.call('DELETE', `/api/calendar/events/${ev.id}`)).status).toBe(403)
   })
 
@@ -355,7 +355,7 @@ test.describe('캘린더 — 일정에 이슈 걸기', () => {
     await page.getByRole('button', { name: '새 일정', exact: true }).click()
     const dlg = page.getByRole('dialog', { name: '새 일정' })
     await dlg.getByLabel('제목', { exact: true }).fill(title)
-    await expect(dlg).toContainText('그 이슈의 상세에도 «관련 일정»으로 함께 뜹니다.')
+    await expect(dlg).toContainText(`그 이슈의 상세에도 '관련 일정'으로 함께 뜹니다.`)
     await dlg.getByLabel('관련 이슈 (키)', { exact: true }).fill(issue.key)
     const made = waitForApi(page, 'POST', '/api/calendar/events')
     const linked = waitForApi(page, 'POST', /^\/api\/calendar\/events\/[^/]+\/links$/)
@@ -390,7 +390,7 @@ test.describe('캘린더 — 일정에 이슈 걸기', () => {
     cleanup(() => api.member.call('DELETE', `/api/calendar/events/${ev.id}`))
 
     await expect(dlg).toHaveCount(0)
-    await expect(page.getByRole('status').filter({ hasText: `«${key}» 이슈를 찾지 못해 일정만 만들었습니다.` })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: `'${key}' 이슈를 찾지 못해 일정만 만들었습니다.` })).toBeVisible()
     await expect(dayCell(page, day.ymd).getByRole('button', { name: new RegExp(escapeRe(`없는 이슈 ${tag}`)) })).toBeVisible()
   })
 })
@@ -441,9 +441,9 @@ test.describe('캘린더 — 겹(팀 일정 · 스프린트 · 내 이슈 기간
     await openAt(page, day.ymd)
 
     const name = `${issue.key} ${issue.title}`
-    await expect(dayCell(page, day.ymd).getByRole('link', { name: `${name} · 시작`, exact: true })).toBeVisible()
-    await expect(dayCell(page, addDays(day.ymd, 1)).getByRole('link', { name: `${name} · 계속`, exact: true })).toBeVisible()
-    const end = dayCell(page, addDays(day.ymd, 2)).getByRole('link', { name: `${name} · 종료`, exact: true })
+    await expect(dayCell(page, day.ymd).getByRole('link', { name: `${name}, 시작`, exact: true })).toBeVisible()
+    await expect(dayCell(page, addDays(day.ymd, 1)).getByRole('link', { name: `${name}, 계속`, exact: true })).toBeVisible()
+    const end = dayCell(page, addDays(day.ymd, 2)).getByRole('link', { name: `${name}, 종료`, exact: true })
     await expect(end).toBeVisible()
     // 이슈 기간에는 고치는 창이 없다 — 링크일 뿐이다.
     await expect(page.getByRole('button', { name: new RegExp(escapeRe(issue.title)) })).toHaveCount(0)
@@ -488,7 +488,7 @@ test.describe('캘린더 — 오류 · 저하 · 테마', () => {
     const day = farDay()
     await goOffline(page, '/api/calendar')
     await openAt(page, day.ymd)
-    await expect(page.getByText(/^오프라인 — 마지막으로 받은 내용입니다\./)).toBeVisible()
+    await expect(page.getByText(/^오프라인입니다. 마지막으로 받은 내용입니다\./)).toBeVisible()
     await expect(page.getByRole('button', { name: '새 일정', exact: true })).toBeDisabled()
   })
 

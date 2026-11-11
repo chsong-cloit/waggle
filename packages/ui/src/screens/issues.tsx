@@ -252,7 +252,7 @@ export function Issues() {
           ))}
           {mode === 'chips' && hasGroups && (
             <span className="inline-flex items-center rounded-md border border-line bg-panel px-2.5 py-1 text-label text-ink-secondary">
-              괄호 조건 {node.nodes.filter((n) => n.kind === 'group').length}개 — 텍스트로 봅니다
+              괄호 조건 {node.nodes.filter((n) => n.kind === 'group').length}개: 텍스트로 봅니다
             </span>
           )}
 
@@ -399,9 +399,9 @@ export function Issues() {
                         )}
                         {c.id === 'status' && (st
                           ? <StatusPill name={st.name} category={st.category} />
-                          : <span className="text-ink-secondary">—</span>)}
-                        {c.id === 'assignee' && (memberName(it.assigneeId) ?? <span className="text-ink-secondary">—</span>)}
-                        {c.id === 'size' && (it.size ?? <span className="text-ink-secondary">—</span>)}
+                          : <span className="text-ink-secondary">-</span>)}
+                        {c.id === 'assignee' && (memberName(it.assigneeId) ?? <span className="text-ink-secondary">-</span>)}
+                        {c.id === 'size' && (it.size ?? <span className="text-ink-secondary">-</span>)}
                         {c.id === 'due' && <DueChip due={it.dueOn} />}
                       </td>
                     ))}
@@ -745,12 +745,12 @@ function NaturalMode({ onApply, disabled }: { onApply: (n: QueryGroup) => void; 
       {draft && (
         <div className="mt-2 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
           <span className="inline-flex items-center gap-1 rounded-full border border-ai-line px-2 py-0.5 text-label text-ai">
-            초안 — 사람 확정 전
+            초안, 사람 확정 전
           </span>
           <pre className="m-0 mt-2 overflow-x-auto font-mono text-mono-sm text-foreground">{draft.text}</pre>
           {draft.explain.length > 0 && (
             <>
-              <p className="m-0 mt-2 text-label text-ink-secondary">근거 · 필드 정의</p>
+              <p className="m-0 mt-2 text-label text-ink-secondary">근거: 필드 정의</p>
               <ul className="m-0 mt-1 list-none">
                 {draft.explain.map((x, i) => (
                   <li key={i} className="flex gap-2 py-0.5 text-body-sm">
@@ -1115,9 +1115,9 @@ function BulkBar({
         await onApply({ deleted: true }, `${count}건 삭제`)
       } else if (axis === 'dueOn') {
         const d = value === '__none__' ? '' : value
-        await onApply({ dueOn: d || null }, `«마감 → ${d || '없음'}» 적용 결과`)
+        await onApply({ dueOn: d || null }, `'마감 → ${d || '없음'}' 적용 결과`)
       } else {
-        await onApply({ [axis]: value === '' ? null : value }, `«${axisLabel} → ${valueLabel}» 적용 결과`)
+        await onApply({ [axis]: value === '' ? null : value }, `'${axisLabel} → ${valueLabel}' 적용 결과`)
       }
       setAxis(null); setValue('__none__')
     } finally {
@@ -1206,7 +1206,7 @@ function BulkResultPanel({ result, onClose }: { result: BulkOutcome; onClose: ()
       <div className="flex items-center gap-2">
         <span className="text-body-sm font-semibold text-foreground">{result.label}</span>
         <span className="font-mono text-mono-sm text-ink-secondary">
-          성공 {result.succeeded} · 제외 {result.skipped.length}
+          성공 {result.succeeded}, 제외 {result.skipped.length}
         </span>
         <div className="flex-1" />
         <button onClick={onClose} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
@@ -1262,7 +1262,7 @@ function SimilarIssues({ title }: { title: string }) {
   if (rows.length === 0) return null
   return (
     <section aria-label="비슷한 이슈" aria-live="polite" className="rounded-md border border-line bg-inset px-3 py-2">
-      <p className="m-0 text-label text-ink-secondary">비슷한 이슈가 있습니다 — 같은 일이면 그 이슈를 여세요.</p>
+      <p className="m-0 text-label text-ink-secondary">비슷한 이슈가 있습니다. 같은 일이면 그 이슈를 여세요.</p>
       <ul className="m-0 mt-1 list-none">
         {rows.map((r) => (
           <li key={r.id} className="flex items-center gap-2 py-0.5 text-body-sm">

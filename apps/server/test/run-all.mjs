@@ -30,7 +30,7 @@ const files = readdirSync('test', { withFileTypes: true })
   .filter((f) => only.length === 0 || only.some((o) => f.includes(o)))
   .sort()
 
-console.log(`대상 스택 — api=${process.env.WAGGLE_E2E_API}`)
+console.log(`대상 스택: api=${process.env.WAGGLE_E2E_API}`)
 
 const results = []
 for (const f of files) {

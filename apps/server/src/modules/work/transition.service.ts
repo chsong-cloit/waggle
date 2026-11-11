@@ -26,7 +26,7 @@ const ROLE_RANK: Record<string, number> = { member: 0, lead: 1, admin: 2 }
 /** 후처리 한 건이 실패했다 — 어느 것이었는지와 원인을 함께 들고 트랜잭션 밖으로 나온다. */
 class PostFunctionError extends Error {
   constructor(readonly pfType: string, readonly origin: unknown) {
-    super(`후처리 «${pfType}» 실패`)
+    super(`후처리 '${pfType}' 실패`)
   }
 }
 
@@ -128,7 +128,7 @@ export class TransitionService {
               type: 'transition_not_defined',
               label: '이 전이가 워크플로에 정의되어 있다',
               ok: false,
-              message: '정의되지 않았습니다 — 워크플로에 없는 길입니다.',
+              message: '정의되지 않았습니다. 워크플로에 없는 길입니다.',
             }],
             failed: [{ validator: 'transition_not_defined', message: '이 상태에서 저 상태로의 전이가 정의되지 않았습니다.' }],
           },
@@ -431,7 +431,7 @@ export class TransitionService {
   private async runValidator(v: any, issue: any): Promise<{ ok: boolean; message: string; goTo?: { kind: string; ref: string } }> {
     // 모르는 검사는 «통과»가 아니라 «못 봤다»다 — 사유를 대고 예외로 넘길 수는 있다.
     if (!VALIDATOR_TYPES.includes(v?.type)) {
-      return { ok: false, message: `정의되지 않은 검사입니다 — ${String(v?.type ?? '(종류 없음)')}` }
+      return { ok: false, message: `정의되지 않은 검사입니다. ${String(v?.type ?? '(종류 없음)')}` }
     }
     if (v.type === 'dod_checked') {
       const dod = (issue.dod as any[]) ?? []
@@ -494,7 +494,7 @@ export class TransitionService {
         return {
           ok: false,
           // 어느 하위가 막고 있는지 **키로** 지목한다 — 「하위가 남았다」로는 찾아갈 수 없다
-          message: open.map((c) => c.key).join(' · '),
+          message: open.map((c) => c.key).join(', '),
           goTo: { kind: 'issue', ref: open[0].key },
         }
       }
@@ -545,6 +545,6 @@ export class TransitionService {
       })
       return
     }
-    throw new Error(`정의되지 않은 후처리입니다 — ${String(pf?.type ?? '(종류 없음)')}`)
+    throw new Error(`정의되지 않은 후처리입니다. ${String(pf?.type ?? '(종류 없음)')}`)
   }
 }

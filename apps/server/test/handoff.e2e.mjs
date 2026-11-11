@@ -26,10 +26,13 @@ const session = (await call(tokens.member, 'POST', '/api/sessions', { issueId: i
 const empty = await call(tokens.member, 'GET', `/api/sessions/${session.id}/handoff`)
 check(
   empty.status === 200 && empty.body?.text === '' && empty.body?.issue?.id === issue.id,
-  '한 번도 요청하지 않은 세션은 초안이 비어 있다 — 남길 곳(이슈)은 알려 준다',
+  '한 번도 요청하지 않은 세션은 초안이 비어 있다. 남길 곳(이슈)은 알려 준다',
   `받은 것: ${empty.status} ${JSON.stringify(empty.body)?.slice(0, 200)}`,
 )
 
+// 요청은 이슈를 가리키지 않은 채로 보낸다 — 이슈를 가리킨 턴은 그 이슈를 «진행 중» 으로 옮기고 스프린트를 연다
+// (코딩이 먼저다 · T-7). 그러면 «진행 중인 스프린트가 없어야» 하는 판 시험이 이 시험 뒤에 깨진다.
+await call(tokens.member, 'PATCH', `/api/sessions/${session.id}`, { currentIssueId: null })
 const ask = `로그인 오류 문구를 고쳐 줘 ${tag}`
 const turn = await call(tokens.member, 'POST', `/api/sessions/${session.id}/turns`, { input: ask })
 check(turn.status === 200 || turn.status === 201, '요청을 하나 보낸다', `받은 것: ${turn.status} ${turn.text?.slice(0, 160)}`)
@@ -40,10 +43,11 @@ for (let i = 0; i < 40; i++) {
   await new Promise((r) => setTimeout(r, 500))
 }
 
+await call(tokens.member, 'PATCH', `/api/sessions/${session.id}`, { currentIssueId: issue.id })
 const before = (await commentsOf()).length
 const draft = await call(tokens.member, 'GET', `/api/sessions/${session.id}/handoff`)
 check(
-  draft.status === 200 && String(draft.body?.text).startsWith('## 인계 — ') && String(draft.body?.text).includes(ask),
+  draft.status === 200 && String(draft.body?.text).startsWith('## 인계: ') && String(draft.body?.text).includes(ask),
   '초안에 요청한 말이 그대로 실린다',
   `받은 것: ${draft.status} ${String(draft.body?.text).slice(0, 240)}`,
 )
@@ -75,7 +79,7 @@ check(
 const log = ((await call(tokens.lead, 'GET', '/api/audit?action=coding.handoff_posted')).body ?? []).filter((e) => e.targetId === issue.id)
 check(
   log.length === 1 && log[0].detail?.sessionId === session.id && !JSON.stringify(log[0].detail).includes(tag),
-  '감사 기록에 남는다 — 어느 세션 · 어느 이슈 · 몇 자. 본문은 싣지 않는다',
+  '감사 기록에 남는다. 어느 세션, 어느 이슈, 몇 자. 본문은 싣지 않는다',
   `받은 것: ${JSON.stringify(log)?.slice(0, 300)}`,
 )
 
@@ -88,7 +92,7 @@ console.log('\n③ 경계')
 
 const peekDraft = await call(tokens.lead, 'GET', `/api/sessions/${session.id}/handoff`)
 const peekPost = await call(tokens.lead, 'POST', `/api/sessions/${session.id}/handoff`, { text: '남이 남기는 글' })
-check(peekDraft.status === 403 && peekPost.status === 403, '남의 세션은 초안도 남기기도 못 한다 — 팀장이어도 (A-10)', `받은 것: ${peekDraft.status} · ${peekPost.status}`)
+check(peekDraft.status === 403 && peekPost.status === 403, '남의 세션은 초안도 남기기도 못 한다. 팀장이어도 (A-10)', `받은 것: ${peekDraft.status}, ${peekPost.status}`)
 
 const blank = await call(tokens.member, 'POST', `/api/sessions/${session.id}/handoff`, { text: '   ' })
 check(blank.status === 422, '빈 글은 남기지 않는다(422)', `받은 것: ${blank.status}`)

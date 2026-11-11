@@ -15,8 +15,8 @@ import { epicByFolderName, placementPrompt, resolvePlacement, type EpicCandidate
 export type WorkOrigin = 'coding_session' | 'mcp'
 
 const ORIGIN_NOTE: Record<WorkOrigin, string> = {
-  coding_session: '— 코딩 세션의 첫 요청에서 자동으로 만든 이슈입니다.',
-  mcp: '— 바깥 도구(MCP)의 작업 시작 요청에서 자동으로 만든 이슈입니다.',
+  coding_session: '코딩 세션의 첫 요청에서 자동으로 만든 이슈입니다.',
+  mcp: '바깥 도구(MCP)의 작업 시작 요청에서 자동으로 만든 이슈입니다.',
 }
 
 /** 정해진 자리 — 무엇을 새로 세웠고 무엇에 붙였나. 화면과 바깥 도구가 그대로 말한다(조용히 묶지 않는다). */

@@ -42,6 +42,6 @@ test('진척 — 건수와 크기를 함께 내고, 크기 미입력을 센다',
     { done: p.done, total: p.total, sizeDone: p.sizeDone, sizeTotal: p.sizeTotal, unsized: p.unsized, size: p.size, category: p.category },
     { done: 2, total: 3, sizeDone: 3, sizeTotal: 8, unsized: 1, size: 38, category: 'doing' },
   )
-  assert.equal(epicProgress([{ size: null, done: false }]).size, 0, '크기 합이 0 이면 0 — 나누지 않는다')
+  assert.equal(epicProgress([{ size: null, done: false }]).size, 0, '크기 합이 0 이면 0: 나누지 않는다')
   assert.equal(epicProgress([{ size: 1, done: true }]).category, 'done')
 })

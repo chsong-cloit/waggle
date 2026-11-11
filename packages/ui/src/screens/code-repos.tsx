@@ -36,8 +36,8 @@ const BASE_HINT: Record<RepoProvider, string> = {
   gitlab: '사내 GitLab 은 https://호스트 를 적습니다.',
 }
 const HOOK_HINT: Record<RepoProvider, string> = {
-  github: '저장소 Settings › Webhooks 에서 Content type 을 application/json 으로 두고, Pull requests · Pushes · Check runs 사건을 고르세요.',
-  gitlab: '프로젝트 Settings › Webhooks 에서 Secret token 에 비밀 값을 넣고, Push events · Merge request events · Pipeline events 를 고르세요.',
+  github: '저장소 Settings › Webhooks 에서 Content type 을 application/json 으로 두고, Pull requests, Pushes, Check runs 사건을 고르세요.',
+  gitlab: '프로젝트 Settings › Webhooks 에서 Secret token 에 비밀 값을 넣고, Push events, Merge request events, Pipeline events 를 고르세요.',
 }
 
 interface StatusRow { id: string; name: string; category: string }
@@ -116,7 +116,7 @@ export function CodeRepos({ projectId, locked }: { projectId: string; locked: bo
             // 거절되면 적던 칸을 닫지 않는다 — 사유가 «토큰을 확인하세요» 인데 고칠 칸이 사라지면 처음부터 다시 친다
             const done = await act(
               async () => setHook(await api.post<RepoConnectionCreated>(base, body)),
-              `«${body.repo}» 를 연결했습니다.`,
+              `'${body.repo}'를 연결했습니다.`,
             )
             if (done) setAdding(false)
           }}
@@ -169,7 +169,7 @@ function RepoRow({ repo: r, statuses, locked, act, onHook, onGone }: {
             (v) => {
               const p = v as RepoProbeResult
               return p.ok
-                ? { tone: 'ok', text: `연결을 확인했습니다 — ${p.repo}${p.defaultBranch ? ` · 기본 브랜치 ${p.defaultBranch}` : ''}` }
+                ? { tone: 'ok', text: `연결을 확인했습니다. ${p.repo}${p.defaultBranch ? `, 기본 브랜치 ${p.defaultBranch}` : ''}` }
                 : { tone: 'bad', text: p.error }
             },
           )}
@@ -239,11 +239,11 @@ function RepoRow({ repo: r, statuses, locked, act, onHook, onGone }: {
 
       {mode === 'remove' && (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-danger-surface p-3">
-          <p className="m-0 min-w-0 flex-1 text-body-sm text-danger">연결을 해제하면 이슈에 붙어 있던 브랜치·커밋·PR 도 사라집니다.</p>
+          <p className="m-0 min-w-0 flex-1 text-body-sm text-danger">연결을 해제하면 이슈에 붙어 있던 브랜치, 커밋, PR 도 사라집니다.</p>
           <button onClick={() => setMode('idle')} className={btnCls}>취소</button>
           <button
             onClick={async () => {
-              if (await act(() => api.delete(`/api/repos/${r.id}`), `«${r.repo}» 연결을 해제했습니다.`)) onGone()
+              if (await act(() => api.delete(`/api/repos/${r.id}`), `'${r.repo}' 연결을 해제했습니다.`)) onGone()
             }}
             className="rounded-md bg-danger px-3 py-1 text-label font-medium text-danger-fg hover:opacity-90"
           >
@@ -254,11 +254,11 @@ function RepoRow({ repo: r, statuses, locked, act, onHook, onGone }: {
 
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <MoveSelect
-          label={`${word} 이 열리면`} auto="자동 — «진행 중» 범주로" value={r.onOpen} statuses={statuses} disabled={locked}
+          label={`${word} 이 열리면`} auto="자동: '진행 중' 범주로" value={r.onOpen} statuses={statuses} disabled={locked}
           onChange={(onOpen) => void act(() => api.patch(`/api/repos/${r.id}`, { onOpen }), '저장했습니다.')}
         />
         <MoveSelect
-          label="머지되면" auto="자동 — «완료» 범주로" value={r.onMerge} statuses={statuses} disabled={locked}
+          label="머지되면" auto="자동: '완료' 범주로" value={r.onMerge} statuses={statuses} disabled={locked}
           onChange={(onMerge) => void act(() => api.patch(`/api/repos/${r.id}`, { onMerge }), '저장했습니다.')}
         />
       </div>
@@ -354,7 +354,7 @@ function ConnectForm({ onCancel, onSave }: {
     setErr(null)
     // 모양이 틀린 이름은 보내기 전에 말한다 — 서버의 거절은 칸 이름이 앞에 붙어 온다
     const name = RepoName.safeParse(repo)
-    if (!name.success) { setErr(name.error.issues[0]?.message ?? '저장소는 «조직/저장소» 모양으로 적습니다.'); return }
+    if (!name.success) { setErr(name.error.issues[0]?.message ?? `저장소는 '조직/저장소' 모양으로 적습니다.`); return }
     setSending(true)
     try {
       await onSave({ provider, baseUrl: baseUrl.trim(), repo: name.data, token: token.trim() })

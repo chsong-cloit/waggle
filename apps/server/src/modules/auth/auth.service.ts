@@ -423,7 +423,7 @@ export class AuthService {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
         message: '입력을 확인해 주세요.',
-        detail: `이미 있는 아이디입니다 — ${loginId}`,
+        detail: `이미 있는 아이디입니다. ${loginId}`,
       })
     }
 

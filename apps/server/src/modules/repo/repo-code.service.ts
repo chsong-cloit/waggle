@@ -60,7 +60,7 @@ export class RepoCodeService {
     const terms = codeTerms(prompt)
     const report: CodeContextReport = { repos: conns.map((c) => c.repo), terms, files: [], note: null }
     if (terms.length === 0) {
-      report.note = '물음에서 찾을 낱말을 뽑지 못했습니다 — 함수·파일 이름을 적어 주면 찾습니다.'
+      report.note = '물음에서 찾을 낱말을 뽑지 못했습니다. 함수, 파일 이름을 적어 주면 찾습니다.'
       return { sections: [], report }
     }
 
@@ -98,17 +98,17 @@ export class RepoCodeService {
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e)
         this.log.warn(`코드를 찾지 못했습니다(${conn.repo}): ${reason}`)
-        problems.push(`${conn.repo} — ${reason}`)
+        problems.push(`${conn.repo}: ${reason}`)
       }
     }
-    if (problems.length > 0) report.note = problems.join(' · ')
-    else if (sections.length === 0) report.note = `«${terms.join('» · «')}» 로 찾았지만 맞는 코드가 없었습니다.`
+    if (problems.length > 0) report.note = problems.join(', ')
+    else if (sections.length === 0) report.note = `'${terms.join(`', '`)}'로 찾았지만 맞는 코드가 없었습니다.`
     return { sections, report }
   }
 }
 
 /** 실행 단계의 한 줄 — 팀 문서 보고(`reportLabel`)와 같은 말투. */
 export function codeReportLabel(r: CodeContextReport): string {
-  if (r.files.length === 0) return `저장소 코드 — 실린 것 없음${r.note ? ` (${r.note})` : ''}`
-  return `저장소 코드 ${r.files.length}곳 — «${r.terms.join('» · «')}» 로 찾음`
+  if (r.files.length === 0) return `저장소 코드: 실린 것 없음${r.note ? ` (${r.note})` : ''}`
+  return `저장소 코드 ${r.files.length}곳: '${r.terms.join(`', '`)}'로 찾음`
 }

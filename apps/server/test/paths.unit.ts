@@ -30,7 +30,7 @@ test('~ 는 홈으로 편다', () => {
 
 test('진짜 다른 폴더는 다르다고 한다', () => {
   assert.equal(samePath('/a/b', '/a/c'), false)
-  assert.equal(samePath('/a/b', '/a/b/c'), false, '상위·하위는 같은 곳이 아니다')
+  assert.equal(samePath('/a/b', '/a/b/c'), false, '상위, 하위는 같은 곳이 아니다')
   assert.equal(samePath('/private/tmp/x', '/tmp/y'), false)
 })
 

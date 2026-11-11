@@ -20,7 +20,7 @@ import { AUDIT_ACTION_TARGET, type AuditAction } from '@waggle/contracts'
 import { docEvent, hasApproved, type DocAudit } from '../src/modules/knowledge/doc-audit.ts'
 import { auditRow } from '../src/modules/safety/audit.ts'
 
-const personal = { id: 'd-personal', title: '연봉 협상 메모 — 비공개', currentSnapshotId: null }
+const personal = { id: 'd-personal', title: '연봉 협상 메모: 비공개', currentSnapshotId: null }
 const team = { id: 'd-team', title: '배포 절차', currentSnapshotId: 'snap-1' }
 
 /** 문서 행위명 전부 — 계약의 표에서 뽑는다(새 행위가 생겨도 이 시험이 같이 본다). */
@@ -50,7 +50,7 @@ test('승인본이 없는 문서 — 어느 행위든 기록에 제목이 없다
       assert.equal(e.targetId, 'd-personal', '무엇에 했나는 id 로 남는다')
       assert.equal('title' in (e.detail ?? {}), false, `${action} (${audit.actorKind}) 에 제목이 실렸다`)
       const row = JSON.stringify(auditRow(e, null))
-      assert.equal(row.includes(personal.title), false, `${action} — 적힐 줄 어디에도 제목이 없어야 한다: ${row}`)
+      assert.equal(row.includes(personal.title), false, `${action}: 적힐 줄 어디에도 제목이 없어야 한다: ${row}`)
       // 제목 말고는 그대로 — 무엇이 어떻게 했는지는 남는다
       if (audit.actorKind === 'ai') assert.equal(e.detail?.via, 'mcp')
       else assert.equal(e.detail?.version, 3)

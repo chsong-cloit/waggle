@@ -64,7 +64,7 @@ test('새 판 — 화면 편집기·가져오기·예전 편집기가 낳는 모
 test('새 판 — 단계가 목록이 아니면 받지 않는다', () => {
   assert.equal(SkillVersionRequest.safeParse({ steps: { a: 1 } }).success, false)
   assert.equal(SkillVersionRequest.safeParse({}).success, false, '단계 없이 오면 지난 판의 단계가 조용히 사라진다')
-  assert.equal(SkillVersionRequest.safeParse({ steps: [{ title: 'x', unknown: 1 }] }).success, false, '닫힌 모양 — 모르는 칸은 받지 않는다')
+  assert.equal(SkillVersionRequest.safeParse({ steps: [{ title: 'x', unknown: 1 }] }).success, false, '닫힌 모양: 모르는 칸은 받지 않는다')
 })
 
 /* ── 이름 ───────────────────────────────────────── */

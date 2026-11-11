@@ -57,7 +57,7 @@ export class ScreenBoundary extends Component<Props, State> {
     return (
       <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
         <div className="mx-auto mt-10 max-w-2xl rounded-xl border border-danger bg-danger-surface p-5">
-          <h1 className="m-0 text-heading text-foreground">«{this.props.label}» 화면을 그리지 못했습니다</h1>
+          <h1 className="m-0 text-heading text-foreground">'{this.props.label}' 화면을 그리지 못했습니다</h1>
           <p className="m-0 mt-1.5 text-body-sm text-ink-secondary">
             이 화면만 멈췄습니다. 아래 내용을 그대로 전달하면 고칠 수 있습니다.
           </p>

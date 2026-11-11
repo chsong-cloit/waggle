@@ -129,15 +129,15 @@ function StaleNotice({ stale, disabled, onConfirm }: { stale: DocStale; disabled
     <section aria-label="낡았을 수 있음" className="flex flex-none flex-wrap items-start gap-3 border-b border-border bg-warning-surface px-4 py-2">
       <Icon paths={icons.warning} size={15} className="mt-0.5 flex-none text-warning" />
       <div className="min-w-0 flex-1">
-        <p className="m-0 text-body-sm text-warning">이 문서가 가리키는 코드가 바뀌었습니다. 낡았을 수 있습니다 — 고쳐서 저장하거나, 그대로 맞으면 «확인했습니다» 를 누르세요.</p>
+        <p className="m-0 text-body-sm text-warning">이 문서가 가리키는 코드가 바뀌었습니다. 낡았을 수 있습니다. 고쳐서 저장하거나, 그대로 맞으면 '확인했습니다'를 누르세요.</p>
         <p className="m-0 mt-0.5 text-label text-ink-secondary">
           <span className="font-mono">{stale.repo}</span>
-          {' · '}
+          {', '}
           {shown.map((p, i) => <span key={p}>{i > 0 && ', '}<span className="font-mono">{p}</span></span>)}
           {more > 0 && ` 외 ${more}개`}
           {stale.url && /^https?:\/\//i.test(stale.url) && (
             <>
-              {' · '}
+              {', '}
               <a href={stale.url} target="_blank" rel="noreferrer" className="text-accent-on-surface underline-offset-2 hover:underline">바뀐 내용 보기</a>
             </>
           )}
@@ -191,8 +191,8 @@ async function readFile(f: File): Promise<{ filename: string; mimeType?: string;
 
 /** 파일에서 글을 얼마나 읽었는지 — 못 읽었거나 앞부분만 읽었으면 말한다(조용히 넘기지 않는다). */
 function fileReadNote(read: FileRead | undefined, ok: string): Note {
-  if (read && !read.readable) return { tone: 'ok', text: `${ok} 이 파일에서는 글을 읽지 못했습니다 — AI 는 파일 요약으로 압니다.` }
-  if (read?.partial) return { tone: 'ok', text: `${ok} 파일이 길어 앞부분만 본문으로 읽었습니다 — 원본 파일은 그대로 있습니다.` }
+  if (read && !read.readable) return { tone: 'ok', text: `${ok} 이 파일에서는 글을 읽지 못했습니다. AI 는 파일 요약으로 압니다.` }
+  if (read?.partial) return { tone: 'ok', text: `${ok} 파일이 길어 앞부분만 본문으로 읽었습니다. 원본 파일은 그대로 있습니다.` }
   return { tone: 'ok', text: ok }
 }
 
@@ -337,7 +337,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="제목·본문·요약에서 찾기"
+            placeholder="제목, 본문, 요약에서 찾기"
             aria-label="팀 문서 찾기"
             className="min-w-0 flex-1 bg-transparent text-label text-foreground outline-none placeholder:text-ink-secondary"
           />
@@ -355,7 +355,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
         {!loading && !failed && shown.length === 0 && (
           <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
             <p className="m-0 text-body text-foreground">
-              {term ? `«${term}» 을 찾지 못했습니다.` : docs.length === 0 ? '아직 문서가 없습니다.' : '이 상태의 문서가 없습니다.'}
+              {term ? `'${term}'을 찾지 못했습니다.` : docs.length === 0 ? '아직 문서가 없습니다.' : '이 상태의 문서가 없습니다.'}
             </p>
             {docs.length === 0 && !term && (
               <>
@@ -398,7 +398,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
                     {/* 왜 이 문서가 나왔나 — 제목만 늘어놓으면 하나씩 열어 봐야 안다 */}
                     {d.match && d.match.field !== 'title' && (
                       <p className="m-0 truncate text-label text-ink-secondary">
-                        {MATCH_LABEL[d.match.field]} · {d.match.text}
+                        {MATCH_LABEL[d.match.field]}: {d.match.text}
                       </p>
                     )}
                   </td>
@@ -412,7 +412,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
                     {d.epicId ? epics.find((e) => e.id === d.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
                   </td>
                   <td className="whitespace-nowrap px-4 py-1.5 font-mono text-mono-sm text-ink-secondary">{dayText(d.updatedAt)}</td>
-                  <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">{members.find((m) => m.id === d.authorId)?.name ?? '—'}</td>
+                  <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">{members.find((m) => m.id === d.authorId)?.name ?? '-'}</td>
                 </tr>
               ))}
             </tbody>
@@ -525,13 +525,13 @@ function NewDoc({
             ? (
               <>
                 <span className="max-w-full truncate font-mono text-mono-sm text-foreground">{file.name}</span>
-                <span className="text-label text-ink-secondary">{sizeText(file.size)} · 이 파일이 문서가 됩니다</span>
+                <span className="text-label text-ink-secondary">{sizeText(file.size)}, 이 파일이 문서가 됩니다</span>
               </>
             )
             : (
               <>
                 <span className="text-body-sm text-foreground">파일을 끌어다 놓거나 눌러서 선택하세요</span>
-                <span className="text-label text-ink-secondary">올린 파일이 곧 문서가 됩니다 · 한 건에 10MB 까지</span>
+                <span className="text-label text-ink-secondary">올린 파일이 곧 문서가 됩니다. 한 건에 10MB 까지</span>
               </>
             )}
         </label>
@@ -775,7 +775,7 @@ function DocDetail({
 
   const mine = meId !== null && doc.authorId === meId
   const canDelete = mine || (doc.state === 'team' && isLead)
-  const author = members.find((m) => m.id === doc.authorId)?.name ?? '—'
+  const author = members.find((m) => m.id === doc.authorId)?.name ?? '-'
   /*
     저장할 것이 있나 — 칸의 글이 저장된 본문과 다르거나, **팀에 나간 판이 본문과 다르다**
     (승인 절차가 있던 때 승인받지 못하고 남은 수정본). 뒤쪽은 저장을 누르면 팀에 반영된다.
@@ -835,7 +835,7 @@ function DocDetail({
     setBusy(true)
     try {
       await api.delete(`/api/docs/${docId}`)
-      onBack({ tone: 'ok', text: `«${doc.title}» 문서를 삭제했습니다.` })
+      onBack({ tone: 'ok', text: `'${doc.title}' 문서를 삭제했습니다.` })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) }); setRemoving(false); setBusy(false)
     }
@@ -1089,7 +1089,7 @@ function DocDetail({
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="문서 삭제">
           <div className="w-full max-w-md rounded-xl border border-line bg-panel p-4">
             <h2 className="m-0 text-body font-semibold text-foreground">문서 삭제</h2>
-            <p className="m-0 mt-2 text-body-sm text-foreground">«{doc.title}» 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.</p>
+            <p className="m-0 mt-2 text-body-sm text-foreground">'{doc.title}' 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.</p>
             {doc.state === 'team' && <p className="m-0 mt-1 text-body-sm text-ink-secondary">팀 전원의 AI 세션에서도 빠집니다.</p>}
             <div className="mt-3 flex justify-end gap-2">
               <button onClick={() => setRemoving(false)} disabled={busy} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60">취소</button>
@@ -1155,7 +1155,7 @@ function HistoryView({ rows, members, personal }: { rows: HistoryRow[]; members:
               <td className="px-2 py-1.5 text-foreground">
                 {r.kind === 'published' ? '팀에 저장' : '반려'}
               </td>
-              <td className="px-2 py-1.5 text-ink-secondary">{members.find((m) => m.id === r.actorId)?.name ?? '—'}</td>
+              <td className="px-2 py-1.5 text-ink-secondary">{members.find((m) => m.id === r.actorId)?.name ?? '-'}</td>
               <td className="px-2 py-1.5">
                 {r.kind === 'rejected' && r.reason && (
                   <button onClick={() => setOpenReason(r.reason)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">

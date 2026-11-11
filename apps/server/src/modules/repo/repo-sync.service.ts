@@ -106,7 +106,7 @@ export class RepoSyncService implements OnModuleInit {
     await this.prisma.repoConnection.updateMany({ where: { id: row.id }, data: { syncing: true, triedAt: started } })
     try {
       const token = openSecret(REPO_TOKEN_BOX, row.token)
-      if (token === null) throw new Error('저장된 토큰을 읽지 못했습니다 — «토큰 바꾸기» 로 다시 넣어 주세요.')
+      if (token === null) throw new Error(`저장된 토큰을 읽지 못했습니다. '토큰 바꾸기'로 다시 넣어 주세요.`)
       const host = hostFor(row.provider)
       const http = hostHttp(row.baseUrl, host.headers(token), loadConfig().REPO_TIMEOUT_MS, guardedGet)
       const since = row.cursor ? new Date(row.cursor.getTime() - OVERLAP_MS) : null
@@ -140,7 +140,7 @@ export class RepoSyncService implements OnModuleInit {
     const host = hostFor(row.provider)
     // 원문 바이트가 없으면 서명을 볼 수 없다 — 통과시키지 않는다
     if (secret === null || !raw || !host.verify(headers, raw, secret)) {
-      throw new UnauthorizedException({ code: 'forbidden', message: '웹훅의 서명이 맞지 않습니다 — 비밀 값을 확인하세요.' })
+      throw new UnauthorizedException({ code: 'forbidden', message: '웹훅의 서명이 맞지 않습니다. 비밀 값을 확인하세요.' })
     }
     const batch = host.webhook(headers, body)
     await this.prisma.repoConnection.updateMany({ where: { id: row.id }, data: { hookSeenAt: new Date() } })
@@ -378,7 +378,7 @@ export class RepoSyncService implements OnModuleInit {
         const check = await this.transitions.checkTransition(issue.id, next.id)
         if (!check.ok) {
           // 길이 정의돼 있는데 검증이 막았으면 그 말을 남긴다. 길 자체가 없으면 다음 후보를 본다
-          if (check.defined) reason ??= check.checks.filter((c) => !c.ok).map((c) => c.message || c.label).join(' · ')
+          if (check.defined) reason ??= check.checks.filter((c) => !c.ok).map((c) => c.message || c.label).join(', ')
           continue
         }
         const fresh = await this.prisma.issue.findUnique({ where: { id: issue.id }, select: { version: true } })
@@ -391,7 +391,7 @@ export class RepoSyncService implements OnModuleInit {
             fromStatusId: issue.statusId, toStatusId: next.id, as: actorId,
           },
         })
-        await this.transitions.transition(issue.id, { to: next.id, version: fresh.version }, actorId, { label: `코드 저장소 · ${label}` })
+        await this.transitions.transition(issue.id, { to: next.id, version: fresh.version }, actorId, { label: `코드 저장소, ${label}` })
         // 옮겨졌으면 이 이슈에 남아 있던 «못 옮겼습니다» 는 전부 지난 말이다 — 다른 PR 의 줄에 남은 것까지
         await this.prisma.codeRefLink.updateMany({ where: { issueId, moveNote: { not: null } }, data: { moveNote: null } })
         return true
@@ -424,7 +424,7 @@ function denial(e: unknown): string {
   if (e instanceof HttpException) {
     const body = e.getResponse() as { detail?: { failed?: Array<{ message?: string }> }; message?: unknown }
     const failed = body?.detail?.failed?.map((f) => f.message).filter(Boolean)
-    if (failed && failed.length > 0) return failed.join(' · ')
+    if (failed && failed.length > 0) return failed.join(', ')
     if (typeof body?.message === 'string') return body.message
   }
   return e instanceof Error ? e.message : String(e)

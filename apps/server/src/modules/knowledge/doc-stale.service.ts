@@ -92,8 +92,8 @@ export class DocStaleService {
       if (!open) {
         await this.inbox.create({
           userId: doc.authorId, kind: 'change',
-          title: `«${doc.title}» 이 가리키는 코드가 바뀌었습니다`,
-          notice: '낡았을 수 있습니다 — 읽어 보고 고치거나 «확인했습니다» 를 누르세요.',
+          title: `'${doc.title}'이 가리키는 코드가 바뀌었습니다`,
+          notice: `낡았을 수 있습니다. 읽어 보고 고치거나 '확인했습니다'를 누르세요.`,
           deepLink: `#/knowledge?doc=${doc.id}`,
           refKind: 'doc', refId: doc.id,
         }).catch(() => undefined)

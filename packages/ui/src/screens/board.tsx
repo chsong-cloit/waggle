@@ -213,7 +213,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 flex-none text-heading text-foreground">보드</h1>
-        {active && <span className="min-w-0 truncate text-body-sm text-ink-secondary">· {active.name}</span>}
+        {active && <span className="min-w-0 truncate text-body-sm text-ink-secondary">{active.name}</span>}
         <div className="flex-1" />
         <label className="flex flex-none items-center gap-1.5 text-body-sm text-ink-secondary">
           묶기
@@ -245,7 +245,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
       {data?.sprint?.goal && (
         <p className="m-0 flex-none border-b border-line bg-panel px-4 py-1.5 text-body-sm text-ink-secondary">
           목표: {data.sprint.goal}
-          {data.sprint.daysLeft !== null && <span> · 남은 {data.sprint.daysLeft}일</span>}
+          {data.sprint.daysLeft !== null && <span>, 남은 {data.sprint.daysLeft}일</span>}
         </p>
       )}
 
@@ -275,7 +275,7 @@ export function Board({ openClose = false }: { openClose?: boolean } = {}) {
         ))}
         {quick.size > 0 && data && (
           <span className="font-mono text-mono text-ink-secondary">
-            필터 적용 중 — 전체 {data.total}건 중 {shown}건
+            필터 적용 중: 전체 {data.total}건 중 {shown}건
           </span>
         )}
       </div>
@@ -596,8 +596,8 @@ function PlanSprint({
           {candidates && candidates.length > 0 && (
             <div className="mt-3 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
               <p className="m-0 mb-2 flex items-center gap-2 text-body-sm text-foreground">
-                <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보 · 사람 확정 전</span>
-                <b>{candidates.length}건</b> — 아직 만들어지지 않았습니다. 고칠 수 있습니다.
+                <span className="rounded-sm border border-ai-line px-1.5 py-0.5 text-label font-medium text-ai">AI 후보, 사람 확정 전</span>
+                <b>{candidates.length}건</b>: 아직 만들어지지 않았습니다. 고칠 수 있습니다.
               </p>
               <div className="flex flex-col gap-2">
                 {candidates.map((c, i) => (
@@ -621,7 +621,7 @@ function PlanSprint({
                       />
                       {c.duplicateOf && (
                         <span className="flex flex-none items-center gap-1 rounded-sm border border-warning bg-warning-surface px-1.5 py-0.5 text-label text-warning">
-                          <Icon paths={icons.warning} size={12} />이미 있음 · {c.duplicateOf}
+                          <Icon paths={icons.warning} size={12} />이미 있음: {c.duplicateOf}
                         </span>
                       )}
                     </div>
@@ -668,7 +668,7 @@ function PlanSprint({
                     {c.dod.length > 0 && (
                       <ul className="m-0 mt-1 list-none pl-6">
                         {c.dod.map((d) => (
-                          <li key={d.id} className="text-label text-ink-secondary">· {d.text}</li>
+                          <li key={d.id} className="text-label text-ink-secondary">{d.text}</li>
                         ))}
                       </ul>
                     )}
@@ -786,7 +786,7 @@ function BoardCard({
         <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-2">
           <PriorityBadge priority={card.priority} />
           <span className="text-body-sm text-ink-secondary">
-            크기 {card.size ?? '—'}
+            크기 {card.size ?? '-'}
           </span>
           <div className="flex-1" />
           {card.blocked && (
@@ -834,7 +834,7 @@ function BoardCard({
             <Icon paths={icons.warning} size={14} className="mt-0.5 flex-none text-danger" />
             <div className="min-w-0 flex-1">
               <p className="m-0 text-body-sm font-semibold text-danger">
-                {denied.card.key}{josa(denied.card.key, '을/를')} «{denied.toName}»{josa(denied.toName, '으로/로')} 옮길 수 없습니다
+                {denied.card.key}{josa(denied.card.key, '을/를')} '{denied.toName}'{josa(denied.toName, '으로/로')} 옮길 수 없습니다
               </p>
               <p className="m-0 mt-0.5 text-label text-ink-secondary">
                 검증 {denied.failedCount}건이 충족되지 않았습니다
@@ -881,10 +881,10 @@ function OverrideDialog({ deny, onCancel, onConfirm }: { deny: Deny; onCancel: (
       <div className="w-full max-w-md rounded-xl border border-line bg-panel p-4">
         <h2 className="m-0 text-body font-semibold text-foreground">이번은 예외로</h2>
         <p className="m-0 mt-1 text-body-sm text-foreground">
-          {deny.card.key}{josa(deny.card.key, '을/를')} 검증 미충족 상태로 «{deny.toName}»{josa(deny.toName, '으로/로')} 옮깁니다.
+          {deny.card.key}{josa(deny.card.key, '을/를')} 검증 미충족 상태로 '{deny.toName}'{josa(deny.toName, '으로/로')} 옮깁니다.
         </p>
         <p className="m-0 mt-1 text-body-sm text-ink-secondary">
-          충족되지 않은 항목 — {failed.map((c) => c.label).join(' · ')}
+          충족되지 않은 항목: {failed.map((c) => c.label).join(', ')}
         </p>
         <label className="mt-3 block text-label text-ink-secondary" htmlFor="wg-override">사유 (필수)</label>
         <textarea

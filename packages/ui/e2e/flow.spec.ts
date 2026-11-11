@@ -145,7 +145,7 @@ test.describe('리포트 — 들어오기와 탭', () => {
     await gotoSurface(page, 'flow')
 
     await expect(page.getByText('비교할 데이터가 아직 없습니다.', { exact: true })).toBeVisible()
-    await expect(page.getByText('스프린트를 한 번 종료하면 추이·처리량을 볼 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(page.getByText('스프린트를 한 번 종료하면 추이, 처리량을 볼 수 있습니다.', { exact: true })).toBeVisible()
     await expect(page.getByRole('img', { name: /^남은 양 추이/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: '회고 초안', exact: true })).toBeDisabled()
 
@@ -182,7 +182,7 @@ test.describe('리포트 — 들어오기와 탭', () => {
    */
   test('상단 검색에 들렀다 Tab 으로 지나가면 검색 목록이 닫힌다 — 탭 줄을 덮지 않는다 (셸)', async ({ page }) => {
     await gotoSurface(page, 'flow')
-    const search = page.getByRole('textbox', { name: '에픽·이슈·팀 문서·스킬 검색' })
+    const search = page.getByRole('textbox', { name: '에픽, 이슈, 팀 문서, 스킬 검색' })
     await search.focus()
     await expect(page.getByText(/^이슈 키\(|^최근 검색$/).first()).toBeVisible()
     await tabUntil(page, tab(page, '남은 양'), 80)
@@ -199,7 +199,7 @@ test.describe('리포트 — 고른 스프린트의 지표', () => {
     await openWithSprint(page, sprint)
 
     await expect(page.getByRole('heading', { level: 2, name: '남은 양 추이', exact: true })).toBeVisible()
-    await expect(page.getByRole('img', { name: '남은 양 추이 — 4일', exact: true })).toBeVisible()
+    await expect(page.getByRole('img', { name: '남은 양 추이: 4일', exact: true })).toBeVisible()
     await expect(page.getByText('크기 미입력 1건은 1로 셌습니다', { exact: true })).toBeVisible()
     // 오늘 줄 — 담긴 양 3+2+1 = 6, 완료 3 → 남은 양 3. 시작일 줄은 아직 담긴 것이 없다.
     const todayRow = rowOn(page, today)
@@ -278,7 +278,7 @@ test.describe('리포트 — 고른 스프린트의 지표', () => {
     await expect(page.getByRole('row', { name: new RegExp(escapeRe(full.sprint.name)) }).getByRole('cell'))
       .toHaveText([full.sprint.name, `${full.sprint.startsOn} ~ ${full.sprint.endsOn}`, '4', '2', '50%', '1 / 2'])
     await expect(page.getByRole('row', { name: new RegExp(escapeRe(empty.sprint.name)) }).getByRole('cell'))
-      .toHaveText([empty.sprint.name, `${empty.sprint.startsOn} ~ ${empty.sprint.endsOn}`, '0', '0', '—', '0 / 0'])
+      .toHaveText([empty.sprint.name, `${empty.sprint.startsOn} ~ ${empty.sprint.endsOn}`, '0', '0', '-', '0 / 0'])
   })
 
   test('회고 초안 — 평가 없이 사실만, 문장마다 근거, «개인 문서로 저장» 하면 내 개인 문서가 된다 (§3.11 · Flow3)', async ({ page, api, me, cleanup, tag }) => {
@@ -290,14 +290,14 @@ test.describe('리포트 — 고른 스프린트의 지표', () => {
     const drafted = waitForApi(page, 'POST', '/api/reports/retro-draft')
     await page.getByRole('button', { name: '회고 초안', exact: true }).click()
     expect((await drafted).ok()).toBe(true)
-    const draft = page.getByRole('region', { name: `회고 초안 — ${sprint.name}` })
+    const draft = page.getByRole('region', { name: `회고 초안: ${sprint.name}` })
     const fact = (text: string) => draft.getByRole('listitem').filter({ hasText: text })
-    await expect(fact('담긴 이슈 3건 중 1건이 완료되었다.')).toContainText('근거 · 스프린트 집계')
-    await expect(fact('담긴 크기 5 중 3이 완료되었다.')).toContainText('근거 · 스프린트 집계')
-    await expect(fact('스프린트 시작 뒤에 이슈 3건이 추가되었다.')).toContainText('근거 · 활동 이력')
-    await expect(draft).toContainText('평가·해석은 쓰지 않습니다. 판단은 회고에서 사람이 합니다.')
+    await expect(fact('담긴 이슈 3건 중 1건이 완료되었다.')).toContainText('근거: 스프린트 집계')
+    await expect(fact('담긴 크기 5 중 3이 완료되었다.')).toContainText('근거: 스프린트 집계')
+    await expect(fact('스프린트 시작 뒤에 이슈 3건이 추가되었다.')).toContainText('근거: 활동 이력')
+    await expect(draft).toContainText('평가, 해석은 쓰지 않습니다. 판단은 회고에서 사람이 합니다.')
     // 문장마다 근거가 있다.
-    for (const li of await draft.getByRole('listitem').all()) await expect(li).toContainText('근거 · ')
+    for (const li of await draft.getByRole('listitem').all()) await expect(li).toContainText('근거: ')
 
     const saved = waitForApi(page, 'POST', '/api/docs')
     await draft.getByRole('button', { name: '개인 문서로 저장', exact: true }).click()
@@ -363,7 +363,7 @@ test.describe('리포트 — 고른 스프린트의 지표', () => {
       // 표가 실제로 그려졌다 — 그렇지 않으면 «사람 열 없음» 이 빈 화면에서 저절로 맞는다.
       await expect(page.getByRole('columnheader').first()).toBeVisible()
       const headers = await page.getByRole('columnheader').allTextContents()
-      expect(headers.join('|'), `«${name}» 표에 사람 열이 있습니다`).not.toMatch(/담당|사람|작성자|보고자/)
+      expect(headers.join('|'), `'${name}' 표에 사람 열이 있습니다`).not.toMatch(/담당|사람|작성자|보고자/)
     }
   })
 })
@@ -379,7 +379,7 @@ test.describe('리포트 — 에픽 · 내보내기', () => {
     const bareRow = page.getByRole('row', { name: new RegExp(escapeRe(bare.title)) })
     await expect(bareRow).toContainText('하위 이슈 없음')
     await expect(bareRow).not.toContainText('0%')
-    await expect(bareRow.getByRole('cell').nth(2)).toHaveText('—')
+    await expect(bareRow.getByRole('cell').nth(2)).toHaveText('-')
     const row = page.getByRole('row', { name: new RegExp(escapeRe(epic.title)) })
     await expect(row).toContainText('0/1 (0%)')
     await expect(row.getByRole('cell').nth(2)).toHaveText('1')
@@ -447,7 +447,7 @@ test.describe('리포트 — 오류 · 저하 · 테마', () => {
   test('연결이 끊기면 «오프라인» 을 알리고 내보내기·회고 초안을 막는다', async ({ page }) => {
     await goOffline(page, '/api/sprints')
     await gotoSurface(page, 'flow')
-    await expect(page.getByText(/^오프라인 — 마지막으로 받은 내용입니다\./)).toBeVisible()
+    await expect(page.getByText(/^오프라인입니다. 마지막으로 받은 내용입니다\./)).toBeVisible()
     await expect(page.getByRole('button', { name: '내보내기', exact: true })).toBeDisabled()
     await expect(page.getByRole('button', { name: '회고 초안', exact: true })).toBeDisabled()
   })

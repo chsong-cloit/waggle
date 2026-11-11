@@ -135,7 +135,7 @@ export async function searchDocs(
     const tries: Array<[DocMatchField, string]> = [
       ['title', d.title],
       ['keywords', snap?.keywords ?? ''],
-      ['heading', (snap?.sections ?? []).map((s) => s.heading).join(' · ')],
+      ['heading', (snap?.sections ?? []).map((s) => s.heading).join(', ')],
       ['summary', snap?.summary ?? ''],
       ['body', body],
     ]

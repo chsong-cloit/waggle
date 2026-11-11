@@ -116,13 +116,13 @@ export class JobsService implements OnModuleInit, OnApplicationBootstrap, OnModu
 
   /** 이 큐의 처리기. **worker 에서만 돈다** — api 에서는 등록만 되고 아무도 부르지 않는다. */
   handle<Q extends QueueName>(queue: Q, fn: JobHandler<Q>): void {
-    if (this.handlers.has(queue)) throw new Error(`잡 큐 «${queue}» 의 처리기가 둘입니다.`)
+    if (this.handlers.has(queue)) throw new Error(`잡 큐 '${queue}'의 처리기가 둘입니다.`)
     this.handlers.set(queue, fn as unknown as JobHandler<QueueName>)
   }
 
   /** 복구 한 갈래. worker 가 뜰 때 한 번(`boot`), 그 뒤 1분마다 돈다. */
   sweep(name: string, fn: Sweep): void {
-    if (this.sweeps.has(name)) throw new Error(`복구 «${name}» 가 둘입니다.`)
+    if (this.sweeps.has(name)) throw new Error(`복구 '${name}'가 둘입니다.`)
     this.sweeps.set(name, fn)
   }
 
@@ -289,7 +289,7 @@ export class JobsService implements OnModuleInit, OnApplicationBootstrap, OnModu
     } catch (err) {
       await boss.stop({ graceful: false, close: true }).catch(() => undefined)
       throw new Error(
-        `잡 큐를 열 수 없습니다 — 마이그레이션 ${JOBS_MIGRATION} 이 적용됐는지, ` +
+        `잡 큐를 열 수 없습니다. 마이그레이션 ${JOBS_MIGRATION} 이 적용됐는지, ` +
         `pg-boss 판과 스키마 판이 같은지 확인하세요. (${errText(err)})`,
       )
     }

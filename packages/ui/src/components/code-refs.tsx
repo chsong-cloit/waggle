@@ -163,8 +163,8 @@ const SEVERITY_CLS: Record<CodeReview['findings'][number]['severity'], string> =
 function emptyReason(review: CodeReview): string {
   switch (review.reason) {
     case 'clean': return '팀 문서와 어긋나는 곳을 찾지 못했습니다.'
-    case 'no_sections': return '근거 없음 — 이 이슈의 범위(이 에픽 · 전체 공통)에 팀 문서가 없습니다.'
-    case 'no_diff': return '볼 변경이 없습니다 — 호스트가 변경 내용을 주지 않았습니다.'
+    case 'no_sections': return '근거가 없습니다. 이 이슈의 범위(이 에픽, 전체 공통)에 팀 문서가 없습니다.'
+    case 'no_diff': return '볼 변경이 없습니다. 호스트가 변경 내용을 주지 않았습니다.'
     case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
     case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
     case 'no_cites': return `지적 ${review.dropped}건이 근거를 대지 못해 버려졌습니다.`
@@ -190,13 +190,13 @@ function ReviewResult({ label, review }: { label: string; review: CodeReview }) 
         <a href={`#/trace?run=${encodeURIComponent(review.runId)}`} className="text-accent-on-surface underline-offset-2 hover:underline">이 결과를 만든 실행</a>
       </p>
       {review.outdated && (
-        <p className="m-0 mt-1 text-label text-warning">본 뒤에 새 커밋이 올라왔습니다 — 아래는 앞 커밋의 결과입니다.</p>
+        <p className="m-0 mt-1 text-label text-warning">본 뒤에 새 커밋이 올라왔습니다. 아래는 앞 커밋의 결과입니다.</p>
       )}
       {review.partial && (
         <p className="m-0 mt-1 text-label text-warning">
           변경이 커서 일부만 봤습니다
           {review.skipped.length > 0 && (
-            <> — 못 본 파일 {skipped.map((p, i) => <span key={p}>{i > 0 && ', '}<span className="font-mono">{p}</span></span>)}
+            <>. 못 본 파일 {skipped.map((p, i) => <span key={p}>{i > 0 && ', '}<span className="font-mono">{p}</span></span>)}
               {review.skipped.length > skipped.length && ` 외 ${review.skipped.length - skipped.length}개`}</>
           )}
           .
@@ -224,7 +224,7 @@ function ReviewResult({ label, review }: { label: string; review: CodeReview }) 
                       aria-expanded={openGround === `${i}:${g.id}`}
                       className="rounded-sm border border-line bg-canvas px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground"
                     >
-                      근거 · {g.label}
+                      근거: {g.label}
                     </button>
                   ))}
                 </div>

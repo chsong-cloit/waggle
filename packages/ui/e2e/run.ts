@@ -167,7 +167,7 @@ async function uiPort(): Promise<{ port: number; cleanup: () => void }> {
     prune(frozenRoot)
     const out = join(frozenRoot, RUN_ID)
     log(`작업 트리를 빌드합니다 → ${out}`)
-    log('  (contracts 는 지금 있는 packages/contracts/dist 를 쓴다 — 고쳤으면 먼저 pnpm build:contracts)')
+    log('  (contracts 는 지금 있는 packages/contracts/dist 를 쓴다. 고쳤으면 먼저 pnpm build:contracts)')
     const built = await run(process.execPath, [VITE_BIN, 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'], process.env)
     if (built.code !== 0) throw new Error(`빌드 실패 (종료 코드 ${built.code})`)
     const port = await freePort()
@@ -189,7 +189,7 @@ async function uiPort(): Promise<{ port: number; cleanup: () => void }> {
   }
   const child = startVite(['--strictPort'], DEV_PORT)
   await waitFor(DEV_PORT, child, '개발 서버(vite)')
-  log(`개발 서버를 :${DEV_PORT} 에 띄웠습니다 — 끝나면 내립니다`)
+  log(`개발 서버를 :${DEV_PORT} 에 띄웠습니다. 끝나면 내립니다`)
   return { port: DEV_PORT, cleanup: () => { if (child.exitCode === null) child.kill('SIGTERM') } }
 }
 
@@ -236,9 +236,9 @@ async function main(): Promise<number> {
     const counts = await countTests({ ...baseEnv, WAGGLE_E2E_UI_PORT: process.env.WAGGLE_E2E_UI_PORT ?? String(DEV_PORT) })
     if (counts) {
       todo = phases.filter((p) => (counts[p] ?? 0) > 0)
-      log(`걸린 시험 — ${phases.map((p) => `${p} ${counts[p] ?? 0}`).join(' · ')}`)
+      log(`걸린 시험: ${phases.map((p) => `${p} ${counts[p] ?? 0}`).join(', ')}`)
       if (todo.length === 0) {
-        console.error('걸리는 시험이 없습니다 — 파일 이름·--grep 을 확인하세요.')
+        console.error('걸리는 시험이 없습니다. 파일 이름, --grep 을 확인하세요.')
         return 1
       }
     }
@@ -255,7 +255,7 @@ async function main(): Promise<number> {
         lock = await acquireGlobalLock({
           runId: RUN_ID,
           by: '실행기',
-          onWait: (owner, waited) => log(`전역 시험 잠금을 기다립니다 (${Math.round(waited / 1000)}초) — ${describeOwner(owner)}`),
+          onWait: (owner, waited) => log(`전역 시험 잠금을 기다립니다 (${Math.round(waited / 1000)}초): ${describeOwner(owner)}`),
         })
         if (interrupted) { lock.release(); break }
       }
@@ -287,9 +287,9 @@ async function main(): Promise<number> {
       ...process.env, PLAYWRIGHT_HTML_OUTPUT_DIR: REPORT, PLAYWRIGHT_HTML_OPEN: 'never',
     }, { capture: true })
     if (merged.code === 0) log(`보고서: pnpm --filter @waggle/ui exec playwright show-report ${REPORT.replace(UI_DIR, '')}`)
-    else log(`보고서를 합치지 못했습니다 (종료 코드 ${merged.code}) — 단계별 blob 은 ${BLOB}`)
+    else log(`보고서를 합치지 못했습니다 (종료 코드 ${merged.code}): 단계별 blob 은 ${BLOB}`)
   }
-  log(`결과(실패 trace·스크린샷): ${RESULTS.replace(UI_DIR, '')}`)
+  log(`결과(실패 trace, 스크린샷): ${RESULTS.replace(UI_DIR, '')}`)
   return interrupted && exit === 0 ? 130 : exit
 }
 

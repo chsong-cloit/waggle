@@ -140,7 +140,7 @@ test.describe('이슈 한 장 — 위로 가는 길', () => {
     await open(page, child.key)
 
     const crumbs = page.getByRole('navigation', { name: '계층' })
-    await expect(crumbs.getByRole('link', { name: `에픽 · 계층 에픽 ${tag}` })).toBeVisible()
+    await expect(crumbs.getByRole('link', { name: `에픽: 계층 에픽 ${tag}` })).toBeVisible()
     await expect(crumbs.getByRole('link', { name: new RegExp(`${parent.key}.*계층 부모 ${tag}`) })).toBeVisible()
     await expect(crumbs.getByText('하위 이슈', { exact: true })).toBeVisible()
 
@@ -163,7 +163,7 @@ test.describe('이슈 한 장 — 위로 가는 길', () => {
     const epic = await api.member.createEpic({ title: `링크 에픽 ${tag}` })
     const it = await api.member.createIssue({ type: 'task', title: `링크 이슈 ${tag}`, epicId: epic.id })
     await open(page, it.key)
-    await page.getByRole('navigation', { name: '계층' }).getByRole('link', { name: `에픽 · 링크 에픽 ${tag}` }).click()
+    await page.getByRole('navigation', { name: '계층' }).getByRole('link', { name: `에픽: 링크 에픽 ${tag}` }).click()
     await expectSurface(page, 'epics')
     await expect(page.getByRole('dialog', { name: `에픽 링크 에픽 ${tag}` })).toBeVisible()
   })
@@ -243,7 +243,7 @@ test.describe('이슈 한 장 — 본문', () => {
     await open(page, it.key)
     await sec(page, 'body').getByRole('button', { name: 'AI로 채우기' }).click()
     // 이 초안의 근거는 팀 문서가 아니라 상위 에픽·같은 에픽의 이슈다 — 사유도 그것을 말한다(추가분 §7)
-    await expect(sec(page, 'body').getByText('근거 없음 — 이 이슈가 에픽에 들어 있지 않아 읽을 것이 없습니다.')).toBeVisible()
+    await expect(sec(page, 'body').getByText('근거가 없습니다. 이 이슈가 에픽에 들어 있지 않아 읽을 것이 없습니다.')).toBeVisible()
     await expect(page.getByRole('textbox', { name: '설명', exact: true })).toHaveValue('')
   })
 
@@ -267,7 +267,7 @@ test.describe('이슈 한 장 — 본문', () => {
     await expect(body.getByText('1 / 1')).toBeVisible()
 
     saved = waitForApi(page, 'PATCH', `/api/issues/${it.id}`)
-    await body.getByRole('button', { name: `«두 번 눌러도 한 번만 저장 ${tag}» 삭제` }).click()
+    await body.getByRole('button', { name: `'두 번 눌러도 한 번만 저장 ${tag}' 삭제` }).click()
     await saved
     await expect(body.getByText('완료 조건이 없습니다.')).toBeVisible()
     expect((await getIssue(api.member, it.key)).dod).toEqual([])
@@ -290,7 +290,7 @@ test.describe('이슈 한 장 — 하위 이슈', () => {
     await box.getByRole('combobox', { name: '하위 이슈 크기' }).selectOption({ label: '3' })
     await box.getByLabel('하위 이슈 종료 예정').fill(day(7))
     await box.getByRole('textbox', { name: '하위 이슈 설명' }).fill('하위 설명')
-    await expect(box.getByText('하위 이슈로 만들어집니다. 상태·에픽은 이 이슈를 따라갑니다.')).toBeVisible()
+    await expect(box.getByText('하위 이슈로 만들어집니다. 상태, 에픽은 이 이슈를 따라갑니다.')).toBeVisible()
 
     const made = waitForApi(page, 'POST', '/api/issues')
     await box.getByRole('button', { name: '등록', exact: true }).click()
@@ -361,7 +361,7 @@ test.describe('이슈 한 장 — AI로 쪼개기', () => {
     await open(page, it.key)
     const box = sec(page, 'children')
     await box.getByRole('button', { name: 'AI로 쪼개기' }).click()
-    await expect(box.getByText('· 이 이슈에 읽을 내용이 없어 이 칸이 필요합니다')).toBeVisible()
+    await expect(box.getByText('이 이슈에 읽을 내용이 없어 이 칸이 필요합니다')).toBeVisible()
     await expect(box.getByRole('button', { name: '하위 이슈 후보 만들기' })).toBeDisabled()
     await box.getByLabel(/^AI에게 시킬 말/).fill('서버와 화면으로 나눠 주세요.')
     await expect(box.getByRole('button', { name: '하위 이슈 후보 만들기' })).toBeEnabled()
@@ -410,7 +410,7 @@ test.describe('이슈 한 장 — AI로 쪼개기', () => {
     await box.getByRole('button', { name: '하위 이슈 후보 만들기' }).click()
 
     const split = page.getByRole('dialog', { name: '하위 이슈 후보' })
-    await expect(split.getByText('후보 3건 — 아직 만들어지지 않았습니다.')).toBeVisible()
+    await expect(split.getByText('후보 3건: 아직 만들어지지 않았습니다.')).toBeVisible()
     await expect(split.getByText('고른 것만 만들어집니다. 10초 안에 되돌릴 수 있습니다.')).toBeVisible()
     expect(await findIssues(api.member, `서버 ${tag}`)).toHaveLength(0)
     await expect(split.getByRole('checkbox', { name: `이미 있는 하위 ${tag} 선택` })).not.toBeChecked()
@@ -457,7 +457,7 @@ test.describe('이슈 한 장 — 크기 추정', () => {
     await fulfillJson(page, 'POST', ESTIMATE, { size: null, reason: 'no_grounds' })
     await open(page, it.key)
     await side(page).getByRole('button', { name: '추정' }).click()
-    await expect(side(page).getByText('추정 불가 — 비교할 과거 이슈가 없습니다.')).toBeVisible()
+    await expect(side(page).getByText('추정할 수 없습니다. 비교할 과거 이슈가 없습니다.')).toBeVisible()
     await expect(side(page).getByRole('combobox', { name: '크기', exact: true })).toHaveValue('')
   })
 })
@@ -499,8 +499,8 @@ test.describe('이슈 한 장 — 상태', () => {
     expect((await denied).status()).toBe(422)
 
     const panel = page.getByRole('alert').filter({ hasText: '옮길 수 없습니다' })
-    await expect(panel).toContainText(new RegExp(`«${guard.to.name}»(으로|로) 옮길 수 없습니다`))
-    await expect(panel).toContainText(`전이 «${guard.from.name} → ${guard.to.name}»의 검증 1건 중 1건이 충족되지 않았습니다`)
+    await expect(panel).toContainText(new RegExp(`'${guard.to.name}'(으로|로) 옮길 수 없습니다`))
+    await expect(panel).toContainText(`전이 '${guard.from.name} → ${guard.to.name}'의 검증 1건 중 1건이 충족되지 않았습니다`)
     await expect(panel.getByRole('listitem')).toHaveCount(1)
     await expect(panel.getByRole('listitem')).toContainText('1항목 중 1항목 미체크')
     await panel.getByRole('button', { name: '이동' }).click()
@@ -516,7 +516,7 @@ test.describe('이슈 한 장 — 상태', () => {
     expect((await moved).ok()).toBe(true)
     await expect(panel).toHaveCount(0)
     await expect.poll(async () => (await getIssue(api.member, it.key)).statusId).toBe(guard.to.id)
-    await expect(sec(page, 'activity')).toContainText(`예외 전이 — 사유: 급한 배포 ${tag}`)
+    await expect(sec(page, 'activity')).toContainText(`예외 전이, 사유: 급한 배포 ${tag}`)
   })
 
   test('거절 패널은 «닫기»로 닫힌다 — 상태는 그대로다', async ({ page, api, tag }) => {
@@ -571,7 +571,7 @@ test.describe('이슈 한 장 — 옆 칸', () => {
     const saved = waitForApi(page, 'PATCH', `/api/issues/${it.id}`)
     await side(page).getByRole('combobox', { name: '상위 에픽' }).selectOption({ label: `계층 갱신 에픽 ${tag}` })
     await saved
-    await expect(page.getByRole('navigation', { name: '계층' }).getByRole('link', { name: `에픽 · 계층 갱신 에픽 ${tag}` })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '계층' }).getByRole('link', { name: `에픽: 계층 갱신 에픽 ${tag}` })).toBeVisible()
   })
 
   test('우선순위·크기·라벨·종료 예정을 옆 칸에서 바꾼다', async ({ page, api, tag }) => {
@@ -810,7 +810,7 @@ test.describe('이슈 한 장 — 에픽 · 실시간 · 권한', () => {
   test('에픽 한 장은 에픽 화면으로 보낸다 — 하위 이슈 절·상태·AI 칸을 그리지 않는다 (R-38)', async ({ page, api, tag }) => {
     const epic = await api.member.createEpic({ title: `에픽 한 장 ${tag}` })
     await open(page, epic.key)
-    await expect(page.getByRole('link', { name: '에픽 화면에서 열기 — 기간·AI·하위 이슈는 거기서' })).toHaveAttribute('href', `#/epics?epic=${epic.id}`)
+    await expect(page.getByRole('link', { name: '에픽 화면에서 열기: 기간, AI, 하위 이슈는 거기서' })).toHaveAttribute('href', `#/epics?epic=${epic.id}`)
     await expect(page.getByRole('navigation', { name: '이슈 내용' }).getByRole('button', { name: /^하위 이슈/ })).toHaveCount(0)
     await expect(side(page).getByRole('combobox', { name: '상태', exact: true })).toHaveCount(0)
     await expect(side(page).getByRole('combobox', { name: '상위 에픽' })).toHaveCount(0)

@@ -67,7 +67,7 @@ export class RepoReviewService {
     const { ref, issue } = link
     const provider = ref.connection.provider as RepoProvider
     if (ref.kind !== 'change') {
-      throw new UnprocessableEntityException({ code: 'validation_failed', message: '브랜치와 커밋은 비춰 볼 수 없습니다 — PR 에서 누르세요.' })
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '브랜치와 커밋은 비춰 볼 수 없습니다. PR 에서 누르세요.' })
     }
     if (!(await this.runs.checkAiAvailable())) {
       throw new ServiceUnavailableException({ code: 'ai_unavailable', message: 'AI가 연결되지 않았습니다. 관리자에게 문의하세요.' })
@@ -75,7 +75,7 @@ export class RepoReviewService {
 
     // 변경 내용 — 못 읽으면 호스트가 말한 사유로 답한다(실행을 열기 전이다: 볼 것이 없는데 실행 이력에 줄을 세우지 않는다)
     const token = openSecret(REPO_TOKEN_BOX, ref.connection.token)
-    if (token === null) throw invalid('저장된 토큰을 읽지 못했습니다 — 팀장이 «토큰 바꾸기» 로 다시 넣어야 합니다.')
+    if (token === null) throw invalid(`저장된 토큰을 읽지 못했습니다. 팀장이 '토큰 바꾸기'로 다시 넣어야 합니다.`)
     const host = hostFor(provider)
     let diff
     try {

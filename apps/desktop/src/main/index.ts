@@ -489,7 +489,7 @@ function registerIpc(): void {
     // 결함 하나가 경계를 정한다 — 상대 경로면 앱이 뜬 자리를 기준으로 풀리고, 없는
     // 경로면 폴더를 연 것처럼 붙은 뒤 모든 명령이 이유 없이 실패한다.
     if (!(await isLocalDirectory(workdir))) {
-      throw new Error(`승인 폴더 «${workdir}» 가 이 컴퓨터에 없거나 폴더가 아닙니다 — 절대 경로의 폴더여야 합니다`)
+      throw new Error(`승인 폴더 '${workdir}'가 이 컴퓨터에 없거나 폴더가 아닙니다. 절대 경로의 폴더여야 합니다`)
     }
     return connectBroker(base, token, workdir)
   })

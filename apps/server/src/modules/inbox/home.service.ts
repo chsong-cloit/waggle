@@ -249,7 +249,7 @@ export class HomeService {
         const issue = issueOf.get(e.issueId)
         const to = statusName(e.after)
         const text = e.field === 'created' ? '이슈 만듦'
-          : e.field === 'status' ? (to ? `«${to}» 로 옮김` : '상태 옮김')
+          : e.field === 'status' ? (to ? `'${to}'로 옮김` : '상태 옮김')
           : e.field === 'dod' ? '완료 조건 체크'
           : '코멘트 남김'
         return {

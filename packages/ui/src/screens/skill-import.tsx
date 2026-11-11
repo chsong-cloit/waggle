@@ -107,7 +107,7 @@ export function SkillImport({
       // 앞 묶음은 이미 들어갔을 수 있다 — 목록을 다시 읽게 하고, 무엇이 실패했는지 말한다
       onImported(null)
       setPhase({ kind: 'pick' })
-      setErr(`가져오는 도중 멈췄습니다 — ${errorText(e)}`)
+      setErr(`가져오는 도중 멈췄습니다. ${errorText(e)}`)
     }
   }
 
@@ -199,7 +199,7 @@ export function SkillImport({
             return (
               <>
                 <p className="m-0 text-body-sm text-foreground">
-                  <span className="font-semibold">{phase.picked.source}</span> — 새로 {c.create}개 · 새 버전 {c.update}개 · 건너뜀 {c.skip}개
+                  <span className="font-semibold">{phase.picked.source}</span>: 새로 {c.create}개, 새 버전 {c.update}개, 건너뜀 {c.skip}개
                 </p>
                 <Options isAdmin={isAdmin} scope={scope} setScope={setScope} replace={replace} setReplace={setReplace} onChange={(next) => void preview(phase.picked, next)} />
                 <OutcomeTable skills={phase.result.skills} />
@@ -209,7 +209,7 @@ export function SkillImport({
           })()}
 
           {phase.kind === 'importing' && (
-            <p className="m-0 text-body-sm text-foreground">가져오는 중입니다 — {phase.done} / {phase.total} 묶음</p>
+            <p className="m-0 text-body-sm text-foreground">가져오는 중입니다. {phase.done} / {phase.total} 묶음</p>
           )}
 
           {phase.kind === 'done' && (() => {
@@ -217,7 +217,7 @@ export function SkillImport({
             return (
               <>
                 <p className="m-0 text-body-sm text-foreground">
-                  새로 {c.create}개 · 새 버전 {c.update}개를 가져왔습니다. 건너뛴 것 {c.skip}개.
+                  새로 {c.create}개, 새 버전 {c.update}개를 가져왔습니다. 건너뛴 것 {c.skip}개.
                 </p>
                 <p className="m-0 mt-1 text-body-sm text-ink-secondary">
                   세션에서 <code className="font-mono text-mono-sm">/이름</code> 으로 부릅니다.
@@ -327,12 +327,12 @@ function Problems({ problems, skipped }: { problems: SkillImportResult['problems
       <ul className="m-0 mt-2 list-none">
         {problems.map((p, i) => (
           <li key={`p${i}`} className="py-0.5 text-label">
-            <span className="font-mono text-ink-secondary">{p.path}</span> <span className="text-foreground">— {p.message}</span>
+            <span className="font-mono text-ink-secondary">{p.path}</span> <span className="text-foreground">{p.message}</span>
           </li>
         ))}
         {skipped.map((p) => (
           <li key={p} className="py-0.5 text-label">
-            <span className="font-mono text-ink-secondary">{p}</span> <span className="text-foreground">— 글 파일이 아니거나 너무 큽니다</span>
+            <span className="font-mono text-ink-secondary">{p}</span> <span className="text-foreground">글 파일이 아니거나 너무 큽니다</span>
           </li>
         ))}
       </ul>

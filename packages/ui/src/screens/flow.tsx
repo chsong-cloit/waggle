@@ -219,14 +219,14 @@ export function Flow() {
         {retro && (
           <section aria-labelledby={`${tabsId}-retro`} className="mb-4 rounded-lg border border-dashed border-ai-line bg-ai-surface p-3">
             <div className="flex items-center gap-2">
-              <h2 id={`${tabsId}-retro`} className="m-0 text-body-sm font-semibold text-foreground">회고 초안 — {retro.sprintName}</h2>
+              <h2 id={`${tabsId}-retro`} className="m-0 text-body-sm font-semibold text-foreground">회고 초안: {retro.sprintName}</h2>
               <div className="flex-1" />
               <button
                 onClick={async () => {
                   try {
                     await api.post('/api/docs', {
                       title: `${retro.sprintName} 회고 초안`,
-                      content: retro.facts.map((f) => `- ${f.text} (근거 · ${f.ground})`).join('\n'),
+                      content: retro.facts.map((f) => `- ${f.text} (근거: ${f.ground})`).join('\n'),
                     })
                     setRetro(null)
                   } catch (e) { setFailed(errorText(e)) }
@@ -241,7 +241,7 @@ export function Flow() {
               {retro.facts.map((f, i) => (
                 <li key={i} className="flex items-start gap-2 py-1 text-body-sm">
                   <span className="flex-1 text-foreground">{f.text}</span>
-                  <span className="flex-none rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-ink-secondary">근거 · {f.ground}</span>
+                  <span className="flex-none rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-ink-secondary">근거: {f.ground}</span>
                 </li>
               ))}
             </ul>
@@ -253,7 +253,7 @@ export function Flow() {
         {!hasHistory && tab !== 'epic' && (
           <div className="flex flex-col items-center justify-center gap-2 py-14 text-center">
             <p className="m-0 text-body text-foreground">비교할 데이터가 아직 없습니다.</p>
-            <p className="m-0 text-body-sm text-ink-secondary">스프린트를 한 번 종료하면 추이·처리량을 볼 수 있습니다.</p>
+            <p className="m-0 text-body-sm text-ink-secondary">스프린트를 한 번 종료하면 추이, 처리량을 볼 수 있습니다.</p>
             <a href="#/board" className="mt-1 rounded-md border border-line px-3 py-1.5 text-label text-foreground no-underline hover:bg-inset">
               이번 스프린트 현황 보기
             </a>
@@ -350,11 +350,11 @@ function BurndownChart({ data, onPick }: { data: Burndown; onPick: (date: string
     <>
       <div className="flex items-baseline gap-3">
         <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">남은 양 추이</h2>
-        <span className="text-label text-ink-secondary">기준 · 크기</span>
+        <span className="text-label text-ink-secondary">기준: 크기</span>
         {data.unsized > 0 && <span className="text-label text-warning">크기 미입력 {data.unsized}건은 1로 셌습니다</span>}
       </div>
 
-      <svg viewBox={`0 0 ${w} ${h}`} className="mt-2 w-full max-w-3xl" role="img" aria-label={`남은 양 추이 — ${pts.length}일`}>
+      <svg viewBox={`0 0 ${w} ${h}`} className="mt-2 w-full max-w-3xl" role="img" aria-label={`남은 양 추이: ${pts.length}일`}>
         <line x1={pad} y1={h - pad} x2={w - pad} y2={h - pad} stroke="var(--color-chart-axis)" strokeWidth="1" />
         <line x1={pad} y1={pad} x2={pad} y2={h - pad} stroke="var(--color-chart-axis)" strokeWidth="1" />
         {/* 담긴 양 — 늘어나면 그것도 사실이다 */}
@@ -374,7 +374,7 @@ function BurndownChart({ data, onPick }: { data: Burndown; onPick: (date: string
             className="cursor-pointer"
             onClick={() => onPick(p.date)}
           >
-            <title>{`${p.date} · 남은 ${p.remaining} / 담긴 ${p.scope}`}</title>
+            <title>{`${p.date}, 남은 ${p.remaining} / 담긴 ${p.scope}`}</title>
           </circle>
         ))}
       </svg>
@@ -530,11 +530,11 @@ function SprintCompareTable({ data }: { data: SprintCompare }) {
                 {s.state === 'active' && <span className="ml-1.5 text-label text-ink-secondary">진행 중</span>}
               </td>
               <td className="whitespace-nowrap px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">
-                {s.startsOn?.slice(0, 10) ?? '—'} ~ {s.endsOn?.slice(0, 10) ?? '—'}
+                {s.startsOn?.slice(0, 10) ?? '-'} ~ {s.endsOn?.slice(0, 10) ?? '-'}
               </td>
               <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.committed}</td>
               <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.done}</td>
-              <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.rate === null ? '—' : `${s.rate}%`}</td>
+              <td className="px-2 py-1.5 font-mono text-mono-sm text-foreground">{s.rate === null ? '-' : `${s.rate}%`}</td>
               <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{s.doneCount} / {s.issueCount}</td>
             </tr>
           ))}
@@ -573,7 +573,7 @@ function EpicTable({ data }: { data: EpicReport }) {
                       ? <span className="font-mono text-mono-sm text-foreground">{e.progress.done}/{e.progress.total} ({e.progress.percent}%)</span>
                       : <span className="text-ink-secondary">하위 이슈 없음</span>}
                   </td>
-                  <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{e.remaining ?? '—'}</td>
+                  <td className="px-2 py-1.5 font-mono text-mono-sm text-ink-secondary">{e.remaining ?? '-'}</td>
                   <td className="px-2 py-1.5">
                     {e.late && (
                       <span className="inline-flex items-center gap-1 rounded-sm bg-warning-surface px-1.5 py-0.5 text-label text-warning">

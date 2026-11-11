@@ -201,7 +201,7 @@ export function SearchBox() {
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
           placeholder="검색"
-          aria-label="에픽·이슈·팀 문서·스킬 검색"
+          aria-label="에픽, 이슈, 팀 문서, 스킬 검색"
           className="min-w-0 flex-1 bg-transparent text-body-sm text-foreground outline-none placeholder:text-ink-secondary"
         />
         {q === '' && (
@@ -240,16 +240,16 @@ export function SearchBox() {
           ) : flat.length === 0 ? (
             // 「없습니다」만 두면 어디를 뒤졌는지 몰라 사람이 다시 물어본다.
             <p className="m-0 px-2 py-2 text-body-sm text-ink-secondary">
-              «{q.trim()}» 을 찾지 못했습니다.
+              '{q.trim()}'을 찾지 못했습니다.
             </p>
           ) : (
             (groups ?? []).map((g) =>
               g.items.length === 0 ? null : (
                 <div key={g.type} className="py-1">
                   <p className="m-0 px-2 py-1 text-label uppercase tracking-[0.06em] text-ink-secondary">
-                    {GROUP_LABEL[g.type]} · {g.items.length}
+                    {GROUP_LABEL[g.type]} {g.items.length}
                     {/* 낱말이 전부 맞은 것이 없을 때만 — 무엇을 보고 있는지 말한다 */}
-                    {g.partial && <span className="normal-case tracking-normal"> · 낱말 일부만 맞은 것</span>}
+                    {g.partial && <span className="normal-case tracking-normal">, 낱말 일부만 맞은 것</span>}
                   </p>
                   {g.items.map((item) => {
                     cursor += 1
@@ -272,7 +272,7 @@ export function SearchBox() {
                           <span className="block truncate text-body-sm text-foreground">{labelFor(item)}</span>
                           {item.match && item.match.field !== 'title' && (
                             <span className="block truncate text-label text-ink-secondary">
-                              {MATCH_LABEL[item.match.field]} · {item.match.text}
+                              {MATCH_LABEL[item.match.field]}: {item.match.text}
                             </span>
                           )}
                         </span>

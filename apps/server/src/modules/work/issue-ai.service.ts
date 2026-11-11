@@ -259,7 +259,7 @@ JSON 만 출력하세요.
     if (issue.level === 'epic') {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '에픽은 에픽 화면의 «이슈로 쪼개기»를 쓰세요.',
+        message: `에픽은 에픽 화면의 '이슈로 쪼개기'를 쓰세요.`,
       })
     }
     if (issue.level === 'subtask') {
@@ -299,7 +299,7 @@ JSON 만 출력하세요.
         select: { id: true, title: true, goal: true, scope: true },
       })
       const epicBody = epic ? [epic.goal.trim(), epic.scope.trim()].filter(Boolean).join('\n\n') : ''
-      if (epic && epicBody) out.push(issueSection(epic.id, `에픽 · ${epic.title}`, epicBody))
+      if (epic && epicBody) out.push(issueSection(epic.id, `에픽: ${epic.title}`, epicBody))
     }
 
     /*

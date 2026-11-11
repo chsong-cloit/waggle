@@ -104,7 +104,7 @@ export async function loginSession(request: APIRequestContext, role: Role, passw
   if (!res.ok() || !body?.token) {
     throw new Error(
       `로그인 실패 (${role}) ${res.status()} ${JSON.stringify(body)}\n` +
-        '  E2E 스택이 비어 있으면 시드를 한 번 넣으세요 — AGENTS.md 「E2E 스택」의 seed 명령.',
+        '  E2E 스택이 비어 있으면 시드를 한 번 넣으세요. AGENTS.md 「E2E 스택」의 seed 명령.',
     )
   }
   const me = await request.get('/api/me', { headers: { authorization: `Bearer ${body.token}` } })
@@ -292,7 +292,7 @@ export class WaggleApi {
   }
 
   private requireSession(): Session {
-    if (!this.session) throw new Error('익명 호출기로는 프로젝트를 알 수 없습니다 — 역할 호출기(api.member 등)를 쓰세요')
+    if (!this.session) throw new Error('익명 호출기로는 프로젝트를 알 수 없습니다. 역할 호출기(api.member 등)를 쓰세요')
     return this.session
   }
 }
@@ -364,7 +364,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         runId: process.env.WAGGLE_E2E_RUN_ID ?? `pid-${process.pid}`,
         by: '워커',
         waitMs: GLOBAL_LOCK_WAIT_MS,
-        onWait: (owner) => console.log(`[전역 시험 잠금] 다른 실행을 기다립니다 — ${describeOwner(owner)}`),
+        onWait: (owner) => console.log(`[전역 시험 잠금] 다른 실행을 기다립니다. ${describeOwner(owner)}`),
       })
       try {
         await use()
@@ -412,7 +412,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await testInfo.attach('pageerror', { body: _pageErrors.join('\n\n'), contentType: 'text/plain' })
       if (failOnPageError) {
         throw new Error(
-          `화면에서 잡히지 않은 예외 ${_pageErrors.length}건 — 제품 결함일 수 있습니다. 첨부 «pageerror» 를 보세요.\n` +
+          `화면에서 잡히지 않은 예외 ${_pageErrors.length}건: 제품 결함일 수 있습니다. 첨부 'pageerror'를 보세요.\n` +
             _pageErrors[0].split('\n').slice(0, 3).join('\n'),
         )
       }
@@ -488,7 +488,7 @@ export function rail(page: Page): Locator {
  */
 export function railItem(page: Page, id: ScreenId): Locator {
   const def = SCREENS.find((s) => s.id === id)
-  if (!def) throw new Error(`«${id}» 는 레일에 없는 표면입니다 — gotoSurface 로 여세요`)
+  if (!def) throw new Error(`'${id}'는 레일에 없는 표면입니다. gotoSurface 로 여세요`)
   return rail(page).getByRole('button', { name: new RegExp(`^${escapeRegExp(def.label)}`) })
 }
 

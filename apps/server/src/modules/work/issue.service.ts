@@ -824,7 +824,7 @@ export class IssueService {
             await this.transitions.transition(id, { to: patch.statusId, version: issue.version }, actorId)
           } catch (e: any) {
             const failed = e?.response?.detail?.failed as Array<{ message: string }> | undefined
-            const why = failed?.length ? failed.map((f) => f.message).join(' · ') : (e?.response?.message ?? '상태를 바꿀 수 없습니다.')
+            const why = failed?.length ? failed.map((f) => f.message).join(', ') : (e?.response?.message ?? '상태를 바꿀 수 없습니다.')
             skipped.push({ id, key: issue.key, reason: `${why} (전이 검증)` })
             continue
           }
@@ -1086,8 +1086,8 @@ export class IssueService {
     if (issue.level === 'epic') {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: '에픽 초안은 에픽 화면의 «AI로 채우기»를 쓰세요.',
-        detail: '에픽 초안은 에픽 화면의 «AI로 채우기»를 쓰세요.',
+        message: `에픽 초안은 에픽 화면의 'AI로 채우기'를 쓰세요.`,
+        detail: `에픽 초안은 에픽 화면의 'AI로 채우기'를 쓰세요.`,
       })
     }
 
@@ -1140,7 +1140,7 @@ ${context}`
         const labels = new Map<string, string>()
         if (issue.epicId) {
           grounds.push({ kind: 'issue', refId: issue.epicId, quote: '에픽' })
-          labels.set(issue.epicId, epic?.title ? `에픽 «${epic.title}»` : '이 에픽')
+          labels.set(issue.epicId, epic?.title ? `에픽 '${epic.title}'` : '이 에픽')
         }
         for (const sib of siblings) {
           grounds.push({ kind: 'issue', refId: sib.id, quote: sib.title })
@@ -1190,7 +1190,7 @@ ${context}`
     const runs = new RunService(this.prisma)
     const runId = await runs.createRun({ kind: 'issue_estimate', originKind: 'issue', originId: id, actorId: userId, input: { median, siblings: siblings.length } as any })
 
-    const grounds = siblings.slice(0, 5).map((s) => ({ kind: 'issue', refId: s.id, quote: `${s.title} — size=${s.size}` }))
+    const grounds = siblings.slice(0, 5).map((s) => ({ kind: 'issue', refId: s.id, quote: `${s.title}: size=${s.size}` }))
     await runs.createArtifact(runId, 'estimate', { size: median, median, count: siblings.length } as any, grounds)
     await runs.completeRun(runId)
 

@@ -183,7 +183,7 @@ export class ConventionService {
         made += 1
         await this.inbox.create({
           userId: ownerId, kind: 'suggestion',
-          title: `같은 말을 세션 ${g.sessions}개에서 했습니다 — 팀 컨벤션으로 제안할까요?`,
+          title: `같은 말을 세션 ${g.sessions}개에서 했습니다. 팀 컨벤션으로 제안할까요?`,
           notice: g.rule,
           deepLink: '#/my-settings?section=conventions',
           refKind: CANDIDATE_REF, refId: row.id,
@@ -242,7 +242,7 @@ export class ConventionService {
     ])
     await Promise.all(leads.map((l) => this.inbox.create({
       userId: l.id, kind: 'suggestion',
-      title: `«${who?.name ?? '팀원'}» 님이 팀 컨벤션을 제안했습니다`,
+      title: `'${who?.name ?? '팀원'}' 님이 팀 컨벤션을 제안했습니다`,
       notice: rule,
       deepLink: '#/project-settings?tab=conventions',
       refKind: CANDIDATE_REF, refId: id,
@@ -315,7 +315,7 @@ export class ConventionService {
     const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase()
     if (others.some((r) => same(r.rule, rule))) throw invalid('같은 컨벤션이 이미 있습니다.')
     if (!exceptId && others.length >= MAX_CONVENTIONS) {
-      throw invalid(`컨벤션은 ${MAX_CONVENTIONS}개까지입니다 — 안 쓰는 것을 삭제한 뒤 더하세요.`)
+      throw invalid(`컨벤션은 ${MAX_CONVENTIONS}개까지입니다. 안 쓰는 것을 삭제한 뒤 더하세요.`)
     }
   }
 

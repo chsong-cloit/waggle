@@ -106,18 +106,18 @@ function grantFolder(api: WaggleApi, sessionId: string, path: string): Promise<{
 
 const NO_BROKER = '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱이 켜져 있고 폴더가 승인되어 있어야 합니다.'
 const WEB_BROKER = '데스크탑 앱을 켜야 파일을 읽을 수 있습니다.'
-const PLAN_BAND = '계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.'
-const MODE_NOTE = '이 세션에만 적용됩니다. «권한 무시» 가 아니면 계획 승인과 되돌릴 수 없는 명령은 직접 누릅니다. ' +
-  '«권한 무시» 는 파일 쓰기·명령·MCP 호출·프로세스를 묻지 않고 실행합니다 — 프로젝트가 막아 둔 것(deny 규칙·제외 경로)은 그대로 막힙니다.'
+const PLAN_BAND = '계획 모드: 읽기만 합니다. 고치거나 실행하지 않습니다.'
+const MODE_NOTE = `이 세션에만 적용됩니다. '권한 무시'가 아니면 계획 승인과 되돌릴 수 없는 명령은 직접 누릅니다. ` +
+  `'권한 무시'는 파일 쓰기, 명령, MCP 호출, 프로세스를 묻지 않고 실행합니다. 프로젝트가 막아 둔 것(deny 규칙, 제외 경로)은 그대로 막힙니다.`
 /** 편집 폴더가 없을 때의 안내 — 시작 화면에서는 입력 아래 한 줄, 세션 화면에서는 입력 위 띠. */
 const NEED_FOLDER = 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'
-const SEND_HINT = '엔터로 보냅니다 · 줄바꿈은 Shift+Enter'
+const SEND_HINT = '엔터로 보냅니다. 줄바꿈은 Shift+Enter'
 const FOLDER_PLACEHOLDER = '/Users/me/work/project'
 
 const startRegion = (page: Page) => page.getByRole('region', { name: '새 코딩 세션' })
 /** 승인 방식 고르기 — 이름은 sr-only «승인 방식 » + 지금 고른 것. 세션 이름이 «승인 방식…» 이어도 겹치지 않게 끝까지 맞춘다. */
-const modePicker = (page: Page) => page.getByRole('button', { name: /^승인 방식 (매번 묻기|자동 승인 — 파일 쓰기|권한 무시 — 묻지 않고 전부 실행|계획 모드 — 쓰기 도구 제외)$/ })
-const issuePicker = (page: Page) => page.getByRole('button', { name: /^지금 이 이슈 · \S+$/ })
+const modePicker = (page: Page) => page.getByRole('button', { name: /^승인 방식 (매번 묻기|자동 승인: 파일 쓰기|권한 무시: 묻지 않고 전부 실행|계획 모드: 쓰기 도구 제외)$/ })
+const issuePicker = (page: Page) => page.getByRole('button', { name: /^지금 이 이슈: \S+$/ })
 const sendButton = (page: Page) => page.getByRole('button', { name: '보내기', exact: true })
 /** 작업 폴더 적는 칸 — 브라우저에는 OS 의 폴더 고르기 창이 없어 경로를 적는다. 세션 화면의 띠에서는 이름표가 sr-only 다. */
 const folderInput = (scope: Page | Locator) => scope.getByRole('textbox', { name: '작업 폴더', exact: true })
@@ -189,13 +189,13 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     await expect(start.getByRole('heading', { name: '새 코딩 세션', exact: true })).toBeVisible()
     await expect(start.getByText('바로 시작하세요. 이슈와 에픽은 첫 요청에서 자동으로 정해집니다.', { exact: true })).toBeVisible()
     // 에픽은 고르지 않아도 된다 — 기본은 «자동»(첫 요청에서 이슈·에픽을 정한다). 이 시험은 에픽을 못 박아 고른다.
-    await expect(start.getByRole('button', { name: '에픽 · 자동', exact: true })).toBeVisible()
-    await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 할지 입력하세요 · / 로 스킬')
+    await expect(start.getByRole('button', { name: '에픽: 자동', exact: true })).toBeVisible()
+    await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 할지 입력하세요. / 로 스킬')
     await expect(composer(page)).toBeFocused()
     await expect(modePicker(page)).toContainText('매번 묻기')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     // 에픽 고르기의 낭독 이름은 보이는 글 그대로 — «에픽 에픽 · …» 으로 두 번 읽히지 않는다
-    await expect(start.getByRole('button', { name: /^에픽 · / })).toBeVisible()
+    await expect(start.getByRole('button', { name: /^에픽: / })).toBeVisible()
     await expect(start.getByRole('button', { name: /^에픽 에픽/ })).toHaveCount(0)
 
     await pickEpic(page, start, epic.title)
@@ -268,7 +268,7 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     // 턴은 돌았다가 앱이 없어 실패한다 — 폴더는 있으니 «앱이 켜져 있어야» 라고 말한다(예전의 «승인된 폴더가 없습니다» 가 아니다)
     const turn = turnItem(page, input)
     await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible()
+    await expect(turn.getByText(`${NO_BROKER}`, { exact: true })).toBeVisible()
     await expect(turn.getByText(/승인된 폴더가 없습니다/)).toHaveCount(0)
     // 키보드로 바로 이어 가게 — 입력에 커서가 남는다
     await expect(composer(page)).toBeFocused()
@@ -285,8 +285,8 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     await modePicker(page).click()
     const modes = page.getByRole('listbox', { name: '승인 방식' })
     await expect(page.getByText(MODE_NOTE, { exact: true })).toBeVisible()
-    await modes.getByRole('option', { name: '계획 모드 — 쓰기 도구 제외', exact: true }).click()
-    await expect(modePicker(page)).toContainText('계획 모드 — 쓰기 도구 제외')
+    await modes.getByRole('option', { name: '계획 모드: 쓰기 도구 제외', exact: true }).click()
+    await expect(modePicker(page)).toContainText('계획 모드: 쓰기 도구 제외')
 
     const input = `읽기만 해 줘 ${tag}`
     await composer(page).fill(input)
@@ -300,11 +300,11 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
      * 화면은 가장 나중에 건 읽기의 답만 그린다(`code-session.tsx` loadSeq, 2026-10-24 고침). 새로 열어도 같다.
      */
     await expect(page.getByText(PLAN_BAND, { exact: true })).toBeVisible()
-    await expect(modePicker(page)).toContainText('계획 모드 — 쓰기 도구 제외')
+    await expect(modePicker(page)).toContainText('계획 모드: 쓰기 도구 제외')
     await page.reload()
     await expect(titleButton(page, input)).toBeVisible()
     await expect(page.getByText(PLAN_BAND, { exact: true })).toBeVisible()
-    await expect(modePicker(page)).toContainText('계획 모드 — 쓰기 도구 제외')
+    await expect(modePicker(page)).toContainText('계획 모드: 쓰기 도구 제외')
   })
 
   test('주소의 ?session= 으로 그 세션이 열리고, 남의 세션 id 로 들어오면 「세션을 찾을 수 없습니다.」 (§2 도달 · §5 권한 없음 · A-10)', async ({ page, api, tag }) => {
@@ -332,7 +332,7 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     await expect.poll(() => sessionIdFromUrl(page)).toBe(created.id)
     const title = `${issue.key} ${issue.title}`
     await expect(titleButton(page, title)).toBeVisible()
-    await expect(issuePicker(page)).toHaveAccessibleName(`지금 이 이슈 · ${issue.key}`)
+    await expect(issuePicker(page)).toHaveAccessibleName(`지금 이 이슈: ${issue.key}`)
     await expect(pane(page, '정보').getByRole('link', { name: `${issue.key} ${issue.title}`, exact: true })).toHaveAttribute('href', `#/issue?key=${issue.key}`)
 
     // 묶음은 이름을 가진 무리다(role=group · 에픽 이름) — «에픽 없음» 묶음 안에 그 세션이 선다.
@@ -385,9 +385,11 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
   test('세션 메뉴 → «인계 남기기» — 기록에서 지은 초안이 글 상자에 서고, 닫으면 아무것도 안 나간다. 고쳐서 «이슈에 남기기» 를 누르면 그 글이 이슈의 코멘트가 되고 안내 줄이 선다 — 키보드만으로 (§10 · R-143)', async ({ page, api, tag }) => {
     const epic = await freshEpic(api.member, tag, '인계')
     const issue = await api.member.createIssue({ type: 'task', title: `인계할 이슈 ${tag}`, epicId: epic.id })
-    const session = await api.member.ok<{ id: string; title: string }>('POST', '/api/sessions', { issueId: issue.id, title: `인계할 세션 ${tag}` })
+    // 요청은 이슈를 가리키기 전에 보낸다 — 이슈를 가리킨 턴은 스프린트를 열어(코딩이 먼저다) 판 시험의 전제를 깬다
+    const session = await api.member.createCodeSession({ epicId: epic.id, title: `인계할 세션 ${tag}` })
     const ask = `오류 문구를 고쳐 줘 ${tag}`
     await runCodeTurn(api.member, session.id, ask)
+    await api.member.ok('PATCH', `/api/sessions/${session.id}`, { currentIssueId: issue.id })
     const comments = () => api.member.ok<Array<{ id: string; body: string }>>('GET', `/api/issues/${issue.id}/comments`)
     const before = (await comments()).length
     await openSession(page, 'code-session', session.id, session.title)
@@ -402,11 +404,11 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     expect((await drafted).ok()).toBe(true)
 
     const dialog = page.getByRole('dialog', { name: '인계 남기기' })
-    await expect(dialog.getByText('이 세션에서 있었던 일을 이슈의 코멘트로 남깁니다. 세션의 대화는 나가지 않습니다 — 아래 글만 나갑니다.', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('이 세션에서 있었던 일을 이슈의 코멘트로 남깁니다. 세션의 대화는 나가지 않습니다. 아래 글만 나갑니다.', { exact: true })).toBeVisible()
     await expect(dialog.getByText(`남길 곳 ${issue.key} ${issue.title}`, { exact: true })).toBeVisible()
-    const box = dialog.getByRole('textbox', { name: '남길 글 — 왜 그렇게 했는지, 다음에 무엇을 할지를 덧붙이세요' })
+    const box = dialog.getByRole('textbox', { name: '남길 글: 왜 그렇게 했는지, 다음에 무엇을 할지를 덧붙이세요' })
     await expect(box).toBeFocused()
-    await expect(box).toHaveValue(new RegExp(`^## 인계 — ${escapeRegExp(session.title)}`))
+    await expect(box).toHaveValue(new RegExp(`^## 인계: ${escapeRegExp(session.title)}`))
     await expect(box).toHaveValue(new RegExp(escapeRegExp(ask)))
 
     // Esc 로 닫으면 아무것도 나가지 않는다
@@ -437,7 +439,7 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     expect(after.length).toBe(before + 1)
     expect(after.at(-1)!.body).toContain(ask)
     expect(after.at(-1)!.body).toContain(why)
-    expect(after.at(-1)!.body).toContain(`— 코딩 세션 «${session.title}» 의 인계입니다.`)
+    expect(after.at(-1)!.body).toContain(`코딩 세션 '${session.title}'의 인계입니다.`)
   })
 
   test('가리키는 이슈가 없는 세션은 인계 창이 사유를 말하고 «이슈에 남기기» 가 눌리지 않는다 — 요청이 없던 세션은 초안이 비어 있다고 말한다 (§10-4 · R-143)', async ({ page, api, tag }) => {
@@ -447,7 +449,7 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     await page.getByRole('button', { name: '세션 메뉴', exact: true }).click()
     await page.getByRole('menuitem', { name: '인계 남기기', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '인계 남기기' })
-    await expect(dialog.getByText('이 세션이 가리키는 이슈가 없습니다 — 입력 아래 «지금 이 이슈» 를 고른 뒤 남기세요.', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(`이 세션이 가리키는 이슈가 없습니다. 입력 아래 '지금 이 이슈'를 고른 뒤 남기세요.`, { exact: true })).toBeVisible()
     await expect(dialog.getByText('아직 요청한 것이 없어 초안이 비어 있습니다.', { exact: true })).toBeVisible()
     const box = dialog.getByRole('textbox')
     await box.fill('직접 적은 글')
@@ -536,14 +538,14 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
       return turnItem(page, input)
     })()
 
-    const notice = page.getByRole('status').filter({ hasText: '앞 세션의 폴더를 그대로 이어받았습니다 —' })
+    const notice = page.getByRole('status').filter({ hasText: '앞 세션의 폴더를 그대로 이어받았습니다.' })
     await expect(notice).toBeVisible()
     await expect(notice).toContainText(folder)
     // 물려받은 폴더와 같은 폴더다 — 화면이 폴더를 다시 걸거나 거두지 않는다
     expect(grantWrites).toEqual([])
     await expect(folderChip(page, folder)).toBeVisible()
     // 폴더가 있으니 이번엔 «앱이 없다» 로 끝난다(무엇이 문제인지 말한다)
-    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(turn.getByText(`${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
 
     // 서버가 막는 일 — 너무 긴 이름 → 오류 줄(빨강, role=alert). 안내 줄과 섞이지 않는다.
     await titleButton(page, input).click()
@@ -598,7 +600,7 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
 
     await expect(titleButton(page, input)).toBeVisible()
     await expect(folderChip(page, folder)).toBeVisible()
-    await expect(page.getByRole('status').filter({ hasText: '앞 세션의 폴더를 그대로 이어받았습니다 —' })).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: '앞 세션의 폴더를 그대로 이어받았습니다.' })).toHaveCount(0)
     const grants = await api.member.ok<Array<{ path: string; tier: string }>>('GET', `/api/sessions/${created.id}/grants`)
     expect(grants.filter((g) => g.tier === 'work').map((g) => g.path)).toEqual([folder])
     // 앞 세션의 폴더는 그대로다 — 새 세션에 딸려 온 것만 거뒀다
@@ -742,7 +744,7 @@ test.describe('코딩 세션 — 판', () => {
     await expect(noFolderChip(page)).toBeVisible()
     await expect(needFolderBand(page)).toBeVisible()
     await info.getByRole('button', { name: '뒤로', exact: true }).click()
-    await expect(info.getByText('읽기 전용입니다. 정보 판의 «로컬 접근 관리»에서 편집을 허용하세요.', { exact: true })).toBeVisible()
+    await expect(info.getByText(`읽기 전용입니다. 정보 판의 '로컬 접근 관리'에서 편집을 허용하세요.`, { exact: true })).toBeVisible()
     await expect(info.getByText('읽기 전용 1개', { exact: true })).toBeVisible()
 
     // 편집 허용 → 칩이 돌아온다. 칩을 누르면 로컬 접근 관리로
@@ -806,7 +808,7 @@ test.describe('코딩 세션 — 판', () => {
 
     const turn = await send(page, input)
     await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible()
+    await expect(turn.getByText(`${NO_BROKER}`, { exact: true })).toBeVisible()
     expect(turns).toBe(1)
   })
 
@@ -824,7 +826,7 @@ test.describe('코딩 세션 — 판', () => {
     await expect(noFolderChip(page)).toBeVisible()
     await expect(folderChip(page, folder)).toHaveCount(0)
     await expect(needFolderBand(page)).toBeVisible()
-    await expect(pane(page, '정보').getByText('읽기 전용입니다. 정보 판의 «로컬 접근 관리»에서 편집을 허용하세요.', { exact: true })).toBeVisible()
+    await expect(pane(page, '정보').getByText(`읽기 전용입니다. 정보 판의 '로컬 접근 관리'에서 편집을 허용하세요.`, { exact: true })).toBeVisible()
     const input = `읽기 전용에서 고쳐 줘 ${tag}`
     await composer(page).fill(input)
     await expect(sendButton(page)).toBeDisabled()
@@ -848,7 +850,7 @@ test.describe('코딩 세션 — 판', () => {
 
     const turn = await send(page, input)
     await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible()
+    await expect(turn.getByText(`${NO_BROKER}`, { exact: true })).toBeVisible()
     await expect(turn.getByText(/승인된 폴더가 읽기 전용입니다/)).toHaveCount(0)
   })
 
@@ -869,7 +871,7 @@ test.describe('코딩 세션 — 판', () => {
     // 같은 규칙을 Enter 로 한 번 더 — 조용히 넘기지 않는다
     await info.getByRole('textbox', { name: '제외 규칙 추가', exact: true }).fill(pattern)
     await info.getByRole('textbox', { name: '제외 규칙 추가', exact: true }).press('Enter')
-    await expect(info.getByText(`${pattern} — 이미 등록된 규칙입니다.`, { exact: true })).toBeVisible()
+    await expect(info.getByText(`${pattern}: 이미 등록된 규칙입니다.`, { exact: true })).toBeVisible()
 
     const removed = waitForApi(page, 'DELETE', '/api/grants/exclusions')
     await remove.click()
@@ -905,7 +907,7 @@ test.describe('코딩 세션 — 판', () => {
     const put = waitForApi(page, 'PUT', `/api/sessions/${session.id}/docs`)
     await box.click()
     expect((await put).ok()).toBe(true)
-    await expect(info.getByText('고정 1건 · 나머지는 요청에 맞는 것', { exact: true })).toBeVisible()
+    await expect(info.getByText('고정 1건, 나머지는 요청에 맞는 것', { exact: true })).toBeVisible()
     await expect(box).toBeChecked()
     await info.getByRole('button', { name: '고정 해제', exact: true }).click()
     await expect(info.getByText(/^\d+건 중 요청에 맞는 것$/)).toBeVisible()
@@ -943,7 +945,7 @@ test.describe('코딩 세션 — 판', () => {
     await info.getByRole('button', { name: '다시 색인', exact: true }).click()
     expect(await (await rebuilt).json()).toMatchObject({ reason: '데스크탑 앱이 연결되어 있어야 색인을 만들 수 있습니다.' })
     await expect(info.getByRole('button', { name: '다시 색인', exact: true })).toBeEnabled()
-    await expect(info.getByText('색인 실패 — 데스크탑 앱이 연결되어 있어야 색인을 만들 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(info.getByText('색인 실패: 데스크탑 앱이 연결되어 있어야 색인을 만들 수 있습니다.', { exact: true })).toBeVisible()
     await expect(info.getByText(/원인 미상/)).toHaveCount(0)
   })
 })
@@ -958,14 +960,14 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await modePicker(page).click()
     const modes = page.getByRole('listbox', { name: '승인 방식' })
     // 고른 것 앞의 ✓ 는 낭독에서 빠지는 장식이라 글자 비교는 끝을 맞춘다
-    await expect(modes.getByRole('option')).toHaveText([/매번 묻기$/, /자동 승인 — 파일 쓰기$/, /권한 무시 — 묻지 않고 전부 실행$/, /계획 모드 — 쓰기 도구 제외$/])
+    await expect(modes.getByRole('option')).toHaveText([/매번 묻기$/, /자동 승인: 파일 쓰기$/, /권한 무시: 묻지 않고 전부 실행$/, /계획 모드: 쓰기 도구 제외$/])
     await expect(modes.getByRole('option', { name: '매번 묻기', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByText(MODE_NOTE, { exact: true })).toBeVisible()
     let patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)
-    await modes.getByRole('option', { name: '계획 모드 — 쓰기 도구 제외', exact: true }).click()
+    await modes.getByRole('option', { name: '계획 모드: 쓰기 도구 제외', exact: true }).click()
     expect((await patched).request().postDataJSON()).toEqual({ autoApprove: false, planMode: true, bypassPermissions: false })
     await expect(page.getByText(PLAN_BAND, { exact: true })).toBeVisible()
-    await expect(modePicker(page)).toContainText('계획 모드 — 쓰기 도구 제외')
+    await expect(modePicker(page)).toContainText('계획 모드: 쓰기 도구 제외')
     await expect(modePicker(page)).toBeFocused()
 
     // Esc 는 고르지 않고 닫는다
@@ -980,7 +982,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await page.keyboard.press('ArrowDown')
     // 목록이 포커스를 받은 뒤에 옮긴다 — 그 전에 누른 ↑ 는 버튼이 받는다(사람 손보다 빠른 시험만의 경합)
     await expect(modes).toBeFocused()
-    await expect(modes.getByRole('option', { name: '계획 모드 — 쓰기 도구 제외', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(modes.getByRole('option', { name: '계획 모드: 쓰기 도구 제외', exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.keyboard.press('ArrowUp')
     await expect(modes).toHaveAttribute('aria-activedescendant', /-2$/)
     await page.keyboard.press('ArrowUp')
@@ -989,7 +991,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await page.keyboard.press('Enter')
     expect((await patched).request().postDataJSON()).toEqual({ autoApprove: true, planMode: false, bypassPermissions: false })
     await expect(page.getByText(PLAN_BAND, { exact: true })).toHaveCount(0)
-    await expect(modePicker(page)).toContainText('자동 승인 — 파일 쓰기')
+    await expect(modePicker(page)).toContainText('자동 승인: 파일 쓰기')
   })
 
   test('지금 이 이슈 — 고르면 칩과 정보 판에 그 이슈가 서고, «가리키지 않기» 로 비운다. 후보는 이 에픽의 이슈다 (§9-9 · §4-32 · §7)', async ({ page, api, tag }) => {
@@ -999,7 +1001,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await openSession(page, 'code-session', session.id, session.title)
 
     const picker = issuePicker(page)
-    await expect(picker).toHaveAccessibleName('지금 이 이슈 · 고르기')
+    await expect(picker).toHaveAccessibleName('지금 이 이슈: 고르기')
     await picker.click()
     const list = page.getByRole('listbox', { name: '지금 이 이슈' })
     const option = list.getByRole('option', { name: `${issue.key} ${issue.title}`, exact: true })
@@ -1009,7 +1011,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     let patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)
     await option.click()
     expect((await patched).request().postDataJSON()).toEqual({ currentIssueId: issue.id })
-    await expect(picker).toHaveAccessibleName(`지금 이 이슈 · ${issue.key}`)
+    await expect(picker).toHaveAccessibleName(`지금 이 이슈: ${issue.key}`)
     const info = pane(page, '정보')
     // 링크 이름은 «키 제목» — 둘 사이가 띄워져 읽힌다(예전엔 «WGL-1제목» 으로 붙었다)
     await expect(info.getByRole('link', { name: `${issue.key} ${issue.title}`, exact: true })).toHaveAttribute('href', `#/issue?key=${issue.key}`)
@@ -1019,13 +1021,13 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await expect(list.getByRole('option', { name: `${issue.key} ${issue.title}`, exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('button', { name: '닫기', exact: true }).click()
     await expect(list).toHaveCount(0)
-    await expect(picker).toHaveAccessibleName(`지금 이 이슈 · ${issue.key}`)
+    await expect(picker).toHaveAccessibleName(`지금 이 이슈: ${issue.key}`)
 
     await picker.click()
     patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)
     await list.getByRole('option', { name: '가리키지 않기', exact: true }).click()
     expect((await patched).request().postDataJSON()).toEqual({ currentIssueId: null })
-    await expect(picker).toHaveAccessibleName('지금 이 이슈 · 고르기')
+    await expect(picker).toHaveAccessibleName('지금 이 이슈: 고르기')
     await expect(info.getByText('아직 없습니다. 고르면 그 이슈를 먼저 읽습니다.', { exact: true })).toBeVisible()
   })
 
@@ -1053,7 +1055,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     const active = Number((await list.getAttribute('aria-activedescendant'))?.split('-').pop())
     for (let i = 0; i < Math.abs(target - active); i++) await page.keyboard.press(target > active ? 'ArrowDown' : 'ArrowUp')
     await page.keyboard.press('Enter')
-    await expect(epicButton).toContainText(`에픽 · ${epic.title}`)
+    await expect(epicButton).toContainText(`에픽: ${epic.title}`)
 
     // 작업 폴더 — 에픽 고르기 바로 앞 칸이다(빈 칸의 «폴더 선택» 은 꺼져 있어 건너뛴다). 경로를 치고 Enter 로 정한다
     const folder = `/tmp/waggle-g4-키보드-${tag}`
@@ -1071,7 +1073,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await page.keyboard.type(input)
     await page.keyboard.press('Enter')
     const turn = turnItem(page, input)
-    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(turn.getByText(`${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(composer(page)).toBeFocused()
 
     // 판 토글 — Tab 으로 닿아 Enter 로 닫고 다시 연다

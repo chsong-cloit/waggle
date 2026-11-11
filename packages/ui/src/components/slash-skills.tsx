@@ -103,7 +103,7 @@ export function useSlashSkills({ input, setInput }: { input: string; setInput: (
           </li>
         ))}
         <li className="border-t border-line px-2 py-1 text-label text-ink-secondary">
-          ↑↓ 고르기 · Enter 넣기 · Esc 닫기
+          ↑↓ 고르기, Enter 넣기, Esc 닫기
         </li>
       </ul>
     )

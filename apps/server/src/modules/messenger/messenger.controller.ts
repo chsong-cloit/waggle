@@ -7,7 +7,7 @@ import { assertLeadOrAdmin } from '../work/guards.js'
 import { MessengerService } from './messenger.service.js'
 
 /** 화면이 버튼을 감추는 것은 규칙이 아니다 — 서버가 같은 판정으로 막는다(`work/guards.ts`). */
-export const MESSENGER_DENIED = '채팅방은 팀장·관리자가 연결합니다.'
+export const MESSENGER_DENIED = '채팅방은 팀장, 관리자가 연결합니다.'
 
 /**
  * 메신저 연동 — 프로젝트 설정 «알림» 탭의 «채팅방으로 보내기»(팀장·관리자).

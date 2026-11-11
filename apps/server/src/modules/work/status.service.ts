@@ -77,12 +77,12 @@ export class StatusService {
     for (const s of removed) {
       if (moveTo[s.id]) continue
       const n = await this.prisma.issue.count({ where: { projectId, statusId: s.id, archived: false } })
-      if (n > 0) stranded.push(`«${s.name}» ${n}건`)
+      if (n > 0) stranded.push(`'${s.name}' ${n}건`)
     }
     if (stranded.length > 0) {
       throw new UnprocessableEntityException({
         code: 'validation_failed',
-        message: `이슈가 남은 상태는 옮겨 갈 상태를 정해야 지울 수 있습니다 — ${stranded.join(' · ')}`,
+        message: `이슈가 남은 상태는 옮겨 갈 상태를 정해야 지울 수 있습니다. ${stranded.join(', ')}`,
       })
     }
 

@@ -10,7 +10,7 @@ import { AuthService } from '../auth/auth.service.js'
 import { currentProjectId } from '../../current-project.js'
 
 /** 릴리스를 만들고 고치는 길의 거절 사유 — 화면은 권한이 없으면 그 단추를 그리지 않는다. */
-export const RELEASE_MANAGE_DENIED = '릴리스는 팀장·관리자만 관리할 수 있습니다.'
+export const RELEASE_MANAGE_DENIED = '릴리스는 팀장, 관리자만 관리할 수 있습니다.'
 
 /** 리포트·릴리스·실행이력 컨트롤러 — T-91~T-A5 */
 @Controller('api')

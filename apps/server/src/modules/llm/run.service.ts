@@ -226,7 +226,7 @@ export class RunService {
     quote: string
   }>): Promise<{ artifactId: string; grounds: Array<{ id: string; kind: string; refId: string; quote: string }> }> {
     if (grounds.length === 0) {
-      throw new Error(`근거 없는 산출물은 저장하지 않는다(A-12) — kind=${kind}`)
+      throw new Error(`근거 없는 산출물은 저장하지 않는다(A-12): kind=${kind}`)
     }
 
     const artifactId = orderedId()
@@ -494,7 +494,7 @@ export class RunService {
     }
     return {
       content: toContentParts(prompt, capped),
-      note: notes.length > 0 ? `그림 ${capped.length}장을 실었습니다 — ${notes.join(' · ')}.` : null,
+      note: notes.length > 0 ? `그림 ${capped.length}장을 실었습니다. ${notes.join(', ')}.` : null,
     }
   }
 

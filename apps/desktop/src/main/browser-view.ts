@@ -422,7 +422,7 @@ function ensureView(): WebContentsView {
     // 실패한 주소의 오리진으로 적는다 — 막힌 이동의 주소가 «지금 페이지» 의 줄로 새지 않게.
     const origin = originOf(url)
     ring(consoleLog, {
-      at: Date.now(), level: 'error', text: `로드 실패 ${code} ${description} — ${url}`,
+      at: Date.now(), level: 'error', text: `로드 실패 ${code} ${description}: ${url}`,
       ...(origin ? { origin } : {}),
     })
     announce()
@@ -533,7 +533,7 @@ function pushActivity(activity: BrowserPaneActivity): void {
 
 export async function openBrowser(url: string): Promise<BrowserPaneState> {
   const target = toUrl(url)
-  if (!target) throw new Error('http · https 주소만 열 수 있습니다.')
+  if (!target) throw new Error('http, https 주소만 열 수 있습니다.')
   const v = ensureView()
   // 사람이 새로 여는 이동이다 — AI 가 열다 만 로드의 표가 이 이동을 지키면 안 된다.
   aiLoadingUntil = 0
@@ -655,13 +655,13 @@ function blockedSince(since: number): { origin: string | null } | null {
 function blockedNote(origin: string | null): string {
   const where = origin ?? '그 주소'
   return origin && isLoopbackOrigin(origin)
-    ? `${where} 로 옮겨 가려던 것을 막았습니다 — 넘겨받은 바깥 페이지가 처음 보는 자기 컴퓨터 주소로 데려가는 것은 따라가지 않습니다. ` +
+    ? `${where} 로 옮겨 가려던 것을 막았습니다. 넘겨받은 바깥 페이지가 처음 보는 자기 컴퓨터 주소로 데려가는 것은 따라가지 않습니다. ` +
       '그 주소가 필요하면 browser_act 의 navigate 로 직접 여세요.'
-    : `${where} 로 옮겨 가려던 것을 막았습니다 — 넘겨받지 않은 오리진입니다. ` +
-      '사람이 «브라우저» 판에서 그 주소를 열고 «AI에 넘기기» 를 눌러야 갈 수 있습니다.'
+    : `${where} 로 옮겨 가려던 것을 막았습니다. 넘겨받지 않은 오리진입니다. ` +
+      `사람이 '브라우저' 판에서 그 주소를 열고 'AI에 넘기기'를 눌러야 갈 수 있습니다.`
 }
 
-const LEFT_NOTE = '넘겨받지 않은 오리진으로 옮겨 갔습니다 — 주소는 보이지 않습니다. 사람이 «AI에 넘기기» 를 눌러야 다시 읽고 만질 수 있습니다.'
+const LEFT_NOTE = `넘겨받지 않은 오리진으로 옮겨 갔습니다. 주소는 보이지 않습니다. 사람이 'AI에 넘기기'를 눌러야 다시 읽고 만질 수 있습니다.`
 
 /**
  * 조작 결과 — **넘겨받지 않은 페이지의 주소는 싣지 않는다.**
@@ -727,8 +727,8 @@ function requireGrant(): { ok: false; needs: string; note: string; origin?: stri
   if (!wc || wc.isDestroyed()) {
     return needs(
       'open',
-      '브라우저가 열려 있지 않습니다. 자기 컴퓨터의 주소(localhost · 127.0.0.1)는 ' +
-      'browser_act 의 navigate 로 **직접 열 수 있습니다.** 바깥 주소는 사람이 «브라우저» 판에서 열어야 합니다.',
+      '브라우저가 열려 있지 않습니다. 자기 컴퓨터의 주소(localhost, 127.0.0.1)는 ' +
+      `browser_act 의 navigate 로 **직접 열 수 있습니다.** 바깥 주소는 사람이 '브라우저' 판에서 열어야 합니다.`,
     )
   }
   const origin = originOf(wc.getURL())
@@ -736,7 +736,7 @@ function requireGrant(): { ok: false; needs: string; note: string; origin?: stri
   if (!isGranted(origin)) {
     return needs(
       'cross-origin',
-      `${origin} 은 아직 넘겨받지 않았습니다. 사람이 «브라우저» 판에서 «AI에 넘기기» 를 눌러야 읽고 만질 수 있습니다.`,
+      `${origin} 은 아직 넘겨받지 않았습니다. 사람이 '브라우저' 판에서 'AI에 넘기기'를 눌러야 읽고 만질 수 있습니다.`,
       origin,
     )
   }
@@ -882,7 +882,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       open: s.open, url: null, title: null, origin: null, loading: s.loading,
       granted: false, grantedOrigins: s.grantedOrigins,
       note: s.open
-        ? '페이지가 열려 있지만 아직 넘겨받지 않았습니다. 사람이 «AI에 넘기기» 를 눌러야 주소부터 보입니다.'
+        ? `페이지가 열려 있지만 아직 넘겨받지 않았습니다. 사람이 'AI에 넘기기'를 눌러야 주소부터 보입니다.`
         : '브라우저가 열려 있지 않습니다.',
     }
   }
@@ -897,12 +897,12 @@ export async function browserOp(raw: unknown): Promise<unknown> {
   if (args.action === 'navigate' && !['back', 'forward', 'reload'].includes(args.url)) {
     const full = toUrl(args.url)
     const target = originOf(full)
-    if (!full || !target) return { error: 'http · https 주소만 열 수 있습니다.' }
+    if (!full || !target) return { error: 'http, https 주소만 열 수 있습니다.' }
     if (!isGranted(target)) {
       return needs(
         'cross-origin',
-        `${target} 은 넘겨받지 않은 오리진입니다. 사람이 «브라우저» 판에서 그 주소를 열고 ` +
-        '«AI에 넘기기» 를 눌러야 갈 수 있습니다. (자기 컴퓨터 주소는 넘기기 없이 바로 갑니다.)',
+        `${target} 은 넘겨받지 않은 오리진입니다. 사람이 '브라우저' 판에서 그 주소를 열고 ` +
+        `'AI에 넘기기'를 눌러야 갈 수 있습니다. (자기 컴퓨터 주소는 넘기기 없이 바로 갑니다.)`,
         target,
       )
     }
@@ -927,7 +927,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
     const result = actedResult('navigate', since, before !== full)
     if (outcome === 'slow') {
       result.note = [
-        `${BROWSER_ACTION_TIMEOUT_MS / 1000}초 안에 다 뜨지 않았습니다 — 아직 불러오는 중입니다. 잠시 뒤 browser_snapshot 으로 확인하세요.`,
+        `${BROWSER_ACTION_TIMEOUT_MS / 1000}초 안에 다 뜨지 않았습니다. 아직 불러오는 중입니다. 잠시 뒤 browser_snapshot 으로 확인하세요.`,
         result.note,
       ].filter(Boolean).join(' ')
     }
@@ -974,7 +974,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
         url,
         bytes: png.byteLength,
         note: args.fullPage
-          ? '보이는 화면만 찍었습니다 — 창 밖은 찍을 수 없습니다. 아래를 보려면 scroll 후 다시 찍으세요.'
+          ? '보이는 화면만 찍었습니다. 창 밖은 찍을 수 없습니다. 아래를 보려면 scroll 후 다시 찍으세요.'
           : undefined,
         __image: { path: url, mimeType: 'image/png', base64: png.toString('base64') },
       }
@@ -995,7 +995,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       if (args.requestId) {
         const line = mine.find((l) => l.requestId === args.requestId)
         return line
-          ? { ...line, note: '응답 본문은 볼 수 없습니다 — 헤더까지만 기록합니다(browser-view.ts 의 CDP 설명 참고).' }
+          ? { ...line, note: '응답 본문은 볼 수 없습니다. 헤더까지만 기록합니다(browser-view.ts 의 CDP 설명 참고).' }
           : { error: `${args.requestId} 를 찾을 수 없습니다.` }
       }
       const rows = args.urlLike ? mine.filter((l) => l.url.includes(args.urlLike!)) : mine
@@ -1006,8 +1006,8 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       if (args.reveal && !isRevealAllowed(originOf(url)!)) {
         return needs(
           'reveal',
-          '값까지 보려면 사람이 «브라우저» 판에서 «값·스크립트 허용» 을 켜야 합니다. ' +
-          '이름·도메인·플래그·길이는 reveal 없이 볼 수 있습니다.',
+          `값까지 보려면 사람이 '브라우저' 판에서 '값, 스크립트 허용'을 켜야 합니다. ` +
+          '이름, 도메인, 플래그, 길이는 reveal 없이 볼 수 있습니다.',
         )
       }
       const entries = args.kind === 'cookie'
@@ -1036,7 +1036,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
           return needs(
             'cross-origin',
             `${where === 'back' ? '이전' : '다음'} 페이지는 넘겨받지 않은 오리진입니다. ` +
-            '사람이 «브라우저» 판에서 옮겨 가 «AI에 넘기기» 를 눌러야 갈 수 있습니다.',
+            `사람이 '브라우저' 판에서 옮겨 가 'AI에 넘기기'를 눌러야 갈 수 있습니다.`,
           )
         }
       }
@@ -1077,7 +1077,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
         }
         if (args.submit) sendKey('Enter')
       })
-      pushActivity({ at: Date.now(), action: 'type', detail: `${args.ref} · ${args.text.length}자` })
+      pushActivity({ at: Date.now(), action: 'type', detail: `${args.ref}, ${args.text.length}자` })
       return actedResult('type', since, navigated)
     }
 
@@ -1121,7 +1121,7 @@ export async function browserOp(raw: unknown): Promise<unknown> {
       if (!isRevealAllowed(originOf(url)!)) {
         return needs(
           'eval',
-          '페이지 안에서 스크립트를 돌리려면 사람이 «브라우저» 판에서 «값·스크립트 허용» 을 켜야 합니다. ' +
+          `페이지 안에서 스크립트를 돌리려면 사람이 '브라우저' 판에서 '값, 스크립트 허용'을 켜야 합니다. ` +
           '스크립트는 다른 모든 경계를 넘을 수 있어 넘기기와 따로 둡니다.',
         )
       }

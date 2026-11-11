@@ -173,7 +173,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="스킬 찾기"
-            placeholder="이름·설명으로 찾기"
+            placeholder="이름, 설명으로 찾기"
             className="w-full rounded-md border border-line bg-canvas px-2 py-1 text-body-sm text-foreground"
           />
         </div>
@@ -182,7 +182,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
             <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">아직 스킬이 없습니다.</p>
           )}
           {skills.length > 0 && found === 0 && (
-            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">«{q}» 에 맞는 스킬이 없습니다.</p>
+            <p className="m-0 px-1 py-2 text-body-sm text-ink-secondary">'{q}'에 맞는 스킬이 없습니다.</p>
           )}
           {common.length > 0 && (
             <>
@@ -364,7 +364,7 @@ function VersionHistory({ skillId, versions }: { skillId: string; versions: Arra
                 <li key={i} className="border-b border-line py-1 text-body-sm last:border-b-0">
                   <span className="mr-2 font-mono text-mono-sm text-ink-secondary">{i + 1}</span>
                   <span className="text-foreground">{st.title}</span>
-                  {st.check && <span className="ml-2 text-label text-ink-secondary">검사 — {st.check}</span>}
+                  {st.check && <span className="ml-2 text-label text-ink-secondary">검사: {st.check}</span>}
                 </li>
               ))}
             </ol>
@@ -582,7 +582,7 @@ function SkillDetail({
         {validation && (
           <div className={cn('mb-4 rounded-lg border p-3', validation.valid ? 'border-line bg-inset' : 'border-danger bg-danger-surface')}>
             <p className="m-0 text-body-sm font-semibold text-foreground">
-              {validation.valid ? '검사 결과 — 문제 없음' : `검사 결과 — ${validation.errors.length}건`}
+              {validation.valid ? '검사 결과: 문제 없음' : `검사 결과: ${validation.errors.length}건`}
             </p>
             {!validation.valid && (
               <ul className="m-0 mt-2 list-none">
@@ -696,10 +696,10 @@ function SkillDetail({
                           <>
                             <p className="m-0 text-body-sm text-foreground">{s.title}</p>
                             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-label text-ink-secondary">
-                              <span>입력 — {names(s.inputs).length ? names(s.inputs).join(' · ') : '없음'}</span>
-                              <span>근거 — {names(s.grounds).length ? names(s.grounds).join(' · ') : <span className="text-warning">없음</span>}</span>
-                              <span>되묻기 — {s.ask || '없음'}</span>
-                              <span>검사 — {s.check || <span className="text-warning">없음</span>}</span>
+                              <span>입력: {names(s.inputs).length ? names(s.inputs).join(', ') : '없음'}</span>
+                              <span>근거: {names(s.grounds).length ? names(s.grounds).join(', ') : <span className="text-warning">없음</span>}</span>
+                              <span>되묻기: {s.ask || '없음'}</span>
+                              <span>검사: {s.check || <span className="text-warning">없음</span>}</span>
                             </div>
                           </>
                         )}
@@ -729,7 +729,7 @@ function SkillDetail({
 
         {canEdit && steps.length > 0 && (
           <p className="m-0 mt-2 text-label text-ink-secondary">
-            입력·근거는 쉼표로 나눠 여러 개를 적습니다.
+            입력, 근거는 쉼표로 나눠 여러 개를 적습니다.
           </p>
         )}
 

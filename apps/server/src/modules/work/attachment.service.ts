@@ -128,7 +128,7 @@ export class AttachmentService {
     if (!attachment.sessionId && attachment.uploaderId !== userId) {
       const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
       if (user?.role !== 'lead' && user?.role !== 'admin') {
-        throw new ForbiddenException({ code: 'forbidden', message: '올린 사람이나 팀장·관리자만 지울 수 있습니다.' })
+        throw new ForbiddenException({ code: 'forbidden', message: '올린 사람이나 팀장, 관리자만 지울 수 있습니다.' })
       }
     }
     await this.prisma.attachment.delete({ where: { id: attachmentId } })

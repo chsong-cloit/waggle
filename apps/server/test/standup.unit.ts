@@ -61,7 +61,7 @@ test('보낼 글 — 빈 묶음은 «없음» 이라고 적는다', () => {
   const text = standupText(buildStandup(facts({ finished: [ref(1)], doing: [{ ...ref(2), status: '진행 중' }] })), '어제')
   assert.equal(text, [
     '어제 한 일', '- 끝냄 WGL-1 이슈 1', '',
-    '오늘 할 일', '- WGL-2 이슈 2 — 진행 중', '',
+    '오늘 할 일', '- WGL-2 이슈 2 (진행 중)', '',
     '막힌 것', '- 없음',
   ].join('\n'))
 })

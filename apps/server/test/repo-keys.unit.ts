@@ -18,7 +18,7 @@ test('사람이 적는 꼴을 잡는다 — 대문자 · 소문자 · 괄호 · 
 })
 
 test('여럿이면 나온 차례대로, 겹치지 않게', () => {
-  assert.deepEqual(issueKeysIn('WGL-7 과 wgl-12 를 같이 — WGL-7 은 앞부분', 'WGL'), ['WGL-7', 'WGL-12'])
+  assert.deepEqual(issueKeysIn('WGL-7 과 wgl-12 를 같이: WGL-7 은 앞부분', 'WGL'), ['WGL-7', 'WGL-12'])
 })
 
 test('다른 키·다른 번호는 잡지 않는다', () => {

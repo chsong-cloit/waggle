@@ -4,7 +4,7 @@ import { parseQuery, formatQuery, condLabel, findField } from '../dist/index.js'
 
 const ok = (src) => {
   const r = parseQuery(src)
-  assert.deepEqual(r.errors, [], `«${src}» 에서 오류가 났다: ${JSON.stringify(r.errors)}`)
+  assert.deepEqual(r.errors, [], `'${src}'에서 오류가 났다: ${JSON.stringify(r.errors)}`)
   return r.node
 }
 
@@ -57,7 +57,7 @@ test('공백이 든 값은 따옴표로 되돌아온다', () => {
 test('오타 난 필드는 그 토큰을 지목한다 (시안 Issues2)', () => {
   const r = parseQuery('상테 = 완료')
   assert.equal(r.errors.length, 1)
-  assert.equal(r.errors[0].message, '«상테»는 알 수 없는 필드입니다.')
+  assert.equal(r.errors[0].message, `'상테'는 알 수 없는 필드입니다.`)
   assert.deepEqual([r.errors[0].from, r.errors[0].to], [0, 2])
 })
 
@@ -78,18 +78,18 @@ test('한 조건이 틀려도 나머지는 살아남는다', () => {
 test('열거형에 없는 값은 쓸 수 있는 값을 알려준다', () => {
   const r = parseQuery('priority = 아주높음')
   assert.equal(r.errors.length, 1)
-  assert.match(r.errors[0].message, /쓸 수 있는 값: 최고 · 높음 · 보통 · 낮음 · 최저/)
+  assert.match(r.errors[0].message, /쓸 수 있는 값: 최고, 높음, 보통, 낮음, 최저/)
 })
 
 test('허용하지 않는 연산자는 필드 이름으로 거절한다', () => {
   const r = parseQuery('epic > 3')
   assert.equal(r.errors.length, 1)
-  assert.equal(r.errors[0].message, '«에픽»에는 «>»를 쓸 수 없습니다.')
+  assert.equal(r.errors[0].message, `'에픽'에는 '>'를 쓸 수 없습니다.`)
 })
 
 test('값이 빠지면 무엇의 값인지 말한다', () => {
   const r = parseQuery('status =')
-  assert.equal(r.errors[0].message, '«status»의 값이 없습니다.')
+  assert.equal(r.errors[0].message, `'status'의 값이 없습니다.`)
 })
 
 test('닫히지 않은 괄호·따옴표를 잡는다', () => {

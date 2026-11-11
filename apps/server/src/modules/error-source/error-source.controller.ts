@@ -8,7 +8,7 @@ import { assertLeadOrAdmin } from '../work/guards.js'
 import { ErrorSourceService } from './error-source.service.js'
 
 /** 화면이 버튼을 감추는 것은 규칙이 아니다 — 서버가 같은 판정으로 막는다(`work/guards.ts`). */
-export const ERROR_SOURCE_DENIED = '오류 추적 도구는 팀장·관리자가 연결합니다.'
+export const ERROR_SOURCE_DENIED = '오류 추적 도구는 팀장, 관리자가 연결합니다.'
 
 /**
  * 오류 추적 연동 — 연결은 프로젝트 설정(팀장·관리자), 이슈가 된 오류는 이슈 한 장(누구나).

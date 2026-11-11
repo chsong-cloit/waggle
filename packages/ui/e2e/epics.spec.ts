@@ -139,7 +139,7 @@ test.describe('에픽 — 들어가기', () => {
 
   test('들어가면 «에픽, N개. 기간 미정 M개»를 낭독한다 (§8 화면 진입 낭독)', async ({ page }) => {
     await gotoSurface(page, 'epics')
-    await expect(page.getByRole('status').filter({ hasText: /^에픽, \d+개\. 기간 미정 \d+개$/ })).toHaveCount(1)
+    await expect(page.getByRole('status').filter({ hasText: /^에픽 \d+개\. 기간 미정 \d+개$/ })).toHaveCount(1)
   })
 
   test('«새 에픽» 창은 이름이 «새 에픽»인 대화상자다 (§8)', async ({ page }) => {
@@ -343,7 +343,7 @@ test.describe('에픽 — 시간축', () => {
     await gotoSurface(page, 'epics')
     await expect(epicBar(page, title)).toContainText('지연')
     await epicBar(page, title).click()
-    await expect(epicDialog(page, title)).toContainText('· 지연')
+    await expect(epicDialog(page, title)).toContainText('지연')
   })
 
   /*
@@ -388,7 +388,7 @@ test.describe('에픽 — 시간축', () => {
       ? { ...e, releaseMarkers: [{ id: `r-${tag}`, name: `v-${tag}`, date: day(3) }] }
       : e)))
     await gotoSurface(page, 'epics')
-    await expect(page.getByRole('img', { name: `릴리스 v-${tag} · ${day(3)}` })).toBeVisible()
+    await expect(page.getByRole('img', { name: `릴리스 v-${tag}, ${day(3)}` })).toBeVisible()
   })
 
   test('이슈 링크를 막대에 놓으면 그 에픽에 들어간다 — 무엇을 넣었는지 말한다 (§4-14 · §7)', async ({ page, api, tag }) => {
@@ -399,7 +399,7 @@ test.describe('에픽 — 시간축', () => {
     const moved = waitForApi(page, 'PATCH', /^\/api\/issues\/[^/]+$/)
     await dropText(page, epicBar(page, title), `http://127.0.0.1/#/issue?key=${issue.key}`)
     expect((await moved).ok()).toBe(true)
-    await expectAnnounced(page, `${issue.key}를 «${title}»에 넣었습니다.`)
+    await expectAnnounced(page, `${issue.key}를 '${title}'에 넣었습니다.`)
     await expect.poll(async () => (await findIssues(api.member, `떠도는 이슈 ${tag}`))[0]?.epicId).toBe(epic.id)
   })
 
@@ -550,7 +550,7 @@ test.describe('에픽 — 상세 편집', () => {
     await expect(dlg.getByText('1 / 1')).toBeVisible()
 
     saved = waitForApi(page, 'PATCH', `/api/epics/${epic.id}`)
-    await dlg.getByRole('button', { name: `«판정 가능한 조건 ${tag}» 삭제` }).click()
+    await dlg.getByRole('button', { name: `'판정 가능한 조건 ${tag}' 삭제` }).click()
     expect((await saved).ok()).toBe(true)
     await expect(dlg.getByText('아직 없습니다.')).toBeVisible()
   })
@@ -568,7 +568,7 @@ test.describe('에픽 — 상세 편집', () => {
     const linked = waitForApi(page, 'POST', `/api/epics/${a.id}/deps`)
     await dlg.getByRole('combobox', { name: '선행 에픽 추가' }).selectOption({ label: before })
     expect((await linked).ok()).toBe(true)
-    const cut = dlg.getByRole('button', { name: `«${before}» 선후 관계 끊기` })
+    const cut = dlg.getByRole('button', { name: `'${before}' 선후 관계 끊기` })
     await expect(cut).toBeVisible()
     // 이미 건 것은 다시 고를 수 없다
     await expect(dlg.getByRole('combobox', { name: '선행 에픽 추가' }).locator('option', { hasText: before })).toHaveCount(0)
@@ -609,7 +609,7 @@ test.describe('에픽 — 상세 편집', () => {
     await api.member.ok('POST', `/api/epics/${post.id}/deps`, { dependsOn: ontime.id })
     await gotoSurface(page, 'epics', { epic: post.id })
     const dlg = epicDialog(page, `겹친 후행 ${tag}`)
-    await expect(dlg.getByRole('button', { name: `«제때 선행 ${tag}» 선후 관계 끊기` })).toBeVisible()
+    await expect(dlg.getByRole('button', { name: `'제때 선행 ${tag}' 선후 관계 끊기` })).toBeVisible()
     await expect(dlg.getByText('선행 에픽이 밀렸습니다.')).toHaveCount(0)
 
     await dlg.getByRole('combobox', { name: '선행 에픽 추가' }).selectOption({ label: `늦은 선행 ${tag}` })
@@ -663,8 +663,8 @@ test.describe('에픽 — AI 켜짐 조건', () => {
     await expect(dlg.getByRole('button', { name: 'AI로 채우기' })).toBeDisabled()
     await expect(dlg.getByRole('button', { name: '이슈로 쪼개기' })).toBeDisabled()
     // §5 · §7 이 한 문장으로 맞춰졌다.
-    await expect(dlg.getByText('이 팀에 아직 공유된 문서가 없습니다 — 무엇을 하려는지 적으세요.')).toBeVisible()
-    await expect(dlg.getByText('· 문서가 없어 이 칸들이 필요합니다')).toBeVisible()
+    await expect(dlg.getByText('이 팀에 아직 공유된 문서가 없습니다. 무엇을 하려는지 적으세요.')).toBeVisible()
+    await expect(dlg.getByText('문서가 없어 이 칸들이 필요합니다')).toBeVisible()
 
     await dlg.getByLabel('무엇을 바꾸려는가').fill(`색인을 바꿉니다 ${tag}`)
     await expect(dlg.getByRole('button', { name: 'AI로 채우기' })).toBeEnabled()
@@ -710,7 +710,7 @@ test.describe('에픽 — AI로 채우기', () => {
 
     const draft = page.getByRole('dialog', { name: 'AI 초안' })
     await expect(draft).toBeVisible()
-    await expect(draft.getByText('AI 초안 · 사람 확정 전')).toBeVisible()
+    await expect(draft.getByText('AI 초안, 사람 확정 전')).toBeVisible()
     await expect(draft.getByText('AI 호출이 실패했습니다. 관리자에게 문의하세요.')).toHaveCount(3)
     await expect(draft.getByText('근거 없음', { exact: true })).toHaveCount(3)
     await expect(draft.getByRole('button', { name: '넣기' })).toHaveCount(0)
@@ -750,7 +750,7 @@ test.describe('에픽 — AI로 채우기', () => {
 
   test('근거 칩을 누르면 문서 이름이 아니라 인용된 문장이 보인다 · 근거가 없는 칸은 «근거 없음» (§4-17 · §9-8 · §9-9)', async ({ page, api, tag }) => {
     const { draft } = await openDraft(page, api, tag, `근거 ${tag}`)
-    await draft.getByRole('button', { name: '근거 · 내가 적은 내용' }).first().click()
+    await draft.getByRole('button', { name: '근거: 내가 적은 내용' }).first().click()
     await expect(draft.getByText(`검색이 3초 걸립니다 ${tag}`, { exact: true })).toBeVisible()
     await expect(draftRow(draft, '범위').getByText('근거 없음')).toBeVisible()
   })
@@ -839,7 +839,7 @@ test.describe('에픽 — AI로 채우기', () => {
    */
   test('근거를 펴면 «이 값을 만든 실행»으로 갈 수 있다 — 내가 적은 내용에는 «원문 열기»가 없다 (§4-19 · §2 이탈)', async ({ page, api, tag }) => {
     const { draft } = await openDraft(page, api, tag, `근거 패널 ${tag}`)
-    await draft.getByRole('button', { name: '근거 · 내가 적은 내용' }).first().click()
+    await draft.getByRole('button', { name: '근거: 내가 적은 내용' }).first().click()
     const run = draft.getByRole('link', { name: '이 값을 만든 실행' })
     await expect(run).toBeVisible()
     await expect(run).toHaveAttribute('href', /^#\/trace\?run=.+/)
@@ -860,7 +860,7 @@ test.describe('에픽 — AI로 채우기', () => {
     await dlg.getByLabel('지금 무엇이 문제인가').fill(`배포가 늦습니다 ${tag}`)
     await dlg.getByRole('button', { name: 'AI로 채우기' }).click()
     const draft = page.getByRole('dialog', { name: 'AI 초안' })
-    await draft.getByRole('button', { name: '근거 · 배포 절차 §1' }).click()
+    await draft.getByRole('button', { name: '근거: 배포 절차 §1' }).click()
     await expect(draft.getByText(`배포는 화요일 ${tag}`)).toBeVisible()
     await expect(draft.getByRole('link', { name: '원문 열기' })).toHaveAttribute('href', `#/knowledge?doc=doc-${tag}`)
   })
@@ -909,8 +909,8 @@ test.describe('에픽 — 이슈로 쪼개기', () => {
       existing = await api.member.createIssue({ type: 'task', title: `이미 있는 일 ${tag}`, epicId })
       return [cand(`새 후보 ${tag}`), cand(`이미 있는 일 ${tag}`, { duplicateOf: existing.key })]
     })
-    await expect(split.getByText('AI 후보 · 사람 확정 전')).toBeVisible()
-    await expect(split.getByText('후보 2건 — 아직 만들어지지 않았습니다.')).toBeVisible()
+    await expect(split.getByText('AI 후보, 사람 확정 전')).toBeVisible()
+    await expect(split.getByText('후보 2건: 아직 만들어지지 않았습니다.')).toBeVisible()
     expect(await findIssues(api.member, `새 후보 ${tag}`)).toHaveLength(0)
 
     await expect(split.getByRole('checkbox', { name: `새 후보 ${tag} 선택` })).toBeChecked()
@@ -1010,7 +1010,7 @@ test.describe('에픽 — 오류 · 저하', () => {
     await dlg.getByRole('textbox', { name: '에픽 제목' }).press('Enter')
     expect((await saved).ok()).toBe(true)
 
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.').first()).toBeVisible()
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.').first()).toBeVisible()
     await expect(page.getByRole('dialog', { name: /^에픽 / }).getByRole('textbox', { name: '에픽 제목' })).toBeDisabled()
     await expect(page.getByRole('button', { name: 'AI로 채우기' })).toBeDisabled()
     await expect(page.getByRole('button', { name: '이슈로 쪼개기' })).toBeDisabled()
@@ -1021,9 +1021,9 @@ test.describe('에픽 — 오류 · 저하', () => {
     await api.member.createEpic({ title })
     await cutOff(page, 'GET', '/api/epics')
     await gotoSurface(page, 'epics')
-    await expect(page.getByRole('alert').filter({ hasText: '오프라인 — 서버에 연결할 수 없습니다.' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: '오프라인입니다. 서버에 연결할 수 없습니다.' })).toBeVisible()
     // 받은 적이 없으니 «마지막으로 받은 내용»이라고 하지 않는다
-    await expect(page.getByText('오프라인 — 마지막으로 받은 내용입니다.')).toHaveCount(0)
+    await expect(page.getByText('오프라인입니다. 마지막으로 받은 내용입니다.')).toHaveCount(0)
 
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await page.getByRole('button', { name: '다시 시도' }).click()

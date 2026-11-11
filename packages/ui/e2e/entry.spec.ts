@@ -122,7 +122,7 @@ test.describe('관문 — 들어가기', () => {
 
       await expect(homeHeading(page)).toBeVisible()
       await expectSurface(page, 'today')
-      await expect(rail(page).getByText(`${sessions[role].user.name} · ${ROLE_LABEL[role]}`, { exact: true })).toBeVisible()
+      await expect(rail(page).getByText(`${sessions[role].user.name}, ${ROLE_LABEL[role]}`, { exact: true })).toBeVisible()
 
       // 내 설정은 권한이 없다 — 누구나 자기 것을 만진다.
       await expect(railItem(page, 'my-settings')).toBeVisible()
@@ -137,7 +137,7 @@ test.describe('관문 — 오류는 원인별로 다르게 말한다', () => {
     await page.goto('/')
     await loginByForm(page, 'member', `틀린-${tag}`)
 
-    await expect(statusArea(page)).toHaveText('인증 오류 — 아이디 또는 비밀번호가 올바르지 않습니다.')
+    await expect(statusArea(page)).toHaveText('인증 오류: 아이디 또는 비밀번호가 올바르지 않습니다.')
     await expect(pwInput(page)).toHaveValue('')
     await expect(pwInput(page)).toHaveAttribute('aria-invalid', 'true')
     await expect(idInput(page)).toHaveValue('member')
@@ -158,14 +158,14 @@ test.describe('관문 — 오류는 원인별로 다르게 말한다', () => {
     await page.goto('/')
     await loginByForm(page, `nobody-${tag}`, `틀린-${tag}`)
 
-    await expect(statusArea(page)).toHaveText('인증 오류 — 아이디 또는 비밀번호가 올바르지 않습니다.')
+    await expect(statusArea(page)).toHaveText('인증 오류: 아이디 또는 비밀번호가 올바르지 않습니다.')
     await expect(pwInput(page)).toBeFocused()
   })
 
   test('없는 아이디도 같은 문구다 — 계정이 있는지 알려 주지 않는다 (§7)', async ({ page, tag }) => {
     await page.goto('/')
     await loginByForm(page, `nobody-${tag}`, `아무거나-${tag}`)
-    await expect(statusArea(page)).toHaveText('인증 오류 — 아이디 또는 비밀번호가 올바르지 않습니다.')
+    await expect(statusArea(page)).toHaveText('인증 오류: 아이디 또는 비밀번호가 올바르지 않습니다.')
   })
 
   test('서버가 답하지 않으면 «연결 실패» — 인증 오류와 다른 문구이고, 입력을 지우지 않는다 (§5 저하 · §9-3)', async ({ page }) => {
@@ -174,7 +174,7 @@ test.describe('관문 — 오류는 원인별로 다르게 말한다', () => {
     await loginByForm(page, 'member')
 
     // 기획서 §5·§7 의 세 문장 그대로 — 기다려도 안 되면 누구에게 갈지까지 말한다.
-    await expect(statusArea(page)).toHaveText('연결 실패 — 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요. 계속되면 관리자에게 문의하세요.')
+    await expect(statusArea(page)).toHaveText('연결 실패: 서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요. 계속되면 관리자에게 문의하세요.')
     await expect(statusArea(page)).not.toContainText('아이디 또는 비밀번호')
     // 기다리면 되는 일이다 — 다시 칠 것이 없게 두 칸을 그대로 둔다.
     await expect(idInput(page)).toHaveValue('member')
@@ -280,7 +280,7 @@ test.describe('관문 — 세션', () => {
     // 다른 표면으로 간다 → 그 화면의 첫 요청이 401 을 받는다.
     await page.evaluate(() => { window.location.hash = '/issues' })
 
-    await expect(statusArea(page)).toHaveText('세션 만료 — 세션이 만료되어 다시 로그인해야 합니다.')
+    await expect(statusArea(page)).toHaveText('세션 만료: 세션이 만료되어 다시 로그인해야 합니다.')
     await expect(rail(page)).toHaveCount(0)
 
     await loginByForm(page, 'member')

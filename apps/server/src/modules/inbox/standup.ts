@@ -108,7 +108,7 @@ export function buildStandup(f: StandupFacts): Standup {
   return { did: did.slice(0, MAX_LINES), today: today.slice(0, MAX_LINES), blocked: blocked.slice(0, MAX_LINES) }
 }
 
-const line = (l: StandupLine): string => `- ${l.tag ? `${DID_LABEL[l.tag]} ` : ''}${l.issueKey} ${l.title}${l.note ? ` — ${l.note}` : ''}`
+const line = (l: StandupLine): string => `- ${l.tag ? `${DID_LABEL[l.tag]} ` : ''}${l.issueKey} ${l.title}${l.note ? ` (${l.note})` : ''}`
 
 /** 복사하거나 채팅방에 보낼 글. 빈 묶음은 «없음» 이라고 적는다 — 빠뜨린 것과 없는 것을 가른다. */
 export function standupText(s: Standup, sinceLabel: string): string {

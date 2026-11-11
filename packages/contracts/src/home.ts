@@ -97,5 +97,5 @@ export const HomeLayout = z
   .object({ widgets: z.array(z.object({ id: z.string(), order: z.number().int() }).strict()) })
   .strict()
   .refine((l) => l.widgets.some((w) => w.id === 'waiting'), {
-    message: '«나를 기다리는 것»은 제거할 수 없습니다.',
+    message: `'나를 기다리는 것'은 제거할 수 없습니다.`,
   })

@@ -29,7 +29,7 @@ export const guardedGet: RawGet = (url, headers, timeoutMs) => {
     return Promise.reject(new RepoHostError('주소를 읽지 못했습니다.'))
   }
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    return Promise.reject(new RepoHostError('http · https 주소만 부릅니다.'))
+    return Promise.reject(new RepoHostError('http, https 주소만 부릅니다.'))
   }
   // 글자로 적은 IP · `localhost` 는 이름 풀기를 지나지 않는다 — 여기서 본다
   const blocked = repoEgressProblem(target.hostname)
@@ -82,14 +82,14 @@ export const guardedGet: RawGet = (url, headers, timeoutMs) => {
  */
 export function repoEgressProblem(hostname: string): string | null {
   if (!egressBlockReason(hostname)) return null
-  return '이 주소로는 나가지 않습니다 — 서버 자신(localhost)이나 링크 로컬·클라우드 메타데이터 주소입니다. 저장소 호스트의 주소를 적으세요.'
+  return '이 주소로는 나가지 않습니다. 서버 자신(localhost)이나 링크 로컬, 클라우드 메타데이터 주소입니다. 저장소 호스트의 주소를 적으세요.'
 }
 
 function unreachable(e: unknown): string {
   const code = (e as { code?: string })?.code
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '저장소 호스트의 이름을 찾지 못했습니다 — 주소를 확인하세요.'
-  if (code === 'ECONNREFUSED') return '저장소 호스트가 연결을 받지 않았습니다 — 주소와 포트를 확인하세요.'
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '저장소 호스트의 이름을 찾지 못했습니다. 주소를 확인하세요.'
+  if (code === 'ECONNREFUSED') return '저장소 호스트가 연결을 받지 않았습니다. 주소와 포트를 확인하세요.'
   if (code === 'EGRESS_BLOCKED') return (e as Error).message
-  return `저장소 호스트에 닿지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`
+  return `저장소 호스트에 닿지 못했습니다. ${e instanceof Error ? e.message : String(e)}`
 }
 

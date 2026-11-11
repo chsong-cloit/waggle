@@ -109,7 +109,7 @@ export function readSkillPackages(files: SkillImportFile[]): { skills: ParsedSki
       continue
     }
     if (!/\.md$/i.test(f.path)) {
-      problems.push({ path: f.path, message: '어느 스킬에도 속하지 않는 파일입니다 — SKILL.md 가 있는 폴더 안에 두세요.' })
+      problems.push({ path: f.path, message: '어느 스킬에도 속하지 않는 파일입니다. SKILL.md 가 있는 폴더 안에 두세요.' })
       continue
     }
     const parsed = parseSkillMarkdown(f.content, f.path)
@@ -172,7 +172,7 @@ export function parseSkillMarkdown(raw: string, root: string): Omit<ParsedSkill,
   const name = typeof head.name === 'string' ? head.name.trim() : ''
   if (!name) return { path: root, message: '머리말에 name 이 없습니다.' }
   if (!NAME.test(name)) {
-    return { path: root, message: `이름 「${name}」은 쓸 수 없습니다 — 64자 이하, 줄바꿈·빗금 없이.` }
+    return { path: root, message: `이름 「${name}」은 쓸 수 없습니다. 64자 이하, 줄바꿈, 빗금 없이.` }
   }
 
   const steps = toSteps(head.steps, body, head.params)
@@ -217,7 +217,7 @@ function toSteps(raw: unknown, body: string, params: unknown): SkillStep[] {
       title: typeof d.kind === 'string' && d.kind !== 'step' ? `${id} (${d.kind})` : id,
       // 이 단계가 손댈 수 있는 도구 = 근거로 삼을 수 있는 것. 없으면 화면이 «선언 없음»으로 경고한다.
       ...(tools.length > 0 ? { grounds: tools } : {}),
-      ...(rules.length > 0 ? { check: rules.join(' · ') } : {}),
+      ...(rules.length > 0 ? { check: rules.join(', ') } : {}),
       // 필요한 값은 스킬 전체의 것이라 **첫 단계에만** 단다. 단계마다 달면 같은 말이 넷이 된다.
       ...(i === 0 && needs.length > 0 ? { inputs: needs } : {}),
       ...(note ? { note } : {}),
@@ -231,7 +231,7 @@ function paramLines(raw: unknown): string[] {
   return Object.entries(raw as Record<string, unknown>).map(([key, v]) => {
     const d = (v ?? {}) as Record<string, unknown>
     const label = typeof d.label === 'string' ? d.label : key
-    const help = typeof d.help === 'string' ? ` — ${d.help}` : ''
+    const help = typeof d.help === 'string' ? `: ${d.help}` : ''
     const need = d.required === true ? ' (필수)' : ''
     return `${key}: ${label}${need}${help}`
   })

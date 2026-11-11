@@ -64,7 +64,7 @@ export function HandoffDialog({ sessionId, onClose, onPosted }: {
       <div className="flex max-h-full w-[36rem] max-w-full flex-col gap-3 rounded-xl border border-line bg-panel p-4">
         <h2 className="m-0 text-body font-semibold text-foreground">인계 남기기</h2>
         <p className="m-0 text-body-sm text-ink-secondary">
-          이 세션에서 있었던 일을 이슈의 코멘트로 남깁니다. 세션의 대화는 나가지 않습니다 — 아래 글만 나갑니다.
+          이 세션에서 있었던 일을 이슈의 코멘트로 남깁니다. 세션의 대화는 나가지 않습니다. 아래 글만 나갑니다.
         </p>
 
         {err && (
@@ -84,10 +84,10 @@ export function HandoffDialog({ sessionId, onClose, onPosted }: {
                   남길 곳 <span className="font-mono text-mono-sm text-ink-secondary">{draft.issue.key}</span> {draft.issue.title}
                 </p>
               )
-              : <p className="m-0 text-body-sm text-warning">이 세션이 가리키는 이슈가 없습니다 — 입력 아래 «지금 이 이슈» 를 고른 뒤 남기세요.</p>}
+              : <p className="m-0 text-body-sm text-warning">이 세션이 가리키는 이슈가 없습니다. 입력 아래 '지금 이 이슈'를 고른 뒤 남기세요.</p>}
             {draft.text === '' && <p className="m-0 text-body-sm text-ink-secondary">아직 요청한 것이 없어 초안이 비어 있습니다.</p>}
             <label className="flex min-h-0 flex-col gap-1">
-              <span className="text-label text-ink-secondary">남길 글 — 왜 그렇게 했는지, 다음에 무엇을 할지를 덧붙이세요</span>
+              <span className="text-label text-ink-secondary">남길 글: 왜 그렇게 했는지, 다음에 무엇을 할지를 덧붙이세요</span>
               <textarea
                 ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={14}
                 className="min-h-0 resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground focus:border-accent focus:outline-none"

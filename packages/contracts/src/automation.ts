@@ -43,7 +43,7 @@ const Scalar = z.union([z.string(), z.number(), z.null()])
 export const RuleCondition = z
   .object({
     field: RuleConditionField,
-    op: z.enum(['eq', 'ne'], { error: '조건은 eq(같다)·ne(다르다)만 씁니다.' }).optional(),
+    op: z.enum(['eq', 'ne'], { error: '조건은 eq(같다), ne(다르다)만 씁니다.' }).optional(),
     value: Scalar,
   })
   .strict()
@@ -69,7 +69,7 @@ export function setFieldValueProblem(field: RuleSetField, value: unknown): strin
       // 우선순위 칸은 비울 수 없다(기본값이 있는 칸이다).
       return Priority.safeParse(value).success
         ? null
-        : `우선순위는 ${Priority.options.join('·')} 중 하나여야 합니다.`
+        : `우선순위는 ${Priority.options.join(', ')} 중 하나여야 합니다.`
     case 'size':
       return value === null || (typeof value === 'number' && Number.isInteger(value) && value >= 0)
         ? null
@@ -112,7 +112,7 @@ export const RuleCommentAction = z
 
 /** 지금 실제로 하는 액션 — 이 둘 밖은 저장에서 거절된다. */
 export const RuleAction = z.discriminatedUnion('kind', [RuleSetFieldAction, RuleCommentAction], {
-  error: '아직 못 하는 액션입니다 — 필드 값 바꾸기(set_field)·코멘트 남기기(comment)만 됩니다.',
+  error: '아직 못 하는 액션입니다. 필드 값 바꾸기(set_field), 코멘트 남기기(comment)만 됩니다.',
 })
 export type RuleAction = z.infer<typeof RuleAction>
 
@@ -120,7 +120,7 @@ export type RuleAction = z.infer<typeof RuleAction>
 export const StoredRuleAction = z.discriminatedUnion('kind', [
   RuleSetFieldAction,
   RuleCommentAction.extend({ authorId: Ulid.optional() }).strict(),
-], { error: '아직 못 하는 액션입니다 — 필드 값 바꾸기(set_field)·코멘트 남기기(comment)만 됩니다.' })
+], { error: '아직 못 하는 액션입니다. 필드 값 바꾸기(set_field), 코멘트 남기기(comment)만 됩니다.' })
 export type StoredRuleAction = z.infer<typeof StoredRuleAction>
 
 export const RuleName = z.string().trim().min(1, '규칙 이름을 적으세요.').max(200)

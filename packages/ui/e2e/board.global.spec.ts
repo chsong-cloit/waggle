@@ -82,7 +82,7 @@ test.beforeAll(async ({ sessions }, info) => {
     const active = (await sprintsOf(lead)).find((s) => s.state === 'active')
     if (active) {
       throw new Error(
-        `이미 진행 중인 스프린트 «${active.name}» 가 있습니다 — 판 시험은 자기 스프린트를 시작해야 합니다. ` +
+        `이미 진행 중인 스프린트 '${active.name}'가 있습니다. 판 시험은 자기 스프린트를 시작해야 합니다. ` +
           '다른 프로세스가 같은 전역 시험을 돌리는 중이거나(teardown 은 전역 파일을 전부 돌린다), 만든 시험이 정리하지 않았습니다.',
       )
     }
@@ -117,7 +117,7 @@ const moveMenu = (page: Page, key: string) => cardOf(page, key).locator('..').ge
 
 async function openBoard(page: Page) {
   await gotoSurface(page, 'board')
-  await expect(page.getByText(`· ${S.name}`)).toBeVisible()
+  await expect(page.getByText(`${S.name}`)).toBeVisible()
 }
 
 /** 카드가 지금 어느 열인가 — 메뉴는 «지금 열을 뺀» 열을 늘어놓는다. 빠진 하나가 지금 열이다. */
@@ -134,7 +134,7 @@ test.describe('보드 — 판', () => {
   test('열은 프로젝트가 정한 상태 그대로, 그 순서로 선다 · 머리에 스프린트 이름·목표·남은 날 (§3.6 · A-13)', async ({ page }) => {
     await openBoard(page)
     await expect(page.getByRole('heading', { level: 1, name: '보드', exact: true })).toBeVisible()
-    await expect(page.getByText(new RegExp(`^목표: ${GOAL} · 남은 \\d+일$`))).toBeVisible()
+    await expect(page.getByText(new RegExp(`^목표: ${GOAL}, 남은 \\d+일$`))).toBeVisible()
     const xs: number[] = []
     for (const s of statuses) {
       const head = page.getByText(s.name, { exact: true }).first()
@@ -164,7 +164,7 @@ test.describe('보드 — 판', () => {
     await expect(b).toContainText('에픽없음')
     await expect(b).toContainText('담당없음')
     await expect(b).toContainText('마감없음')
-    await expect(b).toContainText('크기 —')
+    await expect(b).toContainText('크기 -')
   })
 
   test('카드 «옮기기» 메뉴로 옮긴다 — 지금 열은 메뉴에 없고, 옮기면 그 열로 간다 · 키보드로도 (§3.6 3경로 · R-82)', async ({ page, api, tag }) => {
@@ -203,7 +203,7 @@ test.describe('보드 — 판', () => {
     await target.click()
     expect((await denied).status()).toBe(422)
     const alert = cardOf(page, c.key).locator('..').getByRole('alert')
-    await expect(alert).toContainText(new RegExp(`${c.key}(을|를) «${guard.to.name}»(으로|로) 옮길 수 없습니다`))
+    await expect(alert).toContainText(new RegExp(`${c.key}(을|를) '${guard.to.name}'(으로|로) 옮길 수 없습니다`))
     await expect(alert).toContainText('검증 1건이 충족되지 않았습니다')
     await expect(alert).toContainText('1항목 중 1항목 미체크')
     await expect(alert.getByRole('link', { name: '이슈에서 고치기' })).toHaveAttribute('href', `#/issue?key=${c.key}`)
@@ -222,8 +222,8 @@ test.describe('보드 — 판', () => {
     await cardOf(page, c.key).locator('..').getByRole('alert').getByRole('button', { name: '이번은 예외로' }).click()
 
     const dlg = dialog(page, '이번은 예외로')
-    await expect(dlg).toContainText(new RegExp(`${c.key}(을|를) 검증 미충족 상태로 «${guard.to.name}»(으로|로) 옮깁니다\\.`))
-    await expect(dlg).toContainText('충족되지 않은 항목 — 완료 조건 대조')
+    await expect(dlg).toContainText(new RegExp(`${c.key}(을|를) 검증 미충족 상태로 '${guard.to.name}'(으로|로) 옮깁니다\\.`))
+    await expect(dlg).toContainText('충족되지 않은 항목: 완료 조건 대조')
     await expect(dlg.getByRole('button', { name: '예외로 옮기기' })).toBeDisabled()
     await dlg.getByLabel('사유 (필수)').fill(`고객 시연 ${tag}`)
     const moved = waitForApi(page, 'POST', `/api/issues/${c.id}/transition`)
@@ -250,7 +250,7 @@ test.describe('보드 — 빠른 조건 · 묶기', () => {
     const btn = (name: string) => page.getByRole('button', { name, exact: true })
     await btn('내 것').click()
     await expect(btn('내 것')).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByText(/^필터 적용 중 — 전체 \d+건 중 \d+건$/)).toBeVisible()
+    await expect(page.getByText(/^필터 적용 중: 전체 \d+건 중 \d+건$/)).toBeVisible()
     await expect(cardOf(page, mine.key)).toBeVisible()
     await expect(cardOf(page, other.key)).toHaveCount(0)
     await btn('내 것').click()
@@ -357,15 +357,15 @@ test.describe('보드 — AI로 스토리 짜기', () => {
     const dlg = dialog(page, 'AI로 스토리 짜기')
     await dlg.getByLabel('이번 스프린트에 누가 무엇을 할지 적으세요').fill(`도현이 카드 결제 ${tag}`)
     await dlg.getByRole('button', { name: '스토리로 쪼개기' }).click()
-    await expect(dlg.getByText('AI 후보 · 사람 확정 전')).toBeVisible()
+    await expect(dlg.getByText('AI 후보, 사람 확정 전')).toBeVisible()
     return { dlg, existing }
   }
 
   test('후보는 아직 이슈가 아니다 — 고치고, 고른 것만 이 스프린트에 담긴다 · 이미 있는 것은 꺼져 있다 (F-07 · R-87)', async ({ page, api, sessions, tag }) => {
     const { dlg, existing } = await planWith(page, api, sessions, tag)
-    await expect(dlg).toContainText('2건 — 아직 만들어지지 않았습니다. 고칠 수 있습니다.')
+    await expect(dlg).toContainText('2건: 아직 만들어지지 않았습니다. 고칠 수 있습니다.')
     await expect(dlg.getByRole('checkbox', { name: `이미 담긴 일 ${tag} 선택` })).not.toBeChecked()
-    await expect(dlg.getByText(`이미 있음 · ${existing.key}`)).toBeVisible()
+    await expect(dlg.getByText(`이미 있음: ${existing.key}`)).toBeVisible()
     await expect(dlg.getByRole('combobox', { name: '후보 1 담당' })).toHaveValue(sessions.member.user.id)
 
     await dlg.getByRole('textbox', { name: '후보 1 제목' }).fill(`고친 카드 결제 ${tag}`)
@@ -409,11 +409,11 @@ test.describe('보드 — 스프린트 종료', () => {
     await expect(page.getByRole('button', { name: '스프린트 종료' })).toHaveCount(0)
     // 백로그의 «스프린트 종료»(`#/board?close=1`)로 와도 창이 열리지 않는다
     await gotoSurface(page, 'board', 'close=1')
-    await expect(page.getByText(`· ${S.name}`)).toBeVisible()
+    await expect(page.getByText(`${S.name}`)).toBeVisible()
     await expect(page.getByRole('dialog', { name: `${S.name} 종료` })).toHaveCount(0)
     const denied = await api.member.call('POST', `/api/sprints/${S.id}/close`, { carryOver: 'backlog' })
     expect(denied.status).toBe(403)
-    expect(denied.body?.detail).toBe('스프린트는 팀장·관리자만 관리할 수 있습니다.')
+    expect(denied.body?.detail).toBe('스프린트는 팀장, 관리자만 관리할 수 있습니다.')
     expect((await sprintsOf(api.lead)).find((s) => s.id === S.id)?.state).toBe('active')
   })
 
@@ -430,7 +430,7 @@ test.describe('보드 — 스프린트 종료', () => {
     const denied = waitForApi(page, 'POST', `/api/sprints/${S.id}/close`)
     await dlg.getByRole('button', { name: '종료', exact: true }).click()
     expect((await denied).status()).toBe(403)
-    await expect(dlg.getByText('스프린트는 팀장·관리자만 관리할 수 있습니다.')).toBeVisible()
+    await expect(dlg.getByText('스프린트는 팀장, 관리자만 관리할 수 있습니다.')).toBeVisible()
     await expect(dlg).toBeVisible()
   })
 

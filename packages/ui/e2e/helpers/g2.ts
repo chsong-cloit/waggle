@@ -37,7 +37,7 @@ export async function statusesOf(api: WaggleApi): Promise<StatusRow[]> {
 /** 그 범주의 첫 상태(순서대로). 없으면 시험 전제가 깨진 것이라 던진다. */
 export async function statusIn(api: WaggleApi, category: 'todo' | 'doing' | 'done'): Promise<StatusRow> {
   const s = (await statusesOf(api)).find((x) => x.category === category)
-  if (!s) throw new Error(`이 프로젝트에 «${category}» 범주의 상태가 없습니다 — 워크플로가 바뀌었는지 보세요.`)
+  if (!s) throw new Error(`이 프로젝트에 '${category}' 범주의 상태가 없습니다. 워크플로가 바뀌었는지 보세요.`)
   return s
 }
 
@@ -56,7 +56,7 @@ export async function dodGuarded(api: WaggleApi): Promise<{ from: StatusRow; to:
   const guarded = wf.transitions.filter((t) => t.validators.some((v) => v.type === 'dod_checked'))
   const first = [...wf.statuses].sort((a, b) => a.order - b.order)[0]
   const t = guarded.find((x) => x.fromStatusId === first?.id) ?? guarded[0]
-  if (!t) throw new Error('워크플로에 완료 조건 대조(dod_checked)가 걸린 전이가 없습니다 — 거절 시험의 전제가 없습니다.')
+  if (!t) throw new Error('워크플로에 완료 조건 대조(dod_checked)가 걸린 전이가 없습니다. 거절 시험의 전제가 없습니다.')
   return {
     from: byId.get(t.fromStatusId)!,
     to: byId.get(t.toStatusId)!,
@@ -68,7 +68,7 @@ export async function dodGuarded(api: WaggleApi): Promise<{ from: StatusRow; to:
 export async function freeTransition(api: WaggleApi, fromId: string): Promise<{ to: StatusRow; name: string }> {
   const wf = await workflowOf(api)
   const t = wf.transitions.find((x) => x.fromStatusId === fromId && x.validators.length === 0)
-  if (!t) throw new Error('검증 없는 전이가 없습니다 — 워크플로가 바뀌었는지 보세요.')
+  if (!t) throw new Error('검증 없는 전이가 없습니다. 워크플로가 바뀌었는지 보세요.')
   return { to: wf.statuses.find((s) => s.id === t.toStatusId)!, name: t.name }
 }
 
@@ -262,7 +262,7 @@ export async function openStream(apiBase: string, token: string): Promise<{ chun
     headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' },
     signal: ctrl.signal,
   })
-  if (!res.ok || !res.body) throw new Error(`스트림에 붙지 못했습니다 — ${res.status}`)
+  if (!res.ok || !res.body) throw new Error(`스트림에 붙지 못했습니다. ${res.status}`)
   const chunks: string[] = []
   const reader = res.body.getReader()
   const dec = new TextDecoder()

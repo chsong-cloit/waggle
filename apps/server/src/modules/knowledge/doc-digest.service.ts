@@ -91,7 +91,7 @@ export class DocDigestService implements OnModuleInit {
     })
     if (!doc || !canSeeDoc(doc, userId)) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
     if (!doc.currentSnapshotId) {
-      throw new NotFoundException({ code: 'no_snapshot', message: '개인 문서는 AI 가 읽지 않습니다 — 팀 문서로 올리면 읽습니다.' })
+      throw new NotFoundException({ code: 'no_snapshot', message: '개인 문서는 AI 가 읽지 않습니다. 팀 문서로 올리면 읽습니다.' })
     }
     const how = await this.enqueue(() => this.digest(doc.currentSnapshotId!, userId))
     if (how === 'kept') {

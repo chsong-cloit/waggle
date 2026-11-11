@@ -27,7 +27,7 @@ const primaryCls = 'rounded-md bg-accent px-3 py-1 text-label font-medium text-a
 const PROVIDER_LABEL: Record<ErrorProvider, string> = { sentry: 'Sentry', generic: '직접 보내기' }
 const LEVEL_LABEL: Record<ErrorLevel, string> = { warning: '경고부터', error: '오류부터', fatal: '치명만' }
 const HOOK_HINT: Record<ErrorProvider, string> = {
-  sentry: 'Sentry 내부 통합의 Webhook URL 에 이 주소를 넣고, Issue · Error 사건을 고르세요.',
+  sentry: 'Sentry 내부 통합의 Webhook URL 에 이 주소를 넣고, Issue, Error 사건을 고르세요.',
   generic: '본문은 { fingerprint, title, level, message, culprit, environment, url } 이고, 머리 x-waggle-signature 에 sha256= 뒤로 본문의 HMAC-SHA256(16진수)을 붙여 보냅니다.',
 }
 /** Sentry 의 비밀 값은 Sentry 가 만든다 — 어디서 받는지를 칸 아래에 말한다. */
@@ -90,7 +90,7 @@ export function ErrorSources({ projectId, locked }: { projectId: string; locked:
         <ConnectForm
           onCancel={() => setAdding(false)}
           onSave={async (body) => {
-            if (await act(async () => setHook(await api.post<ErrorSourceCreated>(base, body)), `«${body.name}» 을 연결했습니다. 아래 주소를 도구의 웹훅 설정에 넣으세요.`)) setAdding(false)
+            if (await act(async () => setHook(await api.post<ErrorSourceCreated>(base, body)), `'${body.name}'을 연결했습니다. 아래 주소를 도구의 웹훅 설정에 넣으세요.`)) setAdding(false)
           }}
         />
       )}
@@ -211,7 +211,7 @@ function SourceRow({ source: s, locked, act, onHook, onGone }: {
           <p className="m-0 min-w-0 flex-1 text-body-sm text-danger">연결을 해제하면 이 도구의 오류를 더는 받지 않습니다. 이미 만든 이슈는 그대로 남습니다.</p>
           <button onClick={() => setMode('idle')} className={btnCls}>취소</button>
           <button
-            onClick={async () => { if (await act(() => api.delete(`/api/error-sources/${s.id}`), `«${s.name}» 연결을 해제했습니다.`)) onGone() }}
+            onClick={async () => { if (await act(() => api.delete(`/api/error-sources/${s.id}`), `'${s.name}' 연결을 해제했습니다.`)) onGone() }}
             className="rounded-md bg-danger px-3 py-1 text-label font-medium text-danger-fg hover:opacity-90"
           >
             해제
@@ -231,7 +231,7 @@ function HookGuide({ conn, onClose }: { conn: ErrorSourceCreated; onClose: () =>
   const rows: Array<readonly [string, string]> = [['주소', url], ...(conn.hookSecret ? [['비밀 값', conn.hookSecret] as const] : [])]
   return (
     <section aria-label="웹훅" className="rounded-lg border border-line bg-panel p-3">
-      <p className="m-0 text-body-sm text-foreground">«{conn.name}» 의 웹훅 설정에 아래를 넣으세요. 오류가 나면 이 주소로 알려 옵니다.</p>
+      <p className="m-0 text-body-sm text-foreground">'{conn.name}'의 웹훅 설정에 아래를 넣으세요. 오류가 나면 이 주소로 알려 옵니다.</p>
       <p className="m-0 mt-1 text-label text-ink-secondary">{HOOK_HINT[conn.provider]}</p>
       <dl className="m-0 mt-2 grid gap-1.5">
         {rows.map(([name, value]) => (

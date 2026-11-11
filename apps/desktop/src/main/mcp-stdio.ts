@@ -145,7 +145,7 @@ function start(key: string, a: McpStdioCall, signature: string): Live {
 
   // **죽으면 기다리던 쪽을 깨운다.** 안 깨우면 「응답 없음」으로 60초를 버린다.
   const died = (why: string) => {
-    const note = slot.stderr.length > 0 ? ` — ${slot.stderr.slice(-3).join(' / ')}` : ''
+    const note = slot.stderr.length > 0 ? `: ${slot.stderr.slice(-3).join(' / ')}` : ''
     for (const [, p] of slot.pending) {
       clearTimeout(p.timer)
       p.reject(new Error(`${why}${note}`))
@@ -190,7 +190,7 @@ function deliver(slot: Live, line: string): void {
 function send(slot: Live, method: string, params: unknown, notification = false): Promise<unknown> {
   // 닫힌 입력에 쓰면 응답이 영영 안 온다 — 60초를 기다리지 않고 바로 말한다.
   if (!slot.child.stdin.writable) {
-    return Promise.reject(new Error(`도구가 더 받지 않습니다 (${method}) — 프로세스가 끝났습니다`))
+    return Promise.reject(new Error(`도구가 더 받지 않습니다 (${method}): 프로세스가 끝났습니다`))
   }
   if (notification) {
     slot.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method, params })}\n`)

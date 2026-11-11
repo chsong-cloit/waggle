@@ -54,7 +54,7 @@ try {
   const made = await call(tokens.lead, 'POST', base, { provider: 'sentry', name: `운영 Sentry ${tag}`, secret: clientSecret })
   check(
     made.status === 201 && made.body?.provider === 'sentry' && made.body?.minLevel === 'error' && String(made.body?.hookPath).startsWith('/api/hooks/errors/'),
-    '팀장이 Sentry 를 건다 — 웹훅 주소가 나오고, 받을 수준은 «오류부터» 가 기본이다',
+    `팀장이 Sentry 를 건다. 웹훅 주소가 나오고, 받을 수준은 '오류부터'가 기본이다`,
     `받은 것: ${made.status} ${made.text?.slice(0, 200)}`,
   )
   check(made.body?.hookSecret === null && !JSON.stringify(made.body).includes(clientSecret), '사람이 넣은 비밀 값은 되돌려주지 않는다')
@@ -67,25 +67,25 @@ try {
 
   const byMember = await call(tokens.member, 'POST', base, { provider: 'generic', name: 'x' })
   const memberList = await call(tokens.member, 'GET', base)
-  check(byMember.status === 403 && memberList.status === 403, '팀원은 걸지도 보지도 못한다', `받은 것: ${byMember.status} · ${memberList.status}`)
+  check(byMember.status === 403 && memberList.status === 403, '팀원은 걸지도 보지도 못한다', `받은 것: ${byMember.status}, ${memberList.status}`)
   const connLog = (await audit('error_source.connected')).filter((e) => e.targetId === conn.id)
-  check(connLog.length === 1 && !JSON.stringify(connLog).includes(clientSecret), '건 것이 기록에 남는다 — 비밀 값은 싣지 않는다', JSON.stringify(connLog).slice(0, 200))
+  check(connLog.length === 1 && !JSON.stringify(connLog).includes(clientSecret), '건 것이 기록에 남는다. 비밀 값은 싣지 않는다', JSON.stringify(connLog).slice(0, 200))
 
   console.log('\n② 받기')
 
   const forged = await sentry(conn, '틀린 비밀 값', 'issue', sentryIssue(`${tag}-1`))
   const unsigned = await hook(conn.hookPath, () => ({ 'sentry-hook-resource': 'issue' }), sentryIssue(`${tag}-1`))
   const nowhere = await hook('/api/hooks/errors/does-not-exist', () => ({}), {})
-  check(forged.status === 401 && unsigned.status === 401 && nowhere.status === 404, '서명이 틀리거나 없으면 401, 없는 주소는 404', `받은 것: ${forged.status} · ${unsigned.status} · ${nowhere.status}`)
+  check(forged.status === 401 && unsigned.status === 401 && nowhere.status === 404, '서명이 틀리거나 없으면 401, 없는 주소는 404', `받은 것: ${forged.status}, ${unsigned.status}, ${nowhere.status}`)
 
   const first = await sentry(conn, clientSecret, 'issue', sentryIssue(`${tag}-1`))
-  check(first.status === 200 && first.body?.ignored === false && /^[A-Z]+-\d+$/.test(first.body?.issueKey ?? ''), '새 오류는 이슈가 된다 — 어느 이슈인지 돌려준다', `받은 것: ${first.status} ${first.text?.slice(0, 200)}`)
+  check(first.status === 200 && first.body?.ignored === false && /^[A-Z]+-\d+$/.test(first.body?.issueKey ?? ''), '새 오류는 이슈가 된다. 어느 이슈인지 돌려준다', `받은 것: ${first.status} ${first.text?.slice(0, 200)}`)
   // 이슈는 키로도 읽힌다
   const detail = (await call(tokens.member, 'GET', `/api/issues/${first.body?.issueKey}`)).body
   const issueId = detail?.id
   check(
     detail?.type === 'bug' && detail.title === `TypeError ${tag}: quote is undefined` && String(detail.description).startsWith(`운영 Sentry ${tag} 이(가) 알린 오류로 만든 이슈입니다.`),
-    '버그 이슈다 — 제목은 오류의 제목, 설명의 첫 줄이 어디서 왔는지 말한다',
+    '버그 이슈다. 제목은 오류의 제목, 설명의 첫 줄이 어디서 왔는지 말한다',
     `받은 것: ${JSON.stringify({ type: detail?.type, title: detail?.title, d: String(detail?.description).slice(0, 80) })}`,
   )
   check(String(detail?.description).includes(`- 위치: \`ContextPanel(${tag}.tsx)\``) && String(detail?.description).includes(`https://sentry.example/issues/${tag}-1/`), '설명에 위치와 원문 주소가 있다')
@@ -95,7 +95,7 @@ try {
   const madeLog = (await audit('error_source.issue_created')).filter((e) => e.targetId === conn.id && e.detail?.externalId === `${tag}-1`)
   check(
     madeLog.length === 1 && madeLog[0].actorKind === 'system' && madeLog[0].detail?.via === 'error_source' && !JSON.stringify(madeLog).includes('비밀이섞일수있는메시지'),
-    '이슈를 세운 것이 기록에 남는다 — 행위자는 system, 오류 메시지 본문은 싣지 않는다',
+    '이슈를 세운 것이 기록에 남는다. 행위자는 system, 오류 메시지 본문은 싣지 않는다',
     JSON.stringify(madeLog).slice(0, 240),
   )
 
@@ -103,7 +103,7 @@ try {
   const one = await errorsOf()
   check(
     one.length === 1 && one[0].count === 1 && one[0].level === 'error' && one[0].source?.name === `운영 Sentry ${tag}` && one[0].regressedAt === null,
-    '이슈 한 장의 «오류» 절에 그 오류 묶음이 선다',
+    `이슈 한 장의 '오류' 절에 그 오류 묶음이 선다`,
     JSON.stringify(one).slice(0, 240),
   )
 
@@ -118,12 +118,12 @@ try {
   const low = await sentry(conn, clientSecret, 'issue', sentryIssue(`${tag}-low`, { level: 'warning' }))
   const resolved = await sentry(conn, clientSecret, 'issue', { ...sentryIssue(`${tag}-res`), action: 'resolved' })
   const install = await sentry(conn, clientSecret, 'installation', { action: 'created', data: {} })
-  check(low.body?.ignored === true && resolved.body?.ignored === true && install.body?.ignored === true, '받을 수준보다 낮은 것 · 해결됨 · 설치 확인은 이슈가 되지 않는다', `받은 것: ${low.text} ${resolved.text} ${install.text}`)
+  check(low.body?.ignored === true && resolved.body?.ignored === true && install.body?.ignored === true, '받을 수준보다 낮은 것, 해결됨, 설치 확인은 이슈가 되지 않는다', `받은 것: ${low.text} ${resolved.text} ${install.text}`)
 
   const warn = await generic(gen.body, gen.body.hookSecret, { fingerprint: `pay-${tag}`, title: `결제 시간 초과 ${tag}`, level: 'warning', environment: 'staging' })
-  check(warn.body?.ignored === false && !!warn.body?.issueKey && warn.body.issueKey !== first.body?.issueKey, '직접 보내기 — «경고부터» 로 건 도구는 경고도 이슈로 세운다', `받은 것: ${warn.text?.slice(0, 160)}`)
+  check(warn.body?.ignored === false && !!warn.body?.issueKey && warn.body.issueKey !== first.body?.issueKey, `직접 보내기: '경고부터'로 건 도구는 경고도 이슈로 세운다`, `받은 것: ${warn.text?.slice(0, 160)}`)
   const bare = await generic(gen.body, gen.body.hookSecret, { title: '묶음 없는 오류' })
-  check(bare.body?.ignored === true, '묶음(fingerprint)이 없는 것은 이슈가 되지 않는다 — 올 때마다 새 이슈가 서게 된다')
+  check(bare.body?.ignored === true, '묶음(fingerprint)이 없는 것은 이슈가 되지 않는다. 올 때마다 새 이슈가 서게 된다')
 
   const off = await call(tokens.lead, 'PATCH', `/api/error-sources/${gen.body.id}`, { enabled: false })
   const muted = await generic(gen.body, gen.body.hookSecret, { fingerprint: `muted-${tag}`, title: `꺼 둔 동안 ${tag}`, level: 'error' })
@@ -143,39 +143,39 @@ try {
     return r.status === 200 || r.status === 201
   }
   await call(tokens.lead, 'PATCH', `/api/issues/${issueId}`, { assigneeId: (await call(tokens.member, 'GET', '/api/me')).body?.user?.id, version: (await call(tokens.lead, 'GET', `/api/issues/${issueId}`)).body?.version })
-  check(await moveTo('doing') && await moveTo('done'), '이슈를 끝낸다(«진행 중» 을 거쳐 «완료» 범주로)')
+  check(await moveTo('doing') && await moveTo('done'), `이슈를 끝낸다('진행 중'을 거쳐 '완료' 범주로)`)
 
   const back = await sentry(conn, clientSecret, 'issue', { ...sentryIssue(`${tag}-1`), action: 'unresolved' })
   check(back.body?.issueKey === first.body?.issueKey, '끝낸 이슈의 오류가 다시 온다', `받은 것: ${back.text?.slice(0, 160)}`)
   const three = await errorsOf()
-  check(three[0]?.count === 3 && typeof three[0]?.regressedAt === 'string', '«끝난 뒤 다시 발생» 이 선다', JSON.stringify(three).slice(0, 200))
+  check(three[0]?.count === 3 && typeof three[0]?.regressedAt === 'string', `'끝난 뒤 다시 발생'이 선다`, JSON.stringify(three).slice(0, 200))
   const stillDone = (await call(tokens.lead, 'GET', `/api/issues/${issueId}`)).body
-  check(categoryOf(stillDone?.statusId) === 'done', '이슈를 다시 열지는 않는다 — 다시 열지는 사람이 정한다')
+  check(categoryOf(stillDone?.statusId) === 'done', '이슈를 다시 열지는 않는다. 다시 열지는 사람이 정한다')
   const inbox = (await call(tokens.member, 'GET', '/api/inbox')).body ?? []
   const told = inbox.filter((i) => i.refId === issueId && i.kind === 'change')
-  check(told.length === 1 && told[0].title.includes('다시 발생했습니다') && told[0].deepLink === `#/issue?key=${first.body?.issueKey}`, '담당자의 «나를 기다리는 것» 에 한 줄이 선다', JSON.stringify(told).slice(0, 200))
+  check(told.length === 1 && told[0].title.includes('다시 발생했습니다') && told[0].deepLink === `#/issue?key=${first.body?.issueKey}`, `담당자의 '나를 기다리는 것'에 한 줄이 선다`, JSON.stringify(told).slice(0, 200))
   await sentry(conn, clientSecret, 'issue', { ...sentryIssue(`${tag}-1`), action: 'unresolved' })
   const inbox2 = ((await call(tokens.member, 'GET', '/api/inbox')).body ?? []).filter((i) => i.refId === issueId && i.kind === 'change')
-  check(inbox2.length === 1 && (await errorsOf())[0]?.count === 4, '곧바로 또 와도 한 줄을 더 세우지 않는다 — 횟수만 는다')
+  check(inbox2.length === 1 && (await errorsOf())[0]?.count === 4, '곧바로 또 와도 한 줄을 더 세우지 않는다. 횟수만 는다')
 
-  console.log('\n④ 비밀 값 바꾸기 · 해제')
+  console.log('\n④ 비밀 값 바꾸기, 해제')
 
   const nextSecret = `sentry-client-secret-next-${tag}`
   const empty = await call(tokens.lead, 'POST', `/api/error-sources/${conn.id}/hook-secret`, {})
   check(empty.status === 422, 'Sentry 는 새 Client Secret 없이 비밀 값을 바꾸지 못한다', `받은 것: ${empty.status}`)
   const rotated = await call(tokens.lead, 'POST', `/api/error-sources/${conn.id}/hook-secret`, { secret: nextSecret })
-  check((rotated.status === 200 || rotated.status === 201) && rotated.body?.hookSecret === null, 'Sentry 의 비밀 값을 바꾼다 — 넣은 값은 되돌려주지 않는다', `받은 것: ${rotated.status} ${rotated.text?.slice(0, 120)}`)
+  check((rotated.status === 200 || rotated.status === 201) && rotated.body?.hookSecret === null, 'Sentry 의 비밀 값을 바꾼다. 넣은 값은 되돌려주지 않는다', `받은 것: ${rotated.status} ${rotated.text?.slice(0, 120)}`)
   const oldSig = await sentry(conn, clientSecret, 'issue', sentryIssue(`${tag}-2`))
   const newSig = await sentry(conn, nextSecret, 'issue', sentryIssue(`${tag}-2`, { title: `RangeError ${tag}` }))
-  check(oldSig.status === 401 && newSig.body?.ignored === false, '옛 값으로 서명한 것은 거절되고, 새 값으로 서명한 것은 받는다', `받은 것: ${oldSig.status} · ${newSig.text?.slice(0, 120)}`)
+  check(oldSig.status === 401 && newSig.body?.ignored === false, '옛 값으로 서명한 것은 거절되고, 새 값으로 서명한 것은 받는다', `받은 것: ${oldSig.status}, ${newSig.text?.slice(0, 120)}`)
   const genRotated = await call(tokens.lead, 'POST', `/api/error-sources/${gen.body.id}/hook-secret`, {})
   check(typeof genRotated.body?.hookSecret === 'string' && genRotated.body.hookSecret !== gen.body.hookSecret, '직접 보내기는 새 비밀 값을 만들어 한 번 준다')
 
   const gone = await call(tokens.lead, 'DELETE', `/api/error-sources/${conn.id}`)
   const after = await hook(conn.hookPath, () => ({}), {})
-  check(gone.status === 200 && after.status === 404, '연결을 해제하면 그 주소는 더 받지 않는다', `받은 것: ${gone.status} · ${after.status}`)
+  check(gone.status === 200 && after.status === 404, '연결을 해제하면 그 주소는 더 받지 않는다', `받은 것: ${gone.status}, ${after.status}`)
   const kept = await call(tokens.member, 'GET', `/api/issues/${issueId}`)
-  check(kept.status === 200 && (await errorsOf()).length === 0, '이미 만든 이슈는 남는다 — «오류» 절만 사라진다', `받은 것: ${kept.status}`)
+  check(kept.status === 200 && (await errorsOf()).length === 0, `이미 만든 이슈는 남는다. '오류' 절만 사라진다`, `받은 것: ${kept.status}`)
 } finally {
   for (const s of (await call(tokens.lead, 'GET', base)).body ?? []) await call(tokens.lead, 'DELETE', `/api/error-sources/${s.id}`)
 }

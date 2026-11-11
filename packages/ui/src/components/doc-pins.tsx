@@ -45,7 +45,7 @@ export function DocPins({ session, onError, className }: {
         <span className="text-label text-ink-secondary">
           {data.picked.length === 0
             ? `${data.candidates.length}건 중 요청에 맞는 것`
-            : `고정 ${data.picked.length}건 · 나머지는 요청에 맞는 것`}
+            : `고정 ${data.picked.length}건, 나머지는 요청에 맞는 것`}
         </span>
         <button onClick={() => setOpen((v) => !v)} aria-expanded={open} className="rounded-md border border-line px-2 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
           {open ? '닫기' : '고정'}

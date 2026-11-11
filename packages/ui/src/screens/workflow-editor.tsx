@@ -176,8 +176,8 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
         <p className="m-0 flex items-start gap-2 rounded-lg border border-border bg-warning-surface px-3 py-2 text-body-sm text-warning">
           <Icon paths={icons.warning} size={14} className="mt-0.5 flex-none" />
           <span>
-            {workflow.orphanedStatusIds.map((id) => statusMap.get(id) ?? id).join(' · ')}
-            {' '}— 드나드는 전이가 없어 이슈가 들어가면 나올 수 없습니다.
+            {workflow.orphanedStatusIds.map((id) => statusMap.get(id) ?? id).join(', ')}
+            {': '}드나드는 전이가 없어 이슈가 들어가면 나올 수 없습니다.
           </span>
         </p>
       )}
@@ -241,7 +241,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
             {workflow.transitions.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-2 py-6 text-center text-body-sm text-ink-secondary">
-                  전이가 없습니다. «전이 추가»로 시작하세요.
+                  전이가 없습니다. '전이 추가'로 시작하세요.
                 </td>
               </tr>
             )}
@@ -256,7 +256,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
       {selected && (
         <section className="rounded-lg border border-line bg-panel p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="m-0 text-body-sm font-semibold text-foreground">«{selected.name}» 상세</h3>
+            <h3 className="m-0 text-body-sm font-semibold text-foreground">'{selected.name}' 상세</h3>
             <div className="flex-1" />
             <button onClick={() => setSelectedIdx(-1)} className={btnCls}>닫기</button>
           </div>

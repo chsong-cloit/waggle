@@ -128,9 +128,9 @@ const SCREEN = 'code-session'
 type Mode = 'ask' | 'auto' | 'bypass' | 'plan'
 const MODES: ReadonlyArray<{ id: Mode; label: string }> = [
   { id: 'ask', label: '매번 묻기' },
-  { id: 'auto', label: '자동 승인 — 파일 쓰기' },
-  { id: 'bypass', label: '권한 무시 — 묻지 않고 전부 실행' },
-  { id: 'plan', label: '계획 모드 — 쓰기 도구 제외' },
+  { id: 'auto', label: '자동 승인: 파일 쓰기' },
+  { id: 'bypass', label: '권한 무시: 묻지 않고 전부 실행' },
+  { id: 'plan', label: '계획 모드: 쓰기 도구 제외' },
 ]
 /** 모드 하나는 세 칸을 **함께** 정한다 — 한 칸만 보내면 앞 모드의 칸이 남아 «권한 무시인데 계획 모드» 같은 상태가 된다. */
 const MODE_PATCH: Record<Mode, { autoApprove: boolean; planMode: boolean; bypassPermissions: boolean }> = {
@@ -190,7 +190,7 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
     void bridge.startBroker(base, token, workPath)
       .then(() => { if (alive) setState({ on: true, reason: null }) })
       .catch((e: unknown) => {
-        if (alive) setState({ on: false, reason: `데스크탑 앱에 붙지 못했습니다 — ${String(e)}` })
+        if (alive) setState({ on: false, reason: `데스크탑 앱에 붙지 못했습니다. ${String(e)}` })
       })
 
     /**
@@ -333,7 +333,7 @@ function FolderField({
 const SHARED_KINDS: ReadonlySet<string> = new Set(['dod_check', 'issue_comment', 'issue_transition'])
 
 const INDEX_STATE_LABEL: Record<string, string> = {
-  none: '아직 만들지 않음', building: '만드는 중', ready: '완료', degraded: '일부만 색인됨 — 문자열 검색만',
+  none: '아직 만들지 않음', building: '만드는 중', ready: '완료', degraded: '일부만 색인됨, 문자열 검색만',
 }
 
 export function CodeSession() {
@@ -469,7 +469,7 @@ export function CodeSession() {
       key={s.id}
       title={s.title || '제목 없는 세션'}
       running={!!s.running}
-      runningText="도는 중 — "
+      runningText="도는 중 "
       pending={s.pendingCount ? <PendingTag>승인 대기 {s.pendingCount}</PendingTag> : null}
       closed={!!s.closedAt}
       on={openId === s.id}
@@ -585,7 +585,7 @@ function CodeStart({
                 onChange={setInput}
                 onSubmit={() => void send()}
                 disabled={offline}
-                placeholder="무엇을 할지 입력하세요 · / 로 스킬"
+                placeholder="무엇을 할지 입력하세요. / 로 스킬"
                 slash={slash}
                 top={(
                   <Picker
@@ -593,9 +593,9 @@ function CodeStart({
                     // 보이는 글이 «에픽 · …» 로 이미 이름을 말한다 — 낭독이 «에픽 에픽 · …» 이 되지 않게
                     hideLabel
                     placement="down"
-                    display={<>에픽 · {epic?.title ?? '자동'}</>}
+                    display={<>에픽: {epic?.title ?? '자동'}</>}
                     options={[
-                      { key: 'auto', value: '', label: '자동 — 첫 요청으로 정하기', selected: !epicId },
+                      { key: 'auto', value: '', label: '자동: 첫 요청으로 정하기', selected: !epicId },
                       ...epics.map((e) => ({ key: e.id, value: e.id, label: e.title, selected: e.id === epicId })),
                     ]}
                     onPick={(v) => setEpicId(v)}
@@ -607,7 +607,7 @@ function CodeStart({
                     {busy ? '전송 중' : '보내기'}
                   </ComposerButton>
                 )}
-                hint={folder ? '엔터로 보냅니다 · 줄바꿈은 Shift+Enter' : 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'}
+                hint={folder ? '엔터로 보냅니다. 줄바꿈은 Shift+Enter' : 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'}
               />
             </>
           )}
@@ -626,8 +626,8 @@ function ModePicker({ mode, onPick, disabled }: { mode: Mode; onPick: (m: Mode) 
       disabled={disabled}
       footer={() => (
         <p className="m-0 text-label text-ink-secondary">
-          이 세션에만 적용됩니다. «권한 무시» 가 아니면 계획 승인과 되돌릴 수 없는 명령은 직접 누릅니다.
-          «권한 무시» 는 파일 쓰기·명령·MCP 호출·프로세스를 묻지 않고 실행합니다 — 프로젝트가 막아 둔 것(deny 규칙·제외 경로)은 그대로 막힙니다.
+          이 세션에만 적용됩니다. '권한 무시'가 아니면 계획 승인과 되돌릴 수 없는 명령은 직접 누릅니다.
+          '권한 무시'는 파일 쓰기, 명령, MCP 호출, 프로세스를 묻지 않고 실행합니다. 프로젝트가 막아 둔 것(deny 규칙, 제외 경로)은 그대로 막힙니다.
         </p>
       )}
     />
@@ -663,7 +663,7 @@ function IssuePicker({
     <Picker
       label="지금 이 이슈"
       hideLabel
-      display={cur ? <>지금 이 이슈 · <span className="font-mono">{cur.key}</span></> : '지금 이 이슈 · 고르기'}
+      display={cur ? <>지금 이 이슈: <span className="font-mono">{cur.key}</span></> : '지금 이 이슈: 고르기'}
       options={options}
       onOpen={load}
       status={candidates === null ? '불러오는 중입니다.' : candidates.length === 0 && !cur ? '이 에픽에 이슈가 없습니다.' : undefined}
@@ -920,7 +920,7 @@ function SessionView({
   const exitWorktree = async (action: 'apply' | 'discard' | 'keep') => {
     try {
       const r = await api.post<{ done: string[] }>(`/api/sessions/${sessionId}/worktree/exit`, { action })
-      setInfo(r.done.join(' · '))
+      setInfo(r.done.join(', '))
       await load()
     } catch (e) { setError(errorText(e)) }
   }
@@ -1020,10 +1020,10 @@ function SessionView({
           */}
           {placed && (
             <NoticeLine tone="info" actions={<LineButton onClick={onPlacedDone}>닫기</LineButton>}>
-              {placed.issue.created ? '이슈를 만들었습니다 — ' : '하던 이슈에 이어서 합니다 — '}
+              {placed.issue.created ? '이슈를 만들었습니다. ' : '하던 이슈에 이어서 합니다. '}
               <a href={`#/issue?key=${placed.issue.key}`} className="font-mono text-mono-sm text-accent-on-surface underline-offset-2 hover:underline">{placed.issue.key}</a>
               {' '}{placed.issue.title}
-              {' · '}
+              {', '}
               {placed.epic.created ? '새 에픽 ' : '에픽 '}
               <a href={`#/epics?epic=${placed.epic.id}`} className="text-accent-on-surface underline-offset-2 hover:underline">{placed.epic.title}</a>
             </NoticeLine>
@@ -1038,7 +1038,7 @@ function SessionView({
                 </>
               )}
             >
-              앞 세션의 폴더를 그대로 이어받았습니다 —{' '}
+              앞 세션의 폴더를 그대로 이어받았습니다.{' '}
               {inherited.map((p) => <code key={p} className="mr-2 font-mono text-mono-sm">{p}</code>)}
             </NoticeLine>
           )}
@@ -1062,7 +1062,7 @@ function SessionView({
               <div className="min-w-0 flex-1">
                 <p className="m-0 text-body-sm text-foreground">이전 세션에 진행 중인 작업이 있습니다.</p>
                 <p className="m-0 mt-0.5 line-clamp-2 text-label text-ink-secondary">
-                  {progress.content.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 2).join(' · ')}
+                  {progress.content.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 2).join(', ')}
                 </p>
               </div>
               <button
@@ -1105,7 +1105,7 @@ function SessionView({
           onChange={setInput}
           onSubmit={() => void send()}
           disabled={closed || offline}
-          placeholder={closed ? '닫힌 세션입니다.' : running ? '진행 중인 작업에 지시를 추가합니다' : '무엇을 할지 입력하세요 · / 로 스킬'}
+          placeholder={closed ? '닫힌 세션입니다.' : running ? '진행 중인 작업에 지시를 추가합니다' : '무엇을 할지 입력하세요. / 로 스킬'}
           slash={slash}
           band={(
             <>
@@ -1124,13 +1124,13 @@ function SessionView({
               {modeOf(session) === 'bypass' && (
                 <p className="m-0 mb-2 flex items-center gap-2 rounded-sm border border-danger bg-danger-surface px-2 py-1 text-caption text-danger">
                   <Icon paths={icons.warning} size={12} className="flex-none" />
-                  권한 무시 모드 — 파일 쓰기·명령·MCP 호출을 묻지 않고 실행합니다.
+                  권한 무시 모드: 파일 쓰기, 명령, MCP 호출을 묻지 않고 실행합니다.
                 </p>
               )}
               {session.planMode && (
                 <p className="m-0 mb-2 flex items-center gap-2 rounded-sm border border-dashed border-ai-border bg-ai-surface px-2 py-1 text-caption text-ai">
                   <Icon paths={icons.lock} size={12} className="flex-none" />
-                  계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.
+                  계획 모드: 읽기만 합니다. 고치거나 실행하지 않습니다.
                 </p>
               )}
             </>
@@ -1155,7 +1155,7 @@ function SessionView({
               )}
             </>
           )}
-          hint={<>엔터로 보냅니다 · 줄바꿈은 Shift+Enter{running && ' · 실행 중에는 다음 도구 호출 시점에 전달됩니다'}</>}
+          hint={<>엔터로 보냅니다. 줄바꿈은 Shift+Enter{running && ', 실행 중에는 다음 도구 호출 시점에 전달됩니다'}</>}
         />
       )}
       pane={pane && (
@@ -1265,10 +1265,10 @@ function TurnBlock({
 
         <div className="flex flex-wrap items-center gap-2 text-caption text-ink-muted">
           <RunTag state={state} />
-          {reason && <span className="text-body-sm text-warning">— {reason}</span>}
+          {reason && <span className="text-body-sm text-warning">{reason}</span>}
           {/* 얼마나 붙잡고 있는지 — 「몇 분이나 물고 있는 건지 모르겠다」는 여기서 답한다 */}
           {took && run?.startedAt && (
-            <span>이 턴에 걸린 시간 — <Elapsed from={run.startedAt} to={done ? run.endedAt ?? null : null} live={!done} inline /></span>
+            <span>이 턴에 걸린 시간: <Elapsed from={run.startedAt} to={done ? run.endedAt ?? null : null} live={!done} inline /></span>
           )}
           {/*
             누른 것은 **바로** 보여야 한다. 루프는 다음 도구 호출 경계에서 접는데, 그때까지 버튼이 멀쩡히
@@ -1585,7 +1585,7 @@ function ArtifactBlock({
               onClick={() => void call(`/api/turns/${turnId}/transitions/${artifact.id}/apply`)}
               className="mt-3 rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
             >
-              «{p.toName}» 로 옮기기
+              '{p.toName}'로 옮기기
             </button>
           )}
 
@@ -1608,18 +1608,18 @@ function ArtifactBlock({
           {steps.map((s, i) => (
             <li key={i} className="py-0.5">
               {s.text}
-              {s.files?.length ? <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">{s.files.join(' · ')}</span> : null}
+              {s.files?.length ? <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">{s.files.join(', ')}</span> : null}
             </li>
           ))}
         </ol>
         {p.verify && (
           <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-            검증 계획 — <span className="font-mono text-mono-sm">{Array.isArray(p.verify) ? p.verify.join(' · ') : String(p.verify)}</span>
+            검증 계획: <span className="font-mono text-mono-sm">{Array.isArray(p.verify) ? p.verify.join(', ') : String(p.verify)}</span>
           </p>
         )}
         {/* **누른 것이 화면에 보여야 한다.** 버튼을 닫고 어느 쪽으로 갔는지 한 줄 남긴다. */}
         {artifact.accepted
-          ? <p className="m-0 mt-2 text-label text-ink-secondary">승인했습니다 — 이어서 진행합니다.</p>
+          ? <p className="m-0 mt-2 text-label text-ink-secondary">승인했습니다. 이어서 진행합니다.</p>
           : p.rejected
             ? <p className="m-0 mt-2 text-label text-ink-secondary">다시 세워 달라고 했습니다.</p>
             : (
@@ -1669,7 +1669,7 @@ function ArtifactBlock({
         actions={artifact.accepted
           ? <p className="m-0 text-label text-success">반영했습니다.</p>
           : p.declined
-            ? <p className="m-0 text-label text-ink-secondary">건너뛰었습니다 — 반영하지 않았습니다.</p>
+            ? <p className="m-0 text-label text-ink-secondary">건너뛰었습니다. 반영하지 않았습니다.</p>
             : (
             <>
               <button
@@ -1729,8 +1729,8 @@ function ArtifactBlock({
           {String(p.command ?? '')}
         </pre>
         <p className="m-0 mt-1.5 text-label text-ink-secondary">
-          돌아간 곳 — <span className="font-mono">{String(p.cwd ?? '—')}</span>
-          {p.effect ? ` · 예상 영향 — ${String(p.effect)}` : ''}
+          돌아간 곳: <span className="font-mono">{String(p.cwd ?? '-')}</span>
+          {p.effect ? `, 예상 영향: ${String(p.effect)}` : ''}
         </p>
         {p.safetyBlock
           ? (
@@ -1755,7 +1755,7 @@ function ArtifactBlock({
             </>
           )
           : p.declined
-            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 돌리지 않았습니다.</p>
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다. 돌리지 않았습니다.</p>
             : (
               <div className="mt-3 flex gap-2">
                 <button
@@ -1796,7 +1796,7 @@ function ArtifactBlock({
         {artifact.accepted
           ? null
           : p.declined
-            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 돌리지 않았습니다.</p>
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다. 돌리지 않았습니다.</p>
             : (
               <div className="mt-2 flex gap-2">
                 <button
@@ -1836,7 +1836,7 @@ function ArtifactBlock({
         {artifact.accepted
           ? <p className="m-0 mt-2 text-label text-success">시작했습니다.</p>
           : p.declined
-            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 띄우지 않았습니다.</p>
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다. 띄우지 않았습니다.</p>
             : (
               <div className="mt-2 flex gap-2">
                 <button
@@ -1881,7 +1881,7 @@ function ArtifactBlock({
                 )}
                 aria-hidden="true"
               >
-                {t.state === 'done' ? <Icon paths={icons.check} size={10} /> : t.state === 'doing' ? '·' : ''}
+                {t.state === 'done' ? <Icon paths={icons.check} size={10} /> : t.state === 'doing' ? <span className="block h-1 w-1 rounded-full bg-current" /> : ''}
               </span>
               <span className={cn('flex-1', t.state === 'done' && 'text-ink-secondary line-through')}>{t.text}</span>
             </li>
@@ -2031,7 +2031,7 @@ function Diff({
         )}
         {impact && (
           <span className="flex-none text-label text-ink-secondary">
-            {impact.references ?? 0}곳에서 사용 · 테스트 {impact.tests ?? 0}개
+            {impact.references ?? 0}곳에서 사용, 테스트 {impact.tests ?? 0}개
           </span>
         )}
         {bare && <div className="flex-1" />}
@@ -2076,7 +2076,7 @@ function Diff({
                   className="flex w-full items-center gap-2 border-y border-line bg-inset px-2 py-1 text-left text-label text-ink-secondary first:border-t-0 last:border-b-0 hover:text-foreground"
                 >
                   <span className="w-9 flex-none text-right font-mono text-mono-sm">⋯</span>
-                  안 바뀐 {n}줄 — 펼치기
+                  안 바뀐 {n}줄: 펼치기
                 </button>
               )
             }
@@ -2197,7 +2197,7 @@ function ChangesPane({
                   <span className="block truncate font-mono text-mono-sm text-foreground">{cp.files.join(', ') || '파일 없음'}</span>
                   <span className="block text-label text-ink-secondary">
                     {new Date(cp.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                    {cp.revertedAt ? ' · 되돌림' : ''}
+                    {cp.revertedAt ? ', 되돌림' : ''}
                   </span>
                 </span>
                 <button
@@ -2211,7 +2211,7 @@ function ChangesPane({
                     if (!r) return
                     setRevertNote(
                       r.failed.length > 0
-                        ? `${r.restored.length}개 복원 · ${r.failed.length}개 실패 — ${r.failed[0].error}`
+                        ? `${r.restored.length}개 복원, ${r.failed.length}개 실패: ${r.failed[0].error}`
                         : `${r.restored.join(', ')}  복원 완료. 명령으로 변경된 내용은 복원되지 않습니다.`,
                     )
                     onChanged()
@@ -2296,7 +2296,7 @@ function TerminalPane({
                     <span className="block break-all font-mono text-mono-sm text-foreground">{x.command}</span>
                     <span className="block text-label text-ink-secondary">
                       {x.pid ? `pid ${x.pid}` : '실행되지 않음'}
-                      {typeof x.uptimeMs === 'number' ? ` · ${Math.round(x.uptimeMs / 1000)}초째` : ''}
+                      {typeof x.uptimeMs === 'number' ? `, ${Math.round(x.uptimeMs / 1000)}초째` : ''}
                     </span>
                   </span>
                   <button
@@ -2367,7 +2367,7 @@ function InfoPane({
               {cur.dod.length > 0 && (
                 <p className="m-0 text-label text-ink-secondary">
                   완료 조건 <span className="font-mono">{done} / {cur.dod.length}</span>
-                  {done === cur.dod.length ? ' · 다 됐습니다' : ''}
+                  {done === cur.dod.length ? ', 다 됐습니다' : ''}
                 </p>
               )}
             </>
@@ -2405,7 +2405,7 @@ function InfoPane({
           {INDEX_STATE_LABEL[index?.state ?? 'none'] ?? index?.state}
           {index && index.symbolCount > 0 && (
             <span className="ml-1.5 font-mono text-mono-sm text-ink-secondary">
-              파일 {index.fileCount.toLocaleString('ko-KR')} · 심볼 {index.symbolCount.toLocaleString('ko-KR')}
+              파일 {index.fileCount.toLocaleString('ko-KR')}, 심볼 {index.symbolCount.toLocaleString('ko-KR')}
             </span>
           )}
         </p>
@@ -2432,7 +2432,7 @@ function InfoPane({
               setIndexNote(
                 r.state === 'ready'
                   ? `파일 ${r.fileCount ?? 0}개에서 심볼 ${r.symbolCount ?? 0}개를 찾았습니다.${r.truncated ? ' (파일 수가 많아 일부만 색인)' : ''}`
-                  : `색인 실패 — ${r.reason ?? r.error ?? '원인 미상'}`,
+                  : `색인 실패: ${r.reason ?? r.error ?? '원인 미상'}`,
               )
             } catch (e) {
               setIndexNote(errorText(e))
@@ -2465,7 +2465,7 @@ function InfoPane({
           ? <p className="m-0 break-all font-mono text-mono-sm text-foreground">{work.path}</p>
           : refs.length > 0
             // **무엇이 문제인지 말한다.** 「없습니다」만 있으면 읽기로 승인해 둔 사람은 「승인했는데?」 하고 막힌다.
-            ? <p className="m-0 text-body-sm text-warning">읽기 전용입니다. 정보 판의 «로컬 접근 관리»에서 편집을 허용하세요.</p>
+            ? <p className="m-0 text-body-sm text-warning">읽기 전용입니다. 정보 판의 '로컬 접근 관리'에서 편집을 허용하세요.</p>
             : <p className="m-0 text-body-sm text-ink-secondary">승인된 폴더가 없습니다.</p>}
         {refs.length > 0 && <p className="m-0 text-label text-ink-secondary">읽기 전용 {refs.length}개</p>}
         <p className={cn('m-0 text-label', broker.on ? 'text-ink-secondary' : 'text-warning')}>
@@ -2598,7 +2598,7 @@ function ContextBudget({ budget }: { budget: NonNullable<Context['budget']> }) {
         <p className="m-0 mt-1 text-label text-ink-secondary">
           {budget.level === 'full'
             ? '거의 찼습니다. 에픽에서 끝난 이슈를 정리하거나 에픽을 쪼개세요.'
-            : `문서 ${budget.docs}건 · 이슈 ${budget.issues}건이 실려 있습니다. 에픽이 더 자라면 상한에 닿습니다.`}
+            : `문서 ${budget.docs}건, 이슈 ${budget.issues}건이 실려 있습니다. 에픽이 더 자라면 상한에 닿습니다.`}
         </p>
       )}
     </div>
@@ -2666,7 +2666,7 @@ function SymbolLookup({ sessionId }: { sessionId: string }) {
 
       {impact && (
         <p className="m-0 mt-1 text-label text-ink-secondary">
-          <b className="text-foreground">{impact.symbol}</b> — 정의 {impact.definitions.length} · 쓰는 곳 {impact.usedBy.length} · 테스트 {impact.tests.length}
+          <b className="text-foreground">{impact.symbol}</b>: 정의 {impact.definitions.length}, 쓰는 곳 {impact.usedBy.length}, 테스트 {impact.tests.length}
         </p>
       )}
     </div>
@@ -2711,7 +2711,7 @@ function RepoMap({ sessionId }: { sessionId: string }) {
             <li key={f.path} className="py-0.5">
               <p className="m-0 truncate font-mono text-mono-sm text-foreground">{f.path}</p>
               {f.symbols && f.symbols.length > 0 && (
-                <p className="m-0 truncate text-label text-ink-secondary">{f.symbols.slice(0, 6).map((sym) => sym.name).join(' · ')}</p>
+                <p className="m-0 truncate text-label text-ink-secondary">{f.symbols.slice(0, 6).map((sym) => sym.name).join(', ')}</p>
               )}
             </li>
           ))}
@@ -2756,7 +2756,7 @@ function AccessPane({
     try {
       const r = await api.post<{ alreadyThere?: boolean }>('/api/grants/exclusions', { sessionId, pattern: clean })
       setPattern('')
-      setErr(r.alreadyThere ? `${clean} — 이미 등록된 규칙입니다.` : null)
+      setErr(r.alreadyThere ? `${clean}: 이미 등록된 규칙입니다.` : null)
       await load()
     } catch (e) { setErr(errorText(e)) }
   }
@@ -2998,7 +2998,7 @@ function FilesPane({ sessionId }: { sessionId: string }) {
             ))}
           </ul>
           {(tree?.length ?? 0) > shown.length && (
-            <p className="m-0 p-2 text-label text-ink-secondary">{(tree?.length ?? 0) - shown.length}개 더 있습니다 — 경로로 좁히세요.</p>
+            <p className="m-0 p-2 text-label text-ink-secondary">{(tree?.length ?? 0) - shown.length}개 더 있습니다. 경로로 좁히세요.</p>
           )}
         </div>
       </div>
@@ -3133,7 +3133,7 @@ function BrowserPane() {
           onChange={(e) => { setDraft(e.target.value); setEditing(true) }}
           onBlur={() => setEditing(false)}
           onKeyDown={(e) => { if (e.key === 'Enter') void open(draft) }}
-          placeholder="주소를 입력하고 Enter — 예: localhost:5173"
+          placeholder="주소를 입력하고 Enter. 예: localhost:5173"
           aria-label="주소"
           className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
         />
@@ -3158,10 +3158,10 @@ function BrowserPane() {
           {!state?.open
             ? '내 컴퓨터 주소(localhost)는 AI 가 직접 엽니다.'
             : state.auto
-            ? <>내 컴퓨터입니다 — <span className="font-mono text-mono-sm font-semibold">{state.origin}</span> 는 넘기기 없이 AI 가 읽고 조작합니다.</>
+            ? <>내 컴퓨터입니다. <span className="font-mono text-mono-sm font-semibold">{state.origin}</span> 는 넘기기 없이 AI 가 읽고 조작합니다.</>
             : granted
             ? <>이 세션이 <span className="font-mono text-mono-sm font-semibold">{state.origin}</span> 를 읽고 조작할 수 있습니다.</>
-            : <>AI 는 아직 이 페이지를 보지 못합니다 — <span className="font-mono text-mono-sm">{state.origin}</span> 를 넘겨야 주소부터 보입니다.</>}
+            : <>AI 는 아직 이 페이지를 보지 못합니다. <span className="font-mono text-mono-sm">{state.origin}</span> 를 넘겨야 주소부터 보입니다.</>}
         </p>
         {/* 루프백은 «거둘» 수 없다 — 자기 컴퓨터라서 열린 것이지 사람이 넘겨서가 아니다. */}
         {state?.open && !state.auto && (
@@ -3184,7 +3184,7 @@ function BrowserPane() {
               checked={state?.evalAllowed === true}
               onChange={async (e) => setState(await pane.browserAllowEval(e.target.checked, state?.origin ?? null))}
             />
-            값·스크립트 허용
+            값, 스크립트 허용
           </label>
         )}
       </div>
@@ -3192,7 +3192,7 @@ function BrowserPane() {
       {note && <p className="m-0 flex-none border-b border-line bg-danger-surface px-3 py-2 text-body-sm text-danger">{note}</p>}
       {blockedRecently && (
         <p className="m-0 flex-none border-b border-line bg-warning-surface px-3 py-2 text-label text-warning">
-          AI 가 «{blockedRecently.blocked}» 에서 멈췄습니다 — 위 스위치를 켜 주면 이어서 합니다.
+          AI 가 '{blockedRecently.blocked}'에서 멈췄습니다. 위 스위치를 켜 주면 이어서 합니다.
           {blockedRecently.detail ? ` (${blockedRecently.detail})` : ''}
         </p>
       )}
@@ -3204,8 +3204,8 @@ function BrowserPane() {
             <div className="max-w-md">
               <p className="m-0 text-body-sm text-foreground">브라우저가 열려 있지 않습니다.</p>
               <p className="m-0 mt-1.5 text-label text-ink-secondary">
-                내 컴퓨터에서 도는 주소(localhost)는 <strong className="font-semibold text-foreground">AI 가 스스로 엽니다</strong> —
-                «방금 만든 화면 봐 줘»라고 하면 됩니다. 바깥 주소는 여기서 열고 넘기세요.
+                내 컴퓨터에서 도는 주소(localhost)는 <strong className="font-semibold text-foreground">AI 가 스스로 엽니다</strong>.
+                '방금 만든 화면 봐 줘'라고 하면 됩니다. 바깥 주소는 여기서 열고 넘기세요.
               </p>
             </div>
           </div>

@@ -73,7 +73,7 @@ function Preview() {
           onClick={() => setTheme(dark ? 'light' : 'dark')}
           className="rounded-md border border-line-strong px-2.5 py-1 text-label text-ink"
         >
-          {choice === 'system' ? `시스템 · ${dark ? '다크' : '라이트'}` : dark ? '다크' : '라이트'}
+          {choice === 'system' ? `시스템, ${dark ? '다크' : '라이트'}` : dark ? '다크' : '라이트'}
         </button>
       </div>
     </div>

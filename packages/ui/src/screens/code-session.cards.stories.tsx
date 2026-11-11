@@ -30,7 +30,7 @@ const press = (name: string): Story['play'] => async ({ canvasElement }) => {
 // ────────────────────────── 한 턴에 여러 장 ──────────────────────────
 
 export const AllPending: Story = {
-  name: '승인 대기 — 카드 여섯 장',
+  name: '승인 대기: 카드 여섯 장',
   // 계획 · 편집 · 명령 · 되돌릴 수 없는 명령 · MCP · 프로세스가 한 턴에 선 모습. 하나씩 눌러 볼 수 있다.
   beforeEach: () => openSession({
     cards: [cards.plan.pending, cards.edit.pending, cards.command.pending, cards.irreversible.pending, cards.mcp.pending, cards.process.pending],
@@ -40,30 +40,30 @@ export const AllPending: Story = {
 // ────────────────────────── 편집 제안 ──────────────────────────
 
 export const EditPending: Story = {
-  name: '편집 제안 — 대기',
+  name: '편집 제안: 대기',
   beforeEach: () => openSession({ cards: [cards.edit.pending] }),
 }
 
 export const EditGuarded: Story = {
-  name: '편집 제안 — 대기 (보호 경로)',
+  name: '편집 제안: 대기 (보호 경로)',
   beforeEach: () => openSession({ cards: [cards.edit.guarded] }),
 }
 
 export const EditApplied: Story = {
-  name: '편집 제안 — 반영됨',
+  name: '편집 제안: 반영됨',
   beforeEach: () => openSession({ cards: [cards.edit.applied] }),
 }
 
 export const EditDeclined: Story = {
-  name: '편집 제안 — 건너뜀',
+  name: '편집 제안: 건너뜀',
   beforeEach: () => openSession({ cards: [cards.edit.declined] }),
 }
 
 export const EditRefused: Story = {
-  name: '편집 제안 — 카드 아래 오류',
+  name: '편집 제안: 카드 아래 오류',
   beforeEach: () => openSession({
     cards: [cards.edit.pending],
-    refuse: 'README.md 에 쓰지 못했습니다 — 앱이 이 세션의 승인 폴더를 열고 있지 않습니다',
+    refuse: 'README.md 에 쓰지 못했습니다. 앱이 이 세션의 승인 폴더를 열고 있지 않습니다',
   }),
   play: press('반영'),
 }
@@ -71,30 +71,30 @@ export const EditRefused: Story = {
 // ────────────────────────── 명령 ──────────────────────────
 
 export const CommandPending: Story = {
-  name: '명령 — 대기',
+  name: '명령: 대기',
   beforeEach: () => openSession({ cards: [cards.command.pending] }),
 }
 
 export const CommandRan: Story = {
-  name: '명령 — 실행됨 (종료 코드 0 · 출력)',
+  name: '명령: 실행됨 (종료 코드 0, 출력)',
   beforeEach: () => openSession({ cards: [cards.command.ran] }),
 }
 
 export const CommandRanFailed: Story = {
-  name: '명령 — 실행됨 (종료 코드 2 · 오류 출력)',
+  name: '명령: 실행됨 (종료 코드 2, 오류 출력)',
   beforeEach: () => openSession({ cards: [cards.command.ranFailed] }),
 }
 
 export const CommandDeclined: Story = {
-  name: '명령 — 건너뜀',
+  name: '명령: 건너뜀',
   beforeEach: () => openSession({ cards: [cards.command.declined] }),
 }
 
 export const CommandRefused: Story = {
-  name: '명령 — 카드 아래 오류',
+  name: '명령: 카드 아래 오류',
   beforeEach: () => openSession({
     cards: [cards.command.pending],
-    refuse: '명령을 돌리지 못했습니다 — spawn pnpm ENOENT',
+    refuse: '명령을 돌리지 못했습니다. spawn pnpm ENOENT',
   }),
   play: press('실행'),
 }
@@ -102,69 +102,69 @@ export const CommandRefused: Story = {
 // ────────────────────────── 되돌릴 수 없는 명령 ──────────────────────────
 
 export const IrreversiblePending: Story = {
-  name: '되돌릴 수 없는 명령 — 대기',
+  name: '되돌릴 수 없는 명령: 대기',
   beforeEach: () => openSession({ cards: [cards.irreversible.pending] }),
 }
 
 export const IrreversibleGuarded: Story = {
-  name: '되돌릴 수 없는 명령 — 대기 (권한 규칙 사유)',
+  name: '되돌릴 수 없는 명령: 대기 (권한 규칙 사유)',
   beforeEach: () => openSession({ cards: [cards.irreversible.guarded] }),
 }
 
 export const IrreversibleRan: Story = {
-  name: '되돌릴 수 없는 명령 — 실행됨',
+  name: '되돌릴 수 없는 명령: 실행됨',
   beforeEach: () => openSession({ cards: [cards.irreversible.ran] }),
 }
 
 export const IrreversibleDeclined: Story = {
-  name: '되돌릴 수 없는 명령 — 건너뜀',
+  name: '되돌릴 수 없는 명령: 건너뜀',
   beforeEach: () => openSession({ cards: [cards.irreversible.declined] }),
 }
 
 // ────────────────────────── MCP 호출 ──────────────────────────
 
 export const McpPending: Story = {
-  name: 'MCP 호출 — 대기',
+  name: 'MCP 호출: 대기',
   beforeEach: () => openSession({ cards: [cards.mcp.pending] }),
 }
 
 export const McpCalled: Story = {
-  name: 'MCP 호출 — 호출됨 (결과)',
+  name: 'MCP 호출: 호출됨 (결과)',
   beforeEach: () => openSession({ cards: [cards.mcp.called] }),
 }
 
 export const McpDeclined: Story = {
-  name: 'MCP 호출 — 건너뜀',
+  name: 'MCP 호출: 건너뜀',
   beforeEach: () => openSession({ cards: [cards.mcp.declined] }),
 }
 
 export const McpFailed: Story = {
-  name: 'MCP 호출 — 실패 (카드 안 사유 · 다시 누를 수 있음)',
+  name: 'MCP 호출: 실패 (카드 안 사유, 다시 누를 수 있음)',
   beforeEach: () => openSession({ cards: [cards.mcp.failed] }),
 }
 
 // ────────────────────────── 프로세스 ──────────────────────────
 
 export const ProcessPending: Story = {
-  name: '프로세스 — 대기',
+  name: '프로세스: 대기',
   beforeEach: () => openSession({ cards: [cards.process.pending] }),
 }
 
 export const ProcessStarted: Story = {
-  name: '프로세스 — 시작됨',
+  name: '프로세스: 시작됨',
   beforeEach: () => openSession({ cards: [cards.process.started] }),
 }
 
 export const ProcessDeclined: Story = {
-  name: '프로세스 — 건너뜀',
+  name: '프로세스: 건너뜀',
   beforeEach: () => openSession({ cards: [cards.process.declined] }),
 }
 
 export const ProcessRefused: Story = {
-  name: '프로세스 — 카드 아래 오류',
+  name: '프로세스: 카드 아래 오류',
   beforeEach: () => openSession({
     cards: [cards.process.pending],
-    refuse: '띄우지 못했습니다 — 앱이 이 세션의 승인 폴더를 열고 있지 않습니다',
+    refuse: '띄우지 못했습니다. 앱이 이 세션의 승인 폴더를 열고 있지 않습니다',
   }),
   play: press('시작'),
 }
@@ -172,16 +172,16 @@ export const ProcessRefused: Story = {
 // ────────────────────────── 계획 ──────────────────────────
 
 export const PlanPending: Story = {
-  name: '계획 — 대기',
+  name: '계획: 대기',
   beforeEach: () => openSession({ cards: [cards.plan.pending], answer: '고치기 전에 계획부터 세웠습니다.' }),
 }
 
 export const PlanApproved: Story = {
-  name: '계획 — 승인됨',
+  name: '계획: 승인됨',
   beforeEach: () => openSession({ cards: [cards.plan.approved], answer: '고치기 전에 계획부터 세웠습니다.' }),
 }
 
 export const PlanRejected: Story = {
-  name: '계획 — 다시 계획',
+  name: '계획: 다시 계획',
   beforeEach: () => openSession({ cards: [cards.plan.rejected], answer: '고치기 전에 계획부터 세웠습니다.' }),
 }

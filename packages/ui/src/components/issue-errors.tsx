@@ -52,7 +52,7 @@ export function IssueErrorsSection({ errors }: { errors: IssueErrorView[] }) {
           {e.regressedAt && (
             <p className="m-0 mt-1 flex items-center gap-1.5 text-body-sm text-warning">
               <Icon paths={icons.warning} size={14} className="flex-none" />
-              끝난 뒤 다시 발생했습니다 — {stamp(e.regressedAt)}
+              끝난 뒤 다시 발생했습니다. {stamp(e.regressedAt)}
             </p>
           )}
         </li>
