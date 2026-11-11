@@ -79,6 +79,19 @@ test('처음 올린 문서를 승인하는 순간 — 그 트랜잭션에서 승
   assert.equal(approved.detail?.title, personal.title)
 })
 
+test('팀에 올릴 때는 제목을 남기고(게시본이 그 트랜잭션에서 선다), 개인 문서로 돌릴 때는 돌리기 «전» 문서로 적는다', () => {
+  const up = docEvent({ ...personal, currentSnapshotId: 'snap-new' }, {
+    actorKind: 'human', actorId: 'u-author', action: 'doc.published', detail: { title: personal.title, version: 1, snapshotId: 'snap-new' },
+  })
+  assert.equal(up.detail?.title, personal.title)
+  assert.equal(auditRow(up, null).action, 'doc.published')
+  // 내린 뒤의 문서(게시본 없음)로 적으면 제목이 빠진다 — 팀이 보던 문서가 무엇이었는지 기록에서 사라진다
+  const down = docEvent(team, { actorKind: 'human', actorId: 'u-author', action: 'doc.unpublished', detail: { title: team.title, version: 5 } })
+  assert.equal(down.detail?.title, team.title)
+  const wrong = docEvent({ ...team, currentSnapshotId: null }, { actorKind: 'human', actorId: 'u-author', action: 'doc.unpublished', detail: { title: team.title, version: 5 } })
+  assert.equal('title' in (wrong.detail ?? {}), false)
+})
+
 test('제목을 안 남기던 행위에는 새로 넣지 않는다 — 반려는 사유만', () => {
   const e = docEvent(team, { actorKind: 'human', actorId: 'u-lead', action: 'doc.rejected', detail: { reason: '근거가 없습니다' } })
   assert.deepEqual(e.detail, { reason: '근거가 없습니다' })
@@ -115,7 +128,8 @@ function sources(dir: string): string[] {
 test('팀 문서 서비스의 기록은 전부 `docEvent` 를 지난다', () => {
   const lines = read('modules', 'knowledge', 'doc.service.ts').split('\n')
   const records = lines.map((l, i) => [i + 1, l] as const).filter(([, l]) => /this\.audit\.(record|before)\(/.test(l))
-  assert.ok(records.length >= 8, `기록하는 자리가 너무 적다: ${records.length}`)
+  // 올리기 · 고치기(팀에 올림/내림 · 바깥 도구 · 팀 문서 저장) · 파일 바꾸기 · 지우기
+  assert.ok(records.length >= 6, `기록하는 자리가 너무 적다: ${records.length}`)
   const bypass = records.filter(([, l]) => !l.includes('docEvent('))
   assert.deepEqual(bypass, [], '`docEvent` 없이 문서 기록을 적는 자리가 있다')
 })

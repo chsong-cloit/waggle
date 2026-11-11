@@ -48,6 +48,9 @@ import {
  * 줄은 DB 에 남고, 「읽는 중」으로 남은 것은 복구가 다시 넣는다(`recover`). 사람이 누르는
  * «다시 읽기» 는 결과를 기다리는 요청이라 api 에서 바로 읽는다.
  */
+/** 파일이 문서 본문이 될 때 꺼내는 글의 양 — 격리 실행기의 출력 상한(64KB)이 정한 천장이다(`extract`). */
+const DOC_EXTRACT_CHARS = 15_000
+
 @Injectable()
 export class AttachmentDigestService implements OnModuleInit {
   private readonly logger = new Logger(AttachmentDigestService.name)
@@ -317,6 +320,25 @@ export class AttachmentDigestService implements OnModuleInit {
     const got = await this.extract(row, data, loadConfig().ATTACHMENT_DIGEST_HEAD_CHARS)
     if (!got.ok) return this.mark(row.id, got.state, got.reason, null)
     return this.summarize(row, `${got.shape} · ${row.bytes.toLocaleString('en-US')}바이트 (파이썬이 뽑은 글)`, got.text, userId)
+  }
+
+  /**
+   * 파일에서 **문서 본문이 될 글**을 꺼낸다 — «파일이 곧 문서» 인 자리(`DocService`)가 쓴다.
+   *
+   * 글 파일은 통째로, 파이썬이 열어야 하는 것(pdf · docx · pptx · xlsx)은 격리 실행기가 꺼낸 만큼.
+   * 격리 실행기의 출력 상한 때문에 긴 파일은 앞부분만 온다 — 그때는 `partial` 로 말한다(조용히 자르지 않는다).
+   * 그림 · 못 읽는 형식 · 글자가 없는 스캔본 · 실행기에 못 닿은 때는 `null` — 본문 없이 파일만 문서가 된다.
+   */
+  async readText(file: { filename: string; mimeType: string }, data: Buffer): Promise<{ text: string; partial: boolean } | null> {
+    const kind = digestKind(file.mimeType, file.filename)
+    if (kind === 'text') {
+      const text = decodeText(data)
+      return text === null ? null : { text, partial: false }
+    }
+    if (kind !== 'extract') return null
+    const got = await this.extract(file, data, DOC_EXTRACT_CHARS)
+    if (!got.ok) return null
+    return { text: got.text, partial: got.text.length >= DOC_EXTRACT_CHARS * 0.95 }
   }
 
   /**

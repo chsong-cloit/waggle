@@ -2,13 +2,11 @@ import { Injectable, Logger, NotFoundException, UnprocessableEntityException, Fo
 import { ulid } from 'ulid'
 import { createHash } from 'node:crypto'
 import { PrismaService } from '../../prisma.service.js'
-import { InboxService } from '../inbox/inbox.service.js'
 import { AttachmentStoreService } from '../storage/attachment-store.service.js'
 import { AttachmentDigestService } from '../attachment/attachment-digest.service.js'
 // 형식 짐작은 첨부 모듈 한 곳에 있다 — 이슈 첨부와 문서 첨부가 같은 파일을 다르게 부르지 않게.
 import { guessMime } from '../attachment/mime.js'
 import { canSeeDoc, visibleDocWhere } from '../llm/grounding.js'
-import { josa } from '@waggle/contracts'
 import { AuditService } from '../safety/audit.service.js'
 import { DocDigestService } from './doc-digest.service.js'
 import { searchDocs } from './doc-search.js'
@@ -16,33 +14,41 @@ import { decomposeSections } from './doc-sections.js'
 // 감사 기록 한 줄을 만드는 규칙(개인 문서는 제목을 싣지 않는다)은 그 파일 하나에 있다.
 import { docEvent, type DocAudit } from './doc-audit.js'
 
-/** 검토 중 — 이 상태의 본문은 팀장이 보고 있는 그 본문이라 고칠 수 없다. */
-const REVIEW = 'review'
+/** 트랜잭션 안의 DB 손잡이 — `$transaction` 이 넘겨 주는 것. */
+type Tx = Parameters<Parameters<PrismaService['$transaction']>[0]>[0]
+
+/** 문서의 두 자리 — 나만 보는 개인 문서, 팀이 함께 보고 AI 가 읽는 팀 문서. */
+export type DocState = 'personal' | 'team'
+const DOC_STATES: readonly string[] = ['personal', 'team']
+
+/** 올리는 파일 — 화면이 base64 로 보낸다(이슈 첨부와 같은 모양). */
+export interface DocFileInput { filename: string; mimeType?: string; contentBase64: string }
+
+/** 파일 한 건의 상한 — 이슈 첨부와 같다. */
+const FILE_MAX_BYTES = 10 * 1024 * 1024
+/** 파일에서 꺼낸 글이 본문이 될 때의 상한 — 넘으면 앞부분만 본문이 된다(원본 파일은 그대로 남는다). */
+const FILE_BODY_MAX_CHARS = 200_000
 
 /**
- * **검토가 끝나거나 거둬졌을 때 돌아갈 상태** — 승인본이 있으면 팀 문서, 없으면 개인 문서.
+ * 팀 문서 서비스 — `knowledge` 화면.
  *
- * 반려와 검토 요청 취소가 같은 규칙을 쓴다. 검토 요청은 `personal → review`(처음 올림)와
- * `team → review`(수정본) 둘뿐이고, 승인본은 승인할 때만 생기므로 «승인본이 있나» 가 곧
- * «요청 전에 무엇이었나» 다. 개정본을 돌려보낼 때 문서 전체가 개인 문서로 떨어지면 안 된다 —
- * 다른 사람이 못 열고(404), 멀쩡한 승인본이 아무의 AI 에도 안 실린다.
- */
-function outOfReview(doc: { currentSnapshotId: string | null }): 'team' | 'personal' {
-  return doc.currentSnapshotId ? 'team' : 'personal'
-}
-
-/**
- * 팀 문서 서비스 — `knowledge` 화면(R-29~R-33).
+ * ## 승인은 없다
  *
- * T-51: CRUD · 소속 에픽 · 상태 3단(personal/review/team)
- * T-52: 승격·승인 → 스냅샷 발행 · 반려(사유) · 팀장 부재 시 관리자
- * T-53: 스냅샷 → 문단 분해 → DocSection · 근거 칩 착지점
- * T-54: 수정본 분리(body=편집 중) · diff · 승인 시 새 스냅샷
- * T-55: 첨부 — **본문에 안 실린다.** 대신 붙일 때 한 번 읽어 «요약» 을 적어 두고,
- *       AI 는 그 요약을 읽는다(`AttachmentDigestService`). 원문은 필요할 때만 펼친다.
+ * 문서는 올릴 때 **개인 문서 / 팀 문서** 를 고른다. 팀 문서는 저장하는 순간 팀에 나가고 AI 가 읽는다 —
+ * 예전에는 검토 요청 → 팀장 승인을 거쳐야 했고, 그동안 문서는 아무의 AI 에도 실리지 않았다.
  *
- * 핵심: AI는 스냅샷만 읽는다. body는 편집 중이므로 AI 컨텍스트에서 제외.
- * 승인 전까지 AI 근거는 이전 스냅샷 기준으로 불변.
+ * ## 그래도 스냅샷은 남는다 — «게시본»
+ *
+ * 팀 문서를 저장할 때마다 그 판의 **불변 사본**(`DocSnapshot`)과 절(`DocSection`)을 만든다. AI 맥락·검색·
+ * 근거 칩·실행 이력의 「그때 원문」이 전부 스냅샷 id 에 묶여 있다 — 답이 근거로 삼은 글이 나중에 문서가
+ * 고쳐져도 그대로 열려야 한다(A-12). 바뀐 것은 «누가 굳히나» 다: 팀장의 승인이 아니라 저장이 굳힌다.
+ * `approvedBy`·`approvedAt` 칸은 이제 «올린 사람 · 올린 때» 다(이름은 옛 기록 때문에 그대로 둔다).
+ *
+ * ## 파일이 곧 문서다
+ *
+ * 파일을 올리면 그 파일이 문서가 된다(`Doc.fileId`). 제목은 파일 이름에서 오고, 본문은 파일에서 꺼낸 글이다 —
+ * 글 파일은 통째로, pdf·docx·pptx·xlsx 는 격리 실행기가 꺼낸다. 그림처럼 글을 꺼낼 수 없는 파일도 문서다:
+ * 본문은 비고, AI 는 그 파일의 요약(`AttachmentDigestService`)으로 안다.
  */
 @Injectable()
 export class DocService {
@@ -50,10 +56,9 @@ export class DocService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly inbox: InboxService,
     private readonly store: AttachmentStoreService,
     private readonly digests: AttachmentDigestService,
-    /** 승인본 색인(요약·핵심어). 첨부 요약(`digests`)과 다른 것이다 — 이쪽은 문서 본문을 읽는다. */
+    /** 게시본 색인(요약·핵심어). 첨부 요약(`digests`)과 다른 것이다 — 이쪽은 문서 본문을 읽는다. */
     private readonly indexer: DocDigestService,
     /** 감사 기록 — 상태를 바꾸는 쓰기와 **같은 트랜잭션**에 적는다(A-7). */
     private readonly audit: AuditService,
@@ -91,7 +96,7 @@ export class DocService {
     const docs = await this.prisma.doc.findMany({
       where,
       orderBy: { updatedAt: 'desc' },
-      select: { id: true, title: true, state: true, epicId: true, authorId: true, version: true, currentSnapshotId: true, updatedAt: true },
+      select: { id: true, title: true, state: true, epicId: true, authorId: true, version: true, currentSnapshotId: true, fileId: true, updatedAt: true },
     })
 
     /*
@@ -107,6 +112,13 @@ export class DocService {
       : []
     const approvedAt = new Map(approved.map((a) => [a.id, a.approvedAt]))
 
+    // 파일로 올린 문서는 파일 이름을 함께 준다 — 목록에서 «무슨 파일인가» 가 보이게.
+    const fileIds = docs.map((d) => d.fileId).filter((x): x is string => !!x)
+    const files = fileIds.length > 0
+      ? await this.prisma.attachment.findMany({ where: { id: { in: fileIds } }, select: { id: true, filename: true } })
+      : []
+    const fileName = new Map(files.map((f) => [f.id, f.filename]))
+
     return docs.map((d) => ({
       id: d.id,
       title: d.title,
@@ -117,28 +129,135 @@ export class DocService {
       currentSnapshotId: d.currentSnapshotId,
       lastApprovedAt: d.currentSnapshotId ? approvedAt.get(d.currentSnapshotId) ?? null : null,
       updatedAt: d.updatedAt,
+      fileName: d.fileId ? fileName.get(d.fileId) ?? null : null,
       ...(matches ? { match: matches.get(d.id) ?? null } : {}),
     }))
   }
 
-  /** `POST /api/docs` — 문서 생성. `audit` 을 주면 같은 트랜잭션에 남긴다(바깥 도구). */
-  async create(authorId: string, body: { title: string; epicId?: string; content?: string }, audit?: DocAudit) {
-    const doc = await this.prisma.$transaction(async (tx) => {
-      const made = await tx.doc.create({
-        data: {
-          id: ulid(),
-          title: body.title,
-          epicId: body.epicId ?? null,
-          authorId,
-          body: body.content ?? '',
-          state: 'personal',
-        },
-      })
-      // 새 문서는 늘 개인 문서다 — 바깥 도구가 넘긴 제목은 기록에 남지 않는다(`docEvent`).
-      if (audit) await this.audit.record(docEvent(made, audit), tx)
-      return made
+  /**
+   * `POST /api/docs` — 문서를 올린다. **개인 문서 / 팀 문서 를 올릴 때 고른다.**
+   *
+   * 글로 쓰거나(`content`) 파일을 올린다(`file`). 파일을 올리면 **그 파일이 문서다** — 제목을 비우면 파일 이름이
+   * 제목이 되고, 본문은 파일에서 꺼낸 글이다. 팀 문서로 올리면 그 자리에서 게시본이 서고 AI 가 읽는다.
+   *
+   * `audit` 을 주면 그것을 같은 트랜잭션에 남긴다(바깥 도구). 화면에서 올린 팀 문서도 남긴다 — 팀 지식이 생기는 순간이다.
+   */
+  async create(
+    authorId: string,
+    body: { title?: string; epicId?: string | null; content?: string; state?: string; file?: DocFileInput },
+    audit?: DocAudit,
+  ) {
+    const state = this.stateOr(body.state, 'personal')
+    const file = body.file ? await this.takeFile(body.file) : null
+    const title = (body.title ?? '').trim() || (file ? titleFromFilename(file.filename) : '')
+    if (!title) throw new UnprocessableEntityException({ code: 'validation_failed', message: '제목을 입력하세요.' })
+    if (body.epicId) await this.epicExists(body.epicId)
+    const content = file ? file.text : body.content ?? ''
+
+    const id = ulid()
+    const made = await this.prisma.$transaction(async (tx) => {
+      // 문서 행이 먼저다 — 게시본이 문서에 외래 키로 묶여 있다.
+      await tx.doc.create({ data: { id, title, epicId: body.epicId ?? null, authorId, body: content, state } })
+      const attachmentId = file ? await this.saveFile(tx, id, authorId, file) : null
+      const snapshotId = state === 'team' ? await this.publish(tx, id, content, authorId) : null
+      const doc = await tx.doc.update({ where: { id }, data: { fileId: attachmentId, currentSnapshotId: snapshotId } })
+      // 개인 문서의 제목은 기록에 남지 않는다(`docEvent`). 화면에서 올린 개인 문서는 적지 않는다 — 나만 보는 글이다.
+      const event = audit ?? (state === 'team'
+        ? { actorKind: 'human' as const, actorId: authorId, action: 'doc.created' as const, detail: { title, state, file: file?.filename ?? null } }
+        : null)
+      if (event) await this.audit.record(docEvent(doc, event), tx)
+      return { doc, attachmentId, snapshotId }
     })
-    return { id: doc.id, title: doc.title, state: doc.state, version: doc.version }
+
+    // 색인과 파일 요약은 **커밋된 뒤에** 띄운다. 기다리지 않는다 — 올리기 응답을 모델 호출만큼 붙잡지 않게.
+    if (made.snapshotId) this.indexer.schedule(made.snapshotId, authorId)
+    if (made.attachmentId) this.digests.schedule(made.attachmentId, authorId)
+    return {
+      id, title, state, version: made.doc.version, currentSnapshotId: made.snapshotId,
+      // 파일에서 글을 다 꺼내지 못했으면 말한다 — 조용히 자르지 않는다.
+      ...(file ? { file: { filename: file.filename, readable: file.readable, partial: file.partial } } : {}),
+    }
+  }
+
+  private stateOr(given: string | undefined, fallback: DocState): DocState {
+    if (given === undefined) return fallback
+    if (!DOC_STATES.includes(given)) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '개인 문서와 팀 문서 중에서 고르세요.' })
+    }
+    return given as DocState
+  }
+
+  private async epicExists(epicId: string): Promise<void> {
+    const epic = await this.prisma.issue.findFirst({ where: { id: epicId, level: 'epic' }, select: { id: true } })
+    if (!epic) throw new UnprocessableEntityException({ code: 'validation_failed', message: '에픽을 찾을 수 없습니다.' })
+  }
+
+  /**
+   * 올린 파일을 받는다 — 크기를 보고, 보관소에 넣고, **본문이 될 글을 꺼낸다.**
+   *
+   * 글을 못 꺼내도(그림 · 스캔본 · 못 읽는 형식 · 격리 실행기에 못 닿음) 올리기를 막지 않는다 —
+   * 파일은 그대로 문서이고, 본문만 빈다. 무엇을 못 읽었는지는 응답과 파일 요약이 말한다.
+   */
+  private async takeFile(input: DocFileInput) {
+    const filename = String(input.filename ?? '').trim()
+    if (!filename) throw new UnprocessableEntityException({ code: 'validation_failed', message: '파일 이름이 없습니다.' })
+    const data = Buffer.from(input.contentBase64 ?? '', 'base64')
+    if (data.length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '빈 파일은 올릴 수 없습니다.' })
+    }
+    if (data.length > FILE_MAX_BYTES) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '파일은 한 건에 10MB 까지입니다.' })
+    }
+    const mimeType = input.mimeType || guessMime(filename)
+    const read = await this.digests.readText({ filename, mimeType }, data).catch((err) => {
+      this.logger.warn(`파일에서 글을 꺼내지 못했습니다(${filename}): ${String(err)}`)
+      return null
+    })
+    const text = (read?.text ?? '').slice(0, FILE_BODY_MAX_CHARS)
+    return {
+      filename, mimeType, bytes: data.length, sha256: await this.store.put(data),
+      text, readable: read !== null, partial: !!read && (read.partial || read.text.length > FILE_BODY_MAX_CHARS),
+    }
+  }
+
+  /** 파일 행을 문서에 건다 — 문서와 같은 트랜잭션이다. 돌려주는 것은 첨부 id(`Doc.fileId`). */
+  private async saveFile(
+    tx: Tx,
+    docId: string,
+    userId: string,
+    file: { filename: string; mimeType: string; bytes: number; sha256: string },
+  ): Promise<string> {
+    const row = await tx.attachment.create({
+      data: {
+        id: ulid(), docId, filename: file.filename, mimeType: file.mimeType, bytes: file.bytes,
+        sha256: file.sha256, uploaderId: userId, summaryState: 'pending',
+      },
+      select: { id: true },
+    })
+    return row.id
+  }
+
+  /**
+   * **게시본을 세운다** — 이 본문의 불변 사본과 절. 팀 문서를 올리거나 저장할 때마다 부른다.
+   *
+   * 문서 행을 쓰는 쪽과 같은 트랜잭션이다 — 아무도 가리키지 않는 스냅샷이 남지 않게. 돌려주는 것은 스냅샷 id.
+   */
+  private async publish(tx: Tx, docId: string, body: string, userId: string): Promise<string> {
+    const snapshotId = ulid()
+    await tx.docSnapshot.create({
+      data: {
+        id: snapshotId, docId, body,
+        contentHash: createHash('sha256').update(body).digest('hex'),
+        approvedBy: userId, approvedAt: new Date(),
+      },
+    })
+    const sections = decomposeSections(body)
+    if (sections.length > 0) {
+      await tx.docSection.createMany({
+        data: sections.map((sec, i) => ({ id: ulid(), snapshotId, anchor: sec.anchor, heading: sec.heading, body: sec.body, order: i })),
+      })
+    }
+    return snapshotId
   }
 
   /** `GET /api/docs/:id` — 문서 상세 (body + 현재 스냅샷) */
@@ -150,7 +269,7 @@ export class DocService {
    * 때문에 「검색에 안 나오니 안전하다」로 보였지만, id 는 승격 요청·알림·주소창
    * 어디서든 새어 나간다.
    *
-   * `review`·`team` 은 막지 않는다 — 그건 팀에 내놓기로 한 문서이고, 그게 승격의 뜻이다.
+   * 팀 문서는 막지 않는다 — 팀에 내놓기로 한 문서다.
    * 선은 `canSeeDoc` 한 벌이다 — 목록·검색(`visibleDocWhere`)과 같은 선.
    *
    * 없는 것처럼 답한다(404). 403 은 «있긴 있다»를 알려 주는 셈이라, 개인 문서에서는
@@ -172,37 +291,6 @@ export class DocService {
     return doc
   }
 
-  /**
-   * **검토 중에는 본문을 잠근다** — 고치기 · 수정본 버리기 · 첨부 더하기 전부.
-   *
-   * 승인은 «팀장이 본 본문» 을 굳히는 일이다. 검토 중에도 누구나 고칠 수 있으면, 팀장이 읽은
-   * 것과 승인 순간 굳는 것이 달라진다 — 팀장은 A 를 승인했는데 전원의 AI 에는 B 가 흐른다.
-   * 첨부도 같다: 붙이는 순간 요약이 맥락에 실리므로 승인 경로 밖에서 들어오는 문이 된다.
-   *
-   * 검토 밖에서는 작성자가 아니어도 고칠 수 있다(팀 문서는 팀이 고친다). 고친 것은 다시
-   * 검토를 거쳐야 승인본이 된다.
-   */
-  private unlocked(doc: { state: string }): void {
-    if (doc.state !== REVIEW) return
-    throw new UnprocessableEntityException({
-      code: 'invalid_state',
-      message: '검토 중인 문서는 고칠 수 없습니다 — 승인이나 반려가 난 뒤에 고치세요.',
-    })
-  }
-
-  /**
-   * 조건부 쓰기가 아무 행도 못 바꿨다 — **그사이** 무엇이 달라졌는지 다시 보고 그 말로 실패한다.
-   *
-   * 읽고 비교한 뒤 `where: { id }` 로 쓰면, 그 사이에 남이 고친 것·검토가 시작된 것을 덮는다.
-   * 그래서 쓰기마다 조건(판 · 상태)을 같이 걸고, 못 바꿨으면 여기서 이유를 가린다.
-   */
-  private async lost(id: string): Promise<never> {
-    const now = await this.prisma.doc.findUnique({ where: { id }, select: { state: true } })
-    if (!now) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-    this.unlocked(now)
-    throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
-  }
-
   /** 지금 승인본 — **`currentSnapshotId` 하나로 정한다**(AI 맥락·검색·바깥 도구와 같은 정의). */
   private currentSnapshot(doc: { currentSnapshotId: string | null }) {
     if (!doc.currentSnapshotId) return Promise.resolve(null)
@@ -212,13 +300,7 @@ export class DocService {
     })
   }
 
-  /**
-   * 상태가 바뀐 **뒤**의 알림·정리 — 실패해도 요청을 실패시키지 않는다.
-   *
-   * 예전에는 상태를 바꾼 다음 알림이 던지면 500 이었다. 상태는 이미 바뀌었으므로 사람이 다시
-   * 누르면 「이미 검토 중입니다」로 막히고, 검토를 거둘 길도 없어 문서가 그 자리에 굳었다.
-   * 알림이 빠졌다는 사실은 기록(로그)에 남는다. 문서는 팀 문서 화면의 「검토 중」에 그대로 보인다.
-   */
+  /** 쓰기가 끝난 **뒤**의 정리 — 실패해도 요청을 실패시키지 않는다. 빠졌다는 사실은 로그에 남는다. */
   private async after(what: string, docId: string, job: () => Promise<void>): Promise<void> {
     try {
       await job()
@@ -230,6 +312,13 @@ export class DocService {
   async get(id: string, userId?: string) {
     const doc = await this.visible(id, userId)
     const currentSnapshot = await this.currentSnapshot(doc)
+    // 파일로 올린 문서면 그 파일 — 화면이 본문 위에 원본을 세운다.
+    const file = doc.fileId
+      ? await this.prisma.attachment.findUnique({
+          where: { id: doc.fileId },
+          select: { id: true, filename: true, mimeType: true, bytes: true, summary: true, summaryState: true, summaryBy: true, createdAt: true },
+        })
+      : null
 
     /*
       **AI 가 이 문서를 무엇으로 알고 있나** — 승인할 때 적은 요약·핵심어를 같이 준다.
@@ -245,7 +334,8 @@ export class DocService {
       authorId: doc.authorId,
       version: doc.version,
       currentSnapshotId: doc.currentSnapshotId,
-      // AI가 읽는 승인본
+      file,
+      // AI 가 읽는 게시본 — 팀 문서는 저장할 때마다 새로 선다
       approvedBody: currentSnapshot?.body ?? null,
       approvedSections: currentSnapshot?.sections.map((s) => ({
         anchor: s.anchor,
@@ -267,37 +357,127 @@ export class DocService {
   }
 
   /**
-   * `PATCH /api/docs/:id` — 본문 편집 (수정본 저장). 바깥 도구의 `update_doc` 도 이 길이다.
+   * `PATCH /api/docs/:id` — 고친다. 제목 · 본문 · 소속 에픽 · **개인 문서 ↔ 팀 문서**.
    *
-   * 판(`version`)과 상태를 **쓰는 순간에** 다시 건다 — 읽고 비교한 뒤 `where: { id }` 로 쓰면
-   * 그 사이에 남이 고친 것을 덮고, 검토가 막 시작된 본문도 바꾼다.
+   * **팀 문서는 저장하는 순간 팀에 나간다** — 본문이 달라졌으면 그 판의 게시본이 새로 서고 AI 가 그것을 읽는다.
+   * 개인 문서를 팀 문서로 올리는 것도 여기다(`state: 'team'`). 팀 문서를 개인 문서로 돌리면 팀에서 사라진다 —
+   * 앞서 세운 게시본은 남아, 그것을 근거로 삼은 답의 「그때 원문」은 그대로 열린다.
+   *
+   * 팀 문서는 팀이 고친다 — 작성자가 아니어도 본문·제목을 고칠 수 있다. **자리를 바꾸는 것**(개인 ↔ 팀)은 작성자만 한다:
+   * 남이 내 문서를 팀에서 내리거나, 남의 개인 문서를 올릴 수는 없다(남의 개인 문서는 애초에 보이지 않는다).
+   *
+   * 판(`version`)을 **쓰는 순간에** 다시 건다 — 읽고 비교한 뒤 `where: { id }` 로 쓰면 그 사이에 남이 고친 것을 덮는다.
    */
-  async update(id: string, body: { title?: string; content?: string }, version: number, userId?: string, audit?: DocAudit) {
+  async update(
+    id: string,
+    body: { title?: string; content?: string; state?: string; epicId?: string | null },
+    version: number,
+    userId?: string,
+    audit?: DocAudit,
+  ) {
     const doc = await this.visible(id, userId)
-    this.unlocked(doc)
     if (doc.version !== version) {
       throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
     }
 
-    const data: any = {}
-    if (body.title !== undefined) data.title = body.title
-    if (body.content !== undefined) data.body = body.content
-    data.version = version + 1
+    const state = this.stateOr(body.state, doc.state as DocState)
+    if (state !== doc.state && doc.authorId !== userId) {
+      throw new ForbiddenException({ code: 'forbidden', message: '작성자만 개인 문서와 팀 문서를 바꿀 수 있습니다.' })
+    }
+    const title = body.title !== undefined ? body.title.trim() : doc.title
+    if (!title) throw new UnprocessableEntityException({ code: 'validation_failed', message: '제목을 입력하세요.' })
+    if (body.epicId) await this.epicExists(body.epicId)
+    const content = body.content ?? doc.body
 
-    const title = (data.title as string | undefined) ?? doc.title
+    // 팀 문서인데 게시본이 지금 본문과 다르면(올리는 중 · 본문을 고침 · 예전에 승인 없이 남아 있던 수정본) 새로 세운다.
+    const current = state === 'team' ? await this.currentSnapshot(doc) : null
+    const republish = state === 'team' && (!current || current.body !== content)
+
     const done = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.doc.updateMany({ where: { id, version, state: { not: REVIEW } }, data })
-      if (r.count === 0) return false
-      // 바뀐 제목으로 남긴다 — 승인본이 있는 문서일 때만(`docEvent`).
-      if (audit) await this.audit.record(docEvent({ ...doc, title }, audit), tx)
-      return true
+      const snapshotId = republish ? await this.publish(tx, id, content, userId ?? doc.authorId) : null
+      const r = await tx.doc.updateMany({
+        where: { id, version },
+        data: {
+          title, body: content, state, version: version + 1,
+          ...(body.epicId !== undefined ? { epicId: body.epicId } : {}),
+          ...(state === 'personal' ? { currentSnapshotId: null } : snapshotId ? { currentSnapshotId: snapshotId } : {}),
+        },
+      })
+      // 못 바꿨다 — 그사이 남이 고쳤다. 던져서 방금 세운 게시본까지 없던 일로 한다.
+      if (r.count === 0) throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
+
+      const after = { id, title, currentSnapshotId: state === 'personal' ? null : snapshotId ?? doc.currentSnapshotId }
+      const actor = { actorKind: 'human' as const, actorId: userId ?? doc.authorId }
+      if (state !== doc.state) {
+        // 팀에 올림 · 팀에서 내림 — 내릴 때의 기록은 **내리기 전** 문서로 적는다(팀 문서였으므로 제목을 남긴다).
+        // 바깥 도구가 올렸으면(`audit`) 그 행위자·토큰으로 적는다 — 「사람이 눌렀다」 로 남기지 않는다.
+        await this.audit.record(docEvent(state === 'team' ? after : doc, {
+          ...(audit ? { actorKind: audit.actorKind, actorId: audit.actorId } : actor),
+          action: state === 'team' ? 'doc.published' : 'doc.unpublished',
+          detail: { ...(audit?.detail ?? {}), title, version: version + 1, ...(snapshotId ? { snapshotId } : {}) },
+        }), tx)
+      } else if (audit) {
+        await this.audit.record(docEvent(after, audit), tx)
+      } else if (state === 'team') {
+        // 팀 문서를 화면에서 고쳤다 — 팀 지식이 바뀌는 순간이다. 개인 문서는 적지 않는다(나만 보는 글).
+        await this.audit.record(docEvent(after, {
+          ...actor, action: 'doc.updated',
+          detail: { title, version: version + 1, ...(snapshotId ? { snapshotId, previousSnapshotId: doc.currentSnapshotId } : {}) },
+        }), tx)
+      }
+      return { snapshotId }
     })
-    if (!done) return this.lost(id)
-    return { id, title, version: version + 1 }
+
+    if (done.snapshotId) this.indexer.schedule(done.snapshotId, userId ?? doc.authorId)
+    return {
+      id, title, state, version: version + 1,
+      currentSnapshotId: state === 'personal' ? null : done.snapshotId ?? doc.currentSnapshotId,
+    }
   }
 
   /**
-   * `DELETE /api/docs/:id` — 삭제 (작성자만).
+   * `POST /api/docs/:id/file` — **파일을 바꿔 올린다.** 파일로 올린 문서의 새 판이다(글로 쓴 문서에 파일을 거는 것도 된다).
+   *
+   * 본문은 새 파일에서 꺼낸 글로 바뀐다. 팀 문서면 그 자리에서 게시본이 새로 선다. 앞 파일의 행은 지운다 —
+   * 문서 한 장에 «원본» 이 둘이면 어느 것이 문서인지 알 수 없다. 파일 자체는 아무도 안 쓸 때만 지워진다.
+   */
+  async replaceFile(id: string, userId: string, input: DocFileInput, version: number) {
+    const doc = await this.visible(id, userId)
+    if (doc.version !== version) {
+      throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
+    }
+    const file = await this.takeFile(input)
+    const old = doc.fileId
+      ? await this.prisma.attachment.findUnique({ where: { id: doc.fileId }, select: { id: true, sha256: true } })
+      : null
+
+    const done = await this.prisma.$transaction(async (tx) => {
+      const attachmentId = await this.saveFile(tx, id, userId, file)
+      const snapshotId = doc.state === 'team' ? await this.publish(tx, id, file.text, userId) : null
+      const r = await tx.doc.updateMany({
+        where: { id, version },
+        data: { body: file.text, fileId: attachmentId, version: version + 1, ...(snapshotId ? { currentSnapshotId: snapshotId } : {}) },
+      })
+      if (r.count === 0) throw new UnprocessableEntityException({ code: 'conflict', message: '다른 사람이 먼저 수정했습니다.' })
+      if (old) await tx.attachment.deleteMany({ where: { id: old.id } })
+      if (doc.state === 'team') {
+        await this.audit.record(docEvent({ id, title: doc.title, currentSnapshotId: snapshotId }, {
+          actorKind: 'human', actorId: userId, action: 'doc.updated',
+          detail: { title: doc.title, version: version + 1, file: file.filename, snapshotId, previousSnapshotId: doc.currentSnapshotId },
+        }), tx)
+      }
+      return { attachmentId, snapshotId }
+    })
+
+    if (old?.sha256) await this.after('앞 파일 정리', id, () => this.store.releaseIfUnused(old.sha256!))
+    if (done.snapshotId) this.indexer.schedule(done.snapshotId, userId)
+    this.digests.schedule(done.attachmentId, userId)
+    return { id, version: version + 1, file: { filename: file.filename, readable: file.readable, partial: file.partial } }
+  }
+
+  /**
+   * `DELETE /api/docs/:id` — 삭제. 작성자가 지운다. **팀 문서는 팀장·관리자도 지운다** — 작성자가 자리에 없어도
+   * 틀린 문서가 팀의 AI 에 계속 실리게 두지 않는다.
    *
    * **첨부도 같이 지운다.** 첨부 행은 문서에 외래 키로 묶여 있지 않아(`Attachment.docId`) 문서만
    * 지우면 행이 남는다 — 아무 화면에서도 안 보이는데 파일은 그대로 자리를 차지한다.
@@ -306,7 +486,12 @@ export class DocService {
    */
   async remove(id: string, userId: string) {
     const doc = await this.visible(id, userId)
-    if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 삭제할 수 있습니다.' })
+    if (doc.authorId !== userId) {
+      const role = (await this.getUserRole(userId))?.role
+      if (doc.state !== 'team' || (role !== 'lead' && role !== 'admin')) {
+        throw new ForbiddenException({ code: 'forbidden', message: '작성자만 삭제할 수 있습니다.' })
+      }
+    }
 
     const files = await this.prisma.$transaction(async (tx) => {
       const rows = await tx.attachment.findMany({ where: { docId: id }, select: { sha256: true } })
@@ -322,355 +507,15 @@ export class DocService {
       return rows.map((r) => r.sha256)
     })
     for (const sha of new Set(files)) {
-      await this.after('첨부 파일 정리', id, () => this.store.releaseIfUnused(sha))
+      if (sha) await this.after('첨부 파일 정리', id, () => this.store.releaseIfUnused(sha))
     }
-    // 검토 중에 지웠으면 승인자들에게 간 요청이 갈 곳 없는 줄로 남는다.
-    await this.after('승인 요청 정리', id, () => this.closeRequests(id))
     return { id }
   }
 
   /**
-   * `POST /api/docs/:id/promote` — 승격 요청.
+   * `GET /api/docs/:id/history` — 이 문서가 **팀에 나간 판들.** 저장할 때마다 한 줄이다.
    *
-   * `personal → review` 와 **`team → review`(수정본)** 둘 다 받는다.
-   *
-   * 예전에는 개인 문서만 받았다. 그래서 팀 문서를 한 번 승인받고 나면 **다시 고칠 수
-   * 없었다** — 본문은 고쳐지고 「승인본과 대조」는 차이를 정확히 보여 주는데, 그 차이를
-   * 승인으로 보낼 길이 없었다. 결과는 조용한 갈라짐이다: 사람이 화면에서 읽는 본문과
-   * AI 가 근거로 읽는 스냅샷이 **서로 다른 채로 영원히 고정된다.**
-   *
-   * 문서 유통망이 이 제품의 축인데 그 축이 한 번 쓰고 굳었다.
-   *
-   * 안 바뀐 것을 다시 올리지는 않는다 — 승인자의 «나를 기다리는 것» 에 아무 차이도
-   * 없는 항목이 쌓이면 그 목록을 안 보게 된다.
-   */
-  async promote(id: string, userId: string, audit?: DocAudit) {
-    const doc = await this.visible(id, userId)
-    if (doc.authorId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '작성자만 요청할 수 있습니다.' })
-    if (doc.state === REVIEW) {
-      throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 검토 중입니다.' })
-    }
-    if (doc.state === 'team' && doc.body === ((await this.currentSnapshot(doc))?.body ?? '')) {
-      throw new UnprocessableEntityException({ code: 'no_change', message: '승인본과 달라진 것이 없습니다.' })
-    }
-
-    /*
-      **본 판 그대로** 검토로 보낸다 — 상태와 판(`version`)을 쓰는 순간에 다시 건다.
-
-      위에서 «달라진 것이 있다» 를 확인한 본문과 검토에 들어가는 본문이 같아야 한다. 그 사이에
-      누가 고쳤으면 판이 달라 여기서 막힌다. 검토에 들어간 뒤로는 본문이 잠긴다(`unlocked`) —
-      그래서 승인되는 본문은 검토가 시작된 순간의 본문이다.
-    */
-    const moved = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.doc.updateMany({ where: { id, state: doc.state, version: doc.version }, data: { state: REVIEW } })
-      if (r.count === 0) return false
-      // 화면에서 누른 것은 사람이, 바깥 도구가 부른 것은 그 토큰의 AI 가 — 같은 행위명이다.
-      // 처음 올리는 개인 문서는 아직 승인본이 없다 — 제목은 남지 않는다(`docEvent`).
-      await this.audit.record(docEvent(doc, audit ?? {
-        actorKind: 'human', actorId: userId, action: 'doc.review_requested',
-        detail: { title: doc.title, from: doc.state, version: doc.version },
-      }), tx)
-      return true
-    })
-    if (!moved) {
-      // 같은 순간 다른 쪽(바깥 도구 · 다른 창)이 먼저 올렸으면 그 말로, 아니면 «남이 고쳤다» 로.
-      if ((await this.stateOf(id)) === REVIEW) {
-        throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 검토 중입니다.' })
-      }
-      return this.lost(id)
-    }
-    const updated = { id, state: REVIEW }
-
-    /**
-     * **승인할 사람에게 알린다.**
-     *
-     * 예전에는 상태만 `review` 로 바꾸고 끝났다. 요청한 사람은 보낸 것 같은데
-     * 받는 사람에게는 온 적이 없었다 — 팀장이 우연히 팀 문서 화면을 열어 「검토 중」
-     * 숫자를 봐야만 알 수 있었다. 팀 문서 유통망이 제품의 축인데 그 입구가 그랬다.
-     *
-     * 지정된 승인자는 없다(누구든 팀장·관리자면 승인한다). 그래서 **전원에게** 넣는다 —
-     * 한 사람을 골라 넣으면 그 사람이 자리에 없을 때 문서가 멈춘다.
-     *
-     * 상태는 이미 바뀌었다 — 알림이 실패해도 요청은 성공으로 돌려준다(`after`).
-     */
-    await this.after('승인자 알림', doc.id, () => this.notifyApprovers(doc.id, doc.title, userId))
-
-    return updated
-  }
-
-  /** 팀장·관리자 전원의 «나를 기다리는 것» 에 넣는다. 요청자 자신은 뺀다. */
-  private async notifyApprovers(docId: string, title: string, requesterId: string): Promise<void> {
-    const approvers = await this.prisma.user.findMany({
-      where: { role: { in: ['lead', 'admin'] }, active: true, id: { not: requesterId } },
-      select: { id: true },
-    })
-    const requester = await this.prisma.user.findUnique({ where: { id: requesterId }, select: { name: true } })
-    await Promise.all(
-      approvers.map((a) =>
-        this.inbox.create({
-          userId: a.id,
-          kind: 'promotion',
-          title: `«${title}» 팀 문서 승인 요청`,
-          // 이름 뒤 조사는 받침을 탄다 — 「박도현가」로 나가면 그 한 줄이 통째로 어설퍼진다.
-          notice: `${requester?.name ?? '누군가'}${josa(requester?.name ?? '누군가', '이/가')} 올렸습니다.`,
-          deepLink: `#/knowledge?doc=${docId}`,
-          refKind: 'doc',
-          refId: docId,
-        }),
-      ),
-    )
-  }
-
-  /** 요청한 사람에게 결과를 돌려준다. 보낸 쪽이 결과를 모르면 요청이 사라진 것과 같다. */
-  private async notifyAuthor(
-    docId: string,
-    title: string,
-    authorId: string,
-    verdict: 'approved' | 'rejected',
-    reason?: string,
-  ): Promise<void> {
-    await this.inbox.create({
-      userId: authorId,
-      kind: 'change',
-      title: verdict === 'approved' ? `«${title}» 팀 문서가 되었습니다` : `«${title}» 반려되었습니다`,
-      notice: verdict === 'rejected' ? reason : '이제 전원의 세션에 흐릅니다.',
-      deepLink: `#/knowledge?doc=${docId}`,
-      refKind: 'doc',
-      refId: docId,
-    })
-  }
-
-  /**
-   * `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행 (review → team)
-   *
-   * `expectedVersion` — 승인하는 사람이 **화면에서 본 판**. 주면 그 판일 때만 승인한다.
-   * 검토 중에는 본문이 잠겨 있지만, 화면을 열어 둔 사이 반려 → 고침 → 다시 요청이 지나가면
-   * 팀장이 본 적 없는 본문이 같은 단추로 굳는다.
-   *
-   * 작성자 자신이 팀장이면 자기 문서를 승인할 수 있다(정한 방침 — 팀장이 한 명인 팀에서 멈추지 않게).
-   */
-  async approve(id: string, approverId: string, approverRole: string, expectedVersion?: number) {
-    const doc = await this.prisma.doc.findUnique({ where: { id } })
-    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-    if (doc.state !== REVIEW) throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 대기 상태만 승인할 수 있습니다.' })
-
-    // 팀장 부재 시 관리자
-    if (approverRole !== 'lead' && approverRole !== 'admin') {
-      throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 승인할 수 있습니다.' })
-    }
-    if (expectedVersion !== undefined && expectedVersion !== doc.version) {
-      throw new UnprocessableEntityException({ code: 'conflict', message: '보고 있던 사이 문서가 바뀌었습니다. 다시 열어 확인해 주세요.' })
-    }
-
-    /*
-      **한 트랜잭션, 먼저 집는 쪽이 이긴다.**
-
-      예전에는 스냅샷 → 절 N개 → 색인 예약 → 문서 갱신을 따로따로 썼다. 두 사람이 동시에 누르면
-      스냅샷이 둘 생겼고, 중간에 실패하면 문서는 검토 중인데 아무도 가리키지 않는 스냅샷이 남았다.
-      이제 «검토 중 · 이 판» 일 때만 문서를 팀 문서로 바꾸고(조건부 쓰기 — 나중 사람은 0행),
-      같은 트랜잭션에서 스냅샷과 절을 쓴다.
-
-      굳히는 본문은 위에서 읽은 그 판의 본문이다 — 검토 중에는 본문이 잠겨 있고(`unlocked`),
-      판까지 같이 걸었으므로 읽은 뒤에 바뀌었으면 여기서 막힌다.
-    */
-    const snapshotId = ulid()
-    const sections = decomposeSections(doc.body)
-    const claimed = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.doc.updateMany({
-        where: { id, state: REVIEW, version: doc.version },
-        data: { state: 'team', currentSnapshotId: snapshotId, version: { increment: 1 } },
-      })
-      if (r.count === 0) return false
-      await tx.docSnapshot.create({
-        data: {
-          id: snapshotId,
-          docId: id,
-          body: doc.body,
-          contentHash: createHash('sha256').update(doc.body).digest('hex'),
-          approvedBy: approverId,
-          approvedAt: new Date(),
-        },
-      })
-      if (sections.length > 0) {
-        await tx.docSection.createMany({
-          data: sections.map((s, i) => ({ id: ulid(), snapshotId, anchor: s.anchor, heading: s.heading, body: s.body, order: i })),
-        })
-      }
-      // 팀 지식이 되는 순간이다(A-8) — 기록이 실패하면 승인본도 생기지 않는다.
-      // 이 트랜잭션에서 승인본이 생기므로 팀 문서로 적는다(제목을 남긴다).
-      await this.audit.record(docEvent({ ...doc, currentSnapshotId: snapshotId }, {
-        actorKind: 'human', actorId: approverId, action: 'doc.approved',
-        detail: { title: doc.title, snapshotId, previousSnapshotId: doc.currentSnapshotId, version: doc.version },
-      }), tx)
-      return true
-    })
-    if (!claimed) {
-      throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 처리된 요청입니다. 다시 열어 확인해 주세요.' })
-    }
-
-    // 승인본 색인(요약·핵심어) — **커밋된 뒤에** 띄운다. 기다리지 않는다(승인 응답을 모델 호출만큼 붙잡지 않게).
-    // 예전에는 문서 갱신보다 먼저 띄워서, 갱신이 실패하면 아무도 가리키지 않는 스냅샷을 읽었다.
-    this.indexer.schedule(snapshotId, approverId)
-
-    await this.after('작성자 알림', id, () => this.notifyAuthor(doc.id, doc.title, doc.authorId, 'approved'))
-    await this.after('승인 요청 정리', id, () => this.closeRequests(id))
-    return { id, state: 'team', currentSnapshotId: snapshotId, version: doc.version + 1 }
-  }
-
-  /** 다른 승인자들의 «나를 기다리는 것» 에서 이 문서의 승인 요청을 걷는다. */
-  private closeRequests(docId: string): Promise<void> {
-    return this.inbox.resolveByRef({ kind: 'promotion', refKind: 'doc', refId: docId })
-  }
-
-  /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
-  /**
-   * `reason` 은 **없이도 들어온다.** 화면이 늘 채워 보내더라도 API 는 그렇지 않다 —
-   * 몸통을 통째로 비워 부르면 `undefined` 가 그대로 온다. 예전에는 그걸 `.trim()` 해서
-   * 500 이 났다. 「사유는 필수」라고 말해야 하는 자리에서 서버가 터진 셈이라,
-   * 부르는 쪽은 무엇이 잘못됐는지 알 수 없었다.
-   */
-  async reject(id: string, rejecterId: string, rejecterRole: string, reason?: string) {
-    const doc = await this.prisma.doc.findUnique({ where: { id } })
-    if (!doc) throw new NotFoundException({ code: 'target_gone', message: '대상이 사라졌습니다.' })
-    if (doc.state !== REVIEW) throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 대기 상태만 반려할 수 있습니다.' })
-    const why = reason?.trim() ?? ''
-    if (!why) throw new UnprocessableEntityException({ code: 'validation_failed', message: '반려 사유는 필수입니다.' })
-    if (rejecterRole !== 'lead' && rejecterRole !== 'admin') {
-      throw new ForbiddenException({ code: 'forbidden', message: '팀장 또는 관리자만 반려할 수 있습니다.' })
-    }
-
-    /**
-     * **반려는 «이번 판» 을 돌려보내는 것이지 문서를 거두는 것이 아니다.**
-     *
-     * 예전에는 무조건 `personal` 로 돌렸다. 처음 올린 문서라면 맞지만, 이미 팀 문서인
-     * 것의 **개정본**을 반려하면 문서 전체가 작성자의 개인 문서로 떨어졌다 — 다른 사람은
-     * 열 수 없게 되고(404), 승인본이 멀쩡히 있는데 아무의 AI 에도 안 실렸다.
-     *
-     * 승인본이 있으면 팀 문서로 돌린다(`outOfReview`). 반려된 수정본은 본문(`body`)에 그대로 남아
-     * 작성자가 고쳐 다시 올리거나 「수정본 버리기」로 버린다.
-     */
-    const next = outOfReview(doc)
-
-    /*
-      **사유를 남긴다.** 화면은 「사유가 이력에 남는다」고 약속한다(시안 Know5).
-      받아 놓고 버리면 그 약속이 거짓이 되고, 작성자는 왜 돌아왔는지 알 수 없다.
-
-      상태 변경과 **같은 트랜잭션**이다(A-7 — 기록 실패 = 행위 실패). 예전에는 맨 끝에 따로
-      적어서, 기록이 실패하면 문서는 이미 돌아갔는데 요청은 500 이고 사유는 어디에도 없었다.
-      «검토 중» 일 때만 바꾼다 — 같은 순간 다른 사람이 승인했으면 이쪽은 0행이다.
-    */
-    const done = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.doc.updateMany({ where: { id, state: REVIEW, version: doc.version }, data: { state: next } })
-      if (r.count === 0) return false
-      await this.audit.record(docEvent(doc, { actorKind: 'human', actorId: rejecterId, action: 'doc.rejected', detail: { reason: why } }), tx)
-      return true
-    })
-    if (!done) {
-      throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 처리된 요청입니다. 다시 열어 확인해 주세요.' })
-    }
-
-    await this.after('작성자 알림', id, () => this.notifyAuthor(doc.id, doc.title, doc.authorId, 'rejected', why))
-    await this.after('승인 요청 정리', id, () => this.closeRequests(id))
-    return { id, state: next }
-  }
-
-  /**
-   * `POST /api/docs/:id/withdraw` — **검토 요청 취소.** 검토를 요청한 사람이 요청을 거둔다.
-   *
-   * 검토 중에는 본문·첨부·수정본 버리기가 잠긴다(`unlocked`). 거둘 길이 없으면 오타 하나를
-   * 고치려 해도 팀장의 승인·반려를 기다려야 했다. 거두면 요청 전 상태로 돌아간다 — 승인본이
-   * 있으면 팀 문서(고친 본문은 그대로 남아 다시 「변경 승인 요청」을 할 수 있다), 없으면 개인 문서.
-   *
-   * 거두는 것은 승격이 아니다(A-6 면역 목록 밖) — 팀 지식은 바뀌지 않는다. 승인본에는 손대지
-   * 않는다(A-8): 바꾸는 것은 문서의 상태 하나다.
-   *
-   * **«요청한 사람» 은 작성자다.** 검토 요청(`promote`)은 작성자만 할 수 있고(화면 · 바깥 도구의
-   * `request_review` 가 같은 `promote` 를 탄다), 작성자는 만든 뒤 바뀌지 않는다. 그래서 따로 적어
-   * 둔 칸 없이 `authorId` 로 판정한다. 바깥 도구(MCP)에는 열지 않는다 — 거두는 것은 화면에서 사람이 한다.
-   *
-   * 거절은 둘 다 422 다(기획서 knowledge §4 K-1) — 검토 중이 아니면, 요청한 사람이 아니면.
-   */
-  async withdraw(id: string, userId: string) {
-    const doc = await this.visible(id, userId)
-    if (doc.state !== REVIEW) {
-      throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 중인 문서가 아닙니다.' })
-    }
-    if (doc.authorId !== userId) {
-      throw new ForbiddenException({ code: 'forbidden', message: '검토를 요청한 사람만 취소할 수 있습니다.' })
-    }
-
-    const next = outOfReview(doc)
-
-    /*
-      «검토 중 · 이 판» 일 때만 되돌린다 — 반려와 같은 조건부 쓰기다. 같은 순간 팀장이 승인·반려했으면
-      이쪽은 0행이다. 판까지 거는 이유: 그사이 승인 → 고침 → 다시 요청이 지나가면 상태는 다시 «검토 중»
-      인데 승인본이 생겨 있다 — 위에서 읽은 대로 개인 문서로 돌리면 팀 문서가 사라진다.
-
-      기록은 같은 트랜잭션이다(A-7 — 기록 실패 = 행위 실패).
-    */
-    const done = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.doc.updateMany({ where: { id, state: REVIEW, version: doc.version }, data: { state: next } })
-      if (r.count === 0) return false
-      await this.audit.record(docEvent(doc, {
-        actorKind: 'human', actorId: userId, action: 'doc.review_withdrawn',
-        detail: { title: doc.title, to: next, version: doc.version },
-      }), tx)
-      return true
-    })
-    if (!done) {
-      if ((await this.stateOf(id)) !== REVIEW) {
-        throw new UnprocessableEntityException({ code: 'invalid_state', message: '검토 중인 문서가 아닙니다.' })
-      }
-      throw new UnprocessableEntityException({ code: 'invalid_state', message: '이미 처리된 요청입니다. 다시 열어 확인해 주세요.' })
-    }
-
-    // 승인자들의 «나를 기다리는 것» 에서 이 요청을 걷는다 — 걷힌 줄마다 스트림이 나가 배지가 그 자리에서 준다.
-    await this.after('승인 요청 정리', id, () => this.closeRequests(id))
-    return { id, state: next }
-  }
-
-  /** `GET /api/docs/:id/diff` — 수정본 vs 현재 스냅샷 대조 */
-  async diff(id: string, userId?: string) {
-    const doc = await this.visible(id, userId)
-    const current = await this.currentSnapshot(doc)
-
-    const approvedBody = current?.body ?? ''
-    const draftBody = doc.body
-
-    if (approvedBody === draftBody) {
-      return { changed: false, message: '변경 사항이 없습니다.' }
-    }
-
-    // 줄 단위 diff
-    const approvedLines = approvedBody.split('\n')
-    const draftLines = draftBody.split('\n')
-    const changes: Array<{ kind: 'added' | 'removed' | 'unchanged'; line: string; lineNo: number }> = []
-
-    const maxLines = Math.max(approvedLines.length, draftLines.length)
-    for (let i = 0; i < maxLines; i++) {
-      const a = approvedLines[i]
-      const d = draftLines[i]
-      if (a === d) {
-        if (a !== undefined) changes.push({ kind: 'unchanged', line: a, lineNo: i + 1 })
-      } else {
-        if (a !== undefined) changes.push({ kind: 'removed', line: a, lineNo: i + 1 })
-        if (d !== undefined) changes.push({ kind: 'added', line: d, lineNo: i + 1 })
-      }
-    }
-
-    return {
-      changed: true,
-      approvedAt: current?.approvedAt ?? null,
-      addedLines: changes.filter((c) => c.kind === 'added').length,
-      removedLines: changes.filter((c) => c.kind === 'removed').length,
-      changes: changes.filter((c) => c.kind !== 'unchanged'),
-    }
-  }
-
-  /**
-   * `GET /api/docs/:id/history` — 스냅샷과 반려를 **한 줄로 엮은** 이력.
-   *
-   * 승인만 보여 주면 「왜 아직 팀 문서가 아닌지」를 알 수 없다(시안 Know5).
+   * 승인이 있던 때의 기록(승인 · 반려)도 그대로 보인다 — 옛 문서가 왜 그 모습인지는 지워지지 않는다.
    */
   async history(id: string, userId?: string) {
     await this.visible(id, userId)
@@ -681,21 +526,21 @@ export class DocService {
         select: { id: true, approvedBy: true, approvedAt: true },
       }),
       this.prisma.auditEvent.findMany({
-        where: { targetKind: 'doc', targetId: id },
+        where: { targetKind: 'doc', targetId: id, action: 'doc.rejected' },
         orderBy: { createdAt: 'desc' },
-        select: { id: true, action: true, actorId: true, createdAt: true, detail: true },
+        select: { id: true, actorId: true, createdAt: true, detail: true },
       }),
     ])
 
     const rows = [
-      ...snaps.map((s) => ({
-        at: s.approvedAt.toISOString(),
-        kind: 'approved' as const,
-        actorId: s.approvedBy,
-        snapshotId: s.id,
+      ...snaps.map((snap) => ({
+        at: snap.approvedAt.toISOString(),
+        kind: 'published' as const,
+        actorId: snap.approvedBy,
+        snapshotId: snap.id,
         reason: null as string | null,
       })),
-      ...events.filter((e) => e.action === 'doc.rejected').map((e) => ({
+      ...events.map((e) => ({
         at: e.createdAt.toISOString(),
         kind: 'rejected' as const,
         actorId: e.actorId,
@@ -703,27 +548,8 @@ export class DocService {
         reason: (e.detail as { reason?: string } | null)?.reason ?? null,
       })),
     ]
-    rows.sort((a, b) => (a.at < b.at ? 1 : -1))
+    rows.sort((x, y) => (x.at < y.at ? 1 : -1))
     return rows
-  }
-
-  /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
-  async snapshots(id: string, userId?: string) {
-    await this.visible(id, userId)
-    return this.prisma.docSnapshot.findMany({
-      where: { docId: id },
-      orderBy: { approvedAt: 'desc' },
-      select: {
-        id: true,
-        contentHash: true,
-        approvedBy: true,
-        approvedAt: true,
-        sections: {
-          orderBy: { order: 'asc' },
-          select: { anchor: true, heading: true, order: true },
-        },
-      },
-    })
   }
 
   /**
@@ -747,12 +573,7 @@ export class DocService {
     }
   }
 
-  /** 문서 상태만 — 수신함이 «아직 처리할 것이 남았나» 를 볼 때 쓴다. 없으면 `null`. */
-  async stateOf(id: string): Promise<string | null> {
-    return (await this.prisma.doc.findUnique({ where: { id }, select: { state: true } }))?.state ?? null
-  }
-
-  /** 사용자 역할 조회 — 승인·반려 권한 확인용 */
+  /** 사용자 역할 조회 — 팀 문서를 지울 수 있는지 볼 때 쓴다 */
   async getUserRole(userId: string) {
     return this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } })
   }
@@ -760,32 +581,21 @@ export class DocService {
   // ===== P8: 팀 문서 추가 =====
 
   /**
-   * `POST /api/docs/:id/attachments` — 문서 첨부.
+   * `POST /api/docs/:id/attachments` — 문서에 **딸린 파일**을 붙인다.
    *
-   * 첨부는 여전히 **본문이 아니다**(시안 Know2). 승인한 적 없는 내용이 문서 본문인 척
-   * 세션에 흘러들면 안 되기 때문이다. 바뀐 것은 「그래서 AI 는 아무것도 모른다」 쪽이다.
-   *
-   * 화면에는 「AI 는 읽지 않습니다」라고 적혀 있었다. 그 문장 때문에 사람이 기획서를
-   * 붙여 놓고 「이거 보고 정리해 줘」라고 하면 **아무 일도 일어나지 않았다.** 파일은 여기
-   * 있는데 AI 만 못 보는 상태다.
-   *
-   * 그래서 시점을 나눈다: 붙일 때 한 번 읽어 **요약**을 적어 두고(`schedule`), 맥락에는
-   * 그 요약이 「첨부 요약 — 승인본이 아님」으로 실린다. 원문은 모델이 「요약만으로는
-   * 모르겠다」고 말한 턴에서만 실린다. 본문과 첨부의 구분은 그대로 살아 있다.
-   *
-   * 내용은 **파일 보관소**로 나간다. 예전에는 여기만 DB 안에 바이트를 넣고 있었다 —
-   * 「첨부를 DB 밖으로」(T6)가 이슈 첨부에만 적용돼 있었던 것이다.
+   * 문서 자체가 되는 파일은 올릴 때 정한다(`create` · `replaceFile`). 여기는 그 문서에 곁들이는 자료다 —
+   * 본문이 되지 않고, 붙일 때 한 번 읽어 **요약**을 적어 둔다(`schedule`). AI 는 그 요약을 읽고,
+   * 원문은 「요약만으로는 모르겠다」고 말한 턴에서만 펼친다.
    */
-  async addAttachment(id: string, userId: string, file: { filename: string; mimeType?: string; contentBase64: string }) {
-    // 남의 개인 문서에는 못 붙이고, 검토 중에는 잠근다 — 붙이는 순간 요약이 AI 맥락에 실린다.
-    const doc = await this.visible(id, userId)
-    this.unlocked(doc)
+  async addAttachment(id: string, userId: string, file: DocFileInput) {
+    // 남의 개인 문서에는 못 붙인다 — 붙이는 순간 요약이 AI 맥락에 실린다.
+    await this.visible(id, userId)
 
     const data = Buffer.from(file.contentBase64 ?? '', 'base64')
     if (data.length === 0) {
       throw new UnprocessableEntityException({ code: 'validation_failed', message: '빈 파일은 올릴 수 없습니다.' })
     }
-    if (data.length > 10 * 1024 * 1024) {
+    if (data.length > FILE_MAX_BYTES) {
       throw new UnprocessableEntityException({ code: 'validation_failed', message: '첨부는 한 건에 10MB 까지입니다.' })
     }
 
@@ -807,11 +617,14 @@ export class DocService {
     return a
   }
 
-  /** `GET /api/docs/:id/attachments` — 요약을 함께 준다(화면이 「AI 가 무엇으로 알고 있나」를 보여 준다). */
+  /**
+   * `GET /api/docs/:id/attachments` — 딸린 파일. 요약을 함께 준다(화면이 「AI 가 무엇으로 알고 있나」를 보여 준다).
+   * **문서 자체인 파일은 뺀다** — 그건 상세의 `file` 로 간다. 두 자리에 같은 파일이 서지 않게.
+   */
   async listAttachments(id: string, userId?: string) {
-    await this.visible(id, userId)
+    const doc = await this.visible(id, userId)
     return this.prisma.attachment.findMany({
-      where: { docId: id },
+      where: { docId: id, ...(doc.fileId ? { id: { not: doc.fileId } } : {}) },
       orderBy: { createdAt: 'asc' },
       select: {
         id: true, filename: true, mimeType: true, bytes: true, createdAt: true,
@@ -819,35 +632,10 @@ export class DocService {
       },
     })
   }
+}
 
-  /**
-   * `DELETE /api/docs/:id/revision` — 수정본 버리기 (원본만 남음)
-   *
-   * 고치기와 같은 규칙이다 — 볼 수 있는 사람이면 누구나(팀 문서는 팀이 고친다), 단 검토 중에는
-   * 잠긴다. 검토 중에 버리면 팀장이 보고 있던 본문이 승인 직전에 승인본으로 되돌아간다.
-   */
-  async discardRevision(id: string, userId: string) {
-    const doc = await this.visible(id, userId)
-    this.unlocked(doc)
-
-    // 현재 스냅샷의 body로 되돌림 — 수정본 버리기
-    const snapshot = await this.currentSnapshot(doc)
-    if (!snapshot) return { id, message: '되돌릴 스냅샷이 없습니다.' }
-
-    // 승인 전 본문은 이력이 없다 — 버리면 되돌릴 수 없으므로 같은 트랜잭션에 누가 버렸는지 남긴다.
-    const done = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.doc.updateMany({
-        where: { id, version: doc.version, state: { not: REVIEW } },
-        data: { body: snapshot.body, version: { increment: 1 } },
-      })
-      if (r.count === 0) return false
-      await this.audit.record(docEvent(doc, {
-        actorKind: 'human', actorId: userId, action: 'doc.revision_discarded',
-        detail: { title: doc.title, version: doc.version, snapshotId: snapshot.id },
-      }), tx)
-      return true
-    })
-    if (!done) return this.lost(id)
-    return { id, version: doc.version + 1 }
-  }
+/** 파일 이름에서 제목 — 확장자를 뗀다. `.env` 처럼 이름이 곧 확장자인 것은 그대로 둔다. */
+function titleFromFilename(filename: string): string {
+  const base = filename.replace(/^.*[\\/]/, '')
+  return base.replace(/(?<=.)\.[^.]+$/, '').trim() || base
 }

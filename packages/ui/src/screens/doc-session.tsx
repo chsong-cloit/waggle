@@ -842,7 +842,7 @@ function ArtifactBlock({
           <a href={`#/knowledge?doc=${savedDocId}`} className="text-accent-on-surface underline-offset-2 hover:underline">문서 열기</a>
         </p>
       )}
-      <p className="m-0 mt-1 text-label text-ink-secondary">팀 문서가 되려면 팀장 승인이 필요합니다.</p>
+      <p className="m-0 mt-1 text-label text-ink-secondary">팀 문서로 올리려면 문서를 열어 «팀 문서로 올리기» 를 누르세요.</p>
     </section>
   )
 }

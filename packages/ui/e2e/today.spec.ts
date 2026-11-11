@@ -1,26 +1,24 @@
+import { WAITING_KIND_LABEL } from '@waggle/contracts'
 import type { Page } from '@playwright/test'
-import { expectSurface, gotoSurface, openFromRail, publishTeamDoc, waitForApi } from './fixtures.ts'
+import { expectSurface, gotoSurface, openFromRail, waitForApi } from './fixtures.ts'
 import {
   test,
   expect,
   expectBothThemesRender,
   failWith,
-  focusIsLost,
   goOffline,
   patchIssue,
   patchJson,
   sectionByHeading,
   localDay,
   statusName,
-  tabUntil,
   testTimeZone,
-  type Account,
 } from './helpers/g1.ts'
 
 /**
  * `today` — 홈. 기획서 `docs-v2/06-screens/today.md`, 화면 `src/screens/today.tsx`.
  *
- * 공유 계정의 홈은 남의 시험이 넣는 승인 요청·이슈로 늘 바뀐다. 그래서 «빈 상태»와 «내 이슈»는
+ * 공유 계정의 홈은 남의 시험이 넣는 이슈·일정으로 늘 바뀐다. 그래서 «빈 상태»와 «내 이슈»는
  * 이 시험만의 새 계정(`account`)으로 보고, 팀 전체가 같이 보는 것(오늘 일정·진행 중 스프린트·
  * 섹션 오류·AI 미연결·오프라인)은 그 페이지의 `/api/home`·`/api/me` 응답만 바꿔 끼워 본다.
  *
@@ -28,10 +26,7 @@ import {
  *  §2 도달(레일 · 단축키)                  → 「레일 «홈» 으로 들어온다…」
  *  §3 레이아웃 · §9-3 섹션 순서(R-132 로 고침) → 「기본 차례는 … 이고 «나를 기다리는 것» 이 맨 위다…」 · 「순서 바꾸기 — …」
  *  §9-1 로그인하면 홈                       → entry.spec.ts 「맞는 비밀번호로 들어가면 … 홈에 닿는다」(중복하지 않음)
- *  §9-2 · §9-6 · §9-8 · §9-8-1 · §4-1·2·4  → 「승인 요청은 … «처리했습니다» — 문서는 실제로 팀 문서가 된다」
- *  §9-9 · §4-3 · §7 반려 사유               → 「반려는 사유 없이 보낼 수 없고…」 · 「사유 없이 «반려» 를 누르면 … «반려 사유를 적어야 합니다.»」
- *  §9-8-2 · §9-10 결과 알림은 «→» 만        → 「결과 알림(«팀 문서가 되었습니다»)에는 승인·반려가 없고…」
- *  §9-10 · §2 이탈 처리 지점                → 「승인 요청 줄을 누르면 목록이 아니라 그 문서로 간다」
+ *  §9-8-2 · §9-10 · §2 이탈 처리 지점        → 「알림 줄에는 승인·반려가 없고 «→» 와 줄 제목이 그 문서(처리 지점)로 데려다준다」(홈 응답만 채운다)
  *  §9-4 · §5 내 이슈 빈 상태                → 「맡은 이슈가 없으면 …」
  *  §9-5 · §5 전부 빈 상태                   → 「세 섹션이 다 비면 …」 · 「전부 빈 상태의 … «이슈 목록» 링크」
  *  §4-6 · R-77 내 이슈 행                   → 「내게 맡긴 이슈가 키·제목·상태·에픽·마감과 함께 뜨고…」
@@ -42,15 +37,18 @@ import {
  *  §4-11 · R-10 스프린트 요약(«보드로» 로 고침) → 「진행 중 스프린트가 있으면 …」 · 「… «보드로» 다 — 버린 말 «판으로» 가 아니다」
  *  §5 스프린트 없음(권한 있는 사람만 링크)  → 「세 섹션이 다 비면 …」(같이 본다) · 「진행 중인 스프린트가 없으면 … «스프린트 시작»」
  *  §5 오류 · §9-12 섹션 독립                → 「한 섹션이 실패해도 나머지는 그려지고…」 · 「홈 응답이 통째로 실패해도 …」
- *  §5 · §7 저하(오프라인)                   → 「연결이 끊기면 마지막으로 받은 내용을 그대로 두고…」 · 「오프라인 안내는 …」
+ *  §5 · §7 저하(오프라인)                   → 「연결이 끊기면 마지막으로 받은 내용을 그대로 두고 «오프라인» 을 알린다」 · 「오프라인 안내는 …」
  *  §4-13 · §5 · §9-14 AI 미연결             → 「AI 미연결이면 배너만 뜨고…」 · 「AI 미연결 배너는 «나머지 기능은 …»」
- *  §9-13 · §8 키보드                        → 「마우스 없이 Tab · Enter 로 승인 요청을 처리한다」 · 「키보드로 «승인» 한 뒤 포커스가…」
  *  SURFACES §3.2 대시보드 위젯 구성(R-132)  → 「순서 바꾸기 — …」
- *  SURFACES §3.2 «이 팀 문서 N건» 카드(R-11) → 「승인된 팀 문서 수 카드는 …」
- *  §7 남이 먼저 처리한 요청(already_settled) → 「이미 남이 처리한 요청을 승인하면 …」 · 서버 E2E ⑰
+ *  SURFACES §3.2 «이 팀 문서 N건» 카드(R-11) → 「팀 문서 수 카드는 …」
  *  라이트/다크                              → 「라이트·다크 둘 다에서 홈이 그려진다」
  *
  * ── 자동화하지 않은 것 ────────────────────────────────────────────────
+ *  §4-1~4 · §9-2·6·8·8-1·9·13 · §7 인라인 승인·반려 — **문서 승인 절차가 없어졌다(2026-11).** 문서는 올릴 때 개인 문서 / 팀 문서를
+ *    고르고, 서버는 승인 요청(`promotion`)도 결과 알림(«팀 문서가 되었습니다» · «반려되었습니다»)도 더는 만들지 않는다
+ *    (`InboxService.create` 를 부르는 곳이 없다). 그 줄에 기대던 시험 — 승인 · 반려 사유 · 사유 문구 · 키보드 승인 · 처리 뒤 포커스 ·
+ *    이미 처리된 요청 · 오프라인에서 단추 잠금 — 은 지웠다. 화면의 «승인» · «반려» 자리(`today.tsx` 의 `inlineApprovable`)는
+ *    남아 있지만 그 줄을 세울 길이 없다. 줄이 그려지는 모양만 홈 응답을 채워 본다(「알림 줄에는 …」).
  *  §4-5 · §9-7 되묻기 고지 — 서버에 `question` 항목을 만드는 코드가 없다(`home.service.ts` getWaiting 주석).
  *  §4-10 일정의 스프린트 이벤트(계획·회고) → 보드·흐름 — 홈의 일정은 `calendarEvent` 만 싣는다(서버가 스프린트 일정을 안 준다).
  *  §4-12 상단 대기 건수 배지 → 홈 — 상단(셸)의 일이라 이 표면 시험에서 다루지 않는다.
@@ -86,13 +84,6 @@ function waitingRow(page: Page, title: string) {
 async function columnOrder(page: Page): Promise<string[]> {
   const names = await page.getByRole('heading', { level: 2 }).allTextContents()
   return names.filter((n) => ['나를 기다리는 것', '내 이슈', '오늘 일정'].includes(n))
-}
-
-/** 팀원이 쓰고 검토를 요청한 문서 — 팀장·관리자의 «나를 기다리는 것»에 «승인 요청» 으로 들어간다. */
-async function requestReviewDoc(author: Account, title: string) {
-  const doc = await author.api.createDoc({ title, content: `# ${title}\n\n홈 시험 재료입니다.` })
-  await author.api.requestReview(doc.id)
-  return doc
 }
 
 test.describe('홈 — 들어오기와 골격', () => {
@@ -226,181 +217,38 @@ test.describe('홈 — 내 이슈', () => {
 })
 
 test.describe('홈 — 나를 기다리는 것', () => {
-  test('승인 요청은 «승인 요청» 배지·올린 사람과 함께 서고, «승인» 하면 그 자리에서 «처리했습니다» — 문서는 실제로 팀 문서가 된다 (§4-1·2·4 · §9-2·6·8·8-1)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 승인 ${tag}`)
+  /*
+   * 문서 승인 절차가 없어져 서버는 «나를 기다리는 것» 에 줄을 넣지 않는다(머리 주석 「자동화하지 않은 것」).
+   * 줄이 어떻게 그려지는지만 본다 — 이 페이지의 홈 응답에 알림 한 줄을 채운다. 가리키는 문서는 실제 팀 문서다.
+   */
+  test('알림 줄에는 승인·반려가 없고 «→» 와 줄 제목이 그 문서(처리 지점)로 데려다준다 (§9-8-2 · §9-10 · §2 이탈)', async ({ account, pageAs, tag }) => {
+    const me = await account('member')
+    // 「전체 공통」 팀 문서는 남의 AI 맥락에 실린다 — 개인 문서로 둔다(작성자 본인이 연다).
+    const doc = await me.api.createDoc({ title: `홈 알림 ${tag}`, content: `# 알림 ${tag}\n\n본문` })
+    const title = `«${doc.title}» 를 확인하세요`
+    const notice = `홈 시험이 채운 알림입니다 ${tag}`
 
-    const page = await pageAs(lead.session)
+    const page = await pageAs(me.session)
+    await patchJson(page, '/api/home', (b) => ({
+      ...b,
+      waiting: [{
+        id: `g1-${tag}`, kind: 'change', title, notice, deepLink: `#/knowledge?doc=${doc.id}`,
+        inlineApprovable: false, createdAt: new Date().toISOString(),
+      }],
+    }))
     await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)
-    await expect(row).toContainText('승인 요청')
-    await expect(row).toContainText('올렸습니다.')
-
-    // 처리 전까지는 다시 열어도 그 자리에 남는다(§9-6).
-    await page.reload()
-    await expect(row).toBeVisible()
-
-    const approved = waitForApi(page, 'POST', /^\/api\/inbox\/[^/]+\/approve$/)
-    await row.getByRole('button', { name: '승인', exact: true }).click()
-    expect((await approved).ok()).toBe(true)
-    await expect(row).toContainText('처리했습니다')
-    await expect(row.getByRole('button', { name: '승인', exact: true })).toHaveCount(0)
-
-    // 줄만 바뀐 것이 아니다 — 대상이 실제로 팀 문서가 됐다(§9-8-1).
-    await expect.poll(async () => (await author.api.getDoc(doc.id)).state).toBe('team')
-
-    await page.reload()
-    await expect(homeHeading(page)).toBeVisible()
-    await expect(waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)).toHaveCount(0)
-  })
-
-  test('반려는 사유 없이 보낼 수 없고, 사유를 적어 반려하면 작성자의 홈에 그 사유가 «변경 확인» 으로 간다 (§4-3 · §9-9)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 반려 ${tag}`)
-    const reason = `근거 절이 비었습니다 ${tag}`
-
-    const page = await pageAs(lead.session)
-    await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)
-    await row.getByRole('button', { name: '반려', exact: true }).click()
-
-    const input = row.getByLabel('반려 사유', { exact: true })
-    await expect(input).toBeFocused()
-    const sent: string[] = []
-    page.on('request', (r) => { if (/\/api\/inbox\/[^/]+\/reject$/.test(new URL(r.url()).pathname)) sent.push(r.url()) })
-    await row.getByRole('button', { name: '반려', exact: true }).click()
-    await expect(input).toHaveAttribute('aria-invalid', 'true')
-    expect(sent, '사유 없이 반려 요청이 나갔습니다').toHaveLength(0)
-
-    await input.fill(reason)
-    const rejected = waitForApi(page, 'POST', /^\/api\/inbox\/[^/]+\/reject$/)
-    await row.getByRole('button', { name: '반려', exact: true }).click()
-    expect((await rejected).ok()).toBe(true)
-    await expect(row).toContainText('처리했습니다')
-    await expect.poll(async () => (await author.api.getDoc(doc.id)).state).not.toBe('review')
-
-    // 사유는 작성자에게 간다 — 작성자의 홈에 «반려되었습니다» + 사유.
-    const mine = await pageAs(author.session)
-    await gotoSurface(mine, 'today')
-    const notice = waitingRow(mine, `«${doc.title}» 반려되었습니다`)
-    await expect(notice).toContainText('변경 확인')
-    await expect(notice).toContainText(reason)
-  })
-
-  /* 기획서 §7 「반려 사유 필수 — 반려 사유를 적어야 합니다.」 */
-  test('사유 없이 «반려» 를 누르면 기획서 문구 «반려 사유를 적어야 합니다.» 가 뜬다 (§7)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 반려 문구 ${tag}`)
-
-    const page = await pageAs(lead.session)
-    await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)
-    await row.getByRole('button', { name: '반려', exact: true }).click()
-    await row.getByRole('button', { name: '반려', exact: true }).click()
-    await expect(row).toContainText('반려 사유를 적어야 합니다.')
-  })
-
-  test('결과 알림(«팀 문서가 되었습니다»)에는 승인·반려가 없고 «→» 로 그 문서에 데려다준다 (§9-8-2 · §9-10)', async ({ account, pageAs, api, tag }) => {
-    const author = await account('member')
-    const doc = await publishTeamDoc(author.api, api.lead, { title: `홈 결과 알림 ${tag}`, content: `# 결과 ${tag}\n\n본문` })
-
-    const page = await pageAs(author.session)
-    await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서가 되었습니다`)
-    await expect(row).toContainText('변경 확인')
-    await expect(row).toContainText('이제 전원의 세션에 흐릅니다.')
+    const row = waitingRow(page, title)
+    await expect(row).toContainText(WAITING_KIND_LABEL.change)
+    await expect(row).toContainText(notice)
+    // 그 자리에서 처리할 것이 아니다 — 단추 없이 «→» 만.
     await expect(row.getByRole('button', { name: '승인', exact: true })).toHaveCount(0)
     await expect(row.getByRole('button', { name: '반려', exact: true })).toHaveCount(0)
+    await expect(row.getByRole('link', { name: '처리 지점으로 이동', exact: true })).toHaveAttribute('href', `#/knowledge?doc=${doc.id}`)
 
-    await row.getByRole('link', { name: '처리 지점으로 이동', exact: true }).click()
+    // 줄 제목을 눌러도 목록이 아니라 그 문서로 간다.
+    await row.getByRole('link', { name: new RegExp(escapeRe(title)) }).click()
     await expect(page).toHaveURL(new RegExp(`#/knowledge\\?doc=${doc.id}$`))
-    await expect(page.getByRole('heading', { level: 1, name: doc.title, exact: true })).toBeVisible()
-  })
-
-  test('승인 요청 줄을 누르면 목록이 아니라 그 문서(처리 지점)로 간다 (§2 이탈 · §9-10)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 딥링크 ${tag}`)
-
-    const page = await pageAs(lead.session)
-    await gotoSurface(page, 'today')
-    await sectionByHeading(page, '나를 기다리는 것')
-      .getByRole('link', { name: new RegExp(escapeRe(`«${doc.title}» 팀 문서 승인 요청`)) })
-      .click()
-    await expect(page).toHaveURL(new RegExp(`#/knowledge\\?doc=${doc.id}$`))
-    await expect(page.getByRole('heading', { level: 1, name: doc.title, exact: true })).toBeVisible()
-  })
-
-  test('마우스 없이 Tab · Enter 로 승인 요청을 처리한다 (§9-13 · R-82)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 키보드 ${tag}`)
-
-    const page = await pageAs(lead.session)
-    await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)
-    const approve = row.getByRole('button', { name: '승인', exact: true })
-    await expect(approve).toBeVisible()
-
-    await tabUntil(page, approve)
-    await page.keyboard.press('Enter')
-    await expect(row).toContainText('처리했습니다')
-    await expect.poll(async () => (await author.api.getDoc(doc.id)).state).toBe('team')
-  })
-
-  /*
-   * 기획서 §8 「인라인 처리 — 처리 후 포커스가 사라지지 않는다 (다음 항목으로)」.
-   * 처리하면 단추 자리가 «처리했습니다.» 글로 바뀐다 — 포커스는 다음 처리 안 한 줄로, 없으면 그 결과 글로 간다.
-   * 처리한 줄은 스트림 알림으로 다시 받아도 제자리에 남는다(그래야 포커스도 남는다).
-   */
-  test('키보드로 «승인» 한 뒤 포커스가 사라지지 않는다 — «나를 기다리는 것» 안에 남는다 (§8 인라인 처리)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 포커스 ${tag}`)
-
-    const page = await pageAs(lead.session)
-    await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)
-    const approve = row.getByRole('button', { name: '승인', exact: true })
-    await tabUntil(page, approve)
-    await page.keyboard.press('Enter')
-    await expect(row).toContainText('처리했습니다')
-    expect(await focusIsLost(page), '처리 뒤 포커스가 문서 몸통으로 떨어졌습니다').toBe(false)
-    const waiting = sectionByHeading(page, '나를 기다리는 것')
-    expect(await waiting.evaluate((el) => el.contains(document.activeElement)), '포커스가 «나를 기다리는 것» 밖으로 갔습니다').toBe(true)
-    // 다시 받아도(서버가 줄을 닫고 스트림으로 알린다) 처리한 줄은 제자리에 남는다.
-    await expect(row).toContainText('처리했습니다')
-  })
-
-  /*
-   * 서버는 남이 먼저 처리한 요청을 422 `already_settled` + 사유 «이미 처리된 요청입니다. 목록에서 정리했습니다.» 로 답한다
-   * (`inbox.service.ts` close · contracts `ErrorCode`). 화면은 서버 사유(`detail`)를 그 줄의 결과 자리에 적고 단추를 거둔다.
-   * 이벤트 스트림을 막아 «아직 남이 처리한 줄 모르는» 화면을 만든다(알림이 늦게 오는 경우와 같다).
-   */
-  test('이미 남이 처리한 요청을 승인하면 «이미 처리된 요청입니다» 라고 말한다 — «알 수 없는 오류» 가 아니다 (§7)', async ({ account, pageAs, api, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const doc = await requestReviewDoc(author, `홈 이미 처리 ${tag}`)
-
-    const page = await pageAs(lead.session)
-    await page.route((u) => u.pathname === '/api/stream', (r) => r.abort('connectionrefused').catch(() => undefined))
-    await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${doc.title}» 팀 문서 승인 요청`)
-    await expect(row).toBeVisible()
-
-    await api.admin.approveDoc(doc.id)
-    const answered = waitForApi(page, 'POST', /^\/api\/inbox\/[^/]+\/approve$/)
-    await row.getByRole('button', { name: '승인', exact: true }).click()
-    const res = await answered
-    expect(res.status()).toBe(422)
-    expect((await res.json()).code).toBe('already_settled')
-    await expect(row).toContainText('이미 처리된 요청입니다. 목록에서 정리했습니다.')
-    await expect(row).not.toContainText('알 수 없는 오류')
-    // 서버가 줄을 닫았다 — 다시 누를 단추가 남지 않는다.
-    await expect(row.getByRole('button', { name: '승인', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: doc.title, exact: true })).toBeVisible()
   })
 })
 
@@ -484,14 +332,16 @@ test.describe('홈 — 오늘 일정과 스프린트', () => {
     await expect(sprint.getByRole('link', { name: '판으로', exact: true })).toHaveCount(0)
   })
 
-  test('승인된 팀 문서 수 카드는 «팀 문서» 로 데려간다 — 내 AI 에 이미 실린 것 (SURFACES §3.2 · R-11)', async ({ account, pageAs }) => {
+  test('팀 문서 수 카드는 «팀 문서 N건» 이고 «팀 문서» 로 데려간다 — 내 AI 에 이미 실린 것 (SURFACES §3.2 · R-11)', async ({ account, pageAs }) => {
     const me = await account('member')
     const page = await pageAs(me.session)
     await patchJson(page, '/api/home', (b) => ({ ...b, teamDocs: { count: 7 } }))
     await gotoSurface(page, 'today')
 
-    const card = page.getByRole('link', { name: /^승인된 팀 문서 7건/ })
+    const card = page.getByRole('link', { name: /^팀 문서 7건/ })
     await expect(card).toContainText('내 AI 세션에 이미 실려 있습니다.')
+    // 승인 절차가 없어졌다 — 「승인된 팀 문서」 라고 하지 않는다.
+    await expect(page.getByRole('link', { name: /^승인된 팀 문서/ })).toHaveCount(0)
     await card.click()
     await expectSurface(page, 'knowledge')
   })
@@ -522,24 +372,32 @@ test.describe('홈 — 오류 · 저하 · AI 미연결', () => {
     await expect(mine).toContainText('지금 맡은 이슈가 없습니다.')
   })
 
-  test('연결이 끊기면 마지막으로 받은 내용을 그대로 두고 «오프라인» 을 알리며 인라인 승인·반려를 막는다 (§5 저하)', async ({ account, pageAs, tag }) => {
-    const author = await account('member')
-    const lead = await account('lead')
-    const first = await requestReviewDoc(author, `홈 오프라인 ${tag}`)
+  /*
+   * 예전에는 새 승인 요청이 들어와 화면이 다시 받으려다 끊기는 길로 봤다. 승인 요청이 없어져, 실패한 섹션의
+   * «다시 시도» 로 같은 다시 받기(`today.tsx` load)를 밟는다 — 이미 받은 «내 이슈» 줄이 지워지지 않아야 한다.
+   */
+  test('연결이 끊기면 마지막으로 받은 내용을 그대로 두고 «오프라인» 을 알린다 (§5 저하)', async ({ account, pageAs, api, tag }) => {
+    const me = await account('member')
+    const issue = await api.lead.createIssue({ type: 'task', title: `홈 오프라인 ${tag}`, assigneeId: me.id })
 
-    const page = await pageAs(lead.session)
+    const page = await pageAs(me.session)
+    await patchJson(page, '/api/home', (b) => ({
+      ...b,
+      schedule: null,
+      errors: [{ section: 'schedule', code: 'unreachable', message: '오늘 일정을 불러오지 못했습니다.' }],
+    }))
     await gotoSurface(page, 'today')
-    const row = waitingRow(page, `«${first.title}» 팀 문서 승인 요청`)
-    await expect(row.getByRole('button', { name: '승인', exact: true })).toBeEnabled()
+    const row = sectionByHeading(page, '내 이슈').getByRole('row', { name: new RegExp(escapeRe(issue.title)) })
+    await expect(row).toBeVisible()
+    const schedule = sectionByHeading(page, '오늘 일정')
+    await expect(schedule).toContainText('불러오지 못했습니다.')
 
-    // 이제부터 홈을 못 받는다. 새 요청이 들어오면(스트림 알림) 화면이 다시 받으려다 끊긴다.
+    // 이제부터 홈을 못 받는다 — 다시 받으려다 끊긴다(나중에 건 길이 먼저 잡는다).
     await goOffline(page, '/api/home')
-    await requestReviewDoc(author, `홈 오프라인 둘째 ${tag}`)
+    await schedule.getByRole('button', { name: '다시 시도', exact: true }).click()
 
     await expect(page.getByText(/^오프라인 — 마지막으로 받은 내용입니다\./)).toBeVisible()
     await expect(row).toBeVisible()
-    await expect(row.getByRole('button', { name: '승인', exact: true })).toBeDisabled()
-    await expect(row.getByRole('button', { name: '반려', exact: true })).toBeDisabled()
   })
 
   /* 기획서 §5·§7 오프라인 「… 마지막으로 받은 내용입니다. 연결되면 처리할 수 있습니다.」 — 홈만 덧붙인다(공용 띠의 `then`). */

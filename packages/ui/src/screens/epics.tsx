@@ -75,7 +75,7 @@ function emptyReason(r: SplitResult): string {
     case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
     case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
     case 'no_cites': return `후보 ${r.dropped ?? 0}건이 근거를 대지 못해 버려졌습니다. «AI에게 줄 근거»를 더 구체적으로 적어 보세요.`
-    case 'no_sections': return '근거가 없습니다. «AI에게 줄 근거»를 채우거나 팀 문서를 먼저 승인하세요.'
+    case 'no_sections': return '근거가 없습니다. «AI에게 줄 근거»를 채우거나 팀 문서를 먼저 올리세요.'
     case 'empty': return '후보가 나오지 않았습니다. 목표·범위를 채우고 다시 시도하세요.'
     default: return '후보가 없습니다.'
   }
@@ -90,7 +90,7 @@ const DAY = 86_400_000
  * 문서가 없는 것과 모델이 답을 못 낸 것은 고치는 방법이 다르다.
  */
 const DRAFT_REASON: Record<string, string> = {
-  no_grounds: '근거 없음 — 승인된 팀 문서에 관련 내용이 없습니다.',
+  no_grounds: '근거 없음 — 팀 문서에 관련 내용이 없습니다.',
   llm_format: 'AI 답을 읽지 못했습니다. 다시 시도하세요.',
   llm_empty: 'AI 가 답을 내지 못했습니다. 다시 시도하세요.',
   llm_error: 'AI 호출이 실패했습니다. 관리자에게 문의하세요.',
@@ -1189,7 +1189,7 @@ function DetailPanel({ epic, epics, basis, aiConnected, offline, onChanged, onCl
               : docs === null
                 ? null
                 : docs.length === 0
-                  ? <p className="m-0 text-body-sm text-ink-secondary">아직 승인된 문서가 없습니다.</p>
+                  ? <p className="m-0 text-body-sm text-ink-secondary">아직 팀 문서가 없습니다.</p>
                   : (
                     <ul className="m-0 list-none">
                       {docs.map((d) => (

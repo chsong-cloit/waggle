@@ -14,7 +14,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AUDIT_ACTION_TARGET, AuditAction, type AuditEventInput } from '@waggle/contracts'
+import { AUDIT_ACTION_TARGET, AuditAction, LEGACY_AUDIT_ACTIONS, type AuditEventInput } from '@waggle/contracts'
 import { AuditFailedError, AuditLog, auditRow, requestActor, withRequestActor, type AuditDb } from '../src/modules/safety/audit.ts'
 import {
   AUTO_VIA, autoCommandRan, autoEditApplied, autoMcpCalled, autoWorktreeCreated, commandDetail, editDetail, mcpDetail,
@@ -206,7 +206,8 @@ test('감사 기록을 직접 적는 자리가 기록부 밖에 없다', () => {
  */
 test('목록의 행위명은 서버 코드 어딘가에서 적힌다', () => {
   const text = sources(SRC).map((f) => readFileSync(f, 'utf8')).join('\n')
-  const unused = AuditAction.options.filter((name) => !text.includes(`'${name}'`))
+  // 없어진 기능의 행위(문서 승인 절차)는 옛 기록 때문에 이름만 남아 있다 — 새로 적히지 않는 것이 맞다.
+  const unused = AuditAction.options.filter((name) => !LEGACY_AUDIT_ACTIONS.includes(name) && !text.includes(`'${name}'`))
   assert.deepEqual(unused, [])
 })
 

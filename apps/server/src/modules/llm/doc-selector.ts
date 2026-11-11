@@ -273,7 +273,7 @@ export function renderDocBlock(ctx: DocContext): string {
   const r = ctx.report
   if (r.scope === 0) return ''
   const lines: string[] = [
-    `## 팀 문서 — 이 에픽과 전체 공통의 승인본 ${r.scope}건`,
+    `## 팀 문서 — 이 에픽과 전체 공통 ${r.scope}건`,
     '요청·지금 이슈와 맞는 절만 실었습니다. 나머지는 아래 목록 한 줄뿐입니다 — 본문이 필요하면 `read_doc`(목록 이름 D3 · 제목 · id)으로, 목록에 없는 말은 `search_docs` 로 찾으세요.',
   ]
   let at = ''

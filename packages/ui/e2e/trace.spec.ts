@@ -1,12 +1,13 @@
 import { GROUND_KIND_LABEL, RUN_KIND_LABEL } from '@waggle/contracts'
 import type { Page } from '@playwright/test'
-import { gotoSurface, openFromRail } from './fixtures.ts'
+import { gotoSurface, openFromRail, publishTeamDoc } from './fixtures.ts'
 import {
   test,
   expect,
   auditRowWith,
   auditRows,
   editDocBody,
+  moveDoc,
   openAudit,
   openRunWithInput,
   runDocTurn,
@@ -18,13 +19,14 @@ import {
  *
  * 출처 → 시험
  *  - 기획서 `docs-v2/06-screens/trace.md` (추가분 — 감사 행위 이름표)
- *      §7 이름표 전수               → 「전체 기록」 2 (만들 수 있는 행위 14종을 글자 그대로)
+ *      §7 이름표 전수               → 「전체 기록」 2 (만들 수 있는 행위 13종을 글자 그대로)
  *      §9-1 «행위 칸에 영문 기록 이름이 하나도 없다» → 「전체 기록」 3
  *      §6 «주체는 주체 칸이 말한다»  → 「전체 기록」 2 (사람 이름)
  *  - 기획서 §7-2 (추가분 2026-10-24 — 실행 상세 · 거르개)
  *      기간 선택지 · 시안 순서(기간 · 사람 · 행위)                            → 「AI 실행」 1 · 「팀장」 3
  *      목록 줄 · 상세 머리 «종류 · 대상»                                     → 「AI 실행」 3 · 「끝난 까닭」 · 「팀장」 1
  *      승인 당시 / 지금 · «{시각} 승인본» · 지금 판이 없는 까닭 둘              → 「AI 실행」 5·6
+ *        (문서 승인 절차는 없어졌지만 이 판의 말은 그대로다 — 「승인본」 은 이제 팀 문서를 저장할 때마다 서는 게시본이다)
  *      끝난 까닭 이름표(기록 이름 → 사람 말, 그 밖은 원문)                     → 「AI 실행」 「끝난 까닭」
  *  - `docs-v2/02-ux/SURFACES.md` §3.13
  *      실행 상세(그때 실린 근거 · 그때의 스킬 · 입력값 · 도구 호출)            → 「AI 실행」 3
@@ -45,19 +47,20 @@ import {
  *  - §7 이름표 가운데 공유 설정을 바꿔야 생기는 것(스킬 배포·권한 스킴·상태·워크플로·계정 등)은 이 파일(병렬)에서 만들지 않는다 —
  *    `admin.global.spec.ts` · `project-settings.global.spec.ts` 가 그 행위를 한 뒤 이름표까지 본다.
  *    코딩 세션 행위(`coding.*`)·로컬 폴더 승인(`grant.*`)·격리 실행은 데스크탑 앱 전용이라 브라우저 시험에서 만들 수 없다.
+ *  - 문서의 옛 이름표(«검토 요청» · «검토 요청 취소» · «문서 승인» · «문서 반려 — 사유 있음» · «수정본 버림») — 승인 절차가 없어져
+ *    그 행위를 더는 만들 수 없다(contracts `LEGACY_AUDIT_ACTIONS`). 이름표는 옛 기록을 위해 남아 있다 — «행위» 거르개에 있는 것까지만 본다.
  *  - 주체 칸의 «AI» · «자동화» 꼬리표 — 바깥 도구(MCP)나 자동화 규칙이 기록을 남겨야 생긴다. 각 표면 시험의 몫.
  *  - «기간» 의 끝(`to`) — 화면의 기간은 «오늘부터 거슬러» 라 끝을 보내지 않는다(§6-2). 날짜를 골라 끝을 정하는 칸은 없다.
  */
 
 /** 이 시험이 만든 실행의 입력 — 문서 세션 턴. 근거로 G3 에픽의 문서 절이 실린다. */
 async function makeRun(api: any, g3Epic: { id: string }, tag: string) {
-  const doc = await api.member.createDoc({
+  // 팀 문서로 올리는 순간 게시본이 서고 AI 맥락에 실린다 — 승인을 기다리지 않는다.
+  const doc = await publishTeamDoc(api.member, {
     title: `실행 근거 문서 ${tag}`,
     content: `# 개요\n개요 문장\n\n# 배포표식${tag}\n롤백은 오류율 5% 넘으면 한다 ${tag}\n`,
     epicId: g3Epic.id,
   })
-  await api.member.requestReview(doc.id)
-  await api.lead.approveDoc(doc.id)
   const session = await api.member.createDocSession({ epicId: g3Epic.id, title: `실행 이력 시험 ${tag}` })
   const prompt = `배포표식${tag} 절을 알려 줘`
   const { runId, state } = await runDocTurn(api.member, session.id, prompt)
@@ -176,7 +179,7 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await filterKind(page, RUN_KIND_LABEL.session_turn, 'session_turn')
     await openRun(page, name)
 
-    // 직접 입력에는 대조할 승인본이 없다 — 버튼이 서지 않는다(§7-2).
+    // 직접 입력에는 대조할 판이 없다 — 버튼이 서지 않는다(§7-2).
     const typed = runSection(page, '그때 실린 근거').getByRole('listitem').filter({ hasText: prompt })
     await expect(typed.getByRole('button', { name: '승인 당시 원문', exact: true })).toHaveCount(0)
 
@@ -188,12 +191,10 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await expect(page.getByRole('region', { name: '이 실행이 읽은 내용' })).toHaveCount(0)
   })
 
-  test('«승인 당시» 칸에 그 실행이 읽은 승인본 원문이 뜨고, 문서가 다시 승인됐으면 «지금» 칸에 지금 판이 뜬다 — 칸마다 «{시각} 승인본»', async ({ page, api, tag, g3Epic }) => {
+  test('«승인 당시» 칸에 그 실행이 읽은 판의 원문이 뜨고, 문서가 그 뒤에 다시 저장됐으면 «지금» 칸에 지금 판이 뜬다 — 칸마다 «{시각} 승인본»', async ({ page, api, tag, g3Epic }) => {
     const { doc, name } = await makeRun(api, g3Epic, tag)
-    // 실행 뒤에 문서가 바뀐다 — «그때» 와 «지금» 이 달라야 대조가 의미 있다.
+    // 실행 뒤에 문서가 바뀐다 — «그때» 와 «지금» 이 달라야 대조가 의미 있다. 팀 문서는 저장하면 바로 새 판이 선다.
     await editDocBody(api.member, doc.id, `# 개요\n개요 문장\n\n# 배포표식${tag}\n롤백 기준을 3% 로 낮췄다 ${tag}\n`)
-    await api.member.requestReview(doc.id)
-    await api.lead.approveDoc(doc.id)
 
     await gotoSurface(page, 'trace')
     await filterKind(page, RUN_KIND_LABEL.session_turn, 'session_turn')
@@ -207,12 +208,10 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     for (const box of [then, now]) await expect(box).toContainText(/\d+\. \d+\. .+ 승인본/)
   })
 
-  test('지금 승인본에서 그 절의 제목이 바뀌었으면 «지금» 칸은 «지금 승인본에는 이 절이 없습니다.» — 같은 자리의 다른 절을 대신 보이지 않는다', async ({ page, api, tag, g3Epic }) => {
+  test('지금 판에서 그 절의 제목이 바뀌었으면 «지금» 칸은 «지금 승인본에는 이 절이 없습니다.» — 같은 자리의 다른 절을 대신 보이지 않는다', async ({ page, api, tag, g3Epic }) => {
     const { doc, name } = await makeRun(api, g3Epic, tag)
     // 절 제목을 바꾸고 앞에 절 하나를 끼운다 — 앵커(`s1`)로 맞추면 엉뚱한 절이 «지금» 에 뜬다.
     await editDocBody(api.member, doc.id, `# 개요\n개요 문장\n\n# 끼운 절\n끼운 문장 ${tag}\n\n# 바꾼 제목${tag}\n롤백 기준을 3% 로 낮췄다 ${tag}\n`)
-    await api.member.requestReview(doc.id)
-    await api.lead.approveDoc(doc.id)
 
     await gotoSurface(page, 'trace')
     await filterKind(page, RUN_KIND_LABEL.session_turn, 'session_turn')
@@ -223,8 +222,8 @@ test.describe('실행 이력 — AI 실행 (팀원)', () => {
     await expect(now).not.toContainText(`끼운 문장 ${tag}`)
   })
 
-  test('문서가 삭제돼 지금 승인본이 없으면 «지금» 칸은 «지금은 승인본이 없습니다.» — 그때 판은 그대로 (§7-2)', async ({ page, me }) => {
-    // 화면만 본다 — 승인된 문서를 지우면 승인본까지 함께 지워져 실제 데이터로는 «그때» 만 남는 모양을 만들 수 없다.
+  test('문서가 삭제돼 지금 판이 없으면 «지금» 칸은 «지금은 승인본이 없습니다.» — 그때 판은 그대로 (§7-2)', async ({ page, me }) => {
+    // 화면만 본다 — 팀 문서를 지우면 게시본까지 함께 지워져 실제 데이터로는 «그때» 만 남는 모양을 만들 수 없다.
     const at = '2026-10-20T01:00:00.000Z'
     const run = {
       id: 'FAKERUNGONE', kind: 'session_turn', state: 'done', terminalReason: null, actorId: me!.user.id,
@@ -389,18 +388,13 @@ test.describe('실행 이력 — 전체 기록(감사)', () => {
     await expect(page.getByText('전체 기록은 팀장 이상만 볼 수 있습니다.', { exact: true })).toBeVisible()
   })
 
-  test('행위 칸은 기획서 §7 이름표 글자 그대로다 — 문서 · 스킬 · 접근 토큰 · MCP 서버의 14종, 주체 칸은 사람 이름 (§7 · §6)', async ({ page, api, sessions, tag, g3Epic }) => {
+  test('행위 칸은 기획서 §7 이름표 글자 그대로다 — 문서 · 스킬 · 접근 토큰 · MCP 서버의 13종, 주체 칸은 사람 이름 (§7 · §6)', async ({ page, api, sessions, tag, g3Epic }) => {
     const m = api.member
-    // 문서 — 검토 요청 · 검토 요청 취소 · 반려 · 승인 · 수정본 버림 · 지움
-    const doc = await m.createDoc({ title: `감사 이름표 ${tag}`, content: '첫 판', epicId: g3Epic.id })
-    await m.requestReview(doc.id)
-    await m.ok('POST', `/api/docs/${doc.id}/withdraw`)
-    await m.requestReview(doc.id)
-    await api.lead.rejectDoc(doc.id, `이름표 시험 ${tag}`)
-    await m.requestReview(doc.id)
-    await api.lead.approveDoc(doc.id)
-    await editDocBody(m, doc.id, '버릴 수정본')
-    await m.ok('DELETE', `/api/docs/${doc.id}/revision`)
+    // 문서 — 팀 문서로 올림(만듦) · 고침(팀장이) · 개인 문서로 돌림 · 다시 팀 문서로 올림 · 지움. 검토 · 승인은 없어졌다.
+    const doc = await publishTeamDoc(m, { title: `감사 이름표 ${tag}`, content: '첫 판', epicId: g3Epic.id })
+    await editDocBody(api.lead, doc.id, `팀장이 고친 둘째 판 ${tag}`)
+    await moveDoc(m, doc.id, 'personal')
+    await moveDoc(m, doc.id, 'team')
     const gone = await m.createDoc({ title: `지울 문서 ${tag}`, content: '곧 지운다', epicId: g3Epic.id })
     await m.ok('DELETE', `/api/docs/${gone.id}`)
     // 스킬 — 새 판 · 가져옴 · 지움
@@ -423,11 +417,10 @@ test.describe('실행 이력 — 전체 기록(감사)', () => {
     try {
       await openAudit(page)
       const expected: Array<[string, string, string]> = [
-        ['doc', doc.id, '검토 요청'],
-        ['doc', doc.id, '검토 요청 취소'],
-        ['doc', doc.id, '문서 반려 — 사유 있음'],
-        ['doc', doc.id, '문서 승인'],
-        ['doc', doc.id, '수정본 버림'],
+        ['doc', doc.id, '문서 만듦'],
+        ['doc', doc.id, '문서 고침'],
+        ['doc', doc.id, '개인 문서로 돌림'],
+        ['doc', doc.id, '팀 문서로 올림'],
         ['doc', gone.id, '문서 지움'],
         ['skill', skill.id, '스킬 새 판'],
         ['skill', skill.id, '스킬 지움'],
@@ -441,11 +434,13 @@ test.describe('실행 이력 — 전체 기록(감사)', () => {
       for (const [kind, id, label] of expected) {
         await expect(auditRowWith(page, kind, id, label), `${kind} · ${id.slice(-6)} 에 «${label}»`).not.toHaveCount(0)
       }
-      // 주체 칸 — 팀원이 한 일은 팀원 이름, 팀장이 한 승인은 팀장 이름.
-      await expect(auditRowWith(page, 'doc', doc.id, '검토 요청 취소')).toContainText(sessions.member.user.name)
-      await expect(auditRowWith(page, 'doc', doc.id, '문서 승인')).toContainText(sessions.lead.user.name)
-      // 「문서 승격 승인」(doc.promoted) 은 버린 이름표다 — 어디에도 없다.
-      await expect(auditRows(page, 'doc', doc.id).getByRole('cell', { name: '문서 승격 승인', exact: true })).toHaveCount(0)
+      // 주체 칸 — 팀원이 한 일은 팀원 이름, 팀장이 한 저장은 팀장 이름.
+      await expect(auditRowWith(page, 'doc', doc.id, '팀 문서로 올림')).toContainText(sessions.member.user.name)
+      await expect(auditRowWith(page, 'doc', doc.id, '문서 고침')).toContainText(sessions.lead.user.name)
+      // 승인 절차가 있던 때의 행위는 새로 적히지 않는다 — 이 문서의 줄에 없다. 「문서 승격 승인」(doc.promoted) 은 버린 이름표다.
+      for (const label of ['검토 요청', '문서 승인', '문서 승격 승인']) {
+        await expect(auditRows(page, 'doc', doc.id).getByRole('cell', { name: label, exact: true })).toHaveCount(0)
+      }
     } finally {
       await m.call('DELETE', `/api/skills/${importedId}`)
     }
@@ -453,10 +448,9 @@ test.describe('실행 이력 — 전체 기록(감사)', () => {
 
   test('행위 칸에 기록 이름(영문)이 하나도 보이지 않는다 (§9-1)', async ({ page, api, tag, g3Epic }) => {
     // 적어도 한 줄은 내가 만든다 — 표가 비어 있으면 이 단언은 아무것도 확인하지 않는다.
-    const doc = await api.member.createDoc({ title: `영문 없음 ${tag}`, content: '본문', epicId: g3Epic.id })
-    await api.member.requestReview(doc.id)
+    const doc = await publishTeamDoc(api.member, { title: `영문 없음 ${tag}`, content: '본문', epicId: g3Epic.id })
     await openAudit(page)
-    await expect(auditRowWith(page, 'doc', doc.id, '검토 요청')).toHaveCount(1)
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 만듦')).toHaveCount(1)
 
     const cells = await page.getByRole('cell').allInnerTexts()
     const raw = cells.map((c) => c.trim()).filter((c) => /^[a-z][a-z_]*\.[a-z_]+$/.test(c))
@@ -464,37 +458,40 @@ test.describe('실행 이력 — 전체 기록(감사)', () => {
   })
 
   test('«전체 기록» 에서 «사람» 을 고르면 그 사람이 한 행위만 남는다 (SURFACES §3.13)', async ({ page, api, sessions, tag, g3Epic }) => {
-    const doc = await api.member.createDoc({ title: `사람 거르개 ${tag}`, content: '본문', epicId: g3Epic.id })
-    await api.member.requestReview(doc.id)
-    await api.lead.approveDoc(doc.id)
+    // 팀원이 올리고 팀장이 고친다 — 한 문서에 두 사람의 줄이 남는다.
+    const doc = await publishTeamDoc(api.member, { title: `사람 거르개 ${tag}`, content: '본문', epicId: g3Epic.id })
+    await editDocBody(api.lead, doc.id, `팀장이 고친 본문 ${tag}`)
     await openAudit(page)
-    await expect(auditRowWith(page, 'doc', doc.id, '문서 승인')).toHaveCount(1)
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 고침')).toHaveCount(1)
 
     const listed = auditListed(page, 'actor', sessions.member.user.id)
     await page.getByRole('combobox', { name: '사람', exact: true }).selectOption({ label: sessions.member.user.name })
     expect((await listed).ok()).toBe(true)
-    await expect(auditRowWith(page, 'doc', doc.id, '검토 요청')).toHaveCount(1)
-    // 팀장이 한 승인은 빠져야 한다.
-    await expect(auditRowWith(page, 'doc', doc.id, '문서 승인')).toHaveCount(0)
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 만듦')).toHaveCount(1)
+    // 팀장이 한 저장은 빠져야 한다.
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 고침')).toHaveCount(0)
   })
 
   test('«전체 기록» 의 «행위» 는 감사 행위 이름표이고, 고르면 그 행위만 남는다', async ({ page, api, tag, g3Epic }) => {
-    const doc = await api.member.createDoc({ title: `행위 거르개 ${tag}`, content: '본문', epicId: g3Epic.id })
-    await api.member.requestReview(doc.id)
-    await api.lead.approveDoc(doc.id)
+    const doc = await publishTeamDoc(api.member, { title: `행위 거르개 ${tag}`, content: '본문', epicId: g3Epic.id })
+    await editDocBody(api.member, doc.id, `고친 본문 ${tag}`)
     await openAudit(page)
-    await expect(auditRowWith(page, 'doc', doc.id, '검토 요청')).toHaveCount(1)
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 만듦')).toHaveCount(1)
 
     const action = page.getByRole('combobox', { name: '행위', exact: true })
     // AI 실행의 종류 표가 아니라 감사 행위 이름표다(§7-2).
+    for (const label of ['문서 고침', '팀 문서로 올림', '개인 문서로 돌림']) {
+      await expect(action.getByRole('option', { name: label, exact: true })).toHaveCount(1)
+    }
+    // 옛 기록을 읽을 수 있게 승인 절차의 이름표도 거르개에 남아 있다.
     await expect(action.getByRole('option', { name: '문서 승인', exact: true })).toHaveCount(1)
     await expect(action.getByRole('option', { name: RUN_KIND_LABEL.epic_draft, exact: true })).toHaveCount(0)
 
-    const listed = auditListed(page, 'action', 'doc.approved')
-    await action.selectOption({ label: '문서 승인' })
+    const listed = auditListed(page, 'action', 'doc.updated')
+    await action.selectOption({ label: '문서 고침' })
     expect((await listed).ok()).toBe(true)
-    await expect(auditRowWith(page, 'doc', doc.id, '문서 승인')).toHaveCount(1)
-    await expect(auditRowWith(page, 'doc', doc.id, '검토 요청')).toHaveCount(0)
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 고침')).toHaveCount(1)
+    await expect(auditRowWith(page, 'doc', doc.id, '문서 만듦')).toHaveCount(0)
   })
 })
 

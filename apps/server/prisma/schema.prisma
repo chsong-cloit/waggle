@@ -594,11 +594,13 @@ model Doc {
   epicId    String?  @map("epic_id") // null = 전체 공통
   authorId  String   @map("author_id")
   title     String
-  /// 편집 중인 본문. **AI 는 이것을 읽지 않는다** — 스냅샷만 읽는다.
+  /// 본문. 팀 문서는 저장할 때마다 이 본문의 게시본(스냅샷)이 서고, **AI 는 그 스냅샷을 읽는다.**
   body      String   @default("")
-  state     String   @default("personal") // personal | review | team
-  /// 현재 승인본
+  state     String   @default("personal") // personal | team — 올릴 때 고른다(승인 절차는 없다)
+  /// 지금 게시본 — 팀 문서에만 있다
   currentSnapshotId String? @map("current_snapshot_id")
+  /// **파일로 올린 문서면 그 파일**(`Attachment.id`). 파일이 곧 문서다 — 본문은 그 파일에서 꺼낸 글이다.
+  fileId    String?  @map("file_id")
   version   Int      @default(0)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -610,12 +612,13 @@ model Doc {
   @@map("doc")
 }
 
-/// 승인 시점의 **불변 사본**. content hash 로 동일성을 본다.
+/// 팀에 나간 판의 **불변 사본**(게시본). content hash 로 동일성을 본다.
 model DocSnapshot {
   id         String   @id
   docId      String   @map("doc_id")
   body       String
   contentHash String  @map("content_hash")
+  /// 올린 사람 · 올린 때 — 승인 절차가 있던 때의 이름이 남았다(옛 행은 승인한 사람 · 승인한 때다).
   approvedBy String   @map("approved_by")
   approvedAt DateTime @map("approved_at")
 

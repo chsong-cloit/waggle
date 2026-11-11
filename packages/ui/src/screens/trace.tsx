@@ -5,6 +5,7 @@ import {
 } from '@waggle/contracts'
 import { api, ApiError, blobUrl } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { AttachmentLink } from '@/components/attachment-link'
 import { getMe } from '@/lib/auth'
 import { OfflineNotice } from '@/components/primitives'
 
@@ -69,6 +70,8 @@ const ARTIFACT_KIND_LABEL: Record<string, string> = {
 const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'doc.created': '문서 만듦',
   'doc.updated': '문서 고침',
+  'doc.published': '팀 문서로 올림',
+  'doc.unpublished': '개인 문서로 돌림',
   'doc.review_requested': '검토 요청',
   'doc.review_withdrawn': '검토 요청 취소',
   'doc.approved': '문서 승인',
@@ -416,14 +419,12 @@ function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: s
                     /* 요약 근거는 «그때 본 그림» 이 아니다 — 모델이 읽은 것은 요약이고,
                        사람이 확인할 것은 그 요약이 나온 **파일**이다. 표기가 `첨부id#해시` 라
                        앞자리가 첨부 id 다. 첨부를 지웠으면 열리지 않는다 — 그 사실도 정보다. */
-                    <a
-                      href={`/api/attachments/${g.refId.split('#')[0]}`}
-                      target="_blank"
-                      rel="noreferrer"
+                    <AttachmentLink
+                      id={g.refId.split('#')[0]!}
                       className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-inset"
                     >
                       첨부 열기
-                    </a>
+                    </AttachmentLink>
                   ) : DOC_GROUND_KINDS.includes(g.kind) ? (
                     /* «승인 당시» 가 있는 것은 승인본을 읽은 근거뿐이다 — 직접 입력·이슈에는 대조할 판이 없다. */
                     <button

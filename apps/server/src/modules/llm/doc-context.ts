@@ -428,7 +428,7 @@ export interface DocContextReport {
 
 /** 기록 한 줄 — 실행 단계의 이름이 된다. */
 export function reportLabel(r: DocContextReport): string {
-  if (r.scope === 0) return '팀 문서 — 범위 안에 승인된 문서가 없습니다'
+  if (r.scope === 0) return '팀 문서 — 범위 안에 팀 문서가 없습니다'
   const parts = [`실린 ${r.loaded.length}건`]
   if (r.listed > 0) parts.push(`목록만 ${r.listed}건`)
   if (r.omitted > 0) parts.push(`뺀 ${r.omitted}건`)
@@ -460,7 +460,7 @@ export function docDigestPrompt(title: string, sections: Array<{ anchor: string;
     parts.push(`[${s.anchor}] ${s.heading}\n${body.trim()}`)
   }
   return [
-    `팀 문서 «${title}» 의 승인본${truncated ? ' 앞부분' : ''}입니다. 절마다 [앵커]를 달았습니다.`,
+    `팀 문서 «${title}» ${truncated ? '의 앞부분' : ''}입니다. 절마다 [앵커]를 달았습니다.`,
     '',
     parts.join('\n\n'),
     '',

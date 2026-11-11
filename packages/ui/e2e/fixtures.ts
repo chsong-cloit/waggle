@@ -165,7 +165,7 @@ export interface ApiResult<T = any> {
 }
 
 export interface EpicRef { id: string; key: string; title: string }
-export interface DocRef { id: string; title: string; state: string; version: number }
+export interface DocRef { id: string; title: string; state: string; version: number; currentSnapshotId?: string | null }
 export interface SessionRef { id: string; title: string; kind: string; [k: string]: unknown }
 export interface IssueRow {
   id: string
@@ -267,28 +267,16 @@ export class WaggleApi {
     return this.ok('POST', `/api/issues/${issueId}/attachments`, file)
   }
 
-  /** 개인 문서로 시작한다. 팀 문서로 만들려면 `publishTeamDoc`. */
-  createDoc(input: { title: string; content: string; epicId?: string }): Promise<DocRef> {
+  /**
+   * 문서를 올린다 — `state` 를 안 주면 개인 문서다. `state: 'team'` 이면 그 자리에서 게시본이 서고
+   * 전원의 AI 맥락·검색에 실린다(승인 절차는 없다). 팀 문서 재료는 `publishTeamDoc`.
+   */
+  createDoc(input: { title: string; content: string; epicId?: string; state?: 'personal' | 'team' }): Promise<DocRef> {
     return this.ok('POST', '/api/docs', input)
   }
 
   getDoc(docId: string): Promise<any> {
     return this.ok('GET', `/api/docs/${docId}`)
-  }
-
-  /** 검토 요청(«팀에 올리기») — 팀장·관리자의 «나를 기다리는 것»에 도착한다. */
-  requestReview(docId: string): Promise<any> {
-    return this.ok('POST', `/api/docs/${docId}/promote`)
-  }
-
-  /** 승인 — 팀장·관리자만. */
-  approveDoc(docId: string): Promise<any> {
-    return this.ok('POST', `/api/docs/${docId}/approve`)
-  }
-
-  /** 반려 — 사유가 없으면 서버가 막는다. */
-  rejectDoc(docId: string, reason: string): Promise<any> {
-    return this.ok('POST', `/api/docs/${docId}/reject`, { reason })
   }
 
   inbox(): Promise<any[]> {
@@ -309,16 +297,15 @@ export class WaggleApi {
   }
 }
 
-/** 팀원이 쓰고 → 검토를 요청하고 → 팀장이 승인한 **팀 문서**. `v2-core.e2e.mjs` ⑭ 의 `approved` 와 같은 길. */
-export async function publishTeamDoc(
+/**
+ * **팀 문서** 하나 — 올리는 순간 게시본이 선다(`POST /api/docs { state: 'team' }`). 검토 요청·승인은 없어졌다.
+ * 서버 쪽은 `apps/server/src/modules/knowledge/doc.service.ts` 의 `create`.
+ */
+export function publishTeamDoc(
   author: WaggleApi,
-  approver: WaggleApi,
   input: { title: string; content: string; epicId?: string },
 ): Promise<DocRef> {
-  const doc = await author.createDoc(input)
-  await author.requestReview(doc.id)
-  await approver.approveDoc(doc.id)
-  return doc
+  return author.createDoc({ ...input, state: 'team' })
 }
 
 /**

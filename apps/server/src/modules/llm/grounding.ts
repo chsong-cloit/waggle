@@ -415,8 +415,11 @@ export function dedupeSections(cites: Section[]): Section[] {
   })
 }
 
-/** 팀에 내놓은 상태 — 누구나 열어 본다(`DocService.mine` 이 막지 않는 상태). */
-export const SHARED_DOC_STATES = ['team', 'review'] as const
+/**
+ * 팀에 내놓은 상태 — 누구나 열어 본다(`DocService.mine` 이 막지 않는 상태).
+ * 승인 절차가 있던 때에는 «검토 중» 도 여기 들었다. 이제 문서는 개인 문서 아니면 팀 문서다.
+ */
+export const SHARED_DOC_STATES = ['team'] as const
 
 /**
  * **보는 사람에게 보이는 문서** — 팀에 내놓은 것 + 내가 쓴 것.
@@ -436,17 +439,13 @@ export function canSeeDoc(doc: { state: string; authorId: string }, userId?: str
 }
 
 /**
- * **팀에 나온 문서** — 한 번이라도 승인돼 승인본이 있고, 팀에 나와 있는 것.
+ * **팀에 나온 문서** — 팀 문서이고, AI 가 읽을 게시본(스냅샷)이 서 있는 것.
  *
- * 예전에는 AI 맥락·검색·코딩 세션 적재·홈 카드가 저마다 `state: 'team'` 을 적었다.
- * 그래서 팀 문서를 고쳐 승인 요청(`team → review`)을 보내는 순간, 승인본이 멀쩡히 있는데도
- * 그 문서가 **네 곳에서 동시에 사라졌다** — 승인이 날 때까지 아무의 AI 에도 안 실리고
- * 검색에도 안 나왔다. 문서가 많은 팀일수록 늘 어딘가 개정 중이라 늘 무언가가 빠져 있다.
+ * 팀 문서는 올리거나 저장할 때마다 게시본이 선다(`DocService.publish`) — 그래서 팀 문서면 게시본이 있다.
+ * 그래도 조건에 게시본을 함께 건다: AI 맥락·검색·근거가 읽는 것은 문서 행이 아니라 스냅샷이고,
+ * 스냅샷 없는 행이 범위에 들면 「실렸다는데 본문이 없는」 문서가 된다(A-8 — 적재는 스냅샷만 본다).
  *
- * 기준은 상태 이름이 아니라 **승인본이 있느냐**다. `review` 는 «다음 판을 검토 중» 일 뿐
- * 지금 판이 무효라는 뜻이 아니다. 처음 올린 문서는 승인본이 없으므로 여기 안 든다(A-8).
- *
- * 조건은 이 한 곳에만 둔다 — 쓰는 쪽은 전부 이걸 가져다 쓴다.
+ * 조건은 이 한 곳에만 둔다 — 쓰는 쪽은 전부 이걸 가져다 쓴다. `state: 'team'` 을 따로 적지 말 것.
  */
 export const PUBLISHED_DOC_WHERE = {
   state: { in: [...SHARED_DOC_STATES] },

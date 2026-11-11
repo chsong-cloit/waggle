@@ -97,12 +97,12 @@ pnpm test:ui:frozen issue.spec.ts         # 인자는 test:ui 와 같다
 | `api.X.call(method, path, body?)` | 던지지 않는다 → `{ status, ok, body, text }` — 거절을 단언할 때 |
 | `api.X.ok(method, path, body?)` | 2xx 아니면 던진다 |
 | `createEpic({ title })` · `createIssue({ type, title, epicId?, … })` · `createSubtask({ parentId, title })` | 일 만들기 |
-| `createDoc({ title, content, epicId? })` · `requestReview(id)` · `approveDoc(id)` · `rejectDoc(id, reason)` · `getDoc(id)` | 문서 |
-| `publishTeamDoc(api.member, api.lead, { … })` | 쓰고 → 검토 요청 → 승인까지 (팀 문서) |
+| `createDoc({ title, content, epicId?, state? })` · `getDoc(id)` | 문서 — `state` 를 안 주면 개인 문서 |
+| `publishTeamDoc(api.member, { … })` | 팀 문서 하나 — 올리는 순간 게시본이 선다(승인 절차 없음) |
 | `createDocSession({ epicId, title })` · `createCodeSession({ epicId, title })` · `attachToIssue(id, file)` | 세션 · 첨부 |
 | `me()` · `project()` · `statuses()` · `inbox()` | 읽기 — **상태 이름은 `statuses()` 로 읽는다**(박지 않는다, A-13) |
 | `tag` · `uniqueTag()` | 난수 접미사. 만드는 모든 이름에 넣는다 |
-| `pageAs('lead')` | 다른 역할로 로그인된 두 번째 브라우저 (팀원이 올리고 팀장이 승인하는 흐름) |
+| `pageAs('lead')` | 다른 역할로 로그인된 두 번째 브라우저 (팀원이 올린 팀 문서를 팀장이 여는 흐름) |
 | `freshSession('member')` | 이 시험만의 세션 — 로그아웃·만료를 볼 때. `pageAs(session)` 로 연다 |
 | `gotoSurface(page, 'issue', { key })` | `#/<id>?…` 로 연다 + 셸·화면 터짐 확인 |
 | `openFromRail(page, 'board')` · `railItem(page, id)` · `rail(page)` | 레일로 가기 (마우스 도달) |

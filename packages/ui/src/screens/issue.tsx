@@ -7,6 +7,7 @@ import { getMe } from '@/lib/auth'
 import { Icon, icons } from '@/components/icon'
 import { TypeBadge } from '@/components/primitives'
 import { CandidateCard, type SplitCandidate } from '@/components/split-candidate'
+import { AttachmentLink } from '@/components/attachment-link'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 
 /**
@@ -1721,7 +1722,7 @@ function AttachmentsSection({ issue, attachments, onChanged }: { issue: Issue; a
             {attachments.map((a) => (
               <li key={a.id} className="border-b border-line py-1.5 text-body-sm">
                 <div className="flex items-center gap-3">
-                  <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 text-foreground no-underline hover:underline">{a.filename}</a>
+                  <AttachmentLink id={a.id} filename={a.filename} className="flex-1 text-foreground no-underline hover:underline">{a.filename}</AttachmentLink>
                   <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
                   <DigestState row={a} />
                   <button

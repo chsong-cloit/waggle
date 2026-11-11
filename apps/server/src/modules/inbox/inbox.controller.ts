@@ -2,7 +2,6 @@ import { Controller, Get, Post, Body, Param, Query, Req, Res, Headers } from '@n
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import { HomeService } from './home.service.js'
 import { InboxService, type InboxRow, type Settle } from './inbox.service.js'
-import { DocService } from '../knowledge/doc.service.js'
 import { SseService } from './sse.service.js'
 import { AuthService } from '../auth/auth.service.js'
 import { extractToken } from '../auth/auth.guard.js'
@@ -21,15 +20,6 @@ export class InboxController {
     private readonly homeSvc: HomeService,
     private readonly inboxSvc: InboxService,
     private readonly sseSvc: SseService,
-    /*
-      인라인 승인이 **실제 문서 승인**을 부른다.
-
-      서비스가 아니라 여기서 잇는 이유: `DocService` 는 승인 요청을 넣으려고
-      `InboxService` 를 쓴다. 두 서비스가 서로를 import 하면 ESM 이 초기화 전에
-      닿아 부팅이 죽는다(«Cannot access 'InboxService' before initialization»).
-      컨트롤러는 아무도 import 하지 않으므로 여기서 잇는 것은 고리를 만들지 않는다.
-    */
-    private readonly docs: DocService,
     /** 스트림이 열려 있는 동안 세션을 다시 본다 — 가드와 **같은 판정**을 쓴다. */
     private readonly auth: AuthService,
   ) {}
@@ -37,17 +27,12 @@ export class InboxController {
   /**
    * 수신함 한 줄이 가리키는 것을 실제로 처리한다.
    *
-   * 지금 그 자리에서 처리할 수 있는 것은 팀 문서 승인 요청뿐이다 —
-   * 그래서 홈도 그 종류에만 단추를 단다(`home.service` 의 `inlineApprovable`).
+   * 그 자리에서 처리하던 것은 팀 문서 승인 요청 하나였다. **문서 승인은 없어졌다** — 문서는 올릴 때
+   * 개인 문서 / 팀 문서를 고른다. 남아 있는 옛 요청 줄은 처리할 것이 없으므로 «이미 끝난 줄» 로 닫는다.
    */
-  private settle(userId: string, reason?: string): Settle {
+  private settle(): Settle {
     return async (item: InboxRow) => {
-      if (item.kind !== 'promotion' || item.refKind !== 'doc' || !item.refId) return
-      // 남이 먼저 처리했거나 문서가 지워졌다 — 승인을 다시 부르면 실패하고 줄이 영영 남는다.
-      if ((await this.docs.stateOf(item.refId)) !== 'review') return 'stale'
-      const role = (await this.docs.getUserRole(userId))?.role ?? 'member'
-      if (reason === undefined) await this.docs.approve(item.refId, userId, role)
-      else await this.docs.reject(item.refId, userId, role, reason)
+      if (item.kind === 'promotion' && item.refKind === 'doc') return 'stale'
     }
   }
 
@@ -69,14 +54,14 @@ export class InboxController {
   @Post('inbox/:id/approve')
   async approve(@Req() req: FastifyRequest, @Param('id') id: string) {
     const userId = (req as any).userId as string
-    return this.inboxSvc.approve(userId, id, this.settle(userId))
+    return this.inboxSvc.approve(userId, id, this.settle())
   }
 
   /** `POST /api/inbox/:id/reject` — 인라인 반려 (사유 필수) */
   @Post('inbox/:id/reject')
   async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason: string }) {
     const userId = (req as any).userId as string
-    return this.inboxSvc.reject(userId, id, body.reason, this.settle(userId, body.reason))
+    return this.inboxSvc.reject(userId, id, body.reason, this.settle())
   }
 
   /**

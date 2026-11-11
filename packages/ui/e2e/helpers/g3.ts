@@ -17,6 +17,7 @@ import {
   gotoSurface,
   waitForApi,
   WaggleApi,
+  type DocRef,
   type EpicRef,
   type Role,
   type Session,
@@ -27,7 +28,7 @@ import {
 /**
  * G3 시험이 만드는 문서는 **이 에픽에** 넣는다.
  *
- * 「전체 공통」 문서로 승인하면 다른 시험의 AI 맥락(문서 세션 · 이슈 AI)에 그 문서가 한 줄씩
+ * 「전체 공통」 팀 문서로 올리면 다른 시험의 AI 맥락(문서 세션 · 이슈 AI)에 그 문서가 한 줄씩
  * 실리고, 스텁의 `[[EXPAND:D1]]` 이 가리키는 문서가 바뀔 수 있다. 에픽 범위로 두면
  * 그 에픽의 세션에만 실린다(`docScopeWhere`). 에픽은 워커마다 하나만 만든다 — 시험마다 만들면
  * 에픽 목록이 실행마다 수십 개씩 불어난다.
@@ -75,14 +76,34 @@ export function docBadge(page: Page): Locator {
   return page.getByRole('main').locator('header').first()
 }
 
-/** 문서를 쓰고 검토 요청까지 — 승인 전(검토 중) 문서. */
-export async function reviewDoc(author: WaggleApi, input: { title: string; content: string; epicId?: string }) {
-  const doc = await author.createDoc(input)
-  await author.requestReview(doc.id)
-  return doc
+/** 올리기·파일 바꾸기에 싣는 파일 — 화면이 보내는 모양(이름 · 형식 · base64)과 같다. */
+export function docFile(filename: string, text: string, mimeType = 'text/plain') {
+  return { filename, mimeType, contentBase64: Buffer.from(text, 'utf8').toString('base64') }
 }
 
-/** 본문을 바꾼다 — 화면이 쓰는 `PATCH /api/docs/:id` 와 같은 길(판을 함께 보낸다). */
+/**
+ * **파일로 올린 문서** — 그 파일이 곧 문서다(`POST /api/docs { file }`). 제목을 비우면 파일 이름에서 확장자를 뗀 것이
+ * 제목이 되고, 본문은 파일에서 읽은 글이다. 글 파일(`.txt` · `.md`)만 쓴다 — 격리 실행기 없이 읽힌다.
+ */
+export async function fileDoc(
+  author: WaggleApi,
+  input: { filename: string; text: string; title?: string; epicId?: string; state?: 'personal' | 'team' },
+): Promise<DocRef & { file?: { filename: string; readable: boolean; partial: boolean } }> {
+  return author.ok('POST', '/api/docs', {
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.epicId ? { epicId: input.epicId } : {}),
+    state: input.state ?? 'personal',
+    file: docFile(input.filename, input.text),
+  })
+}
+
+/** 문서의 자리를 바꾼다(개인 ↔ 팀) — 화면의 «팀 문서로 올리기» · «개인 문서로 돌리기» 와 같은 길. 작성자만 된다. */
+export async function moveDoc(author: WaggleApi, docId: string, state: 'personal' | 'team') {
+  const now = await author.getDoc(docId)
+  return author.ok('PATCH', `/api/docs/${docId}`, { state, version: now.version })
+}
+
+/** 본문을 바꾼다 — 화면이 쓰는 `PATCH /api/docs/:id` 와 같은 길(판을 함께 보낸다). 팀 문서면 그 자리에서 새 게시본이 선다. */
 export async function editDocBody(author: WaggleApi, docId: string, content: string) {
   const now = await author.getDoc(docId)
   return author.ok('PATCH', `/api/docs/${docId}`, { content, version: now.version })

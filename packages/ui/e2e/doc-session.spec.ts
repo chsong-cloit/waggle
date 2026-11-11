@@ -73,7 +73,7 @@ import {
  *  - §2 도달 «홈의 되묻기» — 되묻기 단계가 생기지 않는다(위 #13).
  */
 
-const STEP = /^팀 문서/ // 진행 판의 첫 단계 — 「팀 문서 N건 중 실린 …」 또는 「팀 문서 — 범위 안에 승인된 문서가 없습니다」
+const STEP = /^팀 문서/ // 진행 판의 첫 단계 — 「팀 문서 N건 중 실린 …」 또는 「팀 문서 — 범위 안에 팀 문서가 없습니다」
 
 /** 이 시험만의 에픽과 문서 세션 하나(턴 없음). */
 async function freshDocSession(api: WaggleApi, tag: string, title = `문서 세션 ${tag}`) {
@@ -326,7 +326,9 @@ test.describe('문서 세션 — 턴', () => {
     await openSession(page, 'doc-session', session.id, session.title)
     const turn = turnItem(page, input)
     await expect(turn.getByText('완료', { exact: true })).toBeVisible()
-    await expect(turn.getByText('팀 문서가 되려면 팀장 승인이 필요합니다.', { exact: true })).toBeVisible()
+    // 승인 절차가 없어졌다 — 팀 문서로 올리는 길을 말한다.
+    await expect(turn.getByText('팀 문서로 올리려면 문서를 열어 «팀 문서로 올리기» 를 누르세요.', { exact: true })).toBeVisible()
+    await expect(turn.getByText('팀 문서가 되려면 팀장 승인이 필요합니다.', { exact: true })).toHaveCount(0)
 
     // 답 복사
     await turn.getByRole('button', { name: '답 복사', exact: true }).click()
@@ -484,7 +486,7 @@ test.describe('문서 세션 — 판', () => {
     const epic = await api.member.createEpic({ title: `맥락 에픽 ${tag}` })
     const a = await api.member.createIssue({ type: 'task', title: `참조 이슈 가 ${tag}`, epicId: epic.id })
     await api.member.createIssue({ type: 'task', title: `참조 이슈 나 ${tag}`, epicId: epic.id })
-    const doc = await publishTeamDoc(api.member, api.lead, { title: `맥락 팀 문서 ${tag}`, content: `# 개요\n맥락 판 시험 ${tag}`, epicId: epic.id })
+    const doc = await publishTeamDoc(api.member, { title: `맥락 팀 문서 ${tag}`, content: `# 개요\n맥락 판 시험 ${tag}`, epicId: epic.id })
     const session = await api.member.createDocSession({ epicId: epic.id, title: `맥락 ${tag}` })
 
     await openSession(page, 'doc-session', session.id, session.title)

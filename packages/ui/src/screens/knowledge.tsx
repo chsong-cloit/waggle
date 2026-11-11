@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, ApiError, errorText, withdrawDocReview } from '@/lib/api'
+import { api, ApiError, errorText } from '@/lib/api'
+import { AttachmentLink } from '@/components/attachment-link'
 import { AttachmentDigestBody, DigestState, usePendingDigests, type AttachmentDigestRow } from '@/components/attachment-digest'
 import { cn } from '@/lib/cn'
 import { getMe } from '@/lib/auth'
@@ -7,17 +8,16 @@ import { Icon, icons } from '@/components/icon'
 import { OfflineNotice } from '@/components/primitives'
 
 /**
- * `knowledge` — 팀 문서(R-40~R-47).
+ * `knowledge` — 팀 문서.
  *
- * **승인된 문서만 전원의 세션에 흐른다.** 편집 중인 본문은 AI 가 읽지 않는다.
- * 그래서 이 화면의 중심은 「지금 무엇이 승인본인가」와 「수정본이 그것과 어떻게
- * 다른가」다 — 문서 편집기가 아니라 **승인 창구**다.
+ * **문서는 올릴 때 자리를 고른다 — 개인 문서 / 팀 문서.** 팀 문서는 올리거나 저장하는 순간 팀 전원이 보고
+ * 전원의 AI 세션에 들어간다. 개인 문서는 쓴 사람만 본다. 검토 요청 · 승인 절차는 없다.
  *
- * 첨부는 본문이 아니다(시안 Know2). 내려받기·미리보기 대상일 뿐 컨텍스트에
- * 본문으로 실리지 않는다 — 승인한 적 없는 내용이 세션에 흘러들지 않게.
+ * **파일이 곧 문서다.** 파일을 올리면 그 파일이 문서가 되고(제목은 파일 이름에서), 본문은 파일에서 읽은 글이다.
+ * 글을 읽을 수 없는 파일(그림 등)도 문서다 — AI 는 그 파일의 요약으로 안다.
  */
 
-type DocState = 'personal' | 'review' | 'team'
+type DocState = 'personal' | 'team'
 
 interface DocRow {
   id: string
@@ -29,6 +29,8 @@ interface DocRow {
   currentSnapshotId: string | null
   lastApprovedAt: string | null
   updatedAt: string
+  /** 파일로 올린 문서면 그 파일 이름. */
+  fileName?: string | null
   /** 찾을 때만 온다 — 어디서 맞았나. */
   match?: { field: MatchField; text: string } | null
 }
@@ -36,7 +38,7 @@ interface DocRow {
 type MatchField = 'title' | 'summary' | 'keywords' | 'heading' | 'body'
 const MATCH_LABEL: Record<MatchField, string> = { title: '제목', summary: '요약', keywords: '핵심어', heading: '절 제목', body: '본문' }
 
-/** 승인할 때 AI 가 적어 둔 것 — 검색과 AI 맥락 선별이 문서를 이것으로 고른다. */
+/** 팀 문서로 저장할 때 AI 가 적어 둔 것 — 검색과 AI 맥락 선별이 문서를 이것으로 고른다. */
 interface DocDigest {
   summary: string | null
   keywords: string
@@ -45,36 +47,41 @@ interface DocDigest {
   at: string | null
 }
 
+interface AttachmentRow extends AttachmentDigestRow { mimeType: string; createdAt: string }
+
 interface DocFull extends DocRow {
   body: string
+  /** 팀에 나가 있는 판의 본문 — 팀 문서는 저장할 때마다 본문과 같아진다. */
   approvedBody: string | null
   approvedSections: Array<{ anchor: string; heading: string; order: number; summary?: string | null }>
   approvedAt: string | null
   digest: DocDigest | null
-}
-
-interface DiffResult {
-  changed: boolean
-  message?: string
-  approvedAt?: string | null
-  addedLines?: number
-  removedLines?: number
-  changes?: Array<{ kind: 'added' | 'removed'; line: string; lineNo: number }>
+  /** 파일로 올린 문서면 그 파일 — 이 파일이 곧 문서다. */
+  file: AttachmentRow | null
 }
 
 interface HistoryRow {
   at: string
-  kind: 'approved' | 'rejected'
+  /** `published` 팀에 나간 판 · `rejected` 승인 절차가 있던 때의 반려(옛 기록). */
+  kind: 'published' | 'rejected'
   actorId: string | null
   snapshotId: string | null
   reason: string | null
 }
 
-interface AttachmentRow extends AttachmentDigestRow { mimeType: string; createdAt: string }
 interface Member { id: string; name: string }
 interface EpicRow { id: string; title: string }
+/** 올리기·파일 바꾸기의 응답 — 파일에서 글을 얼마나 읽었나. */
+interface FileRead { filename: string; readable: boolean; partial: boolean }
 
-const STATE_LABEL: Record<DocState, string> = { personal: '개인 문서', review: '검토 중', team: '팀 문서' }
+const STATE_LABEL: Record<DocState, string> = { personal: '개인 문서', team: '팀 문서' }
+const STATE_HINT: Record<DocState, string> = {
+  personal: '나만 봅니다.',
+  team: '팀 전원이 보고, 전원의 AI 세션에 들어갑니다.',
+}
+
+/** 파일 한 건의 상한 — 서버와 같은 값. 다 올린 뒤에야 거절당하지 않게 고르는 자리에서 먼저 본다. */
+const FILE_MAX_BYTES = 10 * 1024 * 1024
 
 /** 등급은 **색만으로 말하지 않는다** — 라벨이 항상 함께 간다. */
 function StateBadge({ state }: { state: DocState }) {
@@ -82,19 +89,17 @@ function StateBadge({ state }: { state: DocState }) {
     <span
       className={cn(
         'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-label font-medium',
-        state === 'team' ? 'bg-doc-team-surface text-doc-team'
-        : state === 'review' ? 'bg-warning-surface text-warning'
-        : 'bg-inset text-ink-secondary',
+        state === 'team' ? 'bg-doc-team-surface text-doc-team' : 'bg-inset text-ink-secondary',
       )}
     >
       {state === 'team' && <Icon paths={icons.check} size={10} className="flex-none" />}
-      {STATE_LABEL[state]}
+      {STATE_LABEL[state] ?? state}
     </span>
   )
 }
 
 /**
- * 누른 뒤 한 줄 — 저장·승인·반려의 결과와 서버가 준 거절 사유.
+ * 누른 뒤 한 줄 — 저장·올리기의 결과와 서버가 준 거절 사유.
  *
  * **낭독 영역은 비어 있어도 자리에 둔다.** 글과 함께 새로 생기는 영역은 화면 낭독기가 놓친다 —
  * 되면 `status`(차분히), 안 되면 `alert`(바로). 글이 없으면 높이가 없어 화면은 그대로다.
@@ -118,10 +123,29 @@ function NoteLine({ note }: { note: Note | null }) {
   )
 }
 
+/** 파일을 서버가 받는 모양으로 — 이름 · 형식 · base64. 상한을 넘으면 읽기 전에 거절한다. */
+async function readFile(f: File): Promise<{ filename: string; mimeType?: string; contentBase64: string }> {
+  if (f.size > FILE_MAX_BYTES) throw new Error('파일은 한 건에 10MB 까지입니다.')
+  if (f.size === 0) throw new Error('빈 파일은 올릴 수 없습니다.')
+  const bytes = new Uint8Array(await f.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return { filename: f.name, mimeType: f.type || undefined, contentBase64: btoa(binary) }
+}
+
+/** 파일에서 글을 얼마나 읽었는지 — 못 읽었거나 앞부분만 읽었으면 말한다(조용히 넘기지 않는다). */
+function fileReadNote(read: FileRead | undefined, ok: string): Note {
+  if (read && !read.readable) return { tone: 'ok', text: `${ok} 이 파일에서는 글을 읽지 못했습니다 — AI 는 파일 요약으로 압니다.` }
+  if (read?.partial) return { tone: 'ok', text: `${ok} 파일이 길어 앞부분만 본문으로 읽었습니다 — 원본 파일은 그대로 있습니다.` }
+  return { tone: 'ok', text: ok }
+}
+
+const sizeText = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.ceil(bytes / 1024))}KB`)
+const dayText = (at: string) => new Date(at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })
+
 export function Knowledge({ docId }: { docId?: string } = {}) {
   const [docs, setDocs] = useState<DocRow[]>([])
-  // 알림에서 바로 열 수 있게 한다. 목록만 뜨면 「승인해 주세요」를 눌러 놓고
-  // 그 문서를 다시 찾아야 한다 — 알림이 반쪽이 된다.
+  // 알림·근거에서 바로 열 수 있게 한다 — 목록만 뜨면 그 문서를 다시 찾아야 한다.
   const [openId, setOpenId] = useState<string | null>(docId ?? null)
   useEffect(() => { if (docId) setOpenId(docId) }, [docId])
   const [members, setMembers] = useState<Member[]>([])
@@ -130,14 +154,13 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [creating, setCreating] = useState(false)
-  /**
-   * 문서 한 장에서 돌아오며 남긴 한 줄 — 반려하면 그 문서는 작성자만 보는 개인 문서가 되어
-   * 팀장 화면에서 다시 열리지 않는다. 그때 «반려했습니다.» 를 목록에서 이어 말한다.
-   */
+  /** 문서 한 장에서 돌아오며 남긴 한 줄 — 삭제했으면 «삭제했습니다.» 를 목록에서 이어 말한다. */
   const [listNote, setListNote] = useState<Note | null>(null)
+  /** 방금 올린 문서를 열 때 상세에 이어 말할 한 줄(파일에서 글을 얼마나 읽었나). */
+  const [openNote, setOpenNote] = useState<Note | null>(null)
 
   const me = getMe()
-  const canApprove = me?.user.role === 'lead' || me?.user.role === 'admin'
+  const isLead = me?.user.role === 'lead' || me?.user.role === 'admin'
 
   /*
     **문서가 늘면 표를 훑어 찾을 수 없다.** 찾는 말은 서버가 제목·본문·요약·핵심어에서 본다
@@ -186,7 +209,6 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
   const counts = {
     team: inEpic.filter((d) => d.state === 'team').length,
     personal: inEpic.filter((d) => d.state === 'personal').length,
-    review: inEpic.filter((d) => d.state === 'review').length,
   }
   const [filter, setFilter] = useState<DocState | 'all'>('all')
   const shown = filter === 'all' ? inEpic : inEpic.filter((d) => d.state === filter)
@@ -194,13 +216,15 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
   if (openId) {
     return (
       <DocDetail
+        key={openId}
         docId={openId}
-        canApprove={canApprove}
+        isLead={isLead}
         meId={me?.user.id ?? null}
         members={members}
         epics={epics}
         offline={offline}
-        onBack={(n) => { setListNote(n ?? null); setOpenId(null); void load() }}
+        firstNote={openNote}
+        onBack={(n) => { setListNote(n ?? null); setOpenNote(null); setOpenId(null); void load() }}
       />
     )
   }
@@ -209,14 +233,14 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 text-heading text-foreground">팀 문서</h1>
-        <span className="min-w-0 truncate text-body-sm text-ink-secondary">승인된 문서만 전원의 AI 세션에 들어갑니다.</span>
+        <span className="min-w-0 truncate text-body-sm text-ink-secondary">팀 문서는 전원의 AI 세션에 들어갑니다. 개인 문서는 나만 봅니다.</span>
         <div className="flex-1" />
         <button
           onClick={() => setCreating(true)}
           disabled={offline}
           className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
         >
-          새 문서
+          문서 올리기
         </button>
       </header>
 
@@ -228,7 +252,6 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
           ['all', `전체 ${inEpic.length}`],
           ['team', `팀 문서 ${counts.team}`],
           ['personal', `개인 문서 ${counts.personal}`],
-          ['review', `검토 중 ${counts.review}`],
         ] as const).map(([id, label]) => (
           <button
             key={id}
@@ -279,9 +302,17 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
               {term ? `«${term}» 을 찾지 못했습니다.` : docs.length === 0 ? '아직 문서가 없습니다.' : '이 상태의 문서가 없습니다.'}
             </p>
             {docs.length === 0 && !term && (
-              <p className="m-0 text-body-sm text-ink-secondary">
-                승인된 문서는 팀 전체의 AI 세션에 들어갑니다.
-              </p>
+              <>
+                <p className="m-0 text-body-sm text-ink-secondary">파일을 올리거나 글로 써서 문서를 만듭니다.</p>
+                {/* 빈 화면에서 다음에 할 일이 한 번에 닿게 — 머리줄 단추를 찾아 올라가지 않는다 */}
+                <button
+                  onClick={() => setCreating(true)}
+                  disabled={offline}
+                  className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+                >
+                  문서 올리기
+                </button>
+              </>
             )}
           </div>
         )}
@@ -290,7 +321,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
           <table className="w-full border-collapse text-body-sm">
             <thead>
               <tr className="border-b border-line text-left">
-                {['제목', '상태', '소속 에픽', '마지막 승인', '작성'].map((h) => (
+                {['제목', '상태', '소속 에픽', '고친 날', '작성'].map((h) => (
                   <th key={h} className="whitespace-nowrap px-4 py-2 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
                 ))}
               </tr>
@@ -301,9 +332,13 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
                   {/* `max-w-0 w-full` — 맞은 자리 한 줄이 길어도 이 칸만 남는 폭을 쓰고 잘린다.
                       없으면 표가 그 줄 길이로 늘어나 옆 칸들이 세로로 접힌다. */}
                   <td className="w-full max-w-0 px-4 py-1.5">
-                    <button onClick={() => { setListNote(null); setOpenId(d.id) }} className="text-left text-foreground hover:underline">
+                    <button onClick={() => { setListNote(null); setOpenNote(null); setOpenId(d.id) }} className="text-left text-foreground hover:underline">
                       {d.title}
                     </button>
+                    {/* 파일로 올린 문서 — 무슨 파일인지 */}
+                    {d.fileName && (!d.match || d.match.field === 'title') && (
+                      <p className="m-0 truncate font-mono text-mono-sm text-ink-secondary">{d.fileName}</p>
+                    )}
                     {/* 왜 이 문서가 나왔나 — 제목만 늘어놓으면 하나씩 열어 봐야 안다 */}
                     {d.match && d.match.field !== 'title' && (
                       <p className="m-0 truncate text-label text-ink-secondary">
@@ -315,9 +350,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
                   <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">
                     {d.epicId ? epics.find((e) => e.id === d.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-1.5 font-mono text-mono-sm text-ink-secondary">
-                    {d.lastApprovedAt ? new Date(d.lastApprovedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '—'}
-                  </td>
+                  <td className="whitespace-nowrap px-4 py-1.5 font-mono text-mono-sm text-ink-secondary">{dayText(d.updatedAt)}</td>
                   <td className="whitespace-nowrap px-4 py-1.5 text-ink-secondary">{members.find((m) => m.id === d.authorId)?.name ?? '—'}</td>
                 </tr>
               ))}
@@ -329,45 +362,163 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
       {creating && (
         <NewDoc
           epics={epics}
+          defaultEpicId={epicFilter !== 'all' && epicFilter !== 'common' ? epicFilter : ''}
           onCancel={() => setCreating(false)}
-          onCreated={(id) => { setCreating(false); setListNote(null); setOpenId(id) }}
+          onCreated={(id, note) => { setCreating(false); setListNote(null); setOpenNote(note); setOpenId(id) }}
         />
       )}
     </div>
   )
 }
 
-function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: () => void; onCreated: (id: string) => void }) {
+/**
+ * «문서 올리기» — **자리(개인 / 팀)를 고르고, 파일을 올리거나 글로 쓴다.**
+ *
+ * 전에는 제목만 받아 빈 문서를 만들고, 본문과 파일은 연 뒤에 따로 넣어야 했다. 이제 한 번에 끝난다 —
+ * 파일을 고르면 그 파일이 문서가 되고(제목은 파일 이름에서), 파일이 없으면 제목과 글로 만든다.
+ */
+function NewDoc({
+  epics, defaultEpicId, onCancel, onCreated,
+}: {
+  epics: EpicRow[]
+  defaultEpicId: string
+  onCancel: () => void
+  onCreated: (id: string, note: Note) => void
+}) {
+  const [state, setState] = useState<DocState>('personal')
+  const [file, setFile] = useState<File | null>(null)
   const [title, setTitle] = useState('')
-  const [epicId, setEpicId] = useState('')
+  const [content, setContent] = useState('')
+  const [epicId, setEpicId] = useState(defaultEpicId)
+  const [over, setOver] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+
+  const pick = (f: File | null | undefined) => {
+    if (!f) return
+    if (f.size > FILE_MAX_BYTES) { setErr('파일은 한 건에 10MB 까지입니다.'); return }
+    setErr(null); setFile(f)
+  }
+  const ready = !!file || !!title.trim()
+
+  const submit = async () => {
+    if (!ready || busy) return
+    setBusy(true); setErr(null)
+    try {
+      const made = await api.post<{ id: string; file?: FileRead }>('/api/docs', {
+        title: title.trim() || undefined,
+        epicId: epicId || undefined,
+        state,
+        ...(file ? { file: await readFile(file) } : { content }),
+      })
+      onCreated(made.id, fileReadNote(made.file, state === 'team' ? '팀 문서로 올렸습니다.' : '개인 문서로 올렸습니다.'))
+    } catch (e) {
+      setErr(errorText(e)); setBusy(false)
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="새 문서">
-      <div className="w-full max-w-sm rounded-xl border border-line bg-panel p-4">
-        <h2 className="m-0 text-body font-semibold text-foreground">새 문서</h2>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="문서 올리기">
+      <div className="max-h-full w-full max-w-lg overflow-auto rounded-xl border border-line bg-panel p-4">
+        <h2 className="m-0 text-body font-semibold text-foreground">문서 올리기</h2>
         <div role="alert">{err && <p className="m-0 mt-1 text-body-sm text-danger">{err}</p>}</div>
+
+        <fieldset className="m-0 mt-3 border-0 p-0">
+          <legend className="p-0 text-label text-ink-secondary">올릴 곳</legend>
+          <div className="mt-1 grid grid-cols-2 gap-2">
+            {(['personal', 'team'] as const).map((id) => (
+              <label
+                key={id}
+                className={cn(
+                  'flex cursor-pointer flex-col gap-0.5 rounded-md border px-3 py-2',
+                  state === id ? 'border-accent bg-accent-surface' : 'border-line hover:bg-inset',
+                )}
+              >
+                <span className="flex items-center gap-2 text-body-sm font-medium text-foreground">
+                  <input type="radio" name="wg-newdoc-state" checked={state === id} onChange={() => setState(id)} className="m-0" />
+                  {STATE_LABEL[id]}
+                </span>
+                <span className="text-label text-ink-secondary">{STATE_HINT[id]}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        {/* 파일을 끌어다 놓거나 눌러 고른다 — `relative` 는 안의 `sr-only` 입력이 이 상자를 기준으로 잡히게 */}
+        <label
+          onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files?.[0]) }}
+          className={cn(
+            'relative mt-3 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border border-dashed px-3 py-4 text-center',
+            over ? 'border-accent bg-accent-surface' : 'border-drop-line bg-drop-surface',
+          )}
+        >
+          <input
+            type="file"
+            className="sr-only"
+            aria-label="문서로 올릴 파일"
+            onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }}
+          />
+          {file
+            ? (
+              <>
+                <span className="max-w-full truncate font-mono text-mono-sm text-foreground">{file.name}</span>
+                <span className="text-label text-ink-secondary">{sizeText(file.size)} · 이 파일이 문서가 됩니다</span>
+              </>
+            )
+            : (
+              <>
+                <span className="text-body-sm text-foreground">파일을 끌어다 놓거나 눌러서 선택하세요</span>
+                <span className="text-label text-ink-secondary">올린 파일이 곧 문서가 됩니다 · 한 건에 10MB 까지</span>
+              </>
+            )}
+        </label>
+        {file && (
+          <button onClick={() => setFile(null)} className="mt-1 rounded px-1 text-label text-ink-secondary underline-offset-2 hover:text-foreground hover:underline">
+            파일 빼기
+          </button>
+        )}
+
         <label htmlFor="wg-newdoc-title" className="mt-3 block text-label text-ink-secondary">제목</label>
-        <input id="wg-newdoc-title" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground" />
+        <input
+          id="wg-newdoc-title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          autoFocus
+          // 파일을 올리면 비워 둬도 된다 — 파일 이름이 제목이 된다
+          placeholder={file ? file.name.replace(/\.[^.]+$/, '') : ''}
+          className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
+        />
+
+        {!file && (
+          <>
+            <label htmlFor="wg-newdoc-body" className="mt-2 block text-label text-ink-secondary">본문</label>
+            <textarea
+              id="wg-newdoc-body"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              rows={6}
+              className="mt-1 w-full resize-y rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground"
+            />
+          </>
+        )}
+
         <label htmlFor="wg-newdoc-epic" className="mt-2 block text-label text-ink-secondary">소속 에픽</label>
         <select id="wg-newdoc-epic" value={epicId} onChange={(e) => setEpicId(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-canvas px-2 py-1.5 text-body-sm text-foreground">
           <option value="">전체 공통</option>
           {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
         </select>
         <p className="m-0 mt-1 text-label text-ink-secondary">에픽을 고르면 그 에픽의 세션에서만 씁니다.</p>
+
         <div className="mt-3 flex justify-end gap-2">
-          <button onClick={onCancel} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+          <button onClick={onCancel} disabled={busy} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60">취소</button>
           <button
-            onClick={async () => {
-              if (!title.trim()) { setErr('제목을 입력하세요.'); return }
-              try {
-                const d = await api.post<{ id: string }>('/api/docs', { title: title.trim(), epicId: epicId || undefined })
-                onCreated(d.id)
-              } catch (e) { setErr(errorText(e)) }
-            }}
-            disabled={!title.trim()}
+            onClick={() => void submit()}
+            disabled={!ready || busy}
             className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
-            만들기
+            {busy ? '올리는 중' : '올리기'}
           </button>
         </div>
       </div>
@@ -377,13 +528,10 @@ function NewDoc({ epics, onCancel, onCreated }: { epics: EpicRow[]; onCancel: ()
 
 // ─────────────────────────── 문서 한 장 ───────────────────────────
 
-type View = 'edit' | 'diff' | 'history'
+type View = 'edit' | 'history'
 
 /**
- * 승인본의 절 목차 — 누르면 그 스냅샷의 원문을 편다.
- *
- * 「승인 당시 원문」의 문서 쪽 짝이다. 실행 이력은 근거를 통해 같은 것을 열고,
- * 여기서는 문서를 통해 연다 — 둘 다 **승인 시점의 글**을 본다.
+ * 절 목차 — 누르면 **팀에 나가 있는 판**의 그 절을 편다. AI 가 근거로 읽는 단위가 이 절이다.
  */
 function SnapshotSections({ snapshotId, sections, onError }: {
   snapshotId: string
@@ -394,7 +542,7 @@ function SnapshotSections({ snapshotId, sections, onError }: {
 
   return (
     <div className="mb-2 rounded-md border border-line bg-inset p-2">
-      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">승인본 목차</p>
+      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">목차</p>
       <div className="mt-1 flex flex-wrap gap-1">
         {[...sections].sort((a, b) => a.order - b.order).map((sec) => (
           <button
@@ -427,40 +575,81 @@ function SnapshotSections({ snapshotId, sections, onError }: {
   )
 }
 
+/** 문서 제목 — 눌러 고친다. Enter 저장 · Esc 취소. */
+function DocTitle({ value, onSave, disabled }: { value: string; onSave: (next: string) => Promise<void>; disabled: boolean }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  const done = useRef(false)
+  useEffect(() => { if (!editing) setDraft(value) }, [value, editing])
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => { done.current = false; setEditing(true) }}
+        disabled={disabled}
+        title={value}
+        className="m-0 min-w-0 truncate rounded-md px-1 text-left text-heading text-foreground hover:bg-inset disabled:hover:bg-transparent"
+      >
+        <h1 className="m-0 inline text-heading">{value}</h1>
+      </button>
+    )
+  }
+  const commit = async () => {
+    if (done.current) return
+    done.current = true
+    const next = draft.trim()
+    if (next && next !== value) await onSave(next)
+    setEditing(false)
+  }
+  return (
+    <input
+      autoFocus
+      value={draft}
+      aria-label="문서 제목 바꾸기"
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => void commit()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void commit() }
+        if (e.key === 'Escape') { e.preventDefault(); done.current = true; setDraft(value); setEditing(false) }
+      }}
+      className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-heading text-foreground"
+    />
+  )
+}
+
 function DocDetail({
-  docId, canApprove, meId, members, epics, offline, onBack,
+  docId, isLead, meId, members, epics, offline, firstNote, onBack,
 }: {
   docId: string
-  canApprove: boolean
-  /** 검토를 요청한 사람(작성자)에게만 「검토 요청 취소」 를 단다. */
+  /** 팀장·관리자 — 남이 쓴 팀 문서도 지울 수 있다. */
+  isLead: boolean
   meId: string | null
   members: Member[]
   epics: EpicRow[]
   offline: boolean
-  /** 목록으로 — 문서가 이 사람 눈앞에서 사라졌으면(반려) 남길 한 줄을 함께 넘긴다. */
+  /** 방금 올리고 들어왔을 때 이어 말할 한 줄. */
+  firstNote: Note | null
+  /** 목록으로 — 문서가 사라졌으면(지움) 남길 한 줄을 함께 넘긴다. */
   onBack: (note?: Note) => void
 }) {
   const [doc, setDoc] = useState<DocFull | null>(null)
   const [body, setBody] = useState('')
   const [view, setView] = useState<View>('edit')
-  /** 본문 탭에서 승인본을 볼지 고치는 중을 볼지. 갈라졌을 때만 고를 수 있다. */
-  const [side, setSide] = useState<'draft' | 'approved'>('draft')
-  const [diff, setDiff] = useState<DiffResult | null>(null)
   const [history, setHistory] = useState<HistoryRow[]>([])
   const [attachments, setAttachments] = useState<AttachmentRow[]>([])
-  const [note, setNote] = useState<Note | null>(null)
-  const [rejecting, setRejecting] = useState(false)
-  const [reason, setReason] = useState('')
-  /** 올리는 중(저장 → 검토 요청) — 두 번 눌러 같은 판을 두 번 저장하지 않게. */
-  const [promoting, setPromoting] = useState(false)
+  const [note, setNote] = useState<Note | null>(firstNote)
+  const [busy, setBusy] = useState(false)
+  const [removing, setRemoving] = useState(false)
 
   /*
     **고치는 중인 본문은 덮지 않는다.**
 
-    이 화면은 문서를 «뒤에서» 여러 번 다시 읽는다 — AI 요약이 다 될 때까지 4초마다(승인 직후 늘 돈다),
-    요약 «다시 읽기», 첨부 요약 기다리기. 예전에는 읽을 때마다 본문 칸을 서버 값으로 바꿔 넣어서,
-    그사이 치던 글이 말없이 사라졌다. 이제 칸은 «마지막으로 맞춘 본문»과 같을 때(손대지 않았을 때)만 따라간다.
-    사람이 누른 일(저장·수정본 버리기·올리기·승인)은 그 결과로 칸을 맞춘다(`reset`).
+    이 화면은 문서를 «뒤에서» 여러 번 다시 읽는다 — AI 요약이 다 될 때까지 4초마다(저장 직후 늘 돈다),
+    요약 «다시 읽기», 파일 요약 기다리기. 읽을 때마다 본문 칸을 서버 값으로 바꿔 넣으면 그사이 치던 글이
+    말없이 사라진다. 칸은 «마지막으로 맞춘 본문»과 같을 때(손대지 않았을 때)만 따라간다.
+    사람이 누른 일(저장·올리기·파일 바꾸기)은 그 결과로 칸을 맞춘다(`reset`).
 
     맞춘 판(`version`)도 같이 든다 — 손대는 사이 남이 새 판을 저장했으면, 내 저장은 그 판 위에 덮지 않고
     서버의 «다른 사람이 먼저 수정했습니다» 로 막힌다.
@@ -502,16 +691,12 @@ function DocDetail({
   const refresh = useCallback(async () => { await load() }, [load])
 
   useEffect(() => { void load() }, [load])
-  // 요약은 뒤에서 만들어진다 — 다 될 때까지 화면이 한 번씩 더 묻는다.
-  usePendingDigests(attachments, refresh)
-  useEffect(() => {
-    if (view !== 'diff') return
-    void api.get<DiffResult>(`/api/docs/${docId}/diff`).then(setDiff).catch((e) => setNote({ tone: 'bad', text: errorText(e) }))
-  }, [view, docId])
+  // 요약은 뒤에서 만들어진다 — 다 될 때까지 화면이 한 번씩 더 묻는다. 문서 자체인 파일도 같이 본다.
+  usePendingDigests(doc?.file ? [doc.file, ...attachments] : attachments, refresh)
 
   /*
     아직 한 번도 못 읽었다 — 읽는 중이거나, 읽지 못했다. 못 읽었으면(볼 수 없는·지워진 문서를 알림의 «→» 로
-    연 경우 등) 사유를 말하고 목록으로 돌아갈 길을 둔다. 예전에는 사유를 적어 두고도 그리지 않아 «불러오는 중» 에 멈췄다.
+    연 경우 등) 사유를 말하고 목록으로 돌아갈 길을 둔다.
   */
   if (!doc) {
     return (
@@ -527,166 +712,120 @@ function DocDetail({
     )
   }
 
-  const dirty = body !== doc.body
+  const mine = meId !== null && doc.authorId === meId
+  const canDelete = mine || (doc.state === 'team' && isLead)
   const author = members.find((m) => m.id === doc.authorId)?.name ?? '—'
   /*
-    **검토 중에는 본문을 잠근다** — 고치기 · 첨부 더하기. 서버도 같은 자리를 막는다(422).
-    팀장이 읽고 승인하는 본문이 그 사이에 바뀌면, 승인 순간 굳는 것이 팀장이 본 것이 아니게 된다.
+    저장할 것이 있나 — 칸의 글이 저장된 본문과 다르거나, **팀에 나간 판이 본문과 다르다**
+    (승인 절차가 있던 때 승인받지 못하고 남은 수정본). 뒤쪽은 저장을 누르면 팀에 반영된다.
   */
-  const locked = doc.state === 'review'
+  const dirty = body !== doc.body
+  const stale = doc.state === 'team' && doc.approvedBody !== null && doc.body !== doc.approvedBody
+  const lastSaved = doc.state === 'team' && doc.approvedAt ? doc.approvedAt : doc.updatedAt
 
-  /**
-   * 칸의 본문을 저장한다 — 고치기 시작한 판을 보낸다(그사이 남이 저장했으면 서버가 덮지 않고 막는다, 위 `base`).
-   * 안 되면 서버가 준 사유를 띄우고 `false` — 칸의 글은 그대로 둔다.
-   */
-  const writeBody = async (): Promise<boolean> => {
+  /** 고친다 — 제목 · 본문 · 에픽 · 자리. 되면 `ok` 를 말하고 그 결과로 칸을 맞춘다. 안 되면 사유를 띄우고 칸은 그대로. */
+  const patch = async (change: { title?: string; content?: string; state?: DocState; epicId?: string | null }, ok: string) => {
+    if (busy) return
+    setBusy(true)
     try {
-      await api.patch(`/api/docs/${docId}`, { content: body, version: base.current?.version ?? doc.version })
-      return true
+      /*
+        본문을 보낼 때는 **고치기 시작한 판**을 보낸다 — 그사이 남이 저장했으면 서버가 덮지 않고 막는다.
+        본문을 안 건드리는 일(제목 · 에픽)은 지금 판(version)을 실어 보낸다. 그때 치던 글이 있으면, 내 저장으로 판이
+        올라간 것을 따라간다 — 안 따라가면 다음 본문 저장이 «남이 먼저 수정했습니다» 로 헛되이 막힌다.
+      */
+      const mineOnly = base.current?.version === doc.version
+      const version = change.content !== undefined ? base.current?.version ?? doc.version : doc.version
+      const r = await api.patch<{ version: number }>(`/api/docs/${docId}`, { ...change, version })
+      if (change.content === undefined && mineOnly && base.current) base.current = { ...base.current, version: r.version }
+      setNote({ tone: 'ok', text: ok })
+      // 본문을 보낸 것이 아니면 치던 글은 그대로 둔다
+      await load({ reset: change.content !== undefined, quiet: true })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) })
-      return false
-    }
-  }
-
-  const save = async () => {
-    if (!(await writeBody())) return
-    setNote({ tone: 'ok', text: '저장했습니다.' })
-    await load({ reset: true })
-  }
-
-  /*
-    **올리기 전에 저장한다.** 검토로 가는 것은 서버에 저장된 본문이다 — 칸에 친 글을 저장하지 않은 채 «팀에 올리기» ·
-    «변경 승인 요청» 을 누르면, 예전에는 저장된 옛 본문이 검토로 가고 다시 읽기가 칸을 그 값으로 덮어 친 글이 사라졌다.
-    이제 고친 것이 있으면 «저장» 과 같은 길(같은 판)로 먼저 저장하고, 되면 그 글을 올린다.
-    저장이 안 되면 올리지 않는다 — 사유를 띄우고 칸의 글은 그대로 둔다.
-  */
-  const promote = async (ok: string) => {
-    if (promoting) return
-    setPromoting(true)
-    try {
-      if (dirty && !(await writeBody())) return
-      await act('promote', {}, ok)
+      await load({ quiet: true })
     } finally {
-      setPromoting(false)
+      setBusy(false)
     }
   }
 
-  /*
-    누른 뒤 안내 줄은 한 무늬다 — 되면 `ok` 를, 안 되면 서버가 준 사유를 띄우고 **다시 읽는다**
-    (보는 사이 팀장이 먼저 승인했으면 거절당한 «검토 중» 을 그대로 두지 않고 지금 상태로 그린다).
-    사유는 `text` 로 꺼낸다: `message` 는 코드별 카탈로그 문구로 덮여 「검토 중인 문서가 아닙니다」 같은
-    사정이 「알 수 없는 오류입니다」 로 뭉개진다. 다시 읽다 실패해도 거절 사유를 덮지 않는다.
+  const save = () => patch({ content: body }, doc.state === 'team' ? '저장했습니다. 팀에 반영됐습니다.' : '저장했습니다.')
 
-    되고 나서 문서가 이 사람에게 더는 안 보이면 — 팀장이 남의 문서를 반려하면 작성자만 보는 개인 문서가 된다 —
-    목록으로 돌아가 안내를 이어 말한다. 다시 읽기의 404 가 «대상이 사라졌습니다.» 로 안내를 덮지 않게.
-  */
-  const settle = async (job: () => Promise<unknown>, ok?: string) => {
+  /** 자리를 바꾼다 — 치던 글이 있으면 그것까지 함께 저장한다(올린 뒤에 «저장 안 한 글» 이 남지 않게). */
+  const move = (to: DocState) => patch(
+    { state: to, ...(dirty ? { content: body } : {}) },
+    to === 'team' ? '팀 문서로 올렸습니다. 이제 전원의 AI 세션에 들어갑니다.' : '개인 문서로 돌렸습니다. 이제 나만 봅니다.',
+  )
+
+  const replaceFile = async (f: File | undefined) => {
+    if (!f || busy) return
+    setBusy(true)
     try {
-      await job()
+      const r = await api.post<{ file?: FileRead }>(`/api/docs/${docId}/file`, { ...(await readFile(f)), version: doc.version })
+      setNote(fileReadNote(r.file, doc.state === 'team' ? '파일을 바꿨습니다. 팀에 반영됐습니다.' : '파일을 바꿨습니다.'))
+      await load({ reset: true, quiet: true })
     } catch (e) {
       setNote({ tone: 'bad', text: errorText(e) })
-      await load({ reset: true, quiet: true })
-      return
+    } finally {
+      setBusy(false)
     }
-    const done: Note | null = ok ? { tone: 'ok', text: ok } : null
-    setNote(done)
-    setRejecting(false); setReason('')
-    if (await load({ reset: true, quiet: true }) === 'gone') onBack(done ?? undefined)
   }
-  const act = (path: string, payload?: unknown, ok?: string) => settle(() => api.post(`/api/docs/${docId}/${path}`, payload), ok)
 
-  /*
-    **검토 요청 취소** — 검토를 요청한 사람(작성자)만. 검토 중에는 본문이 잠기므로, 거둘 길이 없으면
-    오타 하나에도 팀장의 승인·반려를 기다려야 한다. 확인 대화상자는 두지 않는다 — 다시 올리면 된다.
-  */
-  const withdrawButton = doc.state === 'review' && meId !== null && doc.authorId === meId && (
-    <button
-      onClick={() => void settle(() => withdrawDocReview(docId), '검토 요청을 취소했습니다. 다시 고칠 수 있습니다.')}
-      disabled={offline}
-      className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
-    >
-      검토 요청 취소
-    </button>
-  )
+  const remove = async () => {
+    setBusy(true)
+    try {
+      await api.delete(`/api/docs/${docId}`)
+      onBack({ tone: 'ok', text: `«${doc.title}» 문서를 삭제했습니다.` })
+    } catch (e) {
+      setNote({ tone: 'bad', text: errorText(e) }); setRemoving(false); setBusy(false)
+    }
+  }
+
+  const showError = (m: string) => setNote({ tone: 'bad', text: m })
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
-        <button onClick={() => onBack()} className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
+        <button onClick={() => onBack()} className="flex-none rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">
           ← 팀 문서
         </button>
-        <h1 className="m-0 min-w-0 truncate text-heading text-foreground" title={doc.title}>{doc.title}</h1>
+        <DocTitle value={doc.title} disabled={offline || busy} onSave={(next) => patch({ title: next }, '제목을 바꿨습니다.')} />
         <span className="flex-none"><StateBadge state={doc.state} /></span>
         <div className="flex-1" />
 
-        {doc.state === 'personal' && (
+        {/* 자리를 바꾸는 것은 작성자만 — 남이 내 문서를 팀에서 내리지 못한다 */}
+        {mine && doc.state === 'personal' && (
           <button
-            onClick={() => void promote('검토를 요청했습니다.')}
-            disabled={offline || promoting}
-            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            onClick={() => void move('team')}
+            disabled={offline || busy}
+            className="flex-none rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
           >
-            팀에 올리기
+            팀 문서로 올리기
           </button>
         )}
-        {/*
-          **한 번 승인받고 굳지 않게.**
-
-          팀 문서를 고치면 본문과 승인본이 갈라진다. 예전에는 그 차이를 승인으로 보낼
-          길이 없어서, 사람이 읽는 글과 AI 가 근거로 읽는 스냅샷이 서로 다른 채로
-          영원히 고정됐다. 달라졌을 때만 뜬다 — 같은 것을 다시 올리면 승인자의
-          «나를 기다리는 것» 에 아무 차이 없는 항목이 쌓인다. 견주는 것은 **칸의 글**이다 —
-          저장하지 않은 수정도 누르면 먼저 저장되어 올라간다(`promote`).
-        */}
-        {doc.state === 'team' && doc.approvedBody !== null && body !== doc.approvedBody && (
+        {mine && doc.state === 'team' && (
           <button
-            onClick={() => void promote('변경 승인을 요청했습니다.')}
-            disabled={offline || promoting}
-            className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+            onClick={() => void move('personal')}
+            disabled={offline || busy}
+            className="flex-none rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60"
           >
-            변경 승인 요청
+            개인 문서로 돌리기
           </button>
         )}
-        {doc.state === 'review' && canApprove && (
-          <>
-            {withdrawButton}
-            <button onClick={() => setRejecting(true)} disabled={offline} className="rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
-              반려
-            </button>
-            <button
-              // 내가 본 판을 함께 보낸다 — 그사이 다른 판이 올라왔으면 서버가 굳히지 않는다.
-              onClick={() => void act('approve', { version: doc.version }, '승인했습니다. 이제 전원의 AI 세션에 들어갑니다.')}
-              disabled={offline}
-              className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
-            >
-              승인
-            </button>
-          </>
-        )}
-        {doc.state === 'review' && !canApprove && (
-          <>
-            <span className="text-body-sm text-ink-secondary">팀장이 검토 중입니다.</span>
-            {withdrawButton}
-          </>
+        {canDelete && (
+          <button
+            onClick={() => setRemoving(true)}
+            disabled={offline || busy}
+            className="flex-none rounded-md border border-line px-2.5 py-1 text-label text-danger hover:bg-danger-surface disabled:opacity-60"
+          >
+            삭제
+          </button>
         )}
       </header>
 
       <NoteLine note={note} />
 
-      {/* 올리기 전에 무엇이 일어나는지 먼저 말한다 — 누른 뒤에 알게 하지 않는다 */}
-      {doc.state === 'review' && canApprove && (
-        <div className="flex-none border-b border-line bg-panel px-4 py-2">
-          <p className="m-0 text-body-sm text-ink-secondary">승인하면</p>
-          <ul className="m-0 mt-1 list-none text-body-sm text-foreground">
-            <li>· 지금 내용이 그대로 굳습니다</li>
-            <li>· 전원의 AI 세션에 바로 들어갑니다</li>
-            <li>· 작성자에게 알림이 갑니다</li>
-          </ul>
-        </div>
-      )}
-
       <nav className="flex flex-none gap-1 border-b border-border px-4" aria-label="문서 보기">
-        {([['edit', '본문'], ['diff', '승인본과 대조'], ['history', '승인 이력']] as const).map(([id, label]) => (
+        {([['edit', '본문'], ['history', '저장 이력']] as const).map(([id, label]) => (
           <button
             key={id}
             onClick={() => setView(id)}
@@ -705,126 +844,136 @@ function DocDetail({
         <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
           {view === 'edit' && (
             <>
-              {/*
-                **원래 것 / 고치는 중.**
-
-                AI 가 읽는 것은 살아 있는 본문이 아니라 승인 시점의 스냅샷이다. 고치는
-                동안에도 세션의 근거는 안 바뀐다 — 그 사실을 글로만 적어 두면 아무도
-                안 믿는다. 지금 AI 가 무엇을 읽고 있는지 **여기서 바로 보게** 한다.
-                승인본이 있고 실제로 달라졌을 때만 뜬다.
-              */}
-              {doc.approvedBody !== null && doc.body !== doc.approvedBody && (
-                <div className="mb-2 flex items-center gap-1">
-                  {([['draft', '고치는 중'], ['approved', '승인본']] as const).map(([id, label]) => (
-                    <button
-                      key={id}
-                      onClick={() => setSide(id)}
-                      aria-pressed={side === id}
-                      className={cn(
-                        'rounded-md border px-2.5 py-1 text-label',
-                        side === id ? 'border-accent bg-accent-surface text-foreground' : 'border-line text-ink-secondary hover:bg-inset',
-                      )}
+              {/* **파일이 곧 문서다** — 원본을 본문 위에 세운다. 아래 글은 이 파일에서 읽은 것이다. */}
+              {doc.file && (
+                <div className="mb-3 rounded-md border border-line bg-panel p-3">
+                  <div className="flex items-center gap-2">
+                    <Icon paths={icons.docs} size={14} className="flex-none text-ink-secondary" />
+                    <AttachmentLink
+                      id={doc.file.id}
+                      filename={doc.file.filename}
+                      className="min-w-0 flex-1 truncate font-mono text-mono-sm text-foreground no-underline hover:underline"
                     >
-                      {label}
-                    </button>
-                  ))}
-                  <span className="ml-1 text-label text-ink-secondary">
-                    {side === 'approved' ? 'AI 가 지금 읽고 있는 것입니다.' : 'AI 는 아직 이걸 읽지 않습니다.'}
-                  </span>
+                      {doc.file.filename}
+                    </AttachmentLink>
+                    <span className="flex-none font-mono text-mono-sm text-ink-secondary">{sizeText(doc.file.bytes)}</span>
+                    <DigestState row={doc.file} />
+                    <label className={cn(
+                      'relative flex-none rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset',
+                      offline || busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                    )}>
+                      <input
+                        type="file"
+                        className="sr-only"
+                        disabled={offline || busy}
+                        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void replaceFile(f) }}
+                      />
+                      파일 바꾸기
+                    </label>
+                  </div>
+                  <p className="m-0 mt-1 text-label text-ink-secondary">이 파일이 문서입니다. 파일 이름을 누르면 원본을 엽니다.</p>
+                  {/* AI 가 이 파일을 무엇으로 알고 있나 — 틀렸으면 여기서 다시 읽힌다. */}
+                  <AttachmentDigestBody row={doc.file} onChanged={refresh} />
                 </div>
               )}
-              {/*
-                **승인본의 목차.**
 
-                `approvedSections` 는 타입에만 있고 화면이 안 그렸다. 긴 문서에서
-                AI 가 근거로 삼은 절이 어디인지 보려면 본문을 눈으로 훑어야 했다.
-                절을 누르면 **그 스냅샷의 원문 그대로** 편다 — 지금 고치는 중인
-                본문이 아니라.
-              */}
-              {side === 'approved' && doc.approvedSections.length > 0 && (
-                <SnapshotSections
-                  snapshotId={doc.currentSnapshotId!}
-                  sections={doc.approvedSections}
-                  onError={(m) => setNote({ tone: 'bad', text: m })}
-                />
+              {/* 긴 문서에서 AI 가 근거로 삼는 절이 어디인지 — 누르면 팀에 나가 있는 판의 그 절을 편다 */}
+              {doc.state === 'team' && doc.currentSnapshotId && doc.approvedSections.length > 1 && (
+                <SnapshotSections snapshotId={doc.currentSnapshotId} sections={doc.approvedSections} onError={showError} />
               )}
-              {side === 'approved'
-                ? (
-                  /* 고치는 중(textarea rows=20)과 **같은 높이**여야 한다 — 다르면 탭을
-                     오갈 때마다 아래 버튼이 위아래로 뛴다. */
-                  <pre className="m-0 h-80 w-full overflow-auto rounded-md border border-line bg-inset px-3 py-2 font-mono text-mono-sm text-ink-secondary">
-                    {doc.approvedBody}
-                  </pre>
-                )
-                : (
+
+              {stale && !dirty && (
+                <p className="m-0 mb-2 rounded-md border border-warning/40 bg-warning-surface px-3 py-2 text-body-sm text-foreground">
+                  팀에 반영되지 않은 수정본입니다. 저장하면 팀에 반영됩니다.
+                </p>
+              )}
+
               <textarea
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                aria-label="본문"
-                readOnly={locked}
+                aria-label={doc.file ? '파일에서 읽은 글' : '본문'}
                 disabled={offline}
+                placeholder={doc.file ? '이 파일에서는 글을 읽지 못했습니다.' : ''}
                 className="h-80 w-full resize-y rounded-md border border-line bg-canvas px-3 py-2 font-mono text-mono-sm text-foreground"
               />
-                )}
-              <div className="mt-2 flex items-center gap-2">
-                <button onClick={() => void save()} disabled={!dirty || offline || locked} className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => void save()}
+                  disabled={(!dirty && !stale) || offline || busy}
+                  className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+                >
                   저장
                 </button>
-                {doc.currentSnapshotId && dirty && !locked && (
+                {dirty && (
                   <button
-                    onClick={async () => {
-                      try { await api.delete(`/api/docs/${docId}/revision`); await load({ reset: true }) }
-                      catch (e) { setNote({ tone: 'bad', text: errorText(e) }) }
-                    }}
+                    onClick={() => setBody(doc.body)}
                     className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
                   >
-                    수정본 버리기
+                    되돌리기
                   </button>
                 )}
-                {dirty && <span className="text-body-sm text-warning">저장하지 않은 변경이 있습니다.</span>}
+                {dirty
+                  ? <span className="text-body-sm text-warning">저장하지 않은 변경이 있습니다.</span>
+                  : <span className="text-label text-ink-secondary">{doc.state === 'team' ? '저장하면 바로 팀에 반영됩니다.' : STATE_HINT.personal}</span>}
               </div>
             </>
           )}
 
-          {view === 'diff' && (
-            <DiffView diff={diff} approvedAt={doc.approvedAt} />
-          )}
-
           {view === 'history' && (
-            <HistoryView rows={history} members={members} />
+            <HistoryView rows={history} members={members} personal={doc.state === 'personal'} />
           )}
         </div>
 
         <aside className="w-64 flex-none overflow-y-auto border-l border-border bg-panel p-4">
           <Row label="상태"><StateBadge state={doc.state} /></Row>
           <Row label="소속 에픽">
-            <span className="text-body-sm text-foreground">
-              {doc.epicId ? epics.find((e) => e.id === doc.epicId)?.title ?? '알 수 없는 에픽' : '전체 공통'}
-            </span>
+            {/* 잘못 고른 에픽을 여기서 바로 고친다 — 전에는 지우고 다시 만들어야 했다 */}
+            <select
+              value={doc.epicId ?? ''}
+              onChange={(e) => void patch({ epicId: e.target.value || null }, '소속 에픽을 바꿨습니다.')}
+              disabled={offline || busy}
+              aria-label="소속 에픽"
+              className="w-full rounded-md border border-line bg-canvas px-1.5 py-1 text-body-sm text-foreground"
+            >
+              <option value="">전체 공통</option>
+              {doc.epicId && !epics.some((e) => e.id === doc.epicId) && <option value={doc.epicId}>알 수 없는 에픽</option>}
+              {epics.map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+            </select>
           </Row>
           <Row label="작성"><span className="text-body-sm text-foreground">{author}</span></Row>
-          <Row label="마지막 승인">
+          <Row label="마지막 저장">
             <span className="font-mono text-mono-sm text-ink-secondary">
-              {doc.approvedAt ? new Date(doc.approvedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '아직 없음'}
+              {new Date(lastSaved).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
             </span>
           </Row>
 
           {doc.currentSnapshotId && <DocDigestPanel docId={docId} digest={doc.digest} onChanged={refresh} />}
 
           <div className="mt-3 border-t border-line pt-3">
-            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">첨부</p>
+            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">딸린 파일</p>
             {attachments.length === 0
-              ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">첨부가 없습니다.</p>
+              ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">딸린 파일이 없습니다.</p>
               : (
-                <ul className="m-0 mt-1 list-none">
+                <ul className="m-0 mt-1 list-none p-0">
                   {attachments.map((a) => (
                     <li key={a.id} className="border-b border-line py-1.5 text-body-sm last:border-b-0">
                       <div className="flex items-center gap-2">
-                        <a href={`/api/attachments/${a.id}`} target="_blank" rel="noreferrer" className="flex-1 truncate text-foreground no-underline hover:underline">
+                        <AttachmentLink id={a.id} filename={a.filename} className="min-w-0 flex-1 truncate text-foreground no-underline hover:underline">
                           {a.filename}
-                        </a>
-                        <span className="font-mono text-mono-sm text-ink-secondary">{Math.ceil(a.bytes / 1024)}KB</span>
+                        </AttachmentLink>
+                        <span className="flex-none font-mono text-mono-sm text-ink-secondary">{sizeText(a.bytes)}</span>
                         <DigestState row={a} />
+                        <button
+                          onClick={async () => {
+                            try { await api.delete(`/api/attachments/${a.id}`); await refresh() }
+                            catch (e) { showError(errorText(e)) }
+                          }}
+                          disabled={offline}
+                          aria-label={`${a.filename} 빼기`}
+                          className="flex-none rounded px-1 text-label text-ink-secondary hover:text-danger disabled:opacity-60"
+                        >
+                          ×
+                        </button>
                       </div>
                       {/* AI 가 이 파일을 무엇으로 알고 있나 — 틀렸으면 여기서 다시 읽힌다. */}
                       <AttachmentDigestBody row={a} onChanged={refresh} />
@@ -832,62 +981,44 @@ function DocDetail({
                   ))}
                 </ul>
               )}
-            {/* `relative` — 안의 `sr-only` 파일 입력이 페이지를 기준으로 삼으면
-                이 패널이 잘라 주지 못한다. */}
-            <label className={cn(
-              'relative mt-2 flex items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary',
-              locked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
-            )}>
+            {/* `relative` — 안의 `sr-only` 파일 입력이 페이지를 기준으로 삼으면 이 패널이 잘라 주지 못한다. */}
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); void attach(e.dataTransfer.files?.[0]) }}
+              className={cn(
+                'relative mt-2 flex items-center justify-center rounded-md border border-dashed border-drop-line bg-drop-surface px-2 py-3 text-label text-ink-secondary',
+                offline ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+              )}
+            >
               <input
                 type="file"
                 className="sr-only"
-                disabled={offline || locked}
-                onChange={async (e) => {
-                  const f = e.target.files?.[0]
-                  if (!f) return
-                  try {
-                    const bytes = new Uint8Array(await f.arrayBuffer())
-                    let binary = ''
-                    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-                    await api.post(`/api/docs/${docId}/attachments`, { filename: f.name, mimeType: f.type || undefined, contentBase64: btoa(binary) })
-                    await refresh()
-                  } catch (err) { setNote({ tone: 'bad', text: errorText(err) }) }
-                }}
+                disabled={offline}
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void attach(f) }}
               />
-              파일 첨부
+              파일 더하기
             </label>
             <p className="m-0 mt-1 text-label text-ink-secondary">
-              첨부는 본문이 아닙니다. 붙이면 AI 가 한 번 읽어 요약을 적어 두고, 답할 때
-              그 요약을 씁니다 — 원문은 AI 가 필요하다고 판단한 때만 펼쳐 봅니다.
+              문서에 곁들이는 자료입니다. AI 가 한 번 읽어 요약을 적어 두고, 필요할 때만 원문을 펼쳐 봅니다.
             </p>
           </div>
         </aside>
       </div>
 
-      {rejecting && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="반려">
+      {removing && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-scrim p-4" role="dialog" aria-modal="true" aria-label="문서 삭제">
           <div className="w-full max-w-md rounded-xl border border-line bg-panel p-4">
-            <h2 className="m-0 text-body font-semibold text-foreground">반려</h2>
-            <label className="mt-3 block text-label text-ink-secondary" htmlFor="wg-reject">사유 (필수)</label>
-            <textarea
-              id="wg-reject"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              rows={3}
-              autoFocus
-              className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground"
-            />
-            <p className="m-0 mt-1 text-label text-ink-secondary">
-              «개인 문서»로 돌아가고 사유가 이력에 남습니다.
-            </p>
+            <h2 className="m-0 text-body font-semibold text-foreground">문서 삭제</h2>
+            <p className="m-0 mt-2 text-body-sm text-foreground">«{doc.title}» 문서를 삭제합니다. 파일과 딸린 파일도 함께 삭제되고, 되돌릴 수 없습니다.</p>
+            {doc.state === 'team' && <p className="m-0 mt-1 text-body-sm text-ink-secondary">팀 전원의 AI 세션에서도 빠집니다.</p>}
             <div className="mt-3 flex justify-end gap-2">
-              <button onClick={() => { setRejecting(false); setReason('') }} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset">취소</button>
+              <button onClick={() => setRemoving(false)} disabled={busy} className="rounded-md border border-line px-3 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60">취소</button>
               <button
-                onClick={() => void act('reject', { reason: reason.trim() }, '반려했습니다.')}
-                disabled={!reason.trim()}
-                className="rounded-md bg-accent px-3 py-1.5 text-label font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-60"
+                onClick={() => void remove()}
+                disabled={busy}
+                className="rounded-md bg-danger px-3 py-1.5 text-label font-medium text-danger-fg hover:opacity-90 disabled:opacity-60"
               >
-                반려
+                삭제
               </button>
             </div>
           </div>
@@ -895,6 +1026,15 @@ function DocDetail({
       )}
     </div>
   )
+
+  /** 딸린 파일을 더한다 — 고르는 자리에서 크기를 먼저 본다. */
+  async function attach(f: File | undefined) {
+    if (!f) return
+    try {
+      await api.post(`/api/docs/${docId}/attachments`, await readFile(f))
+      await refresh()
+    } catch (e) { showError(errorText(e)) }
+  }
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -906,49 +1046,16 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-/** 대조는 **줄 단위로 무엇이 늘고 줄었는지**만 말한다. 색과 부호를 함께 쓴다. */
-function DiffView({ diff, approvedAt }: { diff: DiffResult | null; approvedAt: string | null }) {
-  if (!diff) return <p className="m-0 text-body-sm text-ink-secondary">불러오는 중입니다.</p>
-  if (!approvedAt) {
+/** 이 문서가 팀에 나간 판들 — 저장할 때마다 한 줄. 승인 절차가 있던 때의 반려도 그대로 보인다. */
+function HistoryView({ rows, members, personal }: { rows: HistoryRow[]; members: Member[]; personal: boolean }) {
+  const [openReason, setOpenReason] = useState<string | null>(null)
+  if (rows.length === 0) {
     return (
       <p className="m-0 text-body-sm text-ink-secondary">
-        아직 승인본이 없습니다.
+        {personal ? '개인 문서는 이력을 남기지 않습니다. 팀 문서로 올리면 저장할 때마다 남습니다.' : '아직 이력이 없습니다.'}
       </p>
     )
   }
-  if (!diff.changed) {
-    return <p className="m-0 text-body-sm text-ink-secondary">{diff.message ?? '승인본과 같습니다.'}</p>
-  }
-  return (
-    <>
-      <p className="m-0 text-body-sm text-ink-secondary">
-        이전 승인본 · {approvedAt ? new Date(approvedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) : '—'}
-        {' · '}
-        <span className="text-diff-add-line">+{diff.addedLines ?? 0}</span>{' '}
-        <span className="text-diff-del-line">−{diff.removedLines ?? 0}</span>
-      </p>
-      <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface p-3 font-mono text-mono-sm">
-        {(diff.changes ?? []).map((c, i) => (
-          <div
-            key={i}
-            className={cn(
-              'flex gap-2 border-l-2 pl-2',
-              c.kind === 'added' ? 'border-l-diff-add-line bg-diff-add-surface text-diff-add-line' : 'border-l-diff-del-line bg-diff-del-surface text-diff-del-line',
-            )}
-          >
-            <span aria-hidden="true">{c.kind === 'added' ? '+' : '−'}</span>
-            <span className="whitespace-pre-wrap">{c.line || ' '}</span>
-          </div>
-        ))}
-      </pre>
-    </>
-  )
-}
-
-/** 승인만 보여 주면 「왜 아직 팀 문서가 아닌지」를 알 수 없다 — 반려도 같은 줄에 놓는다. */
-function HistoryView({ rows, members }: { rows: HistoryRow[]; members: Member[] }) {
-  const [openReason, setOpenReason] = useState<string | null>(null)
-  if (rows.length === 0) return <p className="m-0 text-body-sm text-ink-secondary">아직 이력이 없습니다.</p>
   return (
     <>
       <table className="w-full border-collapse text-body-sm">
@@ -966,7 +1073,7 @@ function HistoryView({ rows, members }: { rows: HistoryRow[]; members: Member[] 
                 {new Date(r.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
               </td>
               <td className="px-2 py-1.5 text-foreground">
-                {r.kind === 'approved' ? '승인' : '반려'}
+                {r.kind === 'published' ? '팀에 저장' : '반려'}
               </td>
               <td className="px-2 py-1.5 text-ink-secondary">{members.find((m) => m.id === r.actorId)?.name ?? '—'}</td>
               <td className="px-2 py-1.5">
@@ -996,7 +1103,7 @@ function HistoryView({ rows, members }: { rows: HistoryRow[]; members: Member[] 
 }
 
 /**
- * **AI 가 이 문서를 무엇으로 알고 있나** — 승인할 때 적어 둔 요약·핵심어.
+ * **AI 가 이 문서를 무엇으로 알고 있나** — 팀 문서로 저장할 때 적어 둔 요약·핵심어.
  *
  * 검색과 AI 맥락 선별이 문서를 이것으로 고른다. 그러니 틀렸으면 「AI 가 그 문서를 안 본다」로
  * 나타난다 — 사람이 확인할 자리가 있어야 하고, 틀렸으면 그 자리에서 다시 읽힌다.
@@ -1009,7 +1116,7 @@ function DocDigestPanel({ docId, digest, onChanged }: { docId: string; digest: D
   const [tries, setTries] = useState(0)
   const pending = !digest || digest.state === 'pending' || digest.state === null
 
-  // 승인 직후에는 뒤에서 읽는 중이다 — 다 될 때까지 몇 번 더 묻고, 그 뒤로는 사람이 «다시 읽기» 로 깨운다.
+  // 저장 직후에는 뒤에서 읽는 중이다 — 다 될 때까지 몇 번 더 묻고, 그 뒤로는 사람이 «다시 읽기» 로 깨운다.
   useEffect(() => {
     if (!pending) { if (tries !== 0) setTries(0); return }
     if (tries >= 15) return

@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req } from '@nestjs/common'
 import type { FastifyRequest } from 'fastify'
-import { DocService } from './doc.service.js'
+import { DocService, type DocFileInput } from './doc.service.js'
 import { DocDigestService } from './doc-digest.service.js'
 
 /**
@@ -26,17 +26,24 @@ export class DocController {
     return this.docs.list((req as any).userId as string, { epicId, state, authorId, q })
   }
 
-  /** `POST /api/docs/:id/digest` — 지금 승인본의 요약·핵심어를 다시 읽는다 */
+  /** `POST /api/docs/:id/digest` — 지금 게시본의 요약·핵심어를 다시 읽는다 */
   @Post('docs/:id/digest')
   async digest(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.indexer.redigest(id, (req as any).userId as string)
   }
 
-  /** `POST /api/docs` — 생성 */
+  /**
+   * `POST /api/docs` — 올린다. `state` 로 개인 문서 / 팀 문서를 고르고, `file` 을 주면 **그 파일이 문서가 된다.**
+   */
   @Post('docs')
-  async create(@Req() req: FastifyRequest, @Body() body: { title: string; epicId?: string; content?: string }) {
+  async create(
+    @Req() req: FastifyRequest,
+    @Body() body: { title?: string; epicId?: string | null; content?: string; state?: string; file?: DocFileInput },
+  ) {
     const userId = (req as any).userId as string
-    return this.docs.create(userId, body)
+    return this.docs.create(userId, {
+      title: body?.title, epicId: body?.epicId, content: body?.content, state: body?.state, file: body?.file,
+    })
   }
 
   /** `GET /api/docs/:id` — 상세 */
@@ -45,60 +52,28 @@ export class DocController {
     return this.docs.get(id, (req as any).userId as string)
   }
 
-  /** `PATCH /api/docs/:id` — 본문 편집 */
+  /** `PATCH /api/docs/:id` — 고친다(제목 · 본문 · 소속 에픽 · 개인 ↔ 팀). 팀 문서는 저장하는 순간 팀에 나간다. */
   @Patch('docs/:id')
-  async update(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { title?: string; content?: string; version: number }) {
-    return this.docs.update(id, { title: body.title, content: body.content }, body.version, (req as any).userId as string)
+  async update(
+    @Req() req: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: { title?: string; content?: string; state?: string; epicId?: string | null; version: number },
+  ) {
+    return this.docs.update(
+      id, { title: body.title, content: body.content, state: body.state, epicId: body.epicId }, body.version, (req as any).userId as string,
+    )
+  }
+
+  /** `POST /api/docs/:id/file` — 파일을 바꿔 올린다(파일로 올린 문서의 새 판). */
+  @Post('docs/:id/file')
+  async replaceFile(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: DocFileInput & { version: number }) {
+    return this.docs.replaceFile(id, (req as any).userId as string, body, body.version)
   }
 
   /** `DELETE /api/docs/:id` — 삭제 */
   @Delete('docs/:id')
   async remove(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.docs.remove(id, (req as any).userId as string)
-  }
-
-  /** `POST /api/docs/:id/promote` — 승격 요청 */
-  @Post('docs/:id/promote')
-  async promote(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.docs.promote(id, (req as any).userId as string)
-  }
-
-  /**
-   * `POST /api/docs/:id/approve` — 승인 → 스냅샷 발행.
-   * `version` 은 승인하는 사람이 화면에서 본 판이다 — 주면 그 판일 때만 굳는다.
-   */
-  @Post('docs/:id/approve')
-  async approve(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body?: { version?: unknown }) {
-    const userId = (req as any).userId as string
-    const user = await this.docs.getUserRole(userId)
-    const seen = typeof body?.version === 'number' && Number.isInteger(body.version) ? body.version : undefined
-    return this.docs.approve(id, userId, user?.role ?? 'member', seen)
-  }
-
-  /** `POST /api/docs/:id/reject` — 반려 (사유 필수) */
-  @Post('docs/:id/reject')
-  async reject(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { reason?: string }) {
-    const userId = (req as any).userId as string
-    const user = await this.docs.getUserRole(userId)
-    return this.docs.reject(id, userId, user?.role ?? 'member', body?.reason)
-  }
-
-  /** `POST /api/docs/:id/withdraw` — 검토 요청 취소 (검토를 요청한 사람만 · 검토 중일 때만) */
-  @Post('docs/:id/withdraw')
-  async withdraw(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.docs.withdraw(id, (req as any).userId as string)
-  }
-
-  /** `GET /api/docs/:id/diff` — 수정본 대조 */
-  @Get('docs/:id/diff')
-  async diff(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.docs.diff(id, (req as any).userId as string)
-  }
-
-  /** `GET /api/docs/:id/snapshots` — 스냅샷 이력 */
-  @Get('docs/:id/snapshots')
-  async snapshots(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.docs.snapshots(id, (req as any).userId as string)
   }
 
   /** `GET /api/docs/snapshot/:snapshotId/section/:anchor` — 문단 앵커 */
@@ -113,7 +88,7 @@ export class DocController {
   async docAttachment(
     @Req() req: FastifyRequest,
     @Param('id') id: string,
-    @Body() body: { filename: string; mimeType?: string; contentBase64: string },
+    @Body() body: DocFileInput,
   ) {
     return this.docs.addAttachment(id, (req as any).userId as string, body)
   }
@@ -128,9 +103,5 @@ export class DocController {
     return this.docs.history(id, (req as any).userId as string)
   }
 
-  @Delete('docs/:id/revision')
-  async discardRevision(@Req() req: FastifyRequest, @Param('id') id: string) {
-    return this.docs.discardRevision(id, (req as any).userId as string)
-  }
 
 }

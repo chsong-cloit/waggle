@@ -164,11 +164,3 @@ export function renameDocSession(id: string, title: string): Promise<{ id: strin
   return api.patch<{ id: string; title: string }>(`/api/doc-sessions/${id}`, { title })
 }
 
-/**
- * 검토 요청 취소 — `POST /api/docs/:id/withdraw` → `{ id, state }`.
- * 검토를 요청한 사람만 · 검토 중일 때만 된다(아니면 422). 문서는 요청 전 상태(승인본이 있으면 팀 문서,
- * 없으면 개인 문서)로 돌아가고, 승인자의 «나를 기다리는 것» 에서 그 항목이 빠진다.
- */
-export function withdrawDocReview(id: string): Promise<{ id: string; state: 'personal' | 'team' }> {
-  return api.post<{ id: string; state: 'personal' | 'team' }>(`/api/docs/${id}/withdraw`)
-}

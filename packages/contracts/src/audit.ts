@@ -45,14 +45,17 @@ export type AuditTargetKind = z.infer<typeof AuditTargetKind>
  */
 export const AUDIT_ACTION_TARGET = {
   // ── 팀 문서 (`knowledge/doc.service.ts`, 바깥 도구 `mcp-host/docs-mcp.service.ts`)
-  'doc.created': 'doc',              // 바깥 도구(MCP)가 개인 문서를 만들었다
-  'doc.updated': 'doc',              // 바깥 도구(MCP)가 본문·제목을 고쳤다
-  'doc.review_requested': 'doc',     // 검토 요청(승격) — 화면·바깥 도구
+  'doc.created': 'doc',              // 문서를 올렸다 — 화면에서 올린 팀 문서, 바깥 도구(MCP)가 만든 개인 문서
+  'doc.updated': 'doc',              // 팀 문서를 고쳤다(새 게시본) · 바깥 도구(MCP)가 개인 문서를 고쳤다
+  'doc.published': 'doc',            // 개인 문서를 팀 문서로 올렸다 — 그 자리에서 게시본이 선다
+  'doc.unpublished': 'doc',          // 팀 문서를 개인 문서로 돌렸다 — 팀에서 사라진다
+  'doc.deleted': 'doc',
+  // 승인 절차가 있던 때의 행위 — **더는 적히지 않는다.** 옛 기록을 읽어야 하므로 이름은 남긴다(A-7 · 기록은 지우지 않는다).
+  'doc.review_requested': 'doc',     // 검토 요청(승격)
   'doc.approved': 'doc',             // 승인 → 새 승인본(스냅샷)
   'doc.rejected': 'doc',             // 반려 — `detail.reason` 이 이력에 뜬다
-  'doc.deleted': 'doc',
   'doc.revision_discarded': 'doc',   // 수정본 버리기 — 본문을 승인본으로 되돌렸다
-  'doc.review_withdrawn': 'doc',     // 검토 요청 취소 — 요청한 작성자가 거뒀다(문서는 검토 전 상태로)
+  'doc.review_withdrawn': 'doc',     // 검토 요청 취소
 
   // ── 스킬 (`skill/skill.service.ts`)
   'skill.published': 'skill',
@@ -132,6 +135,16 @@ export const AUDIT_ACTION_TARGET = {
 } as const satisfies Record<string, AuditTargetKind>
 
 export type AuditAction = keyof typeof AUDIT_ACTION_TARGET
+
+/**
+ * **더는 적히지 않는 행위** — 그 기능이 없어졌지만 옛 기록에는 남아 있는 이름.
+ *
+ * 기록은 지우지 않으므로(A-7) 이름과 이름표는 남긴다 — 빼면 옛 줄이 기록 화면에서 영문 이름 그대로 뜬다.
+ * 서버 코드가 이 이름을 새로 적으면 안 된다(시험 `audit.unit.ts` 가 «목록의 행위는 어딘가에서 적힌다» 에서 이것만 뺀다).
+ */
+export const LEGACY_AUDIT_ACTIONS: readonly AuditAction[] = [
+  'doc.review_requested', 'doc.approved', 'doc.rejected', 'doc.revision_discarded', 'doc.review_withdrawn',
+]
 export const AuditAction = z.enum(Object.keys(AUDIT_ACTION_TARGET) as [AuditAction, ...AuditAction[]])
 
 /**
