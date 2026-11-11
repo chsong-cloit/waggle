@@ -213,6 +213,14 @@ created: 2026-08-19
 
 ---
 
+### 5-1. «개발» 절 — 코드 저장소에서 붙은 것 (R-135 · R-136)
+
+| 컨트롤 | 메서드 · 경로 | 응답 · 게이트 |
+|---|---|---|
+| «개발» 절 | `GET /api/issues/:id/code-refs` | `{ connected, refs: CodeRefView[] }` — `connected: false` 이고 비었으면 화면은 절을 그리지 않는다 |
+| «연결 끊기» | `DELETE /api/issues/:id/code-refs/:refId` | 다음 동기화에서 다시 붙지 않는다 |
+| (화면 없음 — 호스트가 부른다) | `POST /api/hooks/repo/:hookId` | **로그인 없이** 받는다. GitHub 은 `X-Hub-Signature-256`(HMAC), GitLab 은 `X-Gitlab-Token` 으로 확인 — 틀리면 `401`. 모르는 사건은 `{ ignored: true }` |
+
 ## 6. 보드 — 화면 `board`
 
 | 컨트롤 | 메서드 · 경로 | 비고 |
@@ -391,6 +399,10 @@ created: 2026-08-19
 | 자동화 이력 | `GET /api/rules/:id/executions` | |
 | 컴포넌트 | `GET/POST/PATCH/DELETE /api/projects/:id/components` | |
 | 조직 — 공통 스킬 | `GET /api/skills?scope=team` · `POST /api/skills/:id/publish` | **관리자만** |
+| 코드 저장소 (R-134) | `GET/POST /api/projects/:id/repos` · `PATCH/DELETE /api/repos/:id` | **팀장·관리자만**. 연결 전에 저장소에 닿는지 확인 — 못 닿으면 `422` + 사유. 응답에 토큰이 없다. `hookSecret` 은 만든 응답에만 |
+| 코드 저장소 — 옮길 상태 (R-136) | `PATCH /api/repos/:id` `{ onOpen, onMerge }` | `{ kind: 'auto' \| 'off' \| 'status', statusId }` — 고른 상태가 이 프로젝트 것이 아니면 `422` |
+| 코드 저장소 — 확인 · 맞추기 (R-137) | `POST /api/repos/:id/probe` · `POST /api/repos/:id/sync` | 맞추기는 잡 큐(`repo.sync`)에 넣고 돌아온다 — 결과는 목록의 `syncState` · `syncedAt` · `lastError` |
+| 코드 저장소 — 웹훅 비밀 값 (R-134) | `POST /api/repos/:id/hook-secret` | 새 값을 **한 번** 돌려준다 |
 
 **없는 API** — 팀 생성·AI 엔드포인트·모델 선택·계정 발급·역할 변경. 서버 구축 시점에 정해진다.
 
