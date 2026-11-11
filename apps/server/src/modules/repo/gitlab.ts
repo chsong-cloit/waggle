@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { CodeChecks } from '@waggle/contracts'
-import type { HostBatch, HostBranch, HostChange, HostCommit, HostDiff, HostHttp, PullOptions, RepoHost } from './host.js'
+import type { HostBatch, HostBranch, HostChange, HostCodeHit, HostCommit, HostDiff, HostHttp, PullOptions, RepoHost } from './host.js'
 
 /**
  * GitLab 어댑터 — gitlab.com 과 사내 설치가 같은 REST(v4)다. 주소는 호스트까지만 받고 `/api/v4` 는 여기서 붙인다.
@@ -120,6 +120,17 @@ const BRANCH_PAGES = 5
 const COMMIT_PAGES = 3
 const CHECKED_CHANGES = 20
 const DIFF_FILES = 100
+const SEARCH_HITS = 8
+const FILE_BYTES = 200_000
+
+/** base64 로 온 파일을 글로. 글이 아니면(널 바이트) · 너무 크면 `null` — `github.ts` 의 것과 한 벌. */
+function decodeFile(content: unknown, encoding: unknown, size: unknown): string | null {
+  if (typeof content !== 'string' || encoding !== 'base64') return null
+  if (typeof size === 'number' && size > FILE_BYTES) return null
+  const buf = Buffer.from(content, 'base64')
+  if (buf.length > FILE_BYTES || buf.includes(0)) return null
+  return buf.toString('utf8')
+}
 
 /** 프로젝트를 가리키는 주소 머리 — 경로 전체가 한 마디다. */
 const project = (repo: string): string => `/api/v4/projects/${encodeURIComponent(repo)}`
@@ -227,6 +238,27 @@ export const gitlab: RepoHost = {
       })),
       more: paged !== null && rows.length >= DIFF_FILES,
     }
+  },
+
+  /**
+   * 코드 검색 — 프로젝트 안의 파일 글(`scope=blobs`). 맞은 자리의 조각(`data`)과 시작 줄이 같이 온다.
+   * 주소는 호스트 주소 + 프로젝트 경로로 짓는다(검색 답에는 없다).
+   */
+  async search(http, repo, term, opts): Promise<HostCodeHit[]> {
+    const got = await http.get(`${project(repo)}/search`, { scope: 'blobs', search: term, per_page: SEARCH_HITS }, { optional: true })
+    const web = `${opts.baseUrl.replace(/\/+$/, '')}/${repo}`
+    return list(got).map(bag).filter((i) => text(i.path)).map((i) => {
+      const ref = text(i.ref) || opts.defaultBranch || 'HEAD'
+      const line = typeof i.startline === 'number' && i.startline > 0 ? `#L${i.startline}` : ''
+      return { path: text(i.path), url: `${web}/-/blob/${branchPath(ref)}/${branchPath(text(i.path))}${line}`, fragment: text(i.data) }
+    })
+  },
+
+  async file(http, repo, path, ref): Promise<string | null> {
+    const got = bag(await http.get(
+      `${project(repo)}/repository/files/${encodeURIComponent(path)}`, { ref: ref ?? 'HEAD' }, { optional: true },
+    ))
+    return decodeFile(got.content, got.encoding, got.size)
   },
 
   /**

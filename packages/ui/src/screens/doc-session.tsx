@@ -45,6 +45,9 @@ interface Turn {
 interface SessionDetail {
   id: string; title: string; kind: string; closedAt: string | null; epicId: string | null
   turns: Turn[]
+  /** 코드 저장소도 읽기(R-140) — 켰나 · 이 프로젝트에 연결된 저장소(없으면 그 절을 그리지 않는다). */
+  readCode?: boolean
+  codeRepos?: string[]
 }
 /** 시작 화면에서 보낸 첫 말 — 세션이 생긴 뒤 그 세션 화면이 이어서 보낸다. */
 interface Kickoff { sessionId: string; input: string; files: File[] }
@@ -561,6 +564,10 @@ function SessionView({
               </PaneSection>
               <RefIssues sessionId={sessionId} onError={setError} />
               <DocPins session={{ kind: 'doc', id: sessionId }} onError={setError} className="pb-4" />
+              <CodeReading
+                sessionId={sessionId} repos={session.codeRepos ?? []} on={session.readCode ?? false}
+                disabled={closed || offline} onChanged={() => void load()} onError={setError}
+              />
               <DataSection data={data} disabled={closed || offline} />
             </>
           )}
@@ -1025,6 +1032,48 @@ function ResultsPane({
 }
 
 // ────────────────────────── 판: 맥락 ──────────────────────────
+
+/**
+ * 코드 저장소도 읽기 (R-140) — 켜면 그 뒤의 물음마다 저장소의 코드(기본 브랜치)가 근거로 실린다.
+ *
+ * **연결된 저장소가 없으면 이 절을 그리지 않는다**(A-17 — 비활성이 아니라 부재). 물음마다 호스트를 부르는 일이라
+ * 기본은 꺼져 있고 사람이 켠다. 무엇으로 찾아 무엇을 실었는지는 «진행» 의 한 줄(«저장소 코드 N곳»)로 남는다.
+ */
+function CodeReading({ sessionId, repos, on, disabled, onChanged, onError }: {
+  sessionId: string
+  repos: string[]
+  on: boolean
+  disabled: boolean
+  onChanged: () => void
+  onError: (m: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  if (repos.length === 0) return null
+
+  const toggle = async (next: boolean) => {
+    setBusy(true)
+    try {
+      await api.put(`/api/doc-sessions/${sessionId}/read-code`, { on: next })
+      onChanged()
+    } catch (e) {
+      onError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <PaneSection title="코드">
+      <label className="flex items-start gap-1.5 text-body-sm text-foreground">
+        <input type="checkbox" className="mt-0.5" checked={on} disabled={disabled || busy} onChange={(e) => void toggle(e.target.checked)} />
+        <span>코드 저장소도 읽기</span>
+      </label>
+      <p className="m-0 text-caption text-ink-muted">
+        켜면 물음과 맞는 코드를 <span className="font-mono">{repos.join(' · ')}</span> 에서 찾아 근거로 싣습니다. 함수·파일 이름을 적으면 더 잘 찾습니다.
+      </p>
+    </PaneSection>
+  )
+}
 
 /**
  * 참조할 이슈 좁히기. 기본은 **에픽의 이슈 전부**다. 좁히는 것은 사람이 정한다 —

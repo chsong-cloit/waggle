@@ -76,7 +76,11 @@ export interface HostPush {
  * (검사 결과처럼) 동기화 전체를 실패시키지 않으려는 것이다.
  */
 export interface HostHttp {
-  get(path: string, query?: Record<string, string | number>, opts?: { optional?: boolean }): Promise<unknown>
+  get(
+    path: string, query?: Record<string, string | number>,
+    /** `headers` — 이 호출에만 얹는 머리(같은 이름이면 덮는다). 검색처럼 다른 답 모양을 달라고 할 때 쓴다 */
+    opts?: { optional?: boolean; headers?: Record<string, string> },
+  ): Promise<unknown>
 }
 
 export interface PullOptions {
@@ -101,6 +105,15 @@ export interface HostDiff {
   more: boolean
 }
 
+/** 코드 검색에서 맞은 파일 하나 — 기본 브랜치의 것이다. */
+export interface HostCodeHit {
+  path: string
+  /** 호스트에서 그 파일을 여는 주소 */
+  url: string
+  /** 호스트가 준 맞은 자리의 조각 — 없으면 빈 글 */
+  fragment: string
+}
+
 export interface RepoHost {
   /** 인증 머리 — 토큰을 어디에 싣는가는 호스트마다 다르다 */
   headers(token: string): Record<string, string>
@@ -115,6 +128,13 @@ export interface RepoHost {
   verify(headers: Record<string, string | string[] | undefined>, raw: Buffer, secret: string): boolean
   /** PR 하나의 변경 내용 — 팀 문서에 비춰 볼 재료(코드 리뷰). 사람이 누를 때만 부른다 */
   diff(http: HostHttp, repo: string, number: number): Promise<HostDiff>
+  /**
+   * 낱말 하나로 저장소의 코드를 찾는다(기본 브랜치) — «코드에 묻기» 의 재료. 호스트의 검색이 꺼져 있거나
+   * 토큰에 권한이 없으면 빈 목록이다(문서 세션의 턴을 실패시키지 않는다).
+   */
+  search(http: HostHttp, repo: string, term: string, opts: { baseUrl: string; defaultBranch: string | null }): Promise<HostCodeHit[]>
+  /** 파일 하나의 글. 글이 아니거나(이진) 너무 크면 `null` */
+  file(http: HostHttp, repo: string, path: string, ref: string | null): Promise<string | null>
   /** 웹훅 사건 하나 → 묶음. 우리가 보지 않는 사건이면 `null` */
   webhook(headers: Record<string, string | string[] | undefined>, body: unknown): HostBatch | null
 }

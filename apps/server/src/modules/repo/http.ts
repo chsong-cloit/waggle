@@ -52,7 +52,7 @@ export function hostHttp(baseUrl: string, headers: Record<string, string>, timeo
       const qs = query && Object.keys(query).length > 0
         ? `?${new URLSearchParams(Object.entries(query).map(([k, v]): [string, string] => [k, String(v)])).toString()}`
         : ''
-      const reply = await get(`${base}${path}${qs}`, headers, timeoutMs)
+      const reply = await get(`${base}${path}${qs}`, opts?.headers ? { ...headers, ...opts.headers } : headers, timeoutMs)
       if (reply.status < 200 || reply.status >= 300) {
         if (opts?.optional && (reply.status === 403 || reply.status === 404)) return null
         throw new RepoHostError(refusal(reply.status, reply.headers), reply.status)

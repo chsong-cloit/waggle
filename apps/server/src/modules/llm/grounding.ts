@@ -240,6 +240,31 @@ export function issueSection(issueId: string, title: string, body: string): Sect
 }
 
 /**
+ * 저장소의 코드 한 자리를 근거 절로 쓸 때의 종류 — «코드에 묻기» (R-140).
+ * 코딩 세션의 `symbol`(사람 컴퓨터의 작업 폴더에서 찾은 것)과 다르다: 이쪽은 **호스트의 기본 브랜치**에서 읽었다.
+ */
+export const REPO_CODE_KIND = 'repo_code'
+
+/**
+ * 저장소에서 읽은 코드 한 자리를 «절» 하나로 만든다.
+ *
+ * 되짚을 곳은 호스트의 그 파일이다 — `url` 이 곧 가리키는 곳이고(`snapshotId` 자리에 둔다: 파일마다 달라야
+ * `dedupeSections` 가 서로 다른 파일을 하나로 접지 않는다), 그때 읽은 글은 인용문으로 남는다.
+ * 코드는 바뀐다 — 나중에 그 주소를 열면 다른 글일 수 있다. 그래서 인용문이 «그때 본 것» 이다.
+ */
+export function repoCodeSection(c: { repo: string; path: string; url: string; startLine: number; endLine: number; body: string }): Section {
+  return {
+    kind: REPO_CODE_KIND,
+    docId: c.url,
+    docTitle: `${c.repo} · ${c.path}`,
+    snapshotId: c.url,
+    anchor: `L${c.startLine}-L${c.endLine}`,
+    heading: `${c.startLine}–${c.endLine}줄`,
+    body: c.body,
+  }
+}
+
+/**
  * `doc_section` 근거의 refId 표기 — «스냅샷 + 절 앵커».
  *
  * 스냅샷만으로는 문서를 가리킬 뿐 문단을 가리키지 못한다. 근거 칩이 문서 이름이 아니라
@@ -363,6 +388,10 @@ export function toGrounds(cites: Section[]): Array<{ kind: string; refId: string
     if (s.kind === ATTACHMENT_KIND) {
       return { kind: ATTACHMENT_KIND, refId: s.docId, quote: s.body.slice(0, QUOTE_LEN).trim() || s.docTitle }
     }
+    // 저장소 코드 — 되짚을 곳은 호스트의 그 파일(주소)이고, 인용문이 그때 읽은 글이다.
+    if (s.kind === REPO_CODE_KIND) {
+      return { kind: REPO_CODE_KIND, refId: `${s.docId}#${s.anchor}`, quote: s.body.slice(0, QUOTE_LEN).trim() || s.docTitle }
+    }
     return {
       kind: 'doc_section',
       refId: docSectionRef(s.snapshotId, s.anchor),
@@ -383,6 +412,7 @@ export function groundLabel(s: Section): string {
   if (s.kind === USER_INPUT_KIND) return '내가 적은 내용'
   if (s.kind === ISSUE_KIND || s.kind === IMAGE_KIND || s.kind === ATTACHMENT_KIND) return s.docTitle
   if (s.kind === DOC_SUMMARY_KIND) return `${s.docTitle} · 요약`
+  if (s.kind === REPO_CODE_KIND) return `${s.docTitle}:${s.anchor.replace(/^L(\d+)-L\d+$/, '$1')}`
   return s.heading ? `${s.docTitle} § ${s.heading}` : s.docTitle
 }
 

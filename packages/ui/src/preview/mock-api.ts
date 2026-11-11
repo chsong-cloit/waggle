@@ -162,6 +162,7 @@ const ROUTES: MockRoute[] = [
   ['POST', /^\/api\/doc-sessions$/, () => ({ id: 'gs-1' })],
   ['POST', /^\/api\/doc-sessions\/[^/]+\/turns$/, () => ({ id: 'gt-2' })],
   ['POST', /^\/api\/doc-sessions\/[^/]+\/close$/, () => ({ ok: true })],
+  ['PUT', /^\/api\/doc-sessions\/([^/]+)\/read-code$/, (m, body) => ({ id: m[1], readCode: JSON.parse(String(body ?? '{}')).on === true })],
   ['GET', /^\/api\/doc-sessions\/[^/]+\/data$/, () => f.docSessionData],
   ['GET', /^\/api\/doc-sessions\/([^/]+)$/, (m) => ({ ...f.docSession, id: m[1] })],
 

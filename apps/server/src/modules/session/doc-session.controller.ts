@@ -29,6 +29,12 @@ export class DocSessionController {
     return this.sessions.rename(id, (req as any).userId as string, body?.title)
   }
 
+  /** 코드 저장소도 읽기 — `{ on }` → `{ id, readCode }`. 켜면 그 뒤의 턴에 물음과 맞는 저장소의 코드가 근거로 실린다(R-140). */
+  @Put(':id/read-code')
+  async readCode(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { on?: unknown }) {
+    return this.sessions.setReadCode(id, (req as any).userId as string, body?.on)
+  }
+
   @Post(':id/turns')
   async createTurn(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { input: string }) {
     return this.sessions.createTurn(id, (req as any).userId as string, body.input)

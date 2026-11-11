@@ -473,6 +473,70 @@ try {
   check((await refsOf(e.id)).refs.find((r) => r.label === 'PR #20')?.review?.outdated === true, '본 뒤에 새 커밋이 올라오면 «앞 커밋의 결과» 라고 말한다')
   await call(tokens.lead, 'DELETE', `/api/docs/${rule.body?.id}`)
 
+  /* ── ③-4 코드에 묻기 (R-140) ───────────────────────────────────────── */
+
+  console.log('\n③-4 코드에 묻기')
+
+  const askEpic = await call(tokens.member, 'POST', '/api/epics', { title: `코드에 묻기 ${rand}` })
+  const ask = await call(tokens.member, 'POST', '/api/doc-sessions', { epicId: askEpic.body?.id, title: `코드에 묻기 ${rand}` })
+  const sid = ask.body?.id
+  const opened0 = (await call(tokens.member, 'GET', `/api/doc-sessions/${sid}`)).body
+  check(opened0?.codeRepos?.includes(ghRepo) && opened0?.readCode === false, '세션이 연결된 저장소를 알고, «코드 저장소도 읽기» 는 꺼져 있다', `받은 것: ${JSON.stringify({ codeRepos: opened0?.codeRepos, readCode: opened0?.readCode })}`)
+
+  const notMine = await call(tokens.lead, 'PUT', `/api/doc-sessions/${sid}/read-code`, { on: true })
+  check(notMine.status === 403, '남의 세션은 켜지 못한다 — 403', `받은 것: ${notMine.status}`)
+  const notBool = await call(tokens.member, 'PUT', `/api/doc-sessions/${sid}/read-code`, { on: 'yes' })
+  check(notBool.status === 400, '켤지 끌지가 아니면 400', `받은 것: ${notBool.status}`)
+
+  /** 턴 하나를 보내고 끝날 때까지 기다린 뒤 그 실행을 돌려준다. */
+  const askTurn = async (input) => {
+    const turn = await call(tokens.member, 'POST', `/api/doc-sessions/${sid}/turns`, { input })
+    await until(
+      async () => ((await call(tokens.member, 'GET', `/api/doc-sessions/${sid}`)).body?.turns ?? []).find((x) => x.id === turn.body?.turnId),
+      (t) => t && t.state !== 'running',
+    )
+    return (await call(tokens.member, 'GET', `/api/runs/${turn.body?.runId}`)).body
+  }
+  const codeFile = `src/pay/refund-${rand}.ts`
+  const codeUrl = `https://github.example/${ghRepo}/blob/main/${codeFile}`
+  const source = ['// 환불', 'export function refundAmount(paid: number, rate: number): number {', '  return Math.floor(paid * rate)', '}', ''].join('\n')
+  fake.routes.set('/gh/search/code', { items: [{ path: codeFile, html_url: codeUrl, text_matches: [{ fragment: 'export function refundAmount(' }] }, { path: 'pnpm-lock.yaml', html_url: 'https://github.example/x' }] })
+  fake.routes.set(`/gh/repos/${ghRepo}/contents/${codeFile}`, { encoding: 'base64', size: source.length, content: Buffer.from(source).toString('base64') })
+
+  const askOff = await askTurn('refundAmount 는 어디서 계산하나요?')
+  check(
+    !(askOff?.artifacts ?? []).flatMap((x) => x.grounds ?? []).some((g) => g.kind === 'repo_code') && !(askOff?.steps ?? []).some((x) => String(x.label).startsWith('저장소 코드')),
+    '꺼져 있으면 저장소를 찾지 않는다 — 코드 근거도 실행 단계도 없다',
+    `받은 것: ${JSON.stringify((askOff?.steps ?? []).map((x) => x.label))}`,
+  )
+
+  const turnedOn = await call(tokens.member, 'PUT', `/api/doc-sessions/${sid}/read-code`, { on: true })
+  check(turnedOn.status === 200 && turnedOn.body?.readCode === true && (await call(tokens.member, 'GET', `/api/doc-sessions/${sid}`)).body?.readCode === true, '«코드 저장소도 읽기» 를 켠다')
+
+  const searchesBefore = fake.calls.filter((c) => c === '/gh/search/code').length
+  const askOn = await askTurn('refundAmount 는 어디서 계산하나요?')
+  const codeGrounds = (askOn?.artifacts ?? []).flatMap((x) => x.grounds ?? []).filter((g) => g.kind === 'repo_code')
+  check(askOn?.state === 'done' && codeGrounds.length === 1, '켜면 물음과 맞는 코드가 근거로 남는다 — 잠금 파일은 읽지 않는다', `받은 것: ${askOn?.state} ${JSON.stringify(codeGrounds)?.slice(0, 300)}`)
+  check(
+    String(codeGrounds[0]?.refId).startsWith(`${codeUrl}#L`) && String(codeGrounds[0]?.quote).includes('export function refundAmount'),
+    '근거는 호스트의 그 파일을 가리키고, 인용문이 그때 읽은 코드다',
+    `받은 것: ${JSON.stringify(codeGrounds[0])?.slice(0, 300)}`,
+  )
+  const codeStep = (askOn?.steps ?? []).find((x) => String(x.label).startsWith('저장소 코드'))
+  check(
+    codeStep?.label === '저장소 코드 1곳 — «refundAmount» 로 찾음' && codeStep?.detail?.code?.files?.[0]?.path === codeFile,
+    '무엇으로 찾아 무엇을 실었는지 실행 단계에 남는다 — 조용히 싣지 않는다',
+    `받은 것: ${JSON.stringify(codeStep)?.slice(0, 300)}`,
+  )
+  check(fake.calls.filter((c) => c === '/gh/search/code').length === searchesBefore + 1, '낱말 하나에 호스트 검색 한 번이다')
+
+  // 호스트가 검색을 거절해도 턴은 간다
+  fake.routes.delete('/gh/search/code')
+  const noHit = await askTurn('transition_service 는 어디에 있나요?')
+  const noStep = (noHit?.steps ?? []).find((x) => String(x.label).startsWith('저장소 코드'))
+  check(noHit?.state === 'done' && /실린 것 없음/.test(String(noStep?.label)), '못 찾아도 턴은 끝난다 — 왜 코드가 없는지가 남는다', `받은 것: ${noHit?.state} ${noStep?.label}`)
+  await call(tokens.member, 'POST', `/api/doc-sessions/${sid}/close`, {})
+
   /* ── ④ GitLab ───────────────────────────────────────────────────────── */
 
   console.log('\n④ GitLab')

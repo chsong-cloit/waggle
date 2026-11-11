@@ -10,6 +10,7 @@ import { RepoHookController } from './repo-hook.controller.js'
 import { RepoService } from './repo.service.js'
 import { RepoSyncService } from './repo-sync.service.js'
 import { RepoReviewService } from './repo-review.service.js'
+import { RepoCodeService } from './repo-code.service.js'
 
 /**
  * 코드 저장소 (F-16 · T-9) — 저장소의 브랜치·커밋·PR 이 이슈로 돌아온다. **읽기 전용 어댑터**다(A-17).
@@ -25,7 +26,8 @@ import { RepoReviewService } from './repo-review.service.js'
   // LlmModule — «팀 문서에 비춰 보기» 의 모델 호출은 `RunService` 하나로 나간다(A-3).
   imports: [AuthModule, WorkModule, JobsModule, InboxModule, KnowledgeModule, LlmModule],
   controllers: [RepoController, RepoHookController],
-  providers: [RepoService, RepoSyncService, RepoReviewService],
-  exports: [RepoService],
+  providers: [RepoService, RepoSyncService, RepoReviewService, RepoCodeService],
+  // RepoCodeService — 문서 세션이 «코드 저장소도 읽기» 를 켠 턴에서 물음과 맞는 코드를 받아 간다(코드에 묻기)
+  exports: [RepoService, RepoCodeService],
 })
 export class RepoModule {}

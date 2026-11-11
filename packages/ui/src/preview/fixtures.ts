@@ -1074,6 +1074,8 @@ export const codeProgress = { path: '.waggle/PROGRESS.md', content: '', hasProgr
 /** 문서 세션 한 장 — 산출물 본문도 마크다운이다(코딩 세션과 같은 렌더러를 쓴다). */
 export const docSession = {
   id: 'gs-1', kind: 'doc', title: '스프린트 24 회고 초안', closedAt: null, createdAt: '2026-08-26T00:30:00.000Z',
+  // 코드 저장소가 연결돼 있다 — «맥락» 판에 «코드 저장소도 읽기» 가 선다(R-140)
+  codeRepos: ['acme/waggle-app'], readCode: false,
   turns: [
     { id: 'gt-1', seq: 1, input: '스프린트 24 회고 초안 잡아 줘', runId: 'gr-1', state: 'done', createdAt: '2026-08-26T00:31:00.000Z' },
   ],

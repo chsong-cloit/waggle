@@ -439,6 +439,15 @@ function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: s
                     >
                       첨부 열기
                     </AttachmentLink>
+                  ) : g.kind === 'repo_code' && /^https?:\/\//i.test(g.refId) ? (
+                    /* 저장소 코드 — 그때 읽은 글은 인용문이고, 여기서 여는 것은 호스트의 **지금** 그 파일이다(코드는 바뀐다). */
+                    <a
+                      href={g.refId}
+                      target="_blank" rel="noreferrer"
+                      className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground no-underline hover:bg-inset"
+                    >
+                      지금 코드 열기
+                    </a>
                   ) : DOC_GROUND_KINDS.includes(g.kind) ? (
                     /* «승인 당시» 가 있는 것은 승인본을 읽은 근거뿐이다 — 직접 입력·이슈에는 대조할 판이 없다. */
                     <button

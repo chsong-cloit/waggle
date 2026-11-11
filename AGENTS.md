@@ -338,7 +338,12 @@ docs-v2/
   **근거를 못 댄 지적 · 실리지 않은 파일의 지적은 버린다**(A-12). 팀 문서가 없으면 모델을 부르지 않는다. 결과는 `CodeReview`
   ((PR, 이슈) 마다 마지막 하나)와 실행 이력(종류 `code_review`)에 남고, **PR 에는 쓰지 않는다**(A-17). 저절로 돌지 않는다 — PR 이 열릴 때도, 새 커밋이 올 때도.
   스텁 모델은 `path` 칸을 프롬프트에 실린 변경의 파일로 채운다(성공 경로 시험).
-- ⚠ 어댑터·판정 파일(`github.ts` · `gitlab.ts` · `keys.ts` · `moves.ts` · `http.ts` · `review.ts`)은 **상대 경로 런타임 import 를 하지 않는다** — 단위 시험이
+- **코드에 묻기**(R-140 · T-12) — 문서 세션 «맥락» 판의 «코드 저장소도 읽기»(`WorkSession.readCode`, `PUT /api/doc-sessions/:id/read-code`).
+  켠 세션의 턴(worker)이 `RepoCodeService.contextFor` 를 부른다: 물음에서 낱말을 **모델 없이** 뽑고(`repo/code-query.ts` 의 `codeTerms` —
+  식별자가 먼저, 셋까지), 호스트의 검색(`RepoHost.search` — 낱말마다 한 번)으로 찾고, 맞은 파일(넷까지)의 맞은 자리 둘레(`excerptAround`, 3,000자)를
+  근거 절로 싣는다(`llm/grounding.ts` 의 `repoCodeSection` · 근거 종류 `repo_code`). 무엇으로 찾아 무엇을 실었는지는 실행 단계(«저장소 코드 …»)에 남는다.
+  **기본 브랜치만 · 읽기만.** 못 찾아도 턴은 간다. 연결된 저장소가 없으면 화면에 그 체크가 없다(`codeRepos` 가 빈다).
+- ⚠ 어댑터·판정 파일(`github.ts` · `gitlab.ts` · `keys.ts` · `moves.ts` · `http.ts` · `review.ts` · `code-query.ts`)은 **상대 경로 런타임 import 를 하지 않는다** — 단위 시험이
   노드 타입 지우기로 그 파일을 바로 읽는다(`./x.js` 는 `src` 에 없다). 그래서 작은 읽기 도우미가 두 어댑터에 한 벌씩 있다.
 - ⚠ 시험의 가짜 호스트는 **시험 프로세스가 띄운다**(`repo.e2e.mjs` · `code-repo.global.spec.ts`). 스택(컨테이너)은 `host.docker.internal` 로
   거기 닿는다 — 루프백이 아니라 호스트 게이트웨이라 나가는 길 검사를 그대로 지난다. 스택을 컨테이너 밖에서 돌리면 `WAGGLE_E2E_HOST_FROM_STACK`.

@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException, type OnModuleInit } from '@nestjs/common'
+import { BadRequestException, Injectable, Logger, NotFoundException, ForbiddenException, UnprocessableEntityException, ConflictException, type OnModuleInit } from '@nestjs/common'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { RunService } from '../llm/run.service.js'
@@ -32,6 +32,8 @@ import {
 import { reportLabel } from '../llm/doc-context.js'
 import { DraftWriter } from './draft.js'
 import { sessionTitle } from './session-title.js'
+import { currentProjectId } from '../../current-project.js'
+import { codeReportLabel, RepoCodeService } from '../repo/repo-code.service.js'
 
 /** 앞 턴을 몇 개까지 기억하나. 전부 실으면 세션이 길어질수록 창이 먼저 찬다. */
 const HISTORY_TURNS = 6
@@ -67,6 +69,8 @@ export class DocSessionService implements OnModuleInit {
     private readonly store: AttachmentStoreService,
     private readonly digests: AttachmentDigestService,
     private readonly jobs: JobsService,
+    /** 코드 저장소 — «코드 저장소도 읽기» 를 켠 세션의 턴에 물음과 맞는 코드를 근거로 내준다(R-140). */
+    private readonly code: RepoCodeService,
   ) {}
 
   onModuleInit(): void {
@@ -143,7 +147,32 @@ export class DocSessionService implements OnModuleInit {
     })
     if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
     if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 접근할 수 있습니다.' })
-    return session
+    // 연결된 코드 저장소 — 있으면 화면이 «코드 저장소도 읽기» 를 그린다. 없으면 그 자리 자체가 없다(A-17)
+    return { ...session, codeRepos: await this.code.reposOf(await this.projectOf(session.epicId)) }
+  }
+
+  /**
+   * `PUT /api/doc-sessions/:id/read-code` — **코드 저장소도 읽기**를 켜고 끈다(R-140).
+   *
+   * 켜면 그 뒤의 턴마다 물음과 맞는 저장소의 코드(기본 브랜치)가 근거 목록에 실린다. 턴마다 호스트를 부르는 일이라
+   * 사람이 켠다 — 코드를 묻지 않는 세션이 저장소를 두드리지 않게.
+   */
+  async setReadCode(id: string, userId: string, on: unknown): Promise<{ id: string; readCode: boolean }> {
+    const session = await this.prisma.workSession.findUnique({ where: { id }, select: { ownerId: true, kind: true, epicId: true } })
+    if (!session || session.kind !== 'doc') throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '소유자만 접근할 수 있습니다.' })
+    if (typeof on !== 'boolean') throw new BadRequestException({ code: 'validation_failed', message: '켤지 끌지를 주세요.' })
+    if (on && (await this.code.reposOf(await this.projectOf(session.epicId))).length === 0) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '연결된 코드 저장소가 없습니다 — 프로젝트 설정 «코드 저장소» 에서 연결합니다.' })
+    }
+    await this.prisma.workSession.update({ where: { id }, data: { readCode: on } })
+    return { id, readCode: on }
+  }
+
+  /** 이 세션의 프로젝트 — 에픽이 있으면 그 에픽의 것, 없으면 기본 프로젝트. */
+  private async projectOf(epicId: string | null): Promise<string | null> {
+    const epic = epicId ? await this.prisma.issue.findUnique({ where: { id: epicId }, select: { projectId: true } }) : null
+    return epic?.projectId ?? ((await currentProjectId(this.prisma)) || null)
   }
 
   /**
@@ -425,6 +454,13 @@ export class DocSessionService implements OnModuleInit {
       if (issues.label) await this.runs.recordStep(runId, issues.label, issues.detail)
       const base = this.buildSections(session.epicId, prompt, docs.sections, issues.sections)
 
+      /*
+        **코드 저장소도 읽기**(R-140) — 켠 세션만. 물음과 맞는 코드(기본 브랜치)를 근거로 싣고, 무엇으로 찾아
+        무엇을 실었는지를 팀 문서·이슈와 같은 자리에 남긴다. 못 찾아도 턴은 간다 — 코드 없이 답하고, 왜 없는지가 남는다.
+      */
+      const code = session.readCode ? await this.code.contextFor(await this.projectOf(session.epicId), prompt) : null
+      if (code) await this.runs.recordStep(runId, codeReportLabel(code.report), { code: code.report })
+
       /**
        * **자기가 만든 그래프를 본다.**
        *
@@ -453,7 +489,7 @@ export class DocSessionService implements OnModuleInit {
       const dataCount = await this.prisma.attachment.count({ where: { sessionId } })
 
       // 문서 목록 줄(`D1`…)은 **맨 뒤**다 — 본문이 실린 절과 첨부가 앞 번호를 받는다.
-      let sections = [...base, ...catalog.sections, ...docs.catalog]
+      let sections = [...base, ...(code?.sections ?? []), ...catalog.sections, ...docs.catalog]
       const rule = [docs.rule, catalog.rule].filter(Boolean).join('\n\n')
       // 그림에 무슨 일이 있었는지는 **이 호출의 답과 함께** 받는다. 서비스에 남겨 두면
       // 겹친 남의 턴 주석이 내 답 아래 붙는다.

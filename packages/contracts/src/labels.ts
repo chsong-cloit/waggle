@@ -57,6 +57,8 @@ export const GROUND_KIND_LABEL: Readonly<Record<string, string>> = Object.freeze
   user_input: '직접 입력',
   run: '다른 실행',
   symbol: '코드',
+  // 코드 저장소의 기본 브랜치에서 읽은 코드(«코드에 묻기») — 작업 폴더의 `symbol` 과 출처가 다르다.
+  repo_code: '저장소 코드',
   calendar_event: '일정',
 })
 

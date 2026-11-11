@@ -3,6 +3,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { request, type Page } from '@playwright/test'
 import { API_DIRECT, expect, expectAnnounced, gotoSurface, test, WaggleApi } from './fixtures.ts'
+import { composer, openSession, pane, paneToggle } from './helpers/g4.ts'
 
 /**
  * 코드 저장소 연동 (F-16) — `project-settings` «코드 저장소» 탭(`src/screens/code-repos.tsx`) ·
@@ -364,6 +365,54 @@ test.describe('코드 저장소 — 팀 문서에 비춰 보기', () => {
     await page.reload()
     await expect(page.locator('[data-section="dev"]').getByRole('region', { name: 'PR #71 팀 문서에 비춰 본 결과' })).toContainText('본 뒤에 새 커밋이 올라왔습니다')
     await api.lead.call('DELETE', `/api/docs/${doc.id}`)
+  })
+})
+
+test.describe('코드 저장소 — 코드에 묻기', () => {
+  /* 기획서 `doc-session.md` «코드 저장소도 읽기» (R-140) — 문서 세션의 «맥락» 판에서 켜면 물음과 맞는 저장소의 코드가 근거로 실린다. */
+  test('«맥락» 판에서 켜고 물으면 진행 판에 «저장소 코드 …» 가 남고, 답 아래에 코드 근거가 선다 (R-140)', async ({ page, api, tag }) => {
+    // 저장소가 여럿이면 앞의 둘만 찾는다 — 앞 시험이 남긴 연결을 치우고 이 시험의 저장소 하나만 둔다
+    const pid = api.lead.session!.projectId
+    for (const r of await api.lead.ok<Array<{ id: string }>>('GET', `/api/projects/${pid}/repos`)) await api.lead.ok('DELETE', `/api/repos/${r.id}`)
+    const s = stage(tag)
+    await connectByApi(api.lead, s)
+    const file = `src/pay/refund-${tag}.ts`
+    const source = 'export function refundAmount(paid: number, rate: number) {\n  return Math.floor(paid * rate)\n}\n'
+    fake.routes.set('/gh/search/code', { items: [{ path: file, html_url: `https://github.example/${s.repo}/blob/main/${file}`, text_matches: [{ fragment: 'refundAmount(' }] }] })
+    fake.routes.set(`/gh/repos/${s.repo}/contents/${file}`, { encoding: 'base64', size: source.length, content: Buffer.from(source).toString('base64') })
+
+    // 세션은 개인 소유다 — 이 화면의 사람(팀장)이 연다
+    const epic = await api.lead.createEpic({ title: `코드에 묻기 에픽 ${tag}` })
+    const session = await api.lead.createDocSession({ epicId: epic.id, title: `코드에 묻기 ${tag}` })
+    await openSession(page, 'doc-session', session.id, session.title)
+
+    await paneToggle(page, '맥락').click()
+    const box = pane(page, '맥락').getByRole('checkbox', { name: '코드 저장소도 읽기' })
+    await expect(box).not.toBeChecked()
+    await expect(pane(page, '맥락')).toContainText(s.repo)
+    // 키보드로 켠다
+    await box.focus()
+    await page.keyboard.press('Space')
+    await expect(box).toBeChecked()
+
+    await composer(page).fill('refundAmount 는 어디서 계산하나요?')
+    await page.keyboard.press('Enter')
+
+    await paneToggle(page, '진행').click()
+    await expect(pane(page, '진행')).toContainText('저장소 코드 1곳 — «refundAmount» 로 찾음', { timeout: 30_000 })
+    // 답 아래 근거 — 그때 읽은 코드가 인용문으로 선다
+    await expect(page.getByText(/근거 · export function refundAmount/).first()).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('코드 저장소가 연결돼 있지 않으면 «맥락» 판에 그 절이 없다 (§5 · A-17)', async ({ page, api, tag }) => {
+    const pid = api.lead.session!.projectId
+    for (const r of await api.lead.ok<Array<{ id: string }>>('GET', `/api/projects/${pid}/repos`)) await api.lead.ok('DELETE', `/api/repos/${r.id}`)
+    const epic = await api.lead.createEpic({ title: `연결 없음 에픽 ${tag}` })
+    const session = await api.lead.createDocSession({ epicId: epic.id, title: `연결 없음 ${tag}` })
+    await openSession(page, 'doc-session', session.id, session.title)
+    await paneToggle(page, '맥락').click()
+    await expect(pane(page, '맥락').getByText('올리면 «정리해 줘» 라고 시킬 수 있습니다.', { exact: true })).toBeVisible()
+    await expect(pane(page, '맥락').getByRole('checkbox', { name: '코드 저장소도 읽기' })).toHaveCount(0)
   })
 })
 

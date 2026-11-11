@@ -320,6 +320,7 @@ created: 2026-08-19
 | 되묻기 응답 | `POST /api/runs/:id/answer` | `{ stepId, value }` |
 | 격리 실행 | `POST /api/runs/:id/sandbox` | 네트워크 차단 · 코드 함께 반환 |
 | 결과 저장 | `POST /api/docs` `{ state:"personal", ... }` | 근거 부착 |
+| «코드 저장소도 읽기» (R-140) | `PUT /api/doc-sessions/:id/read-code` `{ on }` | 세션 주인만. 연결된 저장소가 없는데 켜면 `422`. `GET /api/doc-sessions/:id` 가 `readCode` · `codeRepos[]` 를 준다 — `codeRepos` 가 비면 화면은 그 체크를 그리지 않는다. 켠 뒤의 턴은 근거에 `repo_code`(refId = 호스트의 파일 주소 `#L시작-L끝`), 실행 단계에 «저장소 코드 …» 를 남긴다 |
 | 스킬 생성·편집 | `POST/PATCH /api/skills` | |
 | 검사 | `POST /api/skills/:id/validate` | `{ errors[{ line, message }] }` |
 | 시험 실행 | `POST /api/skills/:id/dry-run` | **저장되지 않는다** |

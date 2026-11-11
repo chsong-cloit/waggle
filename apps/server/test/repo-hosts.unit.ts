@@ -339,6 +339,40 @@ test('GitLab 인증 머리 — 토큰은 PRIVATE-TOKEN 에', () => {
 
 /* ── 둘이 같다 ───────────────────────────────────────────── */
 
+test('코드 검색 · 파일 읽기 — 두 호스트가 같은 모양으로 준다', async () => {
+  const gh = fakeHttp({
+    '/search/code': { items: [{ path: 'src/pay/refund.ts', html_url: 'https://github.com/acme/app/blob/main/src/pay/refund.ts', text_matches: [{ fragment: 'function refund(' }, { fragment: 'refund(x)' }] }] },
+    '/repos/acme/app/contents/src/pay/refund.ts': { encoding: 'base64', size: 12, content: Buffer.from('export const a = 1\n').toString('base64') },
+    '/repos/acme/app/contents/logo.png': { encoding: 'base64', size: 4, content: Buffer.from([0x89, 0x50, 0x00, 0x47]).toString('base64') },
+    '/repos/acme/app/contents/big.js': { encoding: 'base64', size: 900_000, content: '' },
+  })
+  const opts = { baseUrl: 'https://api.github.com', defaultBranch: 'main' }
+  assert.deepEqual(await github.search(gh.http, 'acme/app', 'refund', opts), [
+    { path: 'src/pay/refund.ts', url: 'https://github.com/acme/app/blob/main/src/pay/refund.ts', fragment: 'function refund(\n…\nrefund(x)' },
+  ])
+  // 낱말에 저장소를 묶어 묻는다
+  assert.equal(gh.calls[0]?.query.q, 'refund repo:acme/app')
+  assert.equal(await github.file(gh.http, 'acme/app', 'src/pay/refund.ts', 'main'), 'export const a = 1\n')
+  // 글이 아닌 파일 · 너무 큰 파일 · 없는 파일은 «없음» 이다
+  assert.equal(await github.file(gh.http, 'acme/app', 'logo.png', 'main'), null)
+  assert.equal(await github.file(gh.http, 'acme/app', 'big.js', 'main'), null)
+  assert.equal(await github.file(gh.http, 'acme/app', 'nowhere.ts', 'main'), null)
+  // 검색이 꺼져 있거나 권한이 없으면(403 · 404) 빈 목록이다 — 턴을 실패시키지 않는다
+  assert.deepEqual(await github.search(fakeHttp({}).http, 'acme/app', 'refund', opts), [])
+
+  const base = '/api/v4/projects/acme%2Fapp'
+  const gl = fakeHttp({
+    [`${base}/search`]: [{ path: 'src/pay/refund.ts', data: 'function refund(', startline: 12, ref: 'main' }],
+    [`${base}/repository/files/src%2Fpay%2Frefund.ts`]: { encoding: 'base64', size: 12, content: Buffer.from('export const a = 1\n').toString('base64') },
+  })
+  assert.deepEqual(await gitlab.search(gl.http, 'acme/app', 'refund', { baseUrl: 'https://gitlab.사내/', defaultBranch: 'main' }), [
+    { path: 'src/pay/refund.ts', url: 'https://gitlab.사내/acme/app/-/blob/main/src/pay/refund.ts#L12', fragment: 'function refund(' },
+  ])
+  assert.deepEqual(gl.calls[0]?.query, { scope: 'blobs', search: 'refund', per_page: 8 })
+  assert.equal(await gitlab.file(gl.http, 'acme/app', 'src/pay/refund.ts', 'main'), 'export const a = 1\n')
+  assert.equal(await gitlab.file(gl.http, 'acme/app', 'nowhere.ts', 'main'), null)
+})
+
 test('변경 내용 — 두 호스트가 같은 모양으로 준다. 조각이 없는 파일은 빈 채로', async () => {
   const gh = fakeHttp({
     '/repos/acme/app/pulls/128/files': [

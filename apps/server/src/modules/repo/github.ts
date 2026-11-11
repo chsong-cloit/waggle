@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { CodeChecks } from '@waggle/contracts'
-import type { HostBatch, HostBranch, HostChange, HostCommit, HostDiff, HostHttp, PullOptions, RepoHost } from './host.js'
+import type { HostBatch, HostBranch, HostChange, HostCodeHit, HostCommit, HostDiff, HostHttp, PullOptions, RepoHost } from './host.js'
 
 /**
  * GitHub 어댑터 — github.com 과 Enterprise Server(`https://호스트/api/v3`)가 같은 REST 다.
@@ -117,6 +117,19 @@ const COMMIT_PAGES = 3
 const CHECKED_CHANGES = 20
 /** 변경 내용을 볼 때 받는 파일 수 — 그보다 많으면 «일부만 봤다» 고 말한다. */
 const DIFF_FILES = 100
+/** 검색 한 번에 받는 파일 수. */
+const SEARCH_HITS = 8
+/** 이보다 큰 파일은 읽지 않는다 — 생성된 파일·묶음 파일이 맥락을 먹는다. */
+const FILE_BYTES = 200_000
+
+/** base64 로 온 파일을 글로. 글이 아니면(널 바이트) `null`. */
+function decodeFile(content: unknown, encoding: unknown, size: unknown): string | null {
+  if (typeof content !== 'string' || encoding !== 'base64') return null
+  if (typeof size === 'number' && size > FILE_BYTES) return null
+  const buf = Buffer.from(content, 'base64')
+  if (buf.length > FILE_BYTES || buf.includes(0)) return null
+  return buf.toString('utf8')
+}
 
 export const github: RepoHost = {
   headers(token) {
@@ -222,6 +235,26 @@ export const github: RepoHost = {
       })),
       more: rows.length >= DIFF_FILES,
     }
+  },
+
+  /**
+   * 코드 검색. 맞은 자리의 조각은 따로 달라고 해야 준다(`text-match` 머리). 검색은 기본 브랜치만 본다 —
+   * GitHub 이 그렇게 색인한다. 호출 한도가 다른 API 보다 좁다(분당 10회 안팎) — 부르는 쪽이 낱말 수를 줄인다.
+   */
+  async search(http, repo, term): Promise<HostCodeHit[]> {
+    const got = await http.get('/search/code', { q: `${term} repo:${repo}`, per_page: SEARCH_HITS }, {
+      optional: true, headers: { accept: 'application/vnd.github.text-match+json' },
+    })
+    return list(bag(got).items).map(bag).filter((i) => text(i.path)).map((i) => ({
+      path: text(i.path),
+      url: text(i.html_url),
+      fragment: list(i.text_matches).map((m) => text(bag(m).fragment)).filter(Boolean).join('\n…\n'),
+    }))
+  },
+
+  async file(http, repo, path, ref): Promise<string | null> {
+    const got = bag(await http.get(`/repos/${repo}/contents/${branchPath(path)}`, ref ? { ref } : undefined, { optional: true }))
+    return decodeFile(got.content, got.encoding, got.size)
   },
 
   verify(headers, raw, secret) {
