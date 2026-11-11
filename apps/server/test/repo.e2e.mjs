@@ -422,6 +422,57 @@ try {
   check(stale?.sha === `h2-${rand}` && stale.paths[0] === codePath, '웹훅 없이도 — 끌어오기가 머리 사이에 바뀐 파일을 견주어 표시를 세운다', `받은 것: ${JSON.stringify(stale)}`)
   for (const d of [pointing, quiet]) await call(tokens.lead, 'DELETE', `/api/docs/${d.body.id}`)
 
+  /* ── ③-3 팀 문서에 비춰 보기 (R-139) ───────────────────────────────── */
+
+  console.log('\n③-3 팀 문서에 비춰 보기')
+
+  // 범위 안에 팀 문서가 하나는 있어야 근거가 선다 — 전체 공통 문서를 하나 올린다
+  const rule = await call(tokens.lead, 'POST', '/api/docs', {
+    title: `E2E 환불 계산 규칙 ${rand}`, state: 'team',
+    content: `# 환불 계산\n\n환불 금액은 결제 금액을 넘지 않는다. refund 계산은 서버에서만 한다.\n\n## 반올림\n\n원 단위 아래는 버린다.`,
+  })
+  const pr20Ref = (await refsOf(e.id)).refs.find((r) => r.label === 'PR #20')
+  const branchRef = (await refsOf(e.id)).refs.find((r) => r.kind === 'branch')
+  const reviewPath = `/api/issues/${e.id}/code-refs/${pr20Ref?.id}/review`
+  check(pr20Ref?.review === null, '아직 비춰 보지 않은 PR 은 결과가 없다')
+
+  const onBranch = await call(tokens.member, 'POST', `/api/issues/${e.id}/code-refs/${branchRef?.id}/review`, {})
+  check(onBranch.status === 422, '브랜치는 비춰 볼 수 없다 — PR 만 (422)', `받은 것: ${onBranch.status}`)
+
+  // 호스트가 변경 내용을 주지 않는다(404) — 실행을 열지 않고 사유로 답한다
+  const noFiles = await call(tokens.member, 'POST', reviewPath, {})
+  check(noFiles.status === 422 && /찾지 못했습니다\(404\)/.test(String(noFiles.body?.detail)), '변경 내용을 못 읽으면 호스트가 말한 사유로 답한다 (422)', `받은 것: ${noFiles.status} ${noFiles.text?.slice(0, 160)}`)
+
+  fake.routes.set(`/gh/repos/${ghRepo}/pulls/20/files`, [])
+  const empty = await call(tokens.member, 'POST', reviewPath, {})
+  check(empty.body?.reason === 'no_diff' && empty.body?.findings?.length === 0, '바뀐 파일이 없으면 «볼 변경이 없다» — 모델을 부르지 않는다', `받은 것: ${empty.status} ${empty.text?.slice(0, 160)}`)
+
+  fake.routes.set(`/gh/repos/${ghRepo}/pulls/20/files`, [
+    { filename: `src/pay/refund-${rand}.ts`, status: 'modified', patch: '@@ -10,3 +10,3 @@\n-  return amount\n+  return Math.round(amount * rate)\n' },
+    { filename: 'assets/logo.png', status: 'added' },
+  ])
+  const reviewed = await call(tokens.member, 'POST', reviewPath, {})
+  const rv = reviewed.body
+  check((reviewed.status === 200 || reviewed.status === 201) && Array.isArray(rv?.findings) && rv.findings.length > 0, 'PR 을 팀 문서에 비춰 본다 — 지적이 온다', `받은 것: ${reviewed.status} ${reviewed.text?.slice(0, 300)}`)
+  check(
+    rv?.findings?.every((f) => f.path === `src/pay/refund-${rand}.ts` && f.grounds.length > 0 && f.grounds.every((g) => g.label && g.quote)),
+    '지적은 **실린 파일의 것**이고 지적마다 근거(팀 문서의 절)가 붙어 있다 (A-12)',
+    `받은 것: ${JSON.stringify(rv?.findings)?.slice(0, 300)}`,
+  )
+  check(rv?.partial === true && rv?.skipped?.includes('assets/logo.png'), '조각이 없는 파일은 못 본 것으로 말한다 — 조용히 빼지 않는다', `받은 것: ${JSON.stringify({ partial: rv?.partial, skipped: rv?.skipped })}`)
+  check(rv?.outdated === false && typeof rv?.runId === 'string', '결과는 그 PR 의 지금 머리의 것이고, 만든 실행을 가리킨다')
+
+  const run = await call(tokens.member, 'GET', `/api/runs/${rv?.runId}`)
+  check(run.status === 200 && run.body?.kind === 'code_review' && run.body?.state === 'done', '실행 이력에 남는다 — 종류 code_review · 완료', `받은 것: ${run.status} ${JSON.stringify({ kind: run.body?.kind, state: run.body?.state })}`)
+
+  const kept = (await refsOf(e.id)).refs.find((r) => r.label === 'PR #20')?.review
+  check(kept?.runId === rv?.runId && kept.findings.length === rv.findings.length, '결과는 «개발» 절의 그 PR 줄에 남는다')
+
+  // 본 뒤에 새 커밋이 올라온다
+  await githubHook({ ...gh, hookSecret: rotated.body?.hookSecret }, 'pull_request', { action: 'synchronize', pull_request: { ...pr20, head: { ...pr20.head, sha: `sha-20b-${rand}` }, updated_at: now() } })
+  check((await refsOf(e.id)).refs.find((r) => r.label === 'PR #20')?.review?.outdated === true, '본 뒤에 새 커밋이 올라오면 «앞 커밋의 결과» 라고 말한다')
+  await call(tokens.lead, 'DELETE', `/api/docs/${rule.body?.id}`)
+
   /* ── ④ GitLab ───────────────────────────────────────────────────────── */
 
   console.log('\n④ GitLab')

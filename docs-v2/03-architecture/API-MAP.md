@@ -219,6 +219,7 @@ created: 2026-08-19
 |---|---|---|
 | «개발» 절 | `GET /api/issues/:id/code-refs` | `{ connected, refs: CodeRefView[] }` — `connected: false` 이고 비었으면 화면은 절을 그리지 않는다 |
 | «연결 끊기» | `DELETE /api/issues/:id/code-refs/:refId` | 다음 동기화에서 다시 붙지 않는다 |
+| «팀 문서에 비춰 보기» (R-139) | `POST /api/issues/:id/code-refs/:refId/review` | 동기 — `CodeReview`(`findings[]` 에 근거 필수 · `dropped` · `reason` · `partial` · `outdated` · `runId`). PR 이 아니면 `422`, 호스트가 변경을 안 주면 `422` + 사유, AI 미연결 `503 ai_unavailable`. 결과는 `code-refs` 의 그 줄 `review` 에도 실린다 |
 | (화면 없음 — 호스트가 부른다) | `POST /api/hooks/repo/:hookId` | **로그인 없이** 받는다. GitHub 은 `X-Hub-Signature-256`(HMAC), GitLab 은 `X-Gitlab-Token` 으로 확인 — 틀리면 `401`. 모르는 사건은 `{ ignored: true }` |
 
 ## 6. 보드 — 화면 `board`

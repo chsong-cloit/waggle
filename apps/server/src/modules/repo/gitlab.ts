@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { CodeChecks } from '@waggle/contracts'
-import type { HostBatch, HostBranch, HostChange, HostCommit, HostHttp, PullOptions, RepoHost } from './host.js'
+import type { HostBatch, HostBranch, HostChange, HostCommit, HostDiff, HostHttp, PullOptions, RepoHost } from './host.js'
 
 /**
  * GitLab 어댑터 — gitlab.com 과 사내 설치가 같은 REST(v4)다. 주소는 호스트까지만 받고 `/api/v4` 는 여기서 붙인다.
@@ -119,6 +119,7 @@ const CHANGE_PAGES = 5
 const BRANCH_PAGES = 5
 const COMMIT_PAGES = 3
 const CHECKED_CHANGES = 20
+const DIFF_FILES = 100
 
 /** 프로젝트를 가리키는 주소 머리 — 경로 전체가 한 마디다. */
 const project = (repo: string): string => `/api/v4/projects/${encodeURIComponent(repo)}`
@@ -209,6 +210,23 @@ export const gitlab: RepoHost = {
     }
 
     return { batch, defaultBranch, head }
+  },
+
+  /**
+   * MR 의 변경 내용. 새 판은 `/diffs`(쪽 단위), 옛 판은 `/changes`(한 덩어리)로 준다 — 앞의 것이 없으면(404) 뒤의 것을 본다.
+   */
+  async diff(http, repo, number): Promise<HostDiff> {
+    const base = `${project(repo)}/merge_requests/${number}`
+    const paged = await http.get(`${base}/diffs`, { per_page: DIFF_FILES, page: 1 }, { optional: true })
+    const rows = paged !== null ? list(paged) : list(bag(await http.get(`${base}/changes`)).changes)
+    return {
+      files: rows.map(bag).filter((f) => text(f.new_path) || text(f.old_path)).map((f) => ({
+        path: text(f.new_path) || text(f.old_path),
+        status: f.new_file === true ? 'added' : f.deleted_file === true ? 'removed' : f.renamed_file === true ? 'renamed' : 'modified',
+        patch: text(f.diff),
+      })),
+      more: paged !== null && rows.length >= DIFF_FILES,
+    }
   },
 
   /**

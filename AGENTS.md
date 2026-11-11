@@ -332,7 +332,13 @@ docs-v2/
   표시(`DocStale`)는 **게시본에 묶인다** — 문서를 저장하면 저절로 사라지고(지우는 쓰기가 없다), 사람이 «확인했습니다»
   (`POST /api/docs/:id/stale/confirm`)로 내린다. 같은 커밋이 또 와도 다시 서지 않고, 다른 커밋이면 다시 선다. 올린 사람의 수신함에
   `change`(«변경 확인») 한 줄. AI 맥락에 그 문서를 실을 때 제목 옆에 `STALE_MARK` 가 붙는다(`llm/doc-selector.ts` — 고르기에서 빼지는 않는다).
-- ⚠ 어댑터·판정 파일(`github.ts` · `gitlab.ts` · `keys.ts` · `moves.ts` · `http.ts`)은 **상대 경로 런타임 import 를 하지 않는다** — 단위 시험이
+- **팀 문서에 비춰 보기**(R-139 · T-11) — 이슈 «개발» 절의 PR 줄에서 사람이 누른다(`POST /api/issues/:id/code-refs/:refId/review`,
+  api 에 남는 동기 호출 · 누른 사람의 모델 키). 변경은 그때 호스트에서 읽고(`RepoHost.diff`), 줄여서(`repo/review.ts` 의 `clipDiff` —
+  파일마다 6,000자 · 전체 24,000자, 못 본 파일은 결과에 적는다) 이 이슈의 범위 안 팀 문서(`selectDocContext`)와 함께 싣는다.
+  **근거를 못 댄 지적 · 실리지 않은 파일의 지적은 버린다**(A-12). 팀 문서가 없으면 모델을 부르지 않는다. 결과는 `CodeReview`
+  ((PR, 이슈) 마다 마지막 하나)와 실행 이력(종류 `code_review`)에 남고, **PR 에는 쓰지 않는다**(A-17). 저절로 돌지 않는다 — PR 이 열릴 때도, 새 커밋이 올 때도.
+  스텁 모델은 `path` 칸을 프롬프트에 실린 변경의 파일로 채운다(성공 경로 시험).
+- ⚠ 어댑터·판정 파일(`github.ts` · `gitlab.ts` · `keys.ts` · `moves.ts` · `http.ts` · `review.ts`)은 **상대 경로 런타임 import 를 하지 않는다** — 단위 시험이
   노드 타입 지우기로 그 파일을 바로 읽는다(`./x.js` 는 `src` 에 없다). 그래서 작은 읽기 도우미가 두 어댑터에 한 벌씩 있다.
 - ⚠ 시험의 가짜 호스트는 **시험 프로세스가 띄운다**(`repo.e2e.mjs` · `code-repo.global.spec.ts`). 스택(컨테이너)은 `host.docker.internal` 로
   거기 닿는다 — 루프백이 아니라 호스트 게이트웨이라 나가는 길 검사를 그대로 지난다. 스택을 컨테이너 밖에서 돌리면 `WAGGLE_E2E_HOST_FROM_STACK`.

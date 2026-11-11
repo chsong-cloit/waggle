@@ -87,6 +87,20 @@ export interface PullOptions {
   head: string | null
 }
 
+/** PR 하나가 바꾼 파일 — 바뀐 줄(`patch`)은 통합 diff 조각이다. 이진 파일·너무 큰 파일은 비어 있다. */
+export interface HostDiffFile {
+  path: string
+  /** `added` | `modified` | `removed` | `renamed` */
+  status: string
+  patch: string
+}
+
+export interface HostDiff {
+  files: HostDiffFile[]
+  /** 한 번에 받는 수를 넘어 뒤가 더 있다 — 보는 쪽이 «일부만 봤다» 고 말한다 */
+  more: boolean
+}
+
 export interface RepoHost {
   /** 인증 머리 — 토큰을 어디에 싣는가는 호스트마다 다르다 */
   headers(token: string): Record<string, string>
@@ -99,6 +113,8 @@ export interface RepoHost {
    * `raw` 는 받은 바이트 그대로 — 다시 직렬화한 JSON 으로는 서명이 맞지 않는다.
    */
   verify(headers: Record<string, string | string[] | undefined>, raw: Buffer, secret: string): boolean
+  /** PR 하나의 변경 내용 — 팀 문서에 비춰 볼 재료(코드 리뷰). 사람이 누를 때만 부른다 */
+  diff(http: HostHttp, repo: string, number: number): Promise<HostDiff>
   /** 웹훅 사건 하나 → 묶음. 우리가 보지 않는 사건이면 `null` */
   webhook(headers: Record<string, string | string[] | undefined>, body: unknown): HostBatch | null
 }

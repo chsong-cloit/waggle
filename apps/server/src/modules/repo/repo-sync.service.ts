@@ -185,7 +185,9 @@ export class RepoSyncService implements OnModuleInit {
         return id ? [{ issueId: id, via }] : []
       })
       const where = { connectionId_kind_externalId: { connectionId: conn.id, kind: 'change', externalId: String(change.number) } }
-      const prev = await this.prisma.codeRef.findUnique({ where, select: { id: true, state: true, headSha: true } })
+      const prev = await this.prisma.codeRef.findUnique({
+        where, select: { id: true, state: true, headSha: true, title: true, draft: true, links: { where: { dismissed: false }, select: { issueId: true } } },
+      })
       if (!prev && targets.length === 0) continue
 
       const event = changeEvent(prev, change, conn.createdAt)
@@ -195,6 +197,10 @@ export class RepoSyncService implements OnModuleInit {
         ...(prev && prev.headSha !== change.headSha ? { checks: null } : {}),
       })
       linked += await this.link(ref.id, targets, touched)
+      // 보이는 것이 바뀌었으면(상태 · 새 커밋 · 제목 · 초안) 열어 둔 이슈 화면이 따라온다 — «새 커밋이 올라왔습니다» 가 그 자리에서 선다
+      if (prev && (prev.state !== change.state || prev.headSha !== change.headSha || prev.title !== change.title || prev.draft !== change.draft)) {
+        for (const l of prev.links) touched.add(l.issueId)
+      }
 
       if (!event) continue
       const active = await this.prisma.codeRefLink.findMany({ where: { refId: ref.id, dismissed: false }, select: { issueId: true } })

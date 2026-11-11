@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import type { CodeRefView } from '@waggle/contracts'
+import type { CodeRefView, CodeReview } from '@waggle/contracts'
 import { api, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
+import { getMe } from '@/lib/auth'
 import { localYmd } from '@/lib/local-date'
 
 /**
@@ -39,6 +40,22 @@ export function CodeRefsSection({ issueId, refs, onChanged }: { issueId: string;
   const [note, setNote] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [allCommits, setAllCommits] = useState(false)
+  /** 지금 팀 문서에 비춰 보는 중인 PR — 모델을 부르는 일이라 몇 초 걸린다. */
+  const [reviewing, setReviewing] = useState<string | null>(null)
+  // AI 가 연결돼 있지 않으면 단추를 그리지 않는다 — 누를 수 없는 것을 세워 두지 않는다
+  const aiConnected = getMe()?.aiConnected ?? false
+
+  const review = async (ref: CodeRefView) => {
+    setReviewing(ref.id); setNote(null)
+    try {
+      await api.post<CodeReview>(`/api/issues/${issueId}/code-refs/${ref.id}/review`, {})
+      onChanged()
+    } catch (e) {
+      setNote({ tone: 'bad', text: errorText(e) })
+    } finally {
+      setReviewing(null)
+    }
+  }
 
   const unlink = async (ref: CodeRefView) => {
     setBusy(ref.id); setNote(null)
@@ -98,6 +115,16 @@ export function CodeRefsSection({ issueId, refs, onChanged }: { issueId: string;
                 )}
               {r.author && <span className="flex-none text-label text-ink-secondary">{r.author}</span>}
               {r.kind === 'commit' && <time dateTime={r.at} className="flex-none font-mono text-mono-sm text-ink-secondary">{localYmd(new Date(r.at))}</time>}
+              {r.kind === 'change' && aiConnected && (
+                <button
+                  onClick={() => void review(r)}
+                  disabled={reviewing !== null}
+                  aria-label={`${r.label} ${r.review ? '다시 비춰 보기' : '팀 문서에 비춰 보기'}`}
+                  className="flex-none rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+                >
+                  {r.review ? '다시 비춰 보기' : '팀 문서에 비춰 보기'}
+                </button>
+              )}
               <button
                 onClick={() => void unlink(r)}
                 disabled={busy === r.id}
@@ -109,6 +136,8 @@ export function CodeRefsSection({ issueId, refs, onChanged }: { issueId: string;
               </button>
             </div>
             {r.moveNote && <p className="m-0 mt-1 text-label text-warning">{r.moveNote}</p>}
+            {reviewing === r.id && <p role="status" className="m-0 mt-1 text-label text-ink-secondary">팀 문서에 비춰 보는 중입니다.</p>}
+            {r.review && reviewing !== r.id && <ReviewResult label={r.label} review={r.review} />}
           </li>
         ))}
       </ul>
@@ -122,6 +151,94 @@ export function CodeRefsSection({ issueId, refs, onChanged }: { issueId: string;
       )}
       {note && <Note note={note} />}
     </>
+  )
+}
+
+const SEVERITY_LABEL: Record<CodeReview['findings'][number]['severity'], string> = { must: '고쳐야 함', should: '살펴볼 것' }
+const SEVERITY_CLS: Record<CodeReview['findings'][number]['severity'], string> = {
+  must: 'bg-danger-surface text-danger', should: 'bg-warning-surface text-warning',
+}
+
+/** 지적이 없을 때 **왜** 없는가 — «어긋난 곳이 없다» 와 «못 봤다» 는 다른 말이다. */
+function emptyReason(review: CodeReview): string {
+  switch (review.reason) {
+    case 'clean': return '팀 문서와 어긋나는 곳을 찾지 못했습니다.'
+    case 'no_sections': return '근거 없음 — 이 이슈의 범위(이 에픽 · 전체 공통)에 팀 문서가 없습니다.'
+    case 'no_diff': return '볼 변경이 없습니다 — 호스트가 변경 내용을 주지 않았습니다.'
+    case 'llm_failed': return 'AI 호출이 실패했습니다. 잠시 뒤 다시 시도하세요.'
+    case 'unparsable': return 'AI 답을 읽지 못했습니다. 다시 시도하세요.'
+    case 'no_cites': return `지적 ${review.dropped}건이 근거를 대지 못해 버려졌습니다.`
+    default: return '지적이 없습니다.'
+  }
+}
+
+/** 한 번에 보이는 «못 본 파일» 수 — 나머지는 «외 N개». */
+const SKIPPED_SHOWN = 3
+
+/**
+ * PR 을 팀 문서에 비춰 본 결과 (R-139) — **지적마다 근거가 붙어 있다.** 근거를 못 댄 지적은 서버가 버렸다.
+ * 결과는 Waggle 안에만 있다 — PR 에 코멘트로 달리지 않는다(A-17).
+ */
+function ReviewResult({ label, review }: { label: string; review: CodeReview }) {
+  const [openGround, setOpenGround] = useState<string | null>(null)
+  const skipped = review.skipped.slice(0, SKIPPED_SHOWN)
+  return (
+    <section aria-label={`${label} 팀 문서에 비춰 본 결과`} className="mt-2 rounded-md border border-line bg-panel px-3 py-2">
+      <p className="m-0 flex flex-wrap items-center gap-x-2 text-label text-ink-secondary">
+        <span className="font-medium text-foreground">팀 문서에 비춰 본 결과</span>
+        <time dateTime={review.at} className="font-mono text-mono-sm">{localYmd(new Date(review.at))}</time>
+        <a href={`#/trace?run=${encodeURIComponent(review.runId)}`} className="text-accent-on-surface underline-offset-2 hover:underline">이 결과를 만든 실행</a>
+      </p>
+      {review.outdated && (
+        <p className="m-0 mt-1 text-label text-warning">본 뒤에 새 커밋이 올라왔습니다 — 아래는 앞 커밋의 결과입니다.</p>
+      )}
+      {review.partial && (
+        <p className="m-0 mt-1 text-label text-warning">
+          변경이 커서 일부만 봤습니다
+          {review.skipped.length > 0 && (
+            <> — 못 본 파일 {skipped.map((p, i) => <span key={p}>{i > 0 && ', '}<span className="font-mono">{p}</span></span>)}
+              {review.skipped.length > skipped.length && ` 외 ${review.skipped.length - skipped.length}개`}</>
+          )}
+          .
+        </p>
+      )}
+      {review.summary && <p className="m-0 mt-1.5 text-body-sm text-foreground">{review.summary}</p>}
+
+      {review.findings.length === 0
+        ? <p className="m-0 mt-1.5 text-body-sm text-ink-secondary">{emptyReason(review)}</p>
+        : (
+          <ul className="m-0 mt-1.5 list-none">
+            {review.findings.map((f, i) => (
+              <li key={`${f.path}:${f.line}:${i}`} className="border-t border-line py-1.5 first:border-t-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className={cn(chip, SEVERITY_CLS[f.severity])}>{SEVERITY_LABEL[f.severity]}</span>
+                  <span className="min-w-0 truncate font-mono text-mono-sm text-ink-secondary">{f.path}{f.line ? `:${f.line}` : ''}</span>
+                </div>
+                <p className="m-0 mt-1 whitespace-pre-wrap text-body-sm text-foreground">{f.comment}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-1">
+                  {f.grounds.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => setOpenGround(openGround === `${i}:${g.id}` ? null : `${i}:${g.id}`)}
+                      aria-expanded={openGround === `${i}:${g.id}`}
+                      className="rounded-sm border border-line bg-canvas px-1.5 py-0.5 font-mono text-mono-sm text-ink-secondary hover:text-foreground"
+                    >
+                      근거 · {g.label}
+                    </button>
+                  ))}
+                </div>
+                {f.grounds.filter((g) => openGround === `${i}:${g.id}`).map((g) => (
+                  <p key={g.id} className="m-0 mt-1.5 whitespace-pre-wrap rounded-md bg-canvas px-2 py-1 text-body-sm text-ink-secondary">{g.quote}</p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      {review.findings.length > 0 && review.dropped > 0 && (
+        <p className="m-0 mt-1 text-label text-ink-secondary">근거를 대지 못한 지적 {review.dropped}건은 버렸습니다.</p>
+      )}
+    </section>
   )
 }
 

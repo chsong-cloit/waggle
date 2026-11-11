@@ -127,12 +127,68 @@ export type CodeChecks = z.infer<typeof CodeChecks>
 export const CodeRefVia = z.enum(['branch', 'title', 'body', 'commit'])
 export type CodeRefVia = z.infer<typeof CodeRefVia>
 
+/* ── 팀 문서에 비춰 보기 ─────────────────────────────────── */
+
+/** 지적 하나의 근거 — 팀 문서의 절. 화면이 칩으로 그리고, 누르면 그때 원문(`quote`)을 편다. */
+export const CodeReviewGround = z
+  .object({ id: z.string(), kind: z.string(), refId: z.string(), quote: z.string(), label: z.string() })
+  .strict()
+export type CodeReviewGround = z.infer<typeof CodeReviewGround>
+
+/**
+ * 지적 하나 — **근거가 있는 것만 온다**(A-12). 모델이 근거를 못 댄 지적은 서버가 버리고 그 수(`dropped`)만 말한다.
+ *
+ * - `severity` — `must`: 문서가 «해야 한다» 고 한 것을 어겼다 · `should`: 살펴볼 것.
+ * - `line` — 새 파일 기준 줄. 모델이 못 짚었으면 `null`.
+ */
+export const CodeReviewFinding = z
+  .object({
+    path: z.string(),
+    line: z.number().int().positive().nullable(),
+    severity: z.enum(['must', 'should']),
+    comment: z.string(),
+    grounds: z.array(CodeReviewGround).min(1),
+  })
+  .strict()
+export type CodeReviewFinding = z.infer<typeof CodeReviewFinding>
+
+/**
+ * 지적이 없을 때 **왜** 없는가 — 에픽·이슈 AI 와 같은 갈래다.
+ * `clean` 만이 «어긋난 곳을 찾지 못했다» 이고, 나머지는 못 본 것이다.
+ */
+export const CodeReviewReason = z.enum(['no_sections', 'no_diff', 'llm_failed', 'unparsable', 'no_cites', 'clean'])
+export type CodeReviewReason = z.infer<typeof CodeReviewReason>
+
+/**
+ * PR 하나를 팀 문서에 비춰 본 결과 (R-139). **Waggle 안에만 남는다** — PR 에 코멘트를 달지 않는다(A-17).
+ *
+ * - `outdated` — 본 뒤에 PR 에 새 커밋이 올라왔다. 결과는 앞 커밋의 것이다.
+ * - `partial` · `skipped` — 변경이 커서 다 싣지 못했다. 무엇을 못 봤는지 그대로 말한다.
+ * - `runId` — 실행 이력에서 무엇을 근거로 실었는지까지 되짚는다.
+ */
+export const CodeReview = z
+  .object({
+    runId: z.string(),
+    at: z.string(),
+    headSha: z.string().nullable(),
+    outdated: z.boolean(),
+    summary: z.string(),
+    findings: z.array(CodeReviewFinding),
+    dropped: z.number().int().nonnegative(),
+    reason: CodeReviewReason.nullable(),
+    partial: z.boolean(),
+    skipped: z.array(z.string()),
+  })
+  .strict()
+export type CodeReview = z.infer<typeof CodeReview>
+
 /**
  * 이슈 «개발» 절의 한 줄.
  *
  * - `label` — 호스트가 부르는 이름으로 지은 짧은 이름표: `PR #128` · `MR !128` · 브랜치 이름 · 커밋 앞 일곱 자.
  * - `state` · `draft` · `checks` — PR 에만 있다.
  * - `moveNote` — 이 PR 때문에 이슈를 옮기려다 못 옮긴 사유(R-136). 옮겼거나 옮길 일이 없었으면 `null`.
+ * - `review` — 이 PR 을 팀 문서에 비춰 본 마지막 결과(R-139). 아직 안 봤으면 `null`.
  */
 export const CodeRefView = z
   .object({
@@ -150,6 +206,7 @@ export const CodeRefView = z
     at: z.string(),
     via: CodeRefVia,
     moveNote: z.string().nullable(),
+    review: CodeReview.nullable(),
   })
   .strict()
 export type CodeRefView = z.infer<typeof CodeRefView>

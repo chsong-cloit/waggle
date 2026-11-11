@@ -4,10 +4,12 @@ import { InboxModule } from '../inbox/inbox.module.js'
 import { JobsModule } from '../jobs/jobs.module.js'
 import { WorkModule } from '../work/work.module.js'
 import { KnowledgeModule } from '../knowledge/knowledge.module.js'
+import { LlmModule } from '../llm/llm.module.js'
 import { RepoController } from './repo.controller.js'
 import { RepoHookController } from './repo-hook.controller.js'
 import { RepoService } from './repo.service.js'
 import { RepoSyncService } from './repo-sync.service.js'
+import { RepoReviewService } from './repo-review.service.js'
 
 /**
  * 코드 저장소 (F-16 · T-9) — 저장소의 브랜치·커밋·PR 이 이슈로 돌아온다. **읽기 전용 어댑터**다(A-17).
@@ -20,9 +22,10 @@ import { RepoSyncService } from './repo-sync.service.js'
  */
 @Module({
   // KnowledgeModule — 기본 브랜치에 들어온 변경을 팀 문서와 견준다(문서 낡음 감지). 어느 문서가 그 파일을 말하는지는 그쪽이 안다.
-  imports: [AuthModule, WorkModule, JobsModule, InboxModule, KnowledgeModule],
+  // LlmModule — «팀 문서에 비춰 보기» 의 모델 호출은 `RunService` 하나로 나간다(A-3).
+  imports: [AuthModule, WorkModule, JobsModule, InboxModule, KnowledgeModule, LlmModule],
   controllers: [RepoController, RepoHookController],
-  providers: [RepoService, RepoSyncService],
+  providers: [RepoService, RepoSyncService, RepoReviewService],
   exports: [RepoService],
 })
 export class RepoModule {}

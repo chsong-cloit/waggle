@@ -1153,22 +1153,33 @@ export const issueCodeRefs = {
       id: 'ref-1', kind: 'change', provider: 'github', label: 'PR #131', title: '로그인 실패 문구',
       url: 'https://github.com/acme/waggle-app/pull/131', state: 'open', draft: false, checks: 'failure',
       branch: 'fix/wgl-142-copy', author: 'lee', at: '2026-08-21T03:10:00.000Z', via: 'branch', moveNote: null,
+      // 팀 문서에 비춰 본 결과 — 지적마다 근거(팀 문서의 절)가 붙는다
+      review: {
+        runId: 'run-review-1', at: '2026-08-21T03:20:00.000Z', headSha: 'sha-131', outdated: false,
+        summary: '실패 문구는 «세션 재개 규칙» 의 근거 표기와 어긋나는 곳이 한 군데 있습니다.',
+        findings: [{
+          path: 'packages/ui/src/screens/entry.tsx', line: 42, severity: 'must',
+          comment: '근거 없이 이어 붙인 문구입니다 — 문서는 근거 없이 이어붙이지 않는다고 적고 있습니다.',
+          grounds: [{ id: 'pg-1', kind: 'doc_section', refId: 'ds-1#s1', quote: '재개 시 이전 턴의 근거 목록을 그대로 잇는다.\n근거 없이 이어붙이지 않는다.', label: '세션 재개 규칙 › 재개 규칙' }],
+        }],
+        dropped: 1, reason: null, partial: false, skipped: [],
+      },
     },
     {
       id: 'ref-2', kind: 'change', provider: 'github', label: 'PR #128', title: 'WGL-142 로그인 폼 검증 추가',
       url: 'https://github.com/acme/waggle-app/pull/128', state: 'merged', draft: false, checks: 'success',
       branch: 'feature/wgl-142-login', author: 'kim', at: '2026-08-20T08:40:00.000Z', via: 'title',
-      moveNote: '«완료» 로 옮기지 못했습니다 — 같은 이슈의 다른 PR 이 아직 열려 있습니다.',
+      moveNote: '«완료» 로 옮기지 못했습니다 — 같은 이슈의 다른 PR 이 아직 열려 있습니다.', review: null,
     },
     {
       id: 'ref-3', kind: 'branch', provider: 'github', label: 'feature/wgl-142-login', title: 'feature/wgl-142-login',
       url: 'https://github.com/acme/waggle-app/tree/feature/wgl-142-login', state: null, draft: false, checks: null,
-      branch: 'feature/wgl-142-login', author: null, at: '2026-08-19T02:00:00.000Z', via: 'branch', moveNote: null,
+      branch: 'feature/wgl-142-login', author: null, at: '2026-08-19T02:00:00.000Z', via: 'branch', moveNote: null, review: null,
     },
     {
       id: 'ref-4', kind: 'commit', provider: 'github', label: 'a1b2c3d', title: 'WGL-142 검증 규칙 정리',
       url: 'https://github.com/acme/waggle-app/commit/a1b2c3d', state: null, draft: false, checks: null,
-      branch: null, author: 'kim', at: '2026-08-20T07:55:00.000Z', via: 'commit', moveNote: null,
+      branch: null, author: 'kim', at: '2026-08-20T07:55:00.000Z', via: 'commit', moveNote: null, review: null,
     },
   ],
 }

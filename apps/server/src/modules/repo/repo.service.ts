@@ -15,6 +15,7 @@ import { hostFor } from './hosts.js'
 import { guardedGet, repoEgressProblem } from './egress-get.js'
 import { hostHttp, RepoHostError } from './http.js'
 import { changeLabel } from './moves.js'
+import { reviewView } from './repo-review.service.js'
 
 /** 봉투의 용도 — 용도마다 열쇠가 다르다(`secret-box.ts`). 토큰 봉투를 웹훅 비밀 값 칸에 밀어 넣지 못한다. */
 export const REPO_TOKEN_BOX = 'repo-token/v1'
@@ -227,14 +228,17 @@ export class RepoService {
   async issueRefs(issueId: string): Promise<IssueCodeRefs> {
     const issue = await this.prisma.issue.findUnique({ where: { id: issueId }, select: { id: true, projectId: true } })
     if (!issue) throw new NotFoundException({ code: 'target_gone', message: '이슈를 찾을 수 없습니다.' })
-    const [connections, links] = await Promise.all([
+    const [connections, links, reviews] = await Promise.all([
       this.prisma.repoConnection.count({ where: { projectId: issue.projectId } }),
       this.prisma.codeRefLink.findMany({
         where: { issueId, dismissed: false },
         include: { ref: { include: { connection: { select: { provider: true } } } } },
         take: 300,
       }),
+      // 팀 문서에 비춰 본 결과 — (PR, 이 이슈) 마다 마지막 것 하나
+      this.prisma.codeReview.findMany({ where: { issueId } }),
     ])
+    const reviewOf = new Map(reviews.map((r) => [r.refId, r]))
     const refs: CodeRefView[] = links.map((l) => {
       const provider = l.ref.connection.provider as RepoProvider
       return {
@@ -254,6 +258,7 @@ export class RepoService {
         at: l.ref.occurredAt.toISOString(),
         via: l.via as CodeRefView['via'],
         moveNote: l.moveNote,
+        review: reviewOf.has(l.ref.id) ? reviewView(reviewOf.get(l.ref.id)!, l.ref.headSha) : null,
       }
     })
     return { connected: connections > 0, refs: refs.sort(refOrder) }

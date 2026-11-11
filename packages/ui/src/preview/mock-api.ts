@@ -67,6 +67,7 @@ const ROUTES: MockRoute[] = [
   ['POST', /^\/api\/repos\/[^/]+\/sync$/, () => ({ ...f.repoConnections[0], syncState: 'syncing' })],
   ['POST', /^\/api\/repos\/[^/]+\/hook-secret$/, () => ({ ...f.repoConnections[0], hookSecret: 'preview-hook-secret-9z8y7x6w5v4u' })],
   ['GET', /^\/api\/issues\/[^/]+\/code-refs$/, () => f.issueCodeRefs],
+  ['POST', /^\/api\/issues\/[^/]+\/code-refs\/[^/]+\/review$/, () => f.issueCodeRefs.refs[0]!.review],
   ['DELETE', /^\/api\/issues\/[^/]+\/code-refs\/[^/]+$/, () => ({ id: 'ref-1' })],
   ['GET', /^\/api\/health$/, () => ({ build: 'preview', uptimeSeconds: 12_345 })],
   ['POST', /^\/api\/auth\/login$/, () => ({ token: 'preview', expiresAt: '2099-01-01T00:00:00.000Z', user: f.me.user, landing: { kind: 'home' } })],

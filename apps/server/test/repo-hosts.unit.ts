@@ -339,6 +339,42 @@ test('GitLab 인증 머리 — 토큰은 PRIVATE-TOKEN 에', () => {
 
 /* ── 둘이 같다 ───────────────────────────────────────────── */
 
+test('변경 내용 — 두 호스트가 같은 모양으로 준다. 조각이 없는 파일은 빈 채로', async () => {
+  const gh = fakeHttp({
+    '/repos/acme/app/pulls/128/files': [
+      { filename: 'src/a.ts', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' },
+      { filename: 'logo.png', status: 'added' },
+    ],
+  })
+  assert.deepEqual(await github.diff(gh.http, 'acme/app', 128), {
+    files: [{ path: 'src/a.ts', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' }, { path: 'logo.png', status: 'added', patch: '' }],
+    more: false,
+  })
+
+  const base = '/api/v4/projects/acme%2Fapp/merge_requests/12'
+  const rows = [
+    { new_path: 'src/a.ts', old_path: 'src/a.ts', diff: '@@ -1 +1 @@\n-a\n+b' },
+    { new_path: 'src/new.ts', old_path: 'src/new.ts', new_file: true, diff: '+x' },
+    { new_path: 'src/moved.ts', old_path: 'src/before.ts', renamed_file: true, diff: '' },
+    { new_path: 'src/gone.ts', old_path: 'src/gone.ts', deleted_file: true, diff: '-y' },
+  ]
+  const want = {
+    files: [
+      { path: 'src/a.ts', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' },
+      { path: 'src/new.ts', status: 'added', patch: '+x' },
+      { path: 'src/moved.ts', status: 'renamed', patch: '' },
+      { path: 'src/gone.ts', status: 'removed', patch: '-y' },
+    ],
+    more: false,
+  }
+  // 새 판은 `/diffs`
+  assert.deepEqual(await gitlab.diff(fakeHttp({ [`${base}/diffs`]: rows }).http, 'acme/app', 12), want)
+  // 옛 판은 `/diffs` 가 없다(404) — `/changes` 를 본다
+  const old = fakeHttp({ [`${base}/changes`]: { changes: rows } })
+  assert.deepEqual(await gitlab.diff(old.http, 'acme/app', 12), want)
+  assert.deepEqual(old.calls.map((c) => c.path), [`${base}/diffs`, `${base}/changes`])
+})
+
 test('닿는지 확인 — 두 호스트가 같은 답을 준다', async () => {
   const gh = fakeHttp({ '/repos/acme/app': { full_name: 'Acme/App', default_branch: 'main' } })
   assert.deepEqual(await github.probe(gh.http, 'acme/app'), { repo: 'Acme/App', defaultBranch: 'main' })

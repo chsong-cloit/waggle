@@ -7,6 +7,7 @@ import { AuthService } from '../auth/auth.service.js'
 import { assertLeadOrAdmin } from '../work/guards.js'
 import { assertMay } from '../work/issue-permission.js'
 import { RepoService } from './repo.service.js'
+import { RepoReviewService } from './repo-review.service.js'
 
 /** 화면이 버튼을 감추는 것은 규칙이 아니다 — 서버가 같은 판정으로 막는다(`work/guards.ts`). */
 export const REPO_DENIED = '코드 저장소는 팀장·관리자가 연결합니다.'
@@ -21,6 +22,7 @@ export const REPO_DENIED = '코드 저장소는 팀장·관리자가 연결합�
 export class RepoController {
   constructor(
     private readonly repos: RepoService,
+    private readonly reviews: RepoReviewService,
     private readonly prisma: PrismaService,
     private readonly auth: AuthService,
   ) {}
@@ -86,6 +88,15 @@ export class RepoController {
   @Get('issues/:id/code-refs')
   async refs(@Param('id') id: string) {
     return this.repos.issueRefs(id)
+  }
+
+  /**
+   * «팀 문서에 비춰 보기» — PR 의 변경을 이 이슈의 범위 안 팀 문서와 견준다(R-139). 사람이 누르고 그 답을 기다린다.
+   * 이슈를 볼 수 있으면 누구나 — 결과는 Waggle 안에만 남는다(저장소에 쓰지 않는다).
+   */
+  @Post('issues/:id/code-refs/:refId/review')
+  async review(@Req() req: FastifyRequest, @Param('id') id: string, @Param('refId') refId: string) {
+    return this.reviews.review(id, refId, this.actor(req))
   }
 
   /** «연결 끊기» — 이슈를 고칠 수 있는 사람이 한다(권한 스킴의 `issue_edit` — A-13.1). */

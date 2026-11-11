@@ -318,6 +318,55 @@ test.describe('코드 저장소 — 이슈 한 장의 «개발» 절', () => {
   })
 })
 
+test.describe('코드 저장소 — 팀 문서에 비춰 보기', () => {
+  /* 기획서 `code-repo.md` §10 (R-139) — PR 의 변경을 팀 문서와 견주고, 지적마다 근거를 단다. 결과는 Waggle 안에만 남는다. */
+  test('PR 줄에서 누르면 지적과 근거가 그 줄 아래에 선다 — 키보드로 근거를 편다 (R-139)', async ({ page, api, tag }) => {
+    const s = stage(tag)
+    const conn = await connectByApi(api.lead, s)
+    const it = await api.member.createIssue({ type: 'task', title: `비춰 보기 ${tag}` })
+    const doc = await api.lead.createDoc({ title: `환불 계산 규칙 ${tag}`, state: 'team', content: '# 환불 계산\n\n환불 금액은 결제 금액을 넘지 않는다.' })
+    const pr = pull(s.repo, 71, { title: `${it.key} 환불 계산` })
+    expect(await githubHook(conn, 'pull_request', { action: 'opened', pull_request: pr })).toBe(200)
+    fake.routes.set(`/gh/repos/${s.repo}/pulls/71/files`, [
+      { filename: `src/pay/refund-${tag}.ts`, status: 'modified', patch: '@@ -1 +1 @@\n-  return amount\n+  return amount * rate\n' },
+      { filename: 'assets/logo.png', status: 'added' },
+    ])
+
+    await gotoSurface(page, 'issue', { key: it.key })
+    const dev = page.locator('[data-section="dev"]')
+    const run = dev.getByRole('button', { name: 'PR #71 팀 문서에 비춰 보기', exact: true })
+    await run.focus()
+    await page.keyboard.press('Enter')
+
+    const result = dev.getByRole('region', { name: 'PR #71 팀 문서에 비춰 본 결과' })
+    await expect(result).toBeVisible({ timeout: 30_000 })
+    // 지적은 실린 파일의 것이고, 무게는 글자가 말한다
+    await expect(result).toContainText(`src/pay/refund-${tag}.ts`)
+    await expect(result.getByText('살펴볼 것').first()).toBeVisible()
+    // 조각이 없는 파일은 못 봤다고 말한다
+    await expect(result).toContainText('변경이 커서 일부만 봤습니다')
+    await expect(result).toContainText('assets/logo.png')
+
+    // 지적마다 근거 — 누르면 그때 원문이 펴진다
+    const chip = result.getByRole('button', { name: /^근거 · / }).first()
+    await expect(chip).toHaveAttribute('aria-expanded', 'false')
+    await chip.focus()
+    await page.keyboard.press('Enter')
+    await expect(chip).toHaveAttribute('aria-expanded', 'true')
+
+    await expect(result.getByRole('link', { name: '이 결과를 만든 실행' })).toHaveAttribute('href', /#\/trace\?run=/)
+    // 한 번 본 뒤에는 단추가 «다시 비춰 보기» 다
+    await expect(dev.getByRole('button', { name: 'PR #71 다시 비춰 보기', exact: true })).toBeVisible()
+
+    // 본 뒤에 새 커밋이 올라오면 그렇다고 말한다
+    expect(await githubHook(conn, 'pull_request', { action: 'synchronize', pull_request: { ...pr, head: { ref: 'branch-71', sha: `sha-71b-${tag}` }, updated_at: new Date().toISOString() } })).toBe(200)
+    // 같은 주소로 다시 가는 것은 새로 읽지 않는다 — 새로 고친다
+    await page.reload()
+    await expect(page.locator('[data-section="dev"]').getByRole('region', { name: 'PR #71 팀 문서에 비춰 본 결과' })).toContainText('본 뒤에 새 커밋이 올라왔습니다')
+    await api.lead.call('DELETE', `/api/docs/${doc.id}`)
+  })
+})
+
 test.describe('코드 저장소 — 문서 낡음 감지', () => {
   /*
     기획서 `docs-v2/06-screens/knowledge.md` «낡았을 수 있음» (F-11 · R-138) —

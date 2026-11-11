@@ -126,6 +126,8 @@ pnpm test:ui:frozen issue.spec.ts         # 인자는 test:ui 와 같다
 | `[[FAIL:503]]` | `STUB.fail(status)` | 그 상태로 실패한다 |
 | `[[THINK:없음]]` | `STUB.noThink` | 생각(`delta.reasoning`)을 내놓지 않는다 |
 
+형식 견본의 `path` 칸은 프롬프트에 실린 변경의 파일 경로(`### 경로 (modified)`)로 채운다 — «팀 문서에 비춰 보기» 가 실리지 않은 파일의 지적을 버리기 때문이다.
+
 **형식 맞추기** — 지시자 없이 저절로. 에픽 «AI로 채우기»·이슈로 쪼개기·하위 이슈 쪼개기·스프린트 쪼개기의
 **성공 경로가 스텁에서 그대로 돈다**(예전에는 늘 `llm_format`·`unparsable` 이라 시험이 응답을 바꿔 끼워야 했다).
 

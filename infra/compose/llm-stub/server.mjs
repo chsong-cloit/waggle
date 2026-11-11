@@ -198,10 +198,12 @@ function subjectOf(prompt) {
  *  - `"story"` 같은 소문자 낱말 → 그대로(타입 같은 열거값이다)
  *  - `"… 또는 null"` → null
  *  - 나머지 문자열(`"..."` 등) → 칸 이름별 문장(`FIELD_TEXT`), 제목은 `[stub] <대상 제목> — 후보 N`
+ *  - `path` → 프롬프트에 실린 변경의 파일 경로(`### 경로 (modified)`)를 차례로. 없으면 다른 문자열과 같다
  *  - 객체가 든 배열 → 원소 둘(후보 목록이 «한 건» 이면 고르기·중복 판정을 볼 수 없다), 그 밖의 배열 → 견본 길이
  */
 function fillNested(shape, prompt, cites) {
   const subject = subjectOf(prompt)
+  const diffPaths = [...String(prompt).matchAll(/^### (\S+) \((?:added|modified|removed|renamed)\)$/gm)].map((m) => m[1])
   const walk = (v, path, idx) => {
     const key = path[path.length - 1] ?? ''
     if (/cite|ground|근거/i.test(key)) return cites.length ? cites.slice(0, 2) : []
@@ -221,6 +223,9 @@ function fillNested(shape, prompt, cites) {
     if (/또는\s*null/.test(str)) return null
     if (/^[a-z][a-z_]*$/.test(str)) return str
     if (key === 'title') return `[stub] ${subject || '스텁'} — 후보 ${idx + 1}`
+    // 파일 경로 칸 — 프롬프트에 실린 변경의 파일(`### 경로 (modified)`)을 차례로 적는다. 코드 리뷰(`repo/repo-review.service.ts`)는
+    // 실리지 않은 파일의 지적을 버리므로, 경로를 지어내면 그 성공 경로를 스텁으로 볼 수 없다.
+    if (key === 'path' && diffPaths.length > 0) return diffPaths[idx % diffPaths.length]
     // 가장 바깥의 «아는 칸» — `goal.text`·`dod.items` 처럼 한 겹 안쪽에 든 칸도 바깥 이름으로 고른다.
     const known = path.find((k) => FIELD_TEXT[k])
     const pool = FIELD_TEXT[known ?? ''] ?? [`스텁이 채운 ${key || '값'}입니다.`]

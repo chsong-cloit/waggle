@@ -23,6 +23,7 @@ export const RUN_KIND_LABEL: Readonly<Record<string, string>> = Object.freeze({
   session_turn: '세션 대화',
   query_draft: '조건 만들기',
   skill_draft: '스킬 초안',
+  code_review: '팀 문서에 비춰 보기',
 })
 
 /** 실행 상태. */

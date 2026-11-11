@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { CodeChecks } from '@waggle/contracts'
-import type { HostBatch, HostBranch, HostChange, HostCommit, HostHttp, PullOptions, RepoHost } from './host.js'
+import type { HostBatch, HostBranch, HostChange, HostCommit, HostDiff, HostHttp, PullOptions, RepoHost } from './host.js'
 
 /**
  * GitHub 어댑터 — github.com 과 Enterprise Server(`https://호스트/api/v3`)가 같은 REST 다.
@@ -115,6 +115,8 @@ const BRANCH_PAGES = 5
 const COMMIT_PAGES = 3
 /** 한 차례에 검사 결과를 묻는 PR 수 — 열린 PR 마다 호출 하나다. */
 const CHECKED_CHANGES = 20
+/** 변경 내용을 볼 때 받는 파일 수 — 그보다 많으면 «일부만 봤다» 고 말한다. */
+const DIFF_FILES = 100
 
 export const github: RepoHost = {
   headers(token) {
@@ -208,6 +210,18 @@ export const github: RepoHost = {
     }
 
     return { batch, defaultBranch, head }
+  },
+
+  async diff(http, repo, number): Promise<HostDiff> {
+    const rows = list(await http.get(`/repos/${repo}/pulls/${number}/files`, { per_page: DIFF_FILES, page: 1 }))
+    return {
+      files: rows.map(bag).filter((f) => text(f.filename)).map((f) => ({
+        path: text(f.filename), status: text(f.status) || 'modified',
+        // 이진 파일·아주 큰 파일은 호스트가 조각을 주지 않는다
+        patch: text(f.patch),
+      })),
+      more: rows.length >= DIFF_FILES,
+    }
   },
 
   verify(headers, raw, secret) {
