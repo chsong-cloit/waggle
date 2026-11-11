@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import {
   test,
   expect,
@@ -31,33 +31,40 @@ import {
  * (뼈대 `src/components/session-frame.tsx`), 시안 `design-system/screens/code-session/design/`.
  * 서버 계약은 기획서 §6 과 `apps/server/test/v2-core.e2e.mjs` ⑭ 의 코딩 세션 절(⑥~⑧).
  *
- * **브라우저라 데스크톱 브로커가 없다.** 턴은 worker 에서 곧바로 실패로 끝난다 — 승인 폴더가 없으면
- * «승인된 폴더가 없습니다…», 읽기 전용뿐이면 «승인된 폴더가 읽기 전용입니다…», 편집 폴더가 있으면
+ * **브라우저라 데스크톱 브로커가 없다.** 턴은 worker 에서 곧바로 실패로 끝난다 — 편집 폴더가 있으면
  * «로컬 브로커에 연결할 수 없습니다…»(`agent.service.ts` 의 그 자리). 이 시험은 그 사실을 화면이 그대로 말하는지까지
  * 본다. 폴더 승인·제외 규칙·이름·승인 방식·지금 이 이슈·이어가기 메모는 DB 에만 닿으므로 브라우저에서도 끝까지 돈다.
  *
+ * **폴더를 먼저 고른다(2026-11).** 시작 화면에 «작업 폴더» 자리가 생겼고, 세션 화면도 편집 폴더가 없으면 입력 위 띠 ·
+ * 머리줄 «작업 폴더 없음» 칩으로 먼저 고르게 한다 — 그동안 «보내기» 는 비활성이고 Enter 로도 나가지 않는다. 그래서
+ * 예전에 턴이 «승인된 폴더가 없습니다…» · «승인된 폴더가 읽기 전용입니다…» 로 끝나던 길은 **화면으로는 들어갈 수 없다**
+ * (worker 의 그 문구는 그대로 있다 — API 로 보낸 턴만 닿는다). 이 시험은 그 상황이 «보내기 전에» 막히는지를 본다.
+ * 브라우저에는 OS 의 폴더 고르기 창이 없어 경로를 적는다(`FolderField`) — 앱의 «폴더 선택» 창은 자동화 못 함.
+ *
  * ── 기획서 §9 수용 기준 → 시험 ────────────────────────────────────────────
- *  1  «새 세션» → 에픽·첫 말 → 세션이 생기고 턴이 돈다(모달 없이) → 「«새 세션» → 에픽을 고르고 첫 말을 보내면 …」
+ *  1  «새 세션» → 에픽·작업 폴더·첫 말 → 세션이 생기고 턴이 돈다(모달 없이) → 「«새 세션» → 에픽과 작업 폴더를 고르고 첫 말을 보내면 …」
  *  2  목록에 도는 중 · 승인 대기 · 닫힘이 글자와 함께            → 「세션 메뉴 → «세션 닫기» …」(닫힘) · 「목록은 에픽별로 묶인다 …」
  *       ⚠ 도는 중 · 승인 대기 — **자동화 못 함**(아래).
  *  3  머리줄에 에픽·폴더·브랜치, 이름 고치기                    → 「머리줄 에픽 칩 …」 · 「로컬 접근 관리에서 폴더를 승인하면 …」(폴더 칩) ·
  *                                                                  「세션 이름을 눌러 고친다 …」  ⚠ 브랜치 칩 — 자동화 못 함.
  *  4  판 토글 다섯 — 열고, 다시 누르면 닫힘, 대화는 남음          → 「판 토글 다섯 …」
  *  5  살펴본 것이 접혀 있고 펴면 단계                            → ⚠ 자동화 못 함
- *  6  편집 카드 «반영» · «변경 판에서 보기»                      → ⚠ 자동화 못 함(변경 판의 빈 상태만 「판 토글 다섯」에서)
- *  7  명령 카드 «실행» / «건너뛰기»                              → ⚠ 자동화 못 함
+ *  6  편집 카드 «반영» · «건너뛰기» · «변경 판에서 보기»          → ⚠ 자동화 못 함(변경 판의 빈 상태만 「판 토글 다섯」에서)
+ *  7  명령 카드 «실행» / «건너뛰기» · 실행 뒤 종료 코드와 출력     → ⚠ 자동화 못 함
  *  8  모드 고르기 — 계획 모드 띠가 뜨고, 자동 승인이면 사라진다   → 「입력 줄의 승인 방식 …」 · 「시작 화면에서 승인 방식을 …」
  *  9  지금 이 이슈 — 고르고 «가리키지 않기» 로 비운다            → 「지금 이 이슈 …」 · 「이슈의 «AI로 짓기» …」
  * 10  도는 턴이 있으면 «지시 추가»·«멈춤»                        → ⚠ 자동화 못 함
  * 11  터미널 판에 실행 중인 명령·출력·«중지»                     → ⚠ 자동화 못 함(빈 상태만 「판 토글 다섯」에서)
  * 12  정보 판 «로컬 접근 관리» → 폴더 승인·제외 규칙·차단 기록, «뒤로» → 「정보 판의 «로컬 접근 관리» …」 · 「로컬 접근 관리에서 폴더를 …」 ·
  *                                                                  「제외 규칙을 …」
- * 13  안내(이어받음·끼어들기)는 중립 줄, 오류는 빨강 줄로 따로   → 「앞 세션의 폴더를 이어받으면 …」  ⚠ 끼어들기 — 자동화 못 함
+ * 13  안내(이어받음·끼어들기)는 중립 줄, 오류는 빨강 줄로 따로   → 「앞 세션의 폴더를 이어받으면 …」 · 「물려받은 폴더와 다른 폴더를 고르면 …」
+ *                                                                  ⚠ 끼어들기 — 자동화 못 함
  * 14  note 산출물이 JSON 이 아니라 글로                          → ⚠ 자동화 못 함
  * 15  키보드만으로 새 세션 → 보내기 → 반영                      → 「키보드만으로 …」(보내기까지)  ⚠ «반영» — 자동화 못 함
  *
  * 그 밖에 §4 컨트롤(세션 행 ↑↓ #2 · 에픽 칩 #6 · 폴더 칩 #7 · 세션 닫기 #10 · 참조 문서 고정 #37 · 실린 이슈 펼침 #38 ·
  * 다시 색인 #39 · 이어가기 메모 #42), §5 상태(권한 없음 · 저하 «앱 전용» · «공유 브라우저는 데스크탑 앱에서만»), §8 을 따로 본다.
+ * 폴더 먼저 고르기는 「편집 폴더가 없는 세션은 …」 · 「읽기 전용으로 승인해 둔 폴더를 …」 · 「로컬 접근 관리에서 폴더를 승인하면 …」 이 본다.
  *
  * ── 결함 (2026-10-24 이 시험들이 잡았고 고쳤다) ─────────────────────────
  *  - 「서버가 막으면 오류 줄에 서버 사정이 그대로 …」 — 오류 줄이 `detail` 대신 카탈로그 문구(«입력을 확인해 주세요.»)를 보이던 것.
@@ -68,8 +75,10 @@ import {
  * ── 자동화 못 한 것과 이유 ─────────────────────────────────────────────
  * 사람이 누를 카드(편집 · 명령 · MCP · 프로세스 · 계획 · 코멘트 · 상태 이동 · 완료 조건 · 검증)와 «살펴본 것» 단계,
  * 도는 중 · 승인 대기 · 지시 추가(끼어들기) · 멈춤 · 탐색 중지 · 터미널의 실행 중 명령 · note 산출물 · 브랜치 칩 · 이어가기 카드는
- * **모두 데스크톱 브로커가 붙은 턴에서만 생긴다.** 브로커가 없으면 턴은 첫 도구 호출 전에(`agent.service.ts` 의
- * 승인 폴더 검사 · `broker.available()` 검사) 실패로 끝나 단계도 산출물도 남기지 않는다. 산출물을 만드는 서버 API 는
+ * **모두 데스크톱 브로커가 붙은 턴에서만 생긴다.** 카드가 서지 않으니 카드에 새로 생긴 것도 볼 수 없다 — 편집 · 프로세스 카드의
+ * «건너뛰기»(「건너뛰었습니다 — 반영하지 않았습니다.」 · 「건너뛰었습니다 — 띄우지 않았습니다.」), 명령 카드의 「실행했습니다. 종료 코드 N」과 출력,
+ * 카드를 눌렀다 막힌 사유가 그 카드 바로 아래(`role="alert"`)에 뜨는 것, 승인 뒤 AI 가 이어 가는 것. 브로커가 없으면 턴은 첫 도구 호출 전에
+ * (`agent.service.ts` 의 승인 폴더 검사 · `broker.available()` 검사) 실패로 끝나 단계도 산출물도 남기지 않는다. 산출물을 만드는 서버 API 는
  * 따로 없다 — v2-core ⑭-⑦ 도 「데스크톱 앱이 없어 턴이 카드를 세우지 못한다 — 칸이 있고 0 인 것까지만 본다」고 적었다.
  * 가짜 브로커나 응답 바꿔치기로 만들지 않았다. 빈 상태 «에픽으로»(에픽이 하나도 없을 때)는 공유 프로젝트라 만들 수 없다.
  */
@@ -79,24 +88,66 @@ async function freshEpic(api: WaggleApi, tag: string, what = '코딩 세션') {
   return api.createEpic({ title: `${what} 에픽 ${tag}` })
 }
 
-/** 에픽과 코딩 세션 하나(턴 없음). */
-async function freshCodeSession(api: WaggleApi, tag: string, title = `코딩 세션 ${tag}`) {
+/**
+ * 에픽과 코딩 세션 하나(턴 없음). `folder` 를 주면 그 경로를 편집 폴더로 승인해 둔다 —
+ * 편집 폴더가 없는 세션은 화면이 보내기 전에 폴더부터 고르게 한다(띠 · «작업 폴더 없음» 칩 · «보내기» 비활성).
+ */
+async function freshCodeSession(api: WaggleApi, tag: string, title = `코딩 세션 ${tag}`, opts: { folder?: string } = {}) {
   const epic = await freshEpic(api, tag)
   const session = await api.createCodeSession({ epicId: epic.id, title })
+  if (opts.folder) await grantFolder(api, session.id, opts.folder)
   return { epic, session }
 }
 
-const NO_FOLDER = '승인된 폴더가 없습니다. 정보 판의 «로컬 접근 관리»에서 폴더를 승인하세요.'
+/** 편집 폴더 하나를 승인한다 — 화면의 폴더 고르기가 보내는 것과 같은 요청. */
+function grantFolder(api: WaggleApi, sessionId: string, path: string): Promise<{ id: string }> {
+  return api.ok('POST', `/api/sessions/${sessionId}/grants`, { path, mode: 'write', tier: 'work' })
+}
+
 const NO_BROKER = '로컬 브로커에 연결할 수 없습니다. 데스크탑 앱이 켜져 있고 폴더가 승인되어 있어야 합니다.'
 const WEB_BROKER = '데스크탑 앱을 켜야 파일을 읽을 수 있습니다.'
 const PLAN_BAND = '계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.'
-const MODE_NOTE = '이 세션에만 적용됩니다. 계획 승인과 되돌릴 수 없는 명령은 그래도 직접 누릅니다.'
+const MODE_NOTE = '이 세션에만 적용됩니다. «권한 무시» 가 아니면 계획 승인과 되돌릴 수 없는 명령은 직접 누릅니다. ' +
+  '«권한 무시» 는 파일 쓰기·명령·MCP 호출·프로세스를 묻지 않고 실행합니다 — 프로젝트가 막아 둔 것(deny 규칙·제외 경로)은 그대로 막힙니다.'
+/** 편집 폴더가 없을 때의 안내 — 시작 화면에서는 입력 아래 한 줄, 세션 화면에서는 입력 위 띠. */
+const NEED_FOLDER = 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'
+const SEND_HINT = '엔터로 보냅니다 · 줄바꿈은 Shift+Enter'
+const FOLDER_PLACEHOLDER = '/Users/me/work/project'
 
 const startRegion = (page: Page) => page.getByRole('region', { name: '새 코딩 세션' })
 /** 승인 방식 고르기 — 이름은 sr-only «승인 방식 » + 지금 고른 것. 세션 이름이 «승인 방식…» 이어도 겹치지 않게 끝까지 맞춘다. */
-const modePicker = (page: Page) => page.getByRole('button', { name: /^승인 방식 (매번 묻기|자동 승인 — 파일 쓰기|계획 모드 — 쓰기 도구 제외)$/ })
+const modePicker = (page: Page) => page.getByRole('button', { name: /^승인 방식 (매번 묻기|자동 승인 — 파일 쓰기|권한 무시 — 묻지 않고 전부 실행|계획 모드 — 쓰기 도구 제외)$/ })
 const issuePicker = (page: Page) => page.getByRole('button', { name: /^지금 이 이슈 · \S+$/ })
 const sendButton = (page: Page) => page.getByRole('button', { name: '보내기', exact: true })
+/** 작업 폴더 적는 칸 — 브라우저에는 OS 의 폴더 고르기 창이 없어 경로를 적는다. 세션 화면의 띠에서는 이름표가 sr-only 다. */
+const folderInput = (scope: Page | Locator) => scope.getByRole('textbox', { name: '작업 폴더', exact: true })
+const pickFolderButton = (scope: Page | Locator) => scope.getByRole('button', { name: '폴더 선택', exact: true })
+const changeFolderButton = (scope: Page | Locator) => scope.getByRole('button', { name: '폴더 변경', exact: true })
+/** 머리줄의 폴더 칩 — 편집 폴더가 있으면 그 경로, 없으면 «작업 폴더 없음»(둘 다 누르면 로컬 접근 관리). */
+const folderChip = (page: Page, folder: string) => page.getByRole('button', { name: folder, exact: true })
+const noFolderChip = (page: Page) => page.getByRole('button', { name: '작업 폴더 없음', exact: true })
+const needFolderBand = (page: Page) => page.getByText(NEED_FOLDER, { exact: true })
+
+/**
+ * 시작 화면의 작업 폴더 — 경로를 적고 «폴더 선택». 고르면 경로가 글로 서고 단추가 «폴더 변경» 이 된다.
+ * **에픽을 고른 뒤에** 부른다 — 에픽을 바꾸면 그 에픽에서 앞서 쓰던 폴더로 자리가 다시 채워진다(사람이 고른 뒤에는 안 바뀐다).
+ */
+async function pickStartFolder(start: Locator, folder: string) {
+  await folderInput(start).fill(folder)
+  await pickFolderButton(start).click()
+  await expect(start.getByText(folder, { exact: true })).toBeVisible()
+  await expect(changeFolderButton(start)).toBeVisible()
+}
+
+/** 이 탭에서 나간 폴더 승인 쓰기(만들기 · 고치기 · 거두기)를 차례로 적는다 — 조작 **전에** 건다. */
+function trackGrantWrites(page: Page): string[] {
+  const writes: string[] = []
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname
+    if (r.method() !== 'GET' && /^\/api\/(sessions\/[^/]+\/grants|grants\/[^/]+)$/.test(path) && !path.endsWith('/exclusions')) writes.push(r.method())
+  })
+  return writes
+}
 
 /** 정보 판 → «로컬 접근 관리». 정보 판은 기본으로 열려 있다. */
 async function openAccess(page: Page) {
@@ -129,45 +180,96 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     await expect(newSessionButton(page)).toBeEnabled()
   })
 
-  test('«새 세션» → 에픽을 고르고 첫 말을 보내면 모달 없이 세션이 생기고 턴이 돈다 — 브라우저에는 앱이 없어 «승인된 폴더가 없습니다» 로 끝난다 (§9-1 · §3 시작 자리 · §7)', async ({ page, api, tag }) => {
+  test('«새 세션» → 에픽과 작업 폴더를 고르고 첫 말을 보내면 모달 없이 세션이 생기고, 폴더가 먼저 걸린 뒤 턴이 돈다 — 폴더가 없으면 보낼 수 없다. 브라우저에는 앱이 없어 «로컬 브로커에 연결할 수 없습니다» 로 끝난다 (§9-1 · §3 시작 자리 · §7)', async ({ page, api, tag }) => {
     const epic = await freshEpic(api.member, tag, '시작')
     await gotoSurface(page, 'code-session')
     await newSessionButton(page).click()
 
     const start = startRegion(page)
     await expect(start.getByRole('heading', { name: '새 코딩 세션', exact: true })).toBeVisible()
-    await expect(start.getByText('세션은 에픽 하나를 맥락으로 씁니다.', { exact: true })).toBeVisible()
+    await expect(start.getByText('바로 시작하세요. 이슈와 에픽은 첫 요청에서 자동으로 정해집니다.', { exact: true })).toBeVisible()
+    // 에픽은 고르지 않아도 된다 — 기본은 «자동»(첫 요청에서 이슈·에픽을 정한다). 이 시험은 에픽을 못 박아 고른다.
+    await expect(start.getByRole('button', { name: '에픽 · 자동', exact: true })).toBeVisible()
     await expect(composer(page)).toHaveAttribute('placeholder', '무엇을 할지 입력하세요 · / 로 스킬')
     await expect(composer(page)).toBeFocused()
     await expect(modePicker(page)).toContainText('매번 묻기')
-    await expect(start.getByText('엔터로 보냅니다 · 줄바꿈은 Shift+Enter', { exact: true })).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     // 에픽 고르기의 낭독 이름은 보이는 글 그대로 — «에픽 에픽 · …» 으로 두 번 읽히지 않는다
     await expect(start.getByRole('button', { name: /^에픽 · / })).toBeVisible()
     await expect(start.getByRole('button', { name: /^에픽 에픽/ })).toHaveCount(0)
 
     await pickEpic(page, start, epic.title)
+    // 새 에픽이라 앞서 쓰던 폴더가 없다 — 작업 폴더 자리가 비어 있고, 무엇을 먼저 할지 말한다
+    await expect(folderInput(start)).toHaveValue('')
+    await expect(folderInput(start)).toHaveAttribute('placeholder', FOLDER_PLACEHOLDER)
+    await expect(pickFolderButton(start)).toBeDisabled()
+    await expect(start.getByText(NEED_FOLDER, { exact: true })).toBeVisible()
+    await expect(start.getByText(SEND_HINT, { exact: true })).toHaveCount(0)
+
+    // 폴더가 없으면 말을 적어도 «보내기» 가 꺼져 있고, Enter 는 세션을 만들지 않고 사유를 말한다
     const input = `착지 화면을 역할별로 나눠 줘 ${tag}`
     await composer(page).fill(input)
+    await expect(sendButton(page)).toBeDisabled()
+    const order: string[] = []
+    page.on('request', (r) => {
+      if (r.method() !== 'POST') return
+      const path = new URL(r.url()).pathname
+      if (path === '/api/sessions') order.push('세션')
+      else if (/^\/api\/sessions\/[^/]+\/grants$/.test(path)) order.push('폴더')
+      else if (/^\/api\/sessions\/[^/]+\/turns$/.test(path)) order.push('턴')
+    })
+    await composer(page).press('Enter')
+    await expect(page.getByRole('alert').filter({ hasText: '작업 폴더를 선택하세요.' })).toBeVisible()
+    expect(order).toEqual([])
+
+    // 경로를 적고 «폴더 선택» — 경로가 글로 서고 단추가 «폴더 변경» 이 된다. 사유 줄은 걷힌다
+    const first = `/tmp/waggle-g4-시작-처음-${tag}`
+    const folder = `/tmp/waggle-g4-시작-${tag}`
+    await pickStartFolder(start, first)
+    await expect(page.getByRole('alert').filter({ hasText: '작업 폴더를 선택하세요.' })).toHaveCount(0)
+    await expect(folderInput(start)).toHaveCount(0)
+    await expect(start.getByText(SEND_HINT, { exact: true })).toBeVisible()
+    await expect(start.getByText(NEED_FOLDER, { exact: true })).toHaveCount(0)
+    await expect(sendButton(page)).toBeEnabled()
+
+    // «폴더 변경» — 적는 칸이 고른 경로를 든 채 다시 서고, Enter 로도 정한다
+    await changeFolderButton(start).click()
+    await expect(folderInput(start)).toHaveValue(first)
+    await folderInput(start).fill(folder)
+    await folderInput(start).press('Enter')
+    await expect(start.getByText(folder, { exact: true })).toBeVisible()
+    await expect(start.getByText(first, { exact: true })).toHaveCount(0)
+    expect(order).toEqual([])
+
     const made = waitForApi(page, 'POST', '/api/sessions')
+    const granted = waitForApi(page, 'POST', /^\/api\/sessions\/[^/]+\/grants$/)
     const turned = waitForApi(page, 'POST', /^\/api\/sessions\/[^/]+\/turns$/)
     await composer(page).press('Enter')
     const created = await (await made).json()
     expect((await made).request().postDataJSON()).toMatchObject({ epicId: epic.id, title: input })
+    // 고른 폴더가 편집 폴더로 걸린다 — 턴보다 먼저
+    expect((await granted).ok()).toBe(true)
+    expect((await granted).request().postDataJSON()).toEqual({ path: folder, mode: 'write', tier: 'work' })
+    expect(new URL((await granted).url()).pathname).toBe(`/api/sessions/${created.id}/grants`)
     expect((await turned).ok()).toBe(true)
+    expect(order).toEqual(['세션', '폴더', '턴'])
 
-    // 그 세션이 열린다 — 이름은 첫 말, 머리줄에 에픽 칩
+    // 그 세션이 열린다 — 이름은 첫 말, 머리줄에 에픽 칩과 폴더 칩
     await expect.poll(() => sessionIdFromUrl(page)).toBe(created.id)
     await expect(titleButton(page, input)).toBeVisible()
     await expect(page.getByRole('link', { name: epic.title, exact: true })).toHaveAttribute('href', `#/epics?epic=${epic.id}`)
+    await expect(folderChip(page, folder)).toBeVisible()
+    await expect(noFolderChip(page)).toHaveCount(0)
+    await expect(needFolderBand(page)).toHaveCount(0)
     await expect(sessionRow(page, input)).toHaveAttribute('aria-current', 'page')
     await expect(startRegion(page)).toHaveCount(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
 
-    // 턴은 돌았다가 앱이 없어 실패한다 — 무엇을 하면 되는지까지 말한다
+    // 턴은 돌았다가 앱이 없어 실패한다 — 폴더는 있으니 «앱이 켜져 있어야» 라고 말한다(예전의 «승인된 폴더가 없습니다» 가 아니다)
     const turn = turnItem(page, input)
     await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(turn.getByText(`— ${NO_FOLDER}`, { exact: true })).toBeVisible()
+    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible()
+    await expect(turn.getByText(/승인된 폴더가 없습니다/)).toHaveCount(0)
     // 키보드로 바로 이어 가게 — 입력에 커서가 남는다
     await expect(composer(page)).toBeFocused()
   })
@@ -178,6 +280,7 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     await newSessionButton(page).click()
     const start = startRegion(page)
     await pickEpic(page, start, epic.title)
+    await pickStartFolder(start, `/tmp/waggle-g4-계획-${tag}`)
 
     await modePicker(page).click()
     const modes = page.getByRole('listbox', { name: '승인 방식' })
@@ -189,7 +292,7 @@ test.describe('코딩 세션 — 들어오기와 시작 화면', () => {
     await composer(page).fill(input)
     const patched = waitForApi(page, 'PATCH', /^\/api\/sessions\/[^/]+$/)
     await composer(page).press('Enter')
-    expect((await patched).request().postDataJSON()).toEqual({ autoApprove: false, planMode: true })
+    expect((await patched).request().postDataJSON()).toEqual({ autoApprove: false, planMode: true, bypassPermissions: false })
 
     await expect(titleButton(page, input)).toBeVisible()
     /*
@@ -250,6 +353,9 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     const row = group.getByRole('button', { name: new RegExp(escapeRegExp(session.title)) })
     await expect(row).toHaveAttribute('aria-current', 'page')
     await expect(row).not.toContainText('닫힘')
+    // 편집 폴더가 없는 열린 세션이다 — 폴더부터 고르라는 띠와 칩이 서 있다
+    await expect(needFolderBand(page)).toBeVisible()
+    await expect(noFolderChip(page)).toBeVisible()
 
     const menu = page.getByRole('button', { name: '세션 메뉴', exact: true })
     await menu.click()
@@ -266,6 +372,9 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     await expect(modePicker(page)).toBeDisabled()
     await expect(issuePicker(page)).toBeDisabled()
     await expect(menu).toHaveCount(0)
+    // 닫힌 세션에는 보낼 일이 없다 — 폴더를 고르라는 띠와 칩도 거둔다
+    await expect(needFolderBand(page)).toHaveCount(0)
+    await expect(noFolderChip(page)).toHaveCount(0)
   })
 
   test('세션 이름을 눌러 고친다 — Enter 는 저장(PATCH {title}), Esc 는 취소 (§9-3 · §4-5 · §6 · §7 「세션 이름 바꾸기」)', async ({ page, api, tag }) => {
@@ -332,7 +441,15 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
 
     await gotoSurface(page, 'code-session')
     await newSessionButton(page).click()
-    await pickEpic(page, startRegion(page), epic.title)
+    const start = startRegion(page)
+    await pickEpic(page, start, epic.title)
+    // 이 에픽에서 앞서 쓰던 폴더가 미리 채워진다 — 다시 찾아 들어가지 않는다
+    await expect(start.getByText(folder, { exact: true })).toBeVisible()
+    await expect(changeFolderButton(start)).toBeVisible()
+    await expect(folderInput(start)).toHaveCount(0)
+    await expect(start.getByText(SEND_HINT, { exact: true })).toBeVisible()
+
+    const grantWrites = trackGrantWrites(page)
     const input = `이어서 해 줘 ${tag}`
     const turn = await (async () => {
       await composer(page).fill(input)
@@ -343,6 +460,9 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     const notice = page.getByRole('status').filter({ hasText: '앞 세션의 폴더를 그대로 이어받았습니다 —' })
     await expect(notice).toBeVisible()
     await expect(notice).toContainText(folder)
+    // 물려받은 폴더와 같은 폴더다 — 화면이 폴더를 다시 걸거나 거두지 않는다
+    expect(grantWrites).toEqual([])
+    await expect(folderChip(page, folder)).toBeVisible()
     // 폴더가 있으니 이번엔 «앱이 없다» 로 끝난다(무엇이 문제인지 말한다)
     await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
 
@@ -366,6 +486,45 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     const info = pane(page, '정보')
     await expect(info.getByRole('heading', { name: '로컬 접근 관리', exact: true })).toBeVisible()
     await expect(info.getByText(folder, { exact: true })).toBeVisible()
+  })
+
+  /* 고칠 폴더는 하나다 — 물려받은 것과 다른 곳을 골랐으면 물려받은 것을 거두고 건다(`code-session.tsx` start). */
+  test('물려받은 폴더와 다른 폴더를 고르면 물려받은 것을 거두고 새 폴더를 건다 — 이어받았다는 안내 줄은 뜨지 않는다 (§9-13 · §4-11)', async ({ page, api, tag }) => {
+    const epic = await freshEpic(api.member, tag, '폴더 바꿔 시작')
+    const before = await api.member.createCodeSession({ epicId: epic.id, title: `앞 세션 ${tag}` })
+    const old = `/tmp/waggle-g4-옛폴더-${tag}`
+    const folder = `/tmp/waggle-g4-새폴더-${tag}`
+    await grantFolder(api.member, before.id, old)
+
+    await gotoSurface(page, 'code-session')
+    await newSessionButton(page).click()
+    const start = startRegion(page)
+    await pickEpic(page, start, epic.title)
+    await expect(start.getByText(old, { exact: true })).toBeVisible()
+    await changeFolderButton(start).click()
+    await expect(folderInput(start)).toHaveValue(old)
+    await pickStartFolder(start, folder)
+    await expect(start.getByText(old, { exact: true })).toHaveCount(0)
+
+    const grantWrites = trackGrantWrites(page)
+    const made = waitForApi(page, 'POST', '/api/sessions')
+    const granted = waitForApi(page, 'POST', /^\/api\/sessions\/[^/]+\/grants$/)
+    const input = `다른 폴더에서 해 줘 ${tag}`
+    await composer(page).fill(input)
+    await composer(page).press('Enter')
+    const created = await (await made).json()
+    expect((await granted).request().postDataJSON()).toEqual({ path: folder, mode: 'write', tier: 'work' })
+    // 물려받은 편집 폴더를 먼저 거두고(DELETE) 새 폴더를 건다(POST)
+    expect(grantWrites).toEqual(['DELETE', 'POST'])
+
+    await expect(titleButton(page, input)).toBeVisible()
+    await expect(folderChip(page, folder)).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: '앞 세션의 폴더를 그대로 이어받았습니다 —' })).toHaveCount(0)
+    const grants = await api.member.ok<Array<{ path: string; tier: string }>>('GET', `/api/sessions/${created.id}/grants`)
+    expect(grants.filter((g) => g.tier === 'work').map((g) => g.path)).toEqual([folder])
+    // 앞 세션의 폴더는 그대로다 — 새 세션에 딸려 온 것만 거뒀다
+    const kept = await api.member.ok<Array<{ path: string; tier: string }>>('GET', `/api/sessions/${before.id}/grants`)
+    expect(kept.filter((g) => g.tier === 'work').map((g) => g.path)).toEqual([old])
   })
 })
 
@@ -453,6 +612,9 @@ test.describe('코딩 세션 — 판', () => {
     await expect(info.getByText('승인된 폴더가 없습니다.', { exact: true })).toBeVisible()
     await expect(info.getByText('차단된 접근이 없습니다.', { exact: true })).toBeVisible()
     await expect(info.getByText('막힌 접근은 여기 남습니다.', { exact: true })).toBeVisible()
+    // 브라우저에는 OS 의 폴더 고르기 창이 없다 — 경로를 적는 칸만 서고 «폴더 선택» 단추는 그리지 않는다(데스크탑 전용)
+    await expect(info.getByRole('textbox', { name: '폴더 경로', exact: true })).toHaveAttribute('placeholder', FOLDER_PLACEHOLDER)
+    await expect(pickFolderButton(info)).toHaveCount(0)
     // 기본 제외 규칙은 «기본» 으로 서고 뺄 수 없다
     await expect(info.getByText('기본', { exact: true }).first()).toBeVisible()
     await expect(info.getByRole('button', { name: '*.pem 제외 해제' })).toHaveCount(0)
@@ -463,12 +625,17 @@ test.describe('코딩 세션 — 판', () => {
     await expect(info.getByRole('button', { name: '로컬 접근 관리', exact: true })).toBeVisible()
   })
 
-  test('로컬 접근 관리에서 폴더를 승인하면 머리줄에 폴더 칩이 경고와 함께 서고(앱이 없다), 칩을 누르면 로컬 접근 관리가 열린다 — 읽기 전용으로 · 편집 허용 · 해제 (§9-3 · §4-7·41 · §5 저하 «앱 끊김»)', async ({ page, api, tag }) => {
+  test('폴더가 없으면 머리줄 «작업 폴더 없음» 칩이 로컬 접근 관리로 데려간다 — 거기서 폴더를 승인하면 폴더 칩이 경고와 함께 서고(앱이 없다) 띠가 걷힌다. 읽기 전용으로 · 편집 허용 · 해제 (§9-3 · §4-7·41 · §5 저하 «앱 끊김»)', async ({ page, api, tag }) => {
     const { session } = await freshCodeSession(api.member, tag, `폴더 승인 ${tag}`)
     const folder = `/tmp/waggle-g4-${tag}`
     await openSession(page, 'code-session', session.id, session.title)
 
-    const info = await openAccess(page)
+    // 편집 폴더가 없다 — 칩이 없으면 정보 판을 열고 한 번 더 눌러야 했다. 경고 칩이 바로 데려간다
+    await expect(needFolderBand(page)).toBeVisible()
+    await noFolderChip(page).click()
+    const info = pane(page, '정보')
+    await expect(info.getByRole('heading', { name: '로컬 접근 관리', exact: true })).toBeVisible()
+
     await info.getByRole('textbox', { name: '폴더 경로', exact: true }).fill(folder)
     await expect(info.getByRole('combobox', { name: /^권한/ })).toHaveValue('work')
     const granted = waitForApi(page, 'POST', `/api/sessions/${session.id}/grants`)
@@ -479,18 +646,22 @@ test.describe('코딩 세션 — 판', () => {
     await expect(grantRow).toBeVisible()
     await expect(grantRow.getByText('편집 가능', { exact: true })).toBeVisible()
 
-    // 머리줄 폴더 칩 — 앱이 없으니 경고, 사유는 칩의 제목(title)에
-    const chip = page.getByRole('button', { name: folder, exact: true })
+    // 머리줄 폴더 칩 — 앱이 없으니 경고, 사유는 칩의 제목(title)에. 고칠 폴더가 생겼으니 «작업 폴더 없음» 과 띠는 걷힌다
+    const chip = folderChip(page, folder)
     await expect(chip).toBeVisible()
     await expect(chip).toHaveAttribute('title', WEB_BROKER)
+    await expect(noFolderChip(page)).toHaveCount(0)
+    await expect(needFolderBand(page)).toHaveCount(0)
 
-    // 읽기 전용으로 → 칩이 사라지고(고칠 폴더가 없다) 정보에 «읽기 전용입니다…»
+    // 읽기 전용으로 → 칩이 사라지고(고칠 폴더가 없다) 띠와 «작업 폴더 없음» 이 돌아온다. 정보에 «읽기 전용입니다…»
     const patched = waitForApi(page, 'PATCH', /^\/api\/grants\/[^/]+$/)
     await grantRow.getByRole('button', { name: '읽기 전용으로', exact: true }).click()
     expect((await patched).request().postDataJSON()).toEqual({ mode: 'read' })
     await expect(grantRow.getByText('읽기 전용', { exact: true })).toBeVisible()
     await expect(grantRow.getByRole('button', { name: '편집 허용', exact: true })).toBeVisible()
     await expect(chip).toHaveCount(0)
+    await expect(noFolderChip(page)).toBeVisible()
+    await expect(needFolderBand(page)).toBeVisible()
     await info.getByRole('button', { name: '뒤로', exact: true }).click()
     await expect(info.getByText('읽기 전용입니다. 정보 판의 «로컬 접근 관리»에서 편집을 허용하세요.', { exact: true })).toBeVisible()
     await expect(info.getByText('읽기 전용 1개', { exact: true })).toBeVisible()
@@ -499,6 +670,7 @@ test.describe('코딩 세션 — 판', () => {
     await openAccess(page)
     await grantRow.getByRole('button', { name: '편집 허용', exact: true }).click()
     await expect(chip).toBeVisible()
+    await expect(needFolderBand(page)).toHaveCount(0)
     await info.getByRole('button', { name: '뒤로', exact: true }).click()
     await expect(info.getByText(folder, { exact: true })).toBeVisible() // 요약의 편집 폴더 줄
     await chip.click()
@@ -510,23 +682,95 @@ test.describe('코딩 세션 — 판', () => {
     expect((await revoked).ok()).toBe(true)
     await expect(info.getByText('승인된 폴더가 없습니다.', { exact: true })).toBeVisible()
     await expect(chip).toHaveCount(0)
+    await expect(noFolderChip(page)).toBeVisible()
   })
 
-  test('턴이 실패하면 무엇이 문제인지 말한다 — 읽기 전용 폴더뿐이면 «편집을 허용하세요», 편집 폴더가 있으면 «앱이 켜져 있어야» (§5 오류 · 턴 이유 줄)', async ({ page, api, tag }) => {
-    const { session } = await freshCodeSession(api.member, tag, `실패 사유 ${tag}`)
+  /*
+   * 예전에는 폴더 없는 세션에 말을 보내면 턴이 «승인된 폴더가 없습니다…» 로 실패한 뒤에야 폴더를 정할 수 있었다.
+   * 이제 보내기 전에 막는다 — 입력 위 띠에서 폴더를 고르면 편집 폴더로 걸리고(POST …/grants) 그때부터 보낼 수 있다.
+   */
+  test('편집 폴더가 없는 세션은 보내기 전에 막는다 — 띠 · «작업 폴더 없음» 칩이 서고 «보내기» 는 비활성, Enter 로도 나가지 않는다. 띠에서 폴더를 고르면 걸리고 띠가 사라진다 (§5 오류 · §4-7)', async ({ page, api, tag }) => {
+    const { session } = await freshCodeSession(api.member, tag, `폴더 없음 ${tag}`)
+    const folder = `/tmp/waggle-g4-띠-${tag}`
+    await openSession(page, 'code-session', session.id, session.title)
+
+    await expect(noFolderChip(page)).toBeVisible()
+    await expect(needFolderBand(page)).toBeVisible()
+    await expect(folderInput(page)).toHaveAttribute('placeholder', FOLDER_PLACEHOLDER)
+    await expect(pickFolderButton(page)).toBeDisabled()
+
+    // 말을 적어도 보낼 수 없다 — 단추는 꺼져 있고 Enter 도 턴을 만들지 않는다
+    const input = `폴더 없이 고쳐 줘 ${tag}`
+    let turns = 0
+    page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname === `/api/sessions/${session.id}/turns`) turns += 1 })
+    await composer(page).fill(input)
+    await expect(sendButton(page)).toBeDisabled()
+    await composer(page).press('Enter')
+
+    // 띠에서 경로를 적고 Enter — 편집 폴더로 걸린다
+    const granted = waitForApi(page, 'POST', `/api/sessions/${session.id}/grants`)
+    await folderInput(page).fill(folder)
+    await expect(pickFolderButton(page)).toBeEnabled()
+    await folderInput(page).press('Enter')
+    const res = await granted
+    expect(res.ok()).toBe(true)
+    expect(res.request().postDataJSON()).toEqual({ path: folder, mode: 'write', tier: 'work' })
+
+    await expect(needFolderBand(page)).toHaveCount(0)
+    await expect(noFolderChip(page)).toHaveCount(0)
+    await expect(folderInput(page)).toHaveCount(0)
+    await expect(folderChip(page, folder)).toBeVisible()
+    // 아까 누른 Enter 는 아무것도 보내지 않았다 — 적은 말이 칸에 그대로 있고, 이제 보낼 수 있다
+    expect(turns).toBe(0)
+    await expect(composer(page)).toHaveValue(input)
+    await expect(sendButton(page)).toBeEnabled()
+
+    const turn = await send(page, input)
+    await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible()
+    expect(turns).toBe(1)
+  })
+
+  /*
+   * 예전 「턴이 실패하면 무엇이 문제인지 말한다」 는 읽기 전용 폴더뿐인 세션에 보내 «승인된 폴더가 읽기 전용입니다…» 로 끝나는 턴을 봤다.
+   * 그 길은 이제 화면에서 막힌다(고칠 폴더가 없다 → 띠). 띠에서 같은 폴더를 고르면 새로 걸지 않고 편집 가능으로 올린다(PATCH).
+   */
+  test('읽기 전용으로 승인해 둔 폴더뿐이어도 보내기 전에 막는다 — 띠에서 그 폴더를 고르면 편집 가능으로 올리고(PATCH), 그 뒤 턴은 «앱이 켜져 있어야» 로 끝난다 (§5 오류 · 턴 이유 줄)', async ({ page, api, tag }) => {
+    const { session } = await freshCodeSession(api.member, tag, `읽기 전용뿐 ${tag}`)
     const folder = `/tmp/waggle-g4-읽기-${tag}`
     const grant = await api.member.ok<{ id: string }>('POST', `/api/sessions/${session.id}/grants`, { path: folder, mode: 'read', tier: 'reference' })
     await openSession(page, 'code-session', session.id, session.title)
 
-    const first = await send(page, `읽기 전용에서 고쳐 줘 ${tag}`)
-    await expect(first.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
-    await expect(first.getByText(`— 승인된 폴더가 읽기 전용입니다 — ${folder}. 정보 판의 «로컬 접근 관리»에서 편집을 허용하세요.`, { exact: true })).toBeVisible()
+    // 읽기 전용 폴더는 고칠 폴더가 아니다 — 머리줄에 폴더 칩 대신 «작업 폴더 없음», 입력 위에 띠
+    await expect(noFolderChip(page)).toBeVisible()
+    await expect(folderChip(page, folder)).toHaveCount(0)
+    await expect(needFolderBand(page)).toBeVisible()
+    await expect(pane(page, '정보').getByText('읽기 전용입니다. 정보 판의 «로컬 접근 관리»에서 편집을 허용하세요.', { exact: true })).toBeVisible()
+    const input = `읽기 전용에서 고쳐 줘 ${tag}`
+    await composer(page).fill(input)
+    await expect(sendButton(page)).toBeDisabled()
 
-    await api.member.ok('PATCH', `/api/grants/${grant.id}`, { mode: 'write' })
-    const second = await send(page, `이번엔 편집 폴더 ${tag}`)
-    await expect(second.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
-    // 앞 턴의 이유는 그대로 남는다 — 턴마다 자기 이유
-    await expect(first.getByText(/승인된 폴더가 읽기 전용입니다/)).toBeVisible()
+    const grantWrites = trackGrantWrites(page)
+    const patched = waitForApi(page, 'PATCH', `/api/grants/${grant.id}`)
+    await folderInput(page).fill(folder)
+    await pickFolderButton(page).click()
+    const res = await patched
+    expect(res.ok()).toBe(true)
+    expect(res.request().postDataJSON()).toEqual({ mode: 'write' })
+    // 같은 폴더를 하나 더 걸지 않는다
+    expect(grantWrites).toEqual(['PATCH'])
+
+    await expect(needFolderBand(page)).toHaveCount(0)
+    await expect(noFolderChip(page)).toHaveCount(0)
+    await expect(folderChip(page, folder)).toBeVisible()
+    const grants = await api.member.ok<Array<{ id: string; path: string; mode: string; tier: string }>>('GET', `/api/sessions/${session.id}/grants`)
+    expect(grants).toHaveLength(1)
+    expect(grants[0]).toMatchObject({ id: grant.id, path: folder, mode: 'write', tier: 'work' })
+
+    const turn = await send(page, input)
+    await expect(turn.getByText('실패', { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible()
+    await expect(turn.getByText(/승인된 폴더가 읽기 전용입니다/)).toHaveCount(0)
   })
 
   test('제외 규칙을 더하면 칩으로 서고, × 로 뺀다 — 이미 있는 규칙이면 그렇게 말한다 (§4-41)', async ({ page, api, tag }) => {
@@ -558,13 +802,14 @@ test.describe('코딩 세션 — 판', () => {
     const epic = await freshEpic(api.member, tag, '읽는 것')
     const a = await api.member.createIssue({ type: 'task', title: `실린 이슈 가 ${tag}`, epicId: epic.id })
     await api.member.createIssue({ type: 'task', title: `실린 이슈 나 ${tag}`, epicId: epic.id })
-    const doc = await publishTeamDoc(api.member, api.lead, { title: `코딩 참조 문서 ${tag}`, content: `# 규칙\n코딩 세션 시험 ${tag}`, epicId: epic.id })
+    // 팀 문서는 올리는 순간 AI 가 읽는다 — 승인을 기다리지 않는다
+    const doc = await publishTeamDoc(api.member, { title: `코딩 참조 문서 ${tag}`, content: `# 규칙\n코딩 세션 시험 ${tag}`, epicId: epic.id })
     // 세션을 열 때 에픽의 이슈가 맥락에 실린다 — 이슈를 먼저 만든다
     const session = await api.member.createCodeSession({ epicId: epic.id, title: `읽는 것 ${tag}` })
     await openSession(page, 'code-session', session.id, session.title)
 
     const info = pane(page, '정보')
-    await expect(info.getByText('이 에픽과 전체 공통의 승인된 팀 문서만 읽습니다.', { exact: true })).toBeVisible()
+    await expect(info.getByText('이 에픽과 전체 공통의 팀 문서만 읽습니다.', { exact: true })).toBeVisible()
     await expect(info.getByText(/^팀 문서 \d+$/)).toBeVisible()
     await expect(info.getByText(/토큰 \(어림\)$/)).toBeVisible()
 
@@ -639,7 +884,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await expect(page.getByText(MODE_NOTE, { exact: true })).toBeVisible()
     let patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)
     await modes.getByRole('option', { name: '계획 모드 — 쓰기 도구 제외', exact: true }).click()
-    expect((await patched).request().postDataJSON()).toEqual({ autoApprove: false, planMode: true })
+    expect((await patched).request().postDataJSON()).toEqual({ autoApprove: false, planMode: true, bypassPermissions: false })
     await expect(page.getByText(PLAN_BAND, { exact: true })).toBeVisible()
     await expect(modePicker(page)).toContainText('계획 모드 — 쓰기 도구 제외')
     await expect(modePicker(page)).toBeFocused()
@@ -661,7 +906,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await expect(modes).toHaveAttribute('aria-activedescendant', /-1$/)
     patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)
     await page.keyboard.press('Enter')
-    expect((await patched).request().postDataJSON()).toEqual({ autoApprove: true, planMode: false })
+    expect((await patched).request().postDataJSON()).toEqual({ autoApprove: true, planMode: false, bypassPermissions: false })
     await expect(page.getByText(PLAN_BAND, { exact: true })).toHaveCount(0)
     await expect(modePicker(page)).toContainText('자동 승인 — 파일 쓰기')
   })
@@ -703,7 +948,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await expect(info.getByText('아직 없습니다. 고르면 그 이슈를 먼저 읽습니다.', { exact: true })).toBeVisible()
   })
 
-  test('키보드만으로 g → a · «새 세션» → 에픽 고르기 → 보내기 → 판 토글까지 간다 — 세션 행은 ↑↓ 로 옮긴다 (§9-15 · §8 · §4-2)', async ({ page, api, tag }) => {
+  test('키보드만으로 g → a · «새 세션» → 에픽 고르기 → 작업 폴더 → 보내기 → 판 토글까지 간다 — 세션 행은 ↑↓ 로 옮긴다 (§9-15 · §8 · §4-2)', async ({ page, api, tag }) => {
     const epic = await freshEpic(api.member, tag, '키보드')
     await gotoSurface(page, 'today')
     await page.keyboard.press('g')
@@ -729,13 +974,23 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await page.keyboard.press('Enter')
     await expect(epicButton).toContainText(`에픽 · ${epic.title}`)
 
-    await page.keyboard.press('Tab')
-    await expect(composer(page)).toBeFocused()
+    // 작업 폴더 — 에픽 고르기 바로 앞 칸이다(빈 칸의 «폴더 선택» 은 꺼져 있어 건너뛴다). 경로를 치고 Enter 로 정한다
+    const folder = `/tmp/waggle-g4-키보드-${tag}`
+    await expect(folderInput(start)).toHaveValue('')
+    await page.keyboard.press('Shift+Tab')
+    await expect(folderInput(start)).toBeFocused()
+    await page.keyboard.type(folder)
+    await page.keyboard.press('Enter')
+    await expect(start.getByText(folder, { exact: true })).toBeVisible()
+    await expect(changeFolderButton(start)).toBeVisible()
+
+    // 적는 칸이 사라진 자리에서 Tab 으로 입력까지 — «폴더 변경» · 에픽 고르기를 지난다
+    await tabTo(page, composer(page), { max: 120 })
     const input = `키보드로 연 코딩 세션 ${tag}`
     await page.keyboard.type(input)
     await page.keyboard.press('Enter')
     const turn = turnItem(page, input)
-    await expect(turn.getByText(`— ${NO_FOLDER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(turn.getByText(`— ${NO_BROKER}`, { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(composer(page)).toBeFocused()
 
     // 판 토글 — Tab 으로 닿아 Enter 로 닫고 다시 연다

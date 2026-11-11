@@ -32,6 +32,8 @@
     하나 끼면 다른 절을 가리킨다. 같은 제목의 절이 없으면 «없음» 이다 — 비슷한 자리의 다른 절을 대신 보이지 않는다.
   - 범위·권한은 실행 상세와 같다(`runFor … 'see'` — 남의 세션 실행은 없는 것이다, A-10). «지금» 은 팀에 나온
     승인본(`PUBLISHED_DOC_WHERE`)만 본다.
+  - 2026-11-10 — 문서 승인이 없어졌다. 이 절과 §7-2 의 «승인본» 은 이제 **게시본**(팀 문서를 올리거나 저장한 판)이고
+    `approvedAt` 은 그 판을 저장한 때다. 응답 모양과 화면 문구(«승인 당시 원문» · «{시각} 승인본» 등)는 바뀌지 않았다.
 - **실행 목록 줄**은 `originTitle`(에픽 제목 · 이슈 키 · 스프린트 이름 · 세션 제목)을 함께 받는다. 지금 이름이다.
   대상이 없어졌거나 이름이 비었으면 `null` — 화면은 종류만 적는다.
 - **끝난 까닭**(`run.terminalReason`)은 기록 이름이면 사람 말로 옮긴다 — 표는 contracts `RUN_REASON_LABEL`
@@ -46,6 +48,8 @@
 |---|---|
 | `doc.created` | 문서 만듦 |
 | `doc.updated` | 문서 고침 |
+| `doc.published` | 팀 문서로 올림 |
+| `doc.unpublished` | 개인 문서로 돌림 |
 | `doc.review_requested` | 검토 요청 |
 | `doc.review_withdrawn` | 검토 요청 취소 |
 | `doc.approved` | 문서 승인 |
@@ -82,12 +86,15 @@
 | `coding.edit_applied` | 파일 편집 반영 |
 | `coding.command_approved` | 명령 실행 |
 | `coding.command_declined` | 명령 건너뜀 |
+| `coding.edit_declined` | 파일 편집 건너뜀 |
 | `coding.mcp_call_approved` | MCP 도구 호출 |
 | `coding.mcp_call_declined` | MCP 도구 호출 건너뜀 |
 | `coding.mcp_call_auto_approved` | MCP 도구 자동 호출 |
+| `coding.bypass_changed` | 권한 무시 모드 바꿈 |
 | `coding.plan_approved` | 계획 승인 |
 | `coding.plan_rejected` | 계획 다시 |
 | `coding.process_started` | 프로세스 시작 |
+| `coding.process_declined` | 프로세스 건너뜀 |
 | `coding.issue_comment_applied` | 이슈에 남김 |
 | `coding.issue_transition_applied` | 상태 이동 |
 | `coding.dod_applied` | 완료 조건 반영 |
@@ -95,10 +102,18 @@
 | `coding.worktree_created` | 작업 사본 만듦 |
 | `coding.worktree_applied` | 작업 사본 가져옴 |
 | `coding.worktree_discarded` | 작업 사본 버림 |
+| `work.started` | 작업 시작 |
+| `work.dod_checked` | 완료 조건 켬 |
+| `work.commented` | 이슈에 코멘트 남김 |
+| `work.moved` | 상태 옮김 |
 | `grant.created` | 로컬 폴더 승인 |
 | `grant.updated` | 로컬 폴더 권한 바꿈 |
 | `grant.revoked` | 로컬 폴더 승인 철회 |
 
+- 2026-11-10 — 문서 승인 절차를 없앴다. `doc.review_requested` · `doc.review_withdrawn` · `doc.approved` · `doc.rejected` ·
+  `doc.revision_discarded` 는 **더는 적히지 않는다**(contracts `LEGACY_AUDIT_ACTIONS`). 옛 기록 줄을 읽어야 하므로 이름표는
+  그대로 둔다 — 빼면 옛 줄이 기록 이름 그대로 뜬다. 지금 적히는 문서 행위는 `doc.created`(화면에서 올린 팀 문서 · 바깥 도구가
+  만든 개인 문서) · `doc.updated`(팀 문서 저장 · 바깥 도구가 고친 개인 문서) · `doc.published` · `doc.unpublished` · `doc.deleted` 다.
 - 버리는 문구 — 「문서 승격 승인」(`doc.promoted`, 아무도 적지 않는 이름) · 「이슈 생성」「상태 전이」「예외 전이」
   (`issue.*` — 감사 기록에 적히지 않는 이름이다. `/api/audit` 는 `audit_event` 만 읽고, 그 이름이 실제로 나오는
   리포트 사건 줄은 `flow.tsx` 가 자기 표로 그린다. 쓰이지 않는 이름표라 뺀다).

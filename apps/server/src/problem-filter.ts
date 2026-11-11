@@ -1,6 +1,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common'
 import type { FastifyReply } from 'fastify'
 import { ERROR_MESSAGE, type ApiError, type ErrorCode } from '@waggle/contracts'
+import { BrokerUnavailable } from './modules/broker/broker.hub.js'
 
 /**
  * v2 에러 응답 — `ApiError` 형식(`code` + `message` + `detail`).
@@ -13,7 +14,13 @@ export class ProblemFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const reply = host.switchToHttp().getResponse<FastifyReply>()
     const isHttp = exception instanceof HttpException
-    const status = isHttp ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR
+    /**
+     * **앱에 닿지 못한 것은 서버 고장이 아니다.** 「앱이 꺼져 있다 · 그 폴더를 안 열고 있다」는 사람이
+     * 고칠 수 있는 사정인데, 500 「서버에서 처리하지 못했습니다」로 뭉개면 승인 단추가 고장 난 것으로 보인다
+     * (실제로 «반영»·«실행» 이 그렇게 보였다). 사유를 그대로 실어 422 로 돌려준다.
+     */
+    const offline = exception instanceof BrokerUnavailable
+    const status = isHttp ? exception.getStatus() : offline ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.INTERNAL_SERVER_ERROR
 
     let code: ErrorCode = 'validation_failed'
     let detail: unknown
@@ -40,6 +47,9 @@ export class ProblemFilter implements ExceptionFilter {
           ? (resp as { message?: string }).message
           : exception.message
       }
+    } else if (offline) {
+      code = 'validation_failed'
+      detail = exception.message
     } else {
       code = 'unreachable'
       detail = '서버에서 처리하지 못했습니다.'

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
 import { desktop, type BrowserPaneActivity, type BrowserPaneState } from '@waggle/contracts/desktop'
 import { api, ApiError, errorText, getAccessToken } from '@/lib/api'
@@ -11,7 +11,7 @@ import { CopyButton, OfflineNotice } from '@/components/primitives'
 import { DocPins } from '@/components/doc-pins'
 import { DocReport } from '@/components/doc-report'
 import {
-  Composer, ComposerButton, ConversationScroll, Elapsed, HeadChip, LineButton, MainMessage, MenuButton, NoEpics,
+  Composer, ComposerButton, ConversationScroll, Elapsed, HeadChip, LineButton, MainMessage, MenuButton,
   NoticeLine, PaneSection, PaneToggles, PendingTag, Picker, RunTag, SessionFrame, SessionGroup, SessionHead,
   SessionLayout, SessionList, SessionRow, SidePane, StartScreen, readSessionParam, titleFrom, usePane,
   useTurnRuns, writeSessionParam, type EpicRow, type RunArtifact, type RunDetail,
@@ -47,6 +47,8 @@ interface Session {
   title: string
   autoApprove: boolean
   planMode: boolean
+  /** 권한 무시 모드 — 파일 쓰기·명령·MCP·프로세스를 묻지 않고 바로 한다. */
+  bypassPermissions?: boolean
   resumeNote: string
   worktreeBranch: string | null
   worktreePath: string | null
@@ -121,21 +123,32 @@ const SCREEN = 'code-session'
  * (`autoApprove` · `planMode`)을 한 자리에서 고른다. 계획 모드는 쓰기 도구를 빼므로 자동 승인과
  * 함께 켤 이유가 없다.
  */
-type Mode = 'ask' | 'auto' | 'plan'
+type Mode = 'ask' | 'auto' | 'bypass' | 'plan'
 const MODES: ReadonlyArray<{ id: Mode; label: string }> = [
   { id: 'ask', label: '매번 묻기' },
   { id: 'auto', label: '자동 승인 — 파일 쓰기' },
+  { id: 'bypass', label: '권한 무시 — 묻지 않고 전부 실행' },
   { id: 'plan', label: '계획 모드 — 쓰기 도구 제외' },
 ]
-const MODE_PATCH: Record<Mode, { autoApprove: boolean; planMode: boolean }> = {
-  ask: { autoApprove: false, planMode: false },
-  auto: { autoApprove: true, planMode: false },
-  plan: { autoApprove: false, planMode: true },
+/** 모드 하나는 세 칸을 **함께** 정한다 — 한 칸만 보내면 앞 모드의 칸이 남아 «권한 무시인데 계획 모드» 같은 상태가 된다. */
+const MODE_PATCH: Record<Mode, { autoApprove: boolean; planMode: boolean; bypassPermissions: boolean }> = {
+  ask: { autoApprove: false, planMode: false, bypassPermissions: false },
+  auto: { autoApprove: true, planMode: false, bypassPermissions: false },
+  bypass: { autoApprove: true, planMode: false, bypassPermissions: true },
+  plan: { autoApprove: false, planMode: true, bypassPermissions: false },
 }
-const modeOf = (s: { autoApprove: boolean; planMode: boolean }): Mode => (s.planMode ? 'plan' : s.autoApprove ? 'auto' : 'ask')
+const modeOf = (s: { autoApprove: boolean; planMode: boolean; bypassPermissions?: boolean }): Mode =>
+  (s.planMode ? 'plan' : s.bypassPermissions ? 'bypass' : s.autoApprove ? 'auto' : 'ask')
 
 /** 시작 화면에서 보낸 첫 말 — 세션이 생긴 뒤 그 세션 화면이 이어서 보낸다. */
 interface Kickoff { sessionId: string; input: string; mode: Mode }
+
+/** 첫 말에서 서버가 정한 자리 — 이슈와 에픽을 새로 세웠는지, 있던 것에 붙였는지. */
+interface Placed {
+  by: 'model' | 'fallback'
+  issue: { id: string; key: string; title: string; created: boolean }
+  epic: { id: string; key: string; title: string; created: boolean }
+}
 
 /**
  * 고칠 수 있는 폴더가 승인돼 있으면 브로커를 켠다.
@@ -170,11 +183,7 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
       setState({ on: false, reason: '로그인이 필요합니다.' })
       return
     }
-    /**
-     * 개발 빌드에서만 쓰이는 값이다 — 패키징된 앱은 빌드 시점에 박힌 서버 주소를 쓴다.
-     * 개발에서는 화면과 같은 곳(Vite dev 서버의 `/api` 프록시)을 가리켜야 한다.
-     */
-    const base = (import.meta.env?.VITE_API_BASE as string | undefined) || window.location.origin
+    const base = brokerBase()
 
     void bridge.startBroker(base, token, workPath)
       .then(() => { if (alive) setState({ on: true, reason: null }) })
@@ -216,6 +225,111 @@ function sameFolder(a: string, b: string): boolean {
   return norm(a) === norm(b)
 }
 
+/**
+ * 개발 빌드에서만 쓰이는 값이다 — 패키징된 앱은 빌드 시점에 박힌 서버 주소를 쓴다.
+ * 개발에서는 화면과 같은 곳(Vite dev 서버의 `/api` 프록시)을 가리켜야 한다.
+ */
+function brokerBase(): string {
+  return (import.meta.env?.VITE_API_BASE as string | undefined) || window.location.origin
+}
+
+/**
+ * 작업 폴더 고르기 — **앱에서는 OS 의 폴더 고르기 창을 띄운다.** 경로를 손으로 치게 하면 오타 하나로
+ * «붙었는데 아무것도 안 읽힌다» 가 된다(`~/…` 를 그대로 받아 엉뚱한 곳을 열었다). 웹에는 그 창이 없어
+ * 경로를 적는다 — 웹으로 연 세션도 켜 둔 앱을 통해 돈다(A-14).
+ */
+function FolderField({
+  value, onPick, disabled, compact,
+}: {
+  value: string
+  onPick: (path: string) => void | Promise<void>
+  disabled?: boolean
+  /** 한 줄 안에 끼워 넣을 때 — 이름표를 감춘다. */
+  compact?: boolean
+}) {
+  const bridge = desktop()
+  const [typed, setTyped] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  if (bridge) {
+    const choose = async () => {
+      setBusy(true)
+      try {
+        const path = await bridge.selectWorkdir()
+        if (path) await onPick(path)
+      } finally { setBusy(false) }
+    }
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        {!compact && <span className="flex-none text-label text-ink-secondary">작업 폴더</span>}
+        {value && <span className="min-w-0 truncate font-mono text-mono-sm text-foreground" title={value}>{value}</span>}
+        <button
+          type="button"
+          onClick={() => void choose()}
+          disabled={disabled || busy}
+          className={cn(
+            'flex-none rounded-md px-2.5 py-1 text-label disabled:cursor-not-allowed disabled:opacity-60',
+            value ? 'border border-line text-foreground hover:bg-inset' : 'bg-accent font-medium text-accent-fg hover:bg-accent-hover',
+          )}
+        >
+          {value ? '폴더 변경' : '폴더 선택'}
+        </button>
+      </span>
+    )
+  }
+
+  const commit = async () => {
+    const clean = typed.trim()
+    if (!clean) return
+    setBusy(true)
+    try { await onPick(clean); setTyped(''); setEditing(false) } finally { setBusy(false) }
+  }
+  // 고른 뒤에는 앱과 같은 모양이다 — 경로와 «폴더 변경». 적는 칸은 고르는 동안에만 선다.
+  if (value && !editing) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        {!compact && <span className="flex-none text-label text-ink-secondary">작업 폴더</span>}
+        <span className="min-w-0 truncate font-mono text-mono-sm text-foreground" title={value}>{value}</span>
+        <button
+          type="button"
+          onClick={() => { setTyped(value); setEditing(true) }}
+          disabled={disabled}
+          className="flex-none rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          폴더 변경
+        </button>
+      </span>
+    )
+  }
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <label className="flex min-w-0 flex-1 items-center gap-2">
+        <span className={compact ? 'sr-only' : 'flex-none text-label text-ink-secondary'}>작업 폴더</span>
+        <input
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void commit() } }}
+          placeholder="/Users/me/work/project"
+          disabled={disabled}
+          className="min-w-0 flex-1 rounded-md border border-line bg-canvas px-2.5 py-1 font-mono text-mono-sm text-foreground"
+        />
+      </label>
+      <button
+        type="button"
+        onClick={() => void commit()}
+        disabled={disabled || busy || !typed.trim()}
+        className="flex-none rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        폴더 선택
+      </button>
+    </span>
+  )
+}
+
+/** 이슈에 남기는 카드 — 턴이 끝나면 서버가 저절로 반영한다(`settleShared`). */
+const SHARED_KINDS: ReadonlySet<string> = new Set(['dod_check', 'issue_comment', 'issue_transition'])
+
 const INDEX_STATE_LABEL: Record<string, string> = {
   none: '아직 만들지 않음', building: '만드는 중', ready: '완료', degraded: '일부만 색인됨 — 문자열 검색만',
 }
@@ -232,6 +346,8 @@ export function CodeSession() {
   const [kickoff, setKickoff] = useState<Kickoff | null>(null)
   /** 새 세션이 앞 세션의 폴더 승인을 물려받았을 때 그 사실을 한 번 알린다. */
   const [inherited, setInherited] = useState<{ sessionId: string; paths: string[] } | null>(null)
+  /** 첫 말에서 자동으로 정한 자리(이슈·에픽) — 새 세션에 들어가며 한 번 알린다. */
+  const [placed, setPlaced] = useState<{ sessionId: string; placed: Placed } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   /** 주소가 세션을 가리키지 않으면 **처음 한 번만** 최근 세션을 연다 — 폴링마다 열면 시작 화면이 밀려난다. */
@@ -290,17 +406,60 @@ export function CodeSession() {
     g.items.push(s)
   }
 
-  /** 첫 말을 보내는 순간 세션이 생기고 그 턴이 돈다 — 이름은 첫 말로 정한다. */
-  const start = async (epicId: string, input: string, mode: Mode) => {
-    const s = await api.post<{ id: string; inheritedGrants?: number; inheritedPaths?: Array<{ path: string }> }>(
-      '/api/sessions', { epicId, title: titleFrom(input), kind: 'code' },
+  /**
+   * 이 에픽에서 **앞서 쓰던 작업 폴더** — 시작 화면이 미리 보여 준다. 서버가 새 세션에 물려줄 폴더와 같은 것이다
+   * (같은 주인 · 같은 에픽의 가장 최근 세션). 없으면 사람이 고른다.
+   */
+  const folderOf = useCallback(async (epicId: string): Promise<string | null> => {
+    // 에픽을 «자동» 으로 두면(빈 값) 에픽을 가리지 않고 가장 최근에 쓰던 폴더를 제안한다.
+    const recent = (sessions ?? []).filter((x) => !epicId || x.epicId === epicId).slice(0, 3)
+    for (const x of recent) {
+      try {
+        const grants = await api.get<Grant[]>(`/api/sessions/${x.id}/grants`)
+        const work = grants.find((g) => g.tier === 'work')
+        if (work) return work.path
+        if (grants.length > 0) return null
+      } catch { /* 다음 세션을 본다 */ }
+    }
+    return null
+  }, [sessions])
+
+  /**
+   * 첫 말을 보내는 순간 세션이 생기고 그 턴이 돈다 — 이름은 첫 말로 정한다.
+   *
+   * **폴더를 먼저 건다.** 전에는 시작 화면에 폴더 자리가 없어 첫 턴이 반드시 「승인된 폴더가 없습니다」로
+   * 실패했고, 그 뒤에야 정보 판에서 폴더를 정할 수 있었다.
+   */
+  const start = async (epicId: string, input: string, mode: Mode, folder: string) => {
+    /*
+      에픽을 안 골랐으면(«자동») 첫 말과 폴더를 함께 보낸다 — 서버가 그 말이 어느 이슈·어느 에픽의 일인지 정하고,
+      없으면 세운다. 무엇을 세우고 어디에 붙였는지는 돌려받아 세션 화면에서 말한다(조용히 묶지 않는다).
+    */
+    const s = await api.post<{
+      id: string; inheritedGrants?: number; inheritedPaths?: Array<{ path: string }>; placed?: Placed
+    }>(
+      '/api/sessions',
+      epicId ? { epicId, title: titleFrom(input), kind: 'code' } : { title: titleFrom(input), kind: 'code', input, folder },
     )
-    // 폴더 승인이 자동으로 따라왔으면 **말해 준다.** 조용히 이어받으면 어느 폴더가 열려 있는지 모른 채 돌리게 된다.
-    const paths = (s.inheritedPaths ?? []).map((g) => g.path)
-    setInherited(paths.length > 0 ? { sessionId: s.id, paths } : null)
+    setPlaced(s.placed ? { sessionId: s.id, placed: s.placed } : null)
+    try {
+      const grants = await api.get<Grant[]>(`/api/sessions/${s.id}/grants`)
+      const work = grants.filter((g) => g.tier === 'work')
+      if (work.some((g) => sameFolder(g.path, folder))) {
+        // 폴더 승인이 자동으로 따라왔으면 **말해 준다.** 조용히 이어받으면 어느 폴더가 열려 있는지 모른 채 돌리게 된다.
+        const paths = (s.inheritedPaths ?? []).map((g) => g.path)
+        setInherited(paths.length > 0 ? { sessionId: s.id, paths } : null)
+      } else {
+        // 고칠 폴더는 하나다 — 물려받은 것과 다른 곳을 골랐으면 물려받은 것을 거두고 건다.
+        for (const g of work) await api.delete(`/api/grants/${g.id}`)
+        await api.post(`/api/sessions/${s.id}/grants`, { path: folder, mode: 'write', tier: 'work' })
+        setInherited(null)
+      }
+    } finally {
+      void loadSessions()
+    }
     setKickoff({ sessionId: s.id, input, mode })
     open(s.id)
-    void loadSessions()
   }
 
   const row = (s: SessionItem) => (
@@ -330,7 +489,7 @@ export function CodeSession() {
         >
           {sessions === null && <p className="m-0 px-3 py-1 text-body-sm text-ink-secondary">{failed && !offline ? failed : '불러오는 중입니다.'}</p>}
           {sessions?.length === 0 && (
-            <p className="m-0 px-3 py-1 text-body-sm text-ink-secondary">세션이 없습니다. 세션은 에픽 단위로 생성됩니다.</p>
+            <p className="m-0 px-3 py-1 text-body-sm text-ink-secondary">세션이 없습니다.</p>
           )}
           {groups.map((g) => (
             <SessionGroup key={g.key} title={g.title} count={g.items.length}>{g.items.map(row)}</SessionGroup>
@@ -349,13 +508,15 @@ export function CodeSession() {
             offline={offline}
             inherited={inherited?.sessionId === openId ? inherited.paths : null}
             onInheritedDone={() => setInherited(null)}
+            placed={placed?.sessionId === openId ? placed.placed : null}
+            onPlacedDone={() => setPlaced(null)}
             kickoff={kickoff?.sessionId === openId ? kickoff : null}
             onKickoffDone={() => setKickoff(null)}
             onChanged={() => void loadSessions()}
           />
         )
         : starting || sessions?.length === 0
-          ? <CodeStart epics={epics} offline={offline} onStart={start} />
+          ? <CodeStart epics={epics} offline={offline} folderOf={folderOf} onStart={start} />
           : <MainMessage>{sessions === null ? (failed && !offline ? failed : '불러오는 중입니다.') : '세션을 선택하거나 새로 만드세요.'}</MainMessage>}
     </SessionFrame>
   )
@@ -363,36 +524,58 @@ export function CodeSession() {
 
 // ────────────────────────── 시작 화면 ──────────────────────────
 
-/** «새 세션» — 모달 없이 대화 자리에 선다. 에픽 고르기 + 입력 + 승인 방식. */
+/**
+ * «새 세션» — 모달 없이 대화 자리에 선다. 작업 폴더 + 입력 + 승인 방식.
+ *
+ * **에픽은 고르지 않아도 된다.** 기본은 «자동» 이다 — 첫 말이 어느 이슈·어느 에픽의 일인지 서버가 정하고,
+ * 없으면 세운다. 관리(에픽·이슈 만들기)가 코딩의 입장권이 아니게. 특정 에픽에 못 박고 싶을 때만 고른다.
+ */
 function CodeStart({
-  epics, offline, onStart,
-}: { epics: EpicRow[] | null; offline: boolean; onStart: (epicId: string, input: string, mode: Mode) => Promise<void> }) {
+  epics, offline, folderOf, onStart,
+}: {
+  epics: EpicRow[] | null
+  offline: boolean
+  folderOf: (epicId: string) => Promise<string | null>
+  onStart: (epicId: string, input: string, mode: Mode, folder: string) => Promise<void>
+}) {
   const [epicId, setEpicId] = useState('')
   const [input, setInput] = useState('')
   const [mode, setMode] = useState<Mode>('ask')
+  const [folder, setFolder] = useState('')
+  /** 사람이 직접 고른 폴더는 에픽을 바꿔도 덮지 않는다 — 앞서 쓰던 폴더는 «제안» 이다. */
+  const picked = useRef(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const slash = useSlashSkills({ input, setInput })
 
-  useEffect(() => { if (!epicId && epics?.[0]) setEpicId(epics[0].id) }, [epics, epicId])
   const epic = epics?.find((e) => e.id === epicId)
 
+  // 앞서 쓰던 폴더를 미리 채운다(고른 에픽의 것, «자동» 이면 가장 최근 것) — 매번 같은 폴더를 다시 찾아 들어가지 않게.
+  useEffect(() => {
+    if (picked.current) return
+    let alive = true
+    void folderOf(epicId).then((path) => { if (alive && !picked.current) setFolder(path ?? '') })
+    return () => { alive = false }
+  }, [epicId, folderOf])
+
   const send = async () => {
-    if (!input.trim() || !epicId || busy || offline) return
+    if (!input.trim() || busy || offline) return
+    if (!folder) { setErr('작업 폴더를 선택하세요.'); return }
     setBusy(true); setErr(null)
-    try { await onStart(epicId, input.trim(), mode) }
+    try { await onStart(epicId, input.trim(), mode, folder) }
     catch (e) { setErr(errorText(e)); setBusy(false) }
   }
 
   return (
-    <StartScreen ariaLabel="새 코딩 세션" title="새 코딩 세션" lead="세션은 에픽 하나를 맥락으로 씁니다.">
+    <StartScreen ariaLabel="새 코딩 세션" title="새 코딩 세션" lead="바로 시작하세요. 이슈와 에픽은 첫 요청에서 자동으로 정해집니다.">
       {epics === null
         ? <p className="m-0 text-center text-body-sm text-ink-secondary">불러오는 중입니다.</p>
-        : epics.length === 0
-          ? <NoEpics />
-          : (
+        : (
             <>
               {err && <NoticeLine tone="error">{err}</NoticeLine>}
+              <div className="flex items-center gap-2 rounded-lg border border-line bg-panel px-3 py-2">
+                <FolderField value={folder} onPick={(path) => { picked.current = true; setFolder(path); setErr(null) }} disabled={offline || busy} />
+              </div>
               <Composer
                 bare
                 autoFocus
@@ -408,18 +591,21 @@ function CodeStart({
                     // 보이는 글이 «에픽 · …» 로 이미 이름을 말한다 — 낭독이 «에픽 에픽 · …» 이 되지 않게
                     hideLabel
                     placement="down"
-                    display={<>에픽 · {epic?.title ?? ''}</>}
-                    options={epics.map((e) => ({ key: e.id, value: e.id, label: e.title, selected: e.id === epicId }))}
+                    display={<>에픽 · {epic?.title ?? '자동'}</>}
+                    options={[
+                      { key: 'auto', value: '', label: '자동 — 첫 요청으로 정하기', selected: !epicId },
+                      ...epics.map((e) => ({ key: e.id, value: e.id, label: e.title, selected: e.id === epicId })),
+                    ]}
                     onPick={(v) => setEpicId(v)}
                   />
                 )}
                 left={<ModePicker mode={mode} onPick={setMode} disabled={offline} />}
                 right={(
-                  <ComposerButton kind="primary" onClick={() => void send()} disabled={offline || busy || !input.trim() || !epicId}>
+                  <ComposerButton kind="primary" onClick={() => void send()} disabled={offline || busy || !input.trim() || !folder}>
                     {busy ? '전송 중' : '보내기'}
                   </ComposerButton>
                 )}
-                hint="엔터로 보냅니다 · 줄바꿈은 Shift+Enter"
+                hint={folder ? '엔터로 보냅니다 · 줄바꿈은 Shift+Enter' : 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'}
               />
             </>
           )}
@@ -438,7 +624,8 @@ function ModePicker({ mode, onPick, disabled }: { mode: Mode; onPick: (m: Mode) 
       disabled={disabled}
       footer={() => (
         <p className="m-0 text-label text-ink-secondary">
-          이 세션에만 적용됩니다. 계획 승인과 되돌릴 수 없는 명령은 그래도 직접 누릅니다.
+          이 세션에만 적용됩니다. «권한 무시» 가 아니면 계획 승인과 되돌릴 수 없는 명령은 직접 누릅니다.
+          «권한 무시» 는 파일 쓰기·명령·MCP 호출·프로세스를 묻지 않고 실행합니다 — 프로젝트가 막아 둔 것(deny 규칙·제외 경로)은 그대로 막힙니다.
         </p>
       )}
     />
@@ -494,7 +681,7 @@ function IssuePicker({
 interface PendingEdit { turnId: string; runId: string; artifact: RunArtifact }
 
 function SessionView({
-  sessionId, epicTitle, epics, offline, inherited, onInheritedDone, kickoff, onKickoffDone, onChanged,
+  sessionId, epicTitle, epics, offline, inherited, onInheritedDone, placed, onPlacedDone, kickoff, onKickoffDone, onChanged,
 }: {
   sessionId: string
   epicTitle: string | null
@@ -502,6 +689,9 @@ function SessionView({
   offline: boolean
   inherited: string[] | null
   onInheritedDone: () => void
+  /** 첫 말에서 자동으로 정한 이슈·에픽 — 한 번 알린다. */
+  placed: Placed | null
+  onPlacedDone: () => void
   kickoff: Kickoff | null
   onKickoffDone: () => void
   onChanged: () => void
@@ -513,6 +703,8 @@ function SessionView({
   const [index, setIndex] = useState<IndexStatus | null>(null)
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([])
   const [grants, setGrants] = useState<Grant[]>([])
+  /** 폴더 목록을 한 번이라도 받았는가 — 받기 전에 «폴더가 없습니다» 를 띄우지 않는다. */
+  const [grantsReady, setGrantsReady] = useState(false)
   const [processes, setProcesses] = useState<Process[]>([])
   const [progress, setProgress] = useState<Progress | null>(null)
   const [git, setGit] = useState<GitState | null>(null)
@@ -560,7 +752,7 @@ function SessionView({
     if (c.status === 'fulfilled') setContext(c.value)
     if (i.status === 'fulfilled') setIndex(i.value)
     if (cp.status === 'fulfilled') setCheckpoints(cp.value)
-    if (g.status === 'fulfilled') setGrants(g.value)
+    if (g.status === 'fulfilled') { setGrants(g.value); setGrantsReady(true) }
     if (p.status === 'fulfilled') setProcesses(p.value)
     if (pr.status === 'fulfilled') setProgress(pr.value)
   }, [sessionId])
@@ -633,6 +825,17 @@ function SessionView({
       setBusy(true)
       try {
         if (kickoff.mode !== 'ask') await api.patch(`/api/sessions/${sessionId}`, MODE_PATCH[kickoff.mode])
+        /*
+          **앱이 이 폴더를 연 뒤에 보낸다.** 턴은 worker 가 곧바로 집는다 — 앱이 폴더를 열기 전에 집으면
+          「앱이 이 세션의 승인 폴더를 열고 있지 않습니다」로 첫 턴이 실패한다. 못 열어도 보내기는 한다 —
+          왜 안 되는지는 턴이 말한다.
+        */
+        const bridge = desktop()
+        const token = getAccessToken()
+        if (bridge && token) {
+          const work = (await api.get<Grant[]>(`/api/sessions/${sessionId}/grants`).catch(() => [])).find((g) => g.tier === 'work')
+          if (work) await bridge.startBroker(brokerBase(), token, work.path).catch(() => undefined)
+        }
         await api.post(`/api/sessions/${sessionId}/turns`, { input: kickoff.input })
         await load()
         onChanged()
@@ -654,8 +857,22 @@ function SessionView({
   const closed = !!session.closedAt
   const epicName = epicTitle ?? (session.epicId ? epics?.find((e) => e.id === session.epicId)?.title ?? null : null)
 
+  /** 고칠 폴더가 없다 — 보내도 턴이 「승인된 폴더가 없습니다」로 실패한다. 보내기 전에 고르게 한다. */
+  const needsFolder = grantsReady && !workPath && !closed
+
+  /** 작업 폴더를 정한다 — 읽기 전용으로 승인해 둔 같은 폴더는 편집 가능으로 올린다. */
+  const pickFolder = async (path: string) => {
+    try {
+      const same = grants.find((g) => sameFolder(g.path, path))
+      if (same) await api.patch(`/api/grants/${same.id}`, { mode: 'write' })
+      else await api.post(`/api/sessions/${sessionId}/grants`, { path, mode: 'write', tier: 'work' })
+      setError(null)
+      await load()
+    } catch (e) { setError(errorText(e)) }
+  }
+
   const send = async () => {
-    if (!input.trim() || busy || closed || offline) return
+    if (!input.trim() || busy || closed || offline || needsFolder) return
     setBusy(true); setError(null)
     try {
       // 도는 중이면 새 턴이 아니라 **끼어들기**로 간다. 서버가 알려 주므로 화면은 그 사실을 옮긴다.
@@ -710,7 +927,11 @@ function SessionView({
   // 반영을 기다리는 편집 — 이 세션의 모든 턴에서 모은다.
   const pendingEdits: PendingEdit[] = ordered.flatMap((t) => {
     const r = t.runId ? runs[t.runId] : undefined
-    return r ? r.artifacts.filter((a) => a.kind === 'edit' && !a.accepted).map((a) => ({ turnId: t.id, runId: r.id, artifact: a })) : []
+    return r
+      ? r.artifacts
+        .filter((a) => a.kind === 'edit' && !a.accepted && (a.payload as { declined?: unknown } | null)?.declined !== true)
+        .map((a) => ({ turnId: t.id, runId: r.id, artifact: a }))
+      : []
   })
   const applyEdit = async (e: PendingEdit) => {
     try {
@@ -737,6 +958,13 @@ function SessionView({
                 <HeadChip mono onClick={openAccess} tone={broker.on ? undefined : 'warning'} title={broker.on ? workPath : broker.reason ?? undefined}>
                   {!broker.on && <Icon paths={icons.warning} size={11} className="flex-none" />}
                   <span className="truncate">{workPath}</span>
+                </HeadChip>
+              )}
+              {/* 폴더가 없을 때도 들어가는 길은 있어야 한다 — 칩이 없으면 정보 판을 열고 한 번 더 눌러야 했다 */}
+              {needsFolder && (
+                <HeadChip onClick={openAccess} tone="warning">
+                  <Icon paths={icons.warning} size={11} className="flex-none" />
+                  작업 폴더 없음
                 </HeadChip>
               )}
               {/* 격리 트리에서 일하는 중이면 칩이 메뉴다 — 작업 사본을 내 폴더로 가져오거나 버리거나 남겨 둔다 */}
@@ -778,6 +1006,20 @@ function SessionView({
             폴더 승인이 자동으로 따라온 것을 **조용히 넘기지 않는다.** 승인은 사람이 하는 일인데
             이어받기는 서버가 한다 — 어느 폴더가 열려 있는지 모른 채 에이전트를 돌리게 두지 않는다.
           */}
+          {/*
+            **자동으로 세우고 묶은 것을 말한다.** 이슈·에픽은 팀이 보는 것이다 — 사람이 모르는 사이에 생기면
+            보드에 «누가 만든 건지 모르는 줄» 이 선다. 틀렸으면 입력 아래 «지금 이 이슈» 에서 바꾼다.
+          */}
+          {placed && (
+            <NoticeLine tone="info" actions={<LineButton onClick={onPlacedDone}>닫기</LineButton>}>
+              {placed.issue.created ? '이슈를 만들었습니다 — ' : '하던 이슈에 이어서 합니다 — '}
+              <a href={`#/issue?key=${placed.issue.key}`} className="font-mono text-mono-sm text-accent-on-surface underline-offset-2 hover:underline">{placed.issue.key}</a>
+              {' '}{placed.issue.title}
+              {' · '}
+              {placed.epic.created ? '새 에픽 ' : '에픽 '}
+              <a href={`#/epics?epic=${placed.epic.id}`} className="text-accent-on-surface underline-offset-2 hover:underline">{placed.epic.title}</a>
+            </NoticeLine>
+          )}
           {inherited && (
             <NoticeLine
               tone="info"
@@ -850,11 +1092,33 @@ function SessionView({
           disabled={closed || offline}
           placeholder={closed ? '닫힌 세션입니다.' : running ? '진행 중인 작업에 지시를 추가합니다' : '무엇을 할지 입력하세요 · / 로 스킬'}
           slash={slash}
-          band={session.planMode && (
-            <p className="m-0 mb-2 flex items-center gap-2 rounded-sm border border-dashed border-ai-border bg-ai-surface px-2 py-1 text-caption text-ai">
-              <Icon paths={icons.lock} size={12} className="flex-none" />
-              계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.
-            </p>
+          band={(
+            <>
+              {/* 폴더가 없으면 **보내기 전에** 여기서 고른다 — 보내고 실패한 뒤에야 알게 두지 않는다 */}
+              {needsFolder && (
+                <div className="mb-2 flex flex-wrap items-center gap-2 rounded-sm border border-warning/40 bg-warning-surface px-2 py-1.5">
+                  <Icon paths={icons.warning} size={12} className="flex-none text-warning" />
+                  <span className="text-caption text-foreground">AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.</span>
+                  {/* 좁으면 아래 줄로 내려간다 — 경로를 적는 칸이 몇 글자로 눌리지 않게 */}
+                  <span className="flex min-w-[16rem] flex-1 justify-end">
+                    <FolderField compact value="" onPick={pickFolder} disabled={offline} />
+                  </span>
+                </div>
+              )}
+              {/* 묻지 않고 나가는 중이라는 것을 **늘 보이게** 둔다 — 켜 놓은 것을 잊으면 되돌릴 수 없는 명령도 그냥 나간다 */}
+              {modeOf(session) === 'bypass' && (
+                <p className="m-0 mb-2 flex items-center gap-2 rounded-sm border border-danger bg-danger-surface px-2 py-1 text-caption text-danger">
+                  <Icon paths={icons.warning} size={12} className="flex-none" />
+                  권한 무시 모드 — 파일 쓰기·명령·MCP 호출을 묻지 않고 실행합니다.
+                </p>
+              )}
+              {session.planMode && (
+                <p className="m-0 mb-2 flex items-center gap-2 rounded-sm border border-dashed border-ai-border bg-ai-surface px-2 py-1 text-caption text-ai">
+                  <Icon paths={icons.lock} size={12} className="flex-none" />
+                  계획 모드 — 읽기만 합니다. 고치거나 실행하지 않습니다.
+                </p>
+              )}
+            </>
           )}
           left={(
             <>
@@ -867,7 +1131,7 @@ function SessionView({
               <ComposerButton
                 kind={running ? 'outline' : 'primary'}
                 onClick={() => void send()}
-                disabled={closed || offline || busy || !input.trim()}
+                disabled={closed || offline || busy || !input.trim() || needsFolder}
               >
                 {busy ? '전송 중' : running ? '지시 추가' : '보내기'}
               </ComposerButton>
@@ -942,10 +1206,27 @@ function TurnBlock({
   onShowEdit: (artifactId: string) => void
 }) {
   const [err, setErr] = useState<string | null>(null)
+  /**
+   * 카드를 눌렀다가 막힌 사유 — **그 카드 바로 아래에** 둔다. 턴 맨 위에 두면 긴 턴에서는 화면 밖이라
+   * 「눌렀는데 아무 일도 없다」로 보인다.
+   */
+  const [cardErr, setCardErr] = useState<{ id: string; text: string } | null>(null)
   /** 사람이 이 턴의 갈래 조사를 접었는가 — 서버가 받은 즉시 버튼이 그렇게 보인다. */
   const [probesOff, setProbesOff] = useState(false)
 
   const done = run != null && run.state !== 'running' && run.state !== 'queued'
+  /*
+    **턴이 끝난 직후 한 번 더 읽는다.** 이슈에 남길 것(완료 조건 · 코멘트 · 상태 이동)은 서버가 턴이 끝난 «뒤» 에
+    반영한다 — 끝났다는 소식과 반영 사이에 틈이 있어, 그대로 두면 이미 반영된 카드에 단추가 남아 보인다.
+  */
+  const sharedLeft = done && (run?.artifacts ?? []).some((a) => !a.accepted && SHARED_KINDS.has(a.kind))
+  useEffect(() => {
+    if (!sharedLeft) return
+    const t = setTimeout(onChanged, 2500)
+    return () => clearTimeout(t)
+    // 남은 카드가 생긴 순간에 한 번만 — onChanged 는 매 렌더 새로 온다(규칙이 막아 남은 카드로 되풀이하지 않는다)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedLeft])
   /*
     멈춘 턴은 턴 상태(`cancelled`)로 말한다 — 서버는 멈춘 턴의 실행을 «실패» 로 닫고 이유에 기계 값 `cancelled` 를
     적는다. 실행 상태를 그대로 그리면 «실패 — cancelled» 가 된다. **이유는 실패에만** 붙인다(문서 세션과 같은 규칙).
@@ -997,10 +1278,15 @@ function TurnBlock({
         {run && run.steps.length > 0 && <Steps steps={run.steps} />}
 
         {run?.artifacts.map((a) => (
-          <ArtifactBlock
-            key={a.id} turnId={turn.id} artifact={a} live={!done}
-            onChanged={onChanged} onError={setErr} onShowEdit={onShowEdit}
-          />
+          <Fragment key={a.id}>
+            <ArtifactBlock
+              turnId={turn.id} artifact={a} live={!done}
+              onChanged={() => { setCardErr((cur) => (cur?.id === a.id ? null : cur)); onChanged() }}
+              onError={(m) => setCardErr({ id: a.id, text: m })}
+              onShowEdit={onShowEdit}
+            />
+            {cardErr?.id === a.id && <p role="alert" className="m-0 text-body-sm text-danger">{cardErr.text}</p>}
+          </Fragment>
         ))}
       </div>
     </li>
@@ -1072,6 +1358,18 @@ function Think({ detail, running }: { detail: unknown; running: boolean }) {
     >
       {text}
     </div>
+  )
+}
+
+/**
+ * 이슈에 남길 것(완료 조건 · 코멘트 · 상태 이동)의 한 줄 — **턴이 끝나면 저절로 반영된다.**
+ * 끝났는데도 카드가 남아 있으면 규칙이 막은 것이다(예: 완료 조건이 다 안 켜져 옮길 수 없다) — 그때만 사람이 누른다.
+ */
+function SharedHint({ live }: { live: boolean }) {
+  return (
+    <p className="m-0 mt-1.5 text-label text-ink-secondary">
+      {live ? '턴이 끝나면 자동으로 반영됩니다.' : '자동으로 반영하지 못했습니다. 이슈를 확인한 뒤 직접 반영하세요.'}
+    </p>
   )
 }
 
@@ -1202,7 +1500,7 @@ function ArtifactBlock({
             )
             : <p className="m-0 mt-2 text-label text-ink-secondary">켤 수 있는 항목이 없습니다.</p>}
 
-        <p className="m-0 mt-1.5 text-label text-ink-secondary">켜면 이슈의 완료 조건이 바뀝니다.</p>
+        {!artifact.accepted && met.length > 0 && <SharedHint live={live} />}
       </section>
     )
   }
@@ -1237,7 +1535,7 @@ function ArtifactBlock({
             </button>
           )}
 
-        <p className="m-0 mt-1.5 text-label text-ink-secondary">자동 승인이 켜져 있어도 여기는 사람이 누릅니다.</p>
+        {!artifact.accepted && <SharedHint live={live} />}
       </section>
     )
   }
@@ -1276,7 +1574,7 @@ function ArtifactBlock({
             </button>
           )}
 
-        <p className="m-0 mt-1.5 text-label text-ink-secondary">자동 승인이 켜져 있어도 여기는 사람이 누릅니다.</p>
+        {!artifact.accepted && <SharedHint live={live} />}
       </section>
     )
   }
@@ -1355,7 +1653,9 @@ function ArtifactBlock({
         safetyBlock={p.safetyBlock ? String(p.safetyBlock) : null}
         actions={artifact.accepted
           ? <p className="m-0 text-label text-success">반영했습니다.</p>
-          : (
+          : p.declined
+            ? <p className="m-0 text-label text-ink-secondary">건너뛰었습니다 — 반영하지 않았습니다.</p>
+            : (
             <>
               <button
                 type="button"
@@ -1374,6 +1674,14 @@ function ArtifactBlock({
               >
                 마지막 줄 제외하고 반영
               </button>
+              {/* 「건너뛰기」는 이 변경을 **쓰지 않는다**는 말이다 — 없으면 원하지 않는 변경이 영영 대기로 남는다 */}
+              <button
+                type="button"
+                onClick={() => void call(`/api/turns/${turnId}/edits/${artifact.id}/decline`)}
+                className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
+              >
+                건너뛰기
+              </button>
               <button
                 type="button"
                 onClick={() => onShowEdit(artifact.id)}
@@ -1389,6 +1697,12 @@ function ArtifactBlock({
 
   if (artifact.kind === 'command') {
     const irreversible = p.irreversible === true
+    // 사람이 눌러 돌린 것은 `result` 에, 규칙으로 바로 돈 것은 산출물 바로 아래에 결과가 있다
+    const res = (p.result ?? p) as { exitCode?: number; stdout?: unknown; stderr?: unknown }
+    const ran = {
+      exitCode: typeof res.exitCode === 'number' ? res.exitCode : null,
+      output: [res.stdout, res.stderr].map((v) => String(v ?? '').trim()).filter(Boolean).join('\n'),
+    }
     return (
       <section className={cn('rounded-lg border p-3', irreversible ? 'border-danger bg-danger-surface' : 'border-line bg-panel')}>
         <div className="flex items-center gap-2">
@@ -1414,7 +1728,17 @@ function ArtifactBlock({
             <p className="m-0 mt-1 text-body-sm text-danger">되돌릴 수 없는 명령은 언제나 직접 승인해야 합니다.</p>
           )}
         {artifact.accepted
-          ? <p className="m-0 mt-2 text-label text-success">실행했습니다.</p>
+          ? (
+            <>
+              <p className={cn('m-0 mt-2 text-label', ran.exitCode == null || ran.exitCode === 0 ? 'text-success' : 'text-warning')}>
+                실행했습니다.{ran.exitCode != null && ` 종료 코드 ${ran.exitCode}`}
+              </p>
+              {/* 돌린 결과를 사람도 본다 — 전에는 모델만 받았고, 사람은 «실행했습니다» 한 줄뿐이었다 */}
+              {ran.output && (
+                <pre className="m-0 mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{ran.output}</pre>
+              )}
+            </>
+          )
           : p.declined
             ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 돌리지 않았습니다.</p>
             : (
@@ -1496,15 +1820,26 @@ function ArtifactBlock({
         <p className="m-0 mt-1 text-label text-ink-secondary">오래 도는 명령입니다. 터미널 판에서 멈출 수 있습니다.</p>
         {artifact.accepted
           ? <p className="m-0 mt-2 text-label text-success">시작했습니다.</p>
-          : (
-            <button
-              type="button"
-              onClick={() => void call(`/api/turns/${turnId}/processes/${artifact.id}/start`)}
-              className="mt-2 rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
-            >
-              시작
-            </button>
-          )}
+          : p.declined
+            ? <p className="m-0 mt-2 text-label text-ink-secondary">건너뛰었습니다 — 띄우지 않았습니다.</p>
+            : (
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void call(`/api/turns/${turnId}/processes/${artifact.id}/start`)}
+                  className="rounded-md bg-accent px-3 py-1 text-label font-medium text-accent-fg hover:bg-accent-hover"
+                >
+                  시작
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void call(`/api/turns/${turnId}/processes/${artifact.id}/decline`)}
+                  className="rounded-md border border-line px-3 py-1 text-label text-foreground hover:bg-inset"
+                >
+                  건너뛰기
+                </button>
+              </div>
+            )}
       </section>
     )
   }
@@ -2040,7 +2375,7 @@ function InfoPane({
                 <ContextGroup label="개인 문서" items={context.notes} />
                 <li>컨벤션 {context.conventions.length}</li>
               </ul>
-              <p className="m-0 text-label text-ink-secondary">이 에픽과 전체 공통의 승인된 팀 문서만 읽습니다.</p>
+              <p className="m-0 text-label text-ink-secondary">이 에픽과 전체 공통의 팀 문서만 읽습니다.</p>
               <DocPins session={{ kind: 'code', id: session.id }} onError={setPinNote} className="mt-1" />
               {pinNote && <p className="m-0 text-label text-danger">{pinNote}</p>}
               {context.budget && <ContextBudget budget={context.budget} />}
@@ -2445,10 +2780,26 @@ function AccessPane({
           읽기 전용 폴더는 AI 가 고치지 못합니다.
         </p>
 
-        <label className="block">
-          <span className="block text-label text-ink-secondary">폴더 경로</span>
-          <input value={newPath} onChange={(e) => setNewPath(e.target.value)} placeholder="~/work/waggle" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
-        </label>
+        <div className="flex items-end gap-2">
+          <label className="block min-w-0 flex-1">
+            <span className="block text-label text-ink-secondary">폴더 경로</span>
+            <input value={newPath} onChange={(e) => setNewPath(e.target.value)} placeholder="/Users/me/work/project" className="mt-1 w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 font-mono text-mono-sm text-foreground" />
+          </label>
+          {/* 앱에서는 OS 의 폴더 고르기 창으로 채운다 — 경로를 손으로 치지 않게 */}
+          {desktop() && (
+            <button
+              type="button"
+              onClick={async () => {
+                const path = await desktop()?.selectWorkdir()
+                if (path) { setNewPath(path); setErr(null) }
+              }}
+              disabled={offline}
+              className="flex-none rounded-md border border-line px-2.5 py-1.5 text-label text-foreground hover:bg-inset disabled:opacity-60"
+            >
+              폴더 선택
+            </button>
+          )}
+        </div>
         <div className="flex items-end gap-2">
           <label className="flex-1">
             <span className="block text-label text-ink-secondary">권한</span>

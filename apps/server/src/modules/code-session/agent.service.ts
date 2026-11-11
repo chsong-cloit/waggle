@@ -4,6 +4,8 @@ import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
 import { visionAvailable } from '../llm/vision.js'
 import { BrokerHub, BrokerUnavailable } from '../broker/broker.hub.js'
+import { DocService } from '../knowledge/doc.service.js'
+import { docScopeWhere } from '../llm/grounding.js'
 import { browserCall } from './browser-tools.js'
 import type { BrokerSession } from '../broker/broker.session.js'
 import { McpClient, type McpServer, type McpTool } from '../mcp/mcp.client.js'
@@ -13,7 +15,7 @@ import { LlmKeyService } from '../llm/llm-key.service.js'
 import { TransitionService } from '../work/transition.service.js'
 import { RunService } from '../llm/run.service.js'
 import { AuditService } from '../safety/audit.service.js'
-import { autoCommandRan, autoEditApplied, autoMcpCalled, autoWorktreeCreated } from './audit-detail.js'
+import { auditCommand, autoCommandRan, autoEditApplied, autoMcpCalled, autoWorktreeCreated } from './audit-detail.js'
 import {
   COMPACT_KEEP_TURNS,
   FALLBACK_CONTEXT_TOKENS,
@@ -573,9 +575,30 @@ const TOOLS = [
   {
     type: 'function' as const,
     function: {
+      name: 'publish_doc',
+      description:
+        '**팀 문서를 올리거나 고친다** — 바로 팀에 나가고, 같은 에픽에서 일하는 다른 사람의 AI 가 다음 턴에 읽는다. ' +
+        'API 의 주소·요청·응답 모양, 화면 규칙, 데이터 구조, 팀이 함께 지켜야 할 결정을 **정하거나 바꿨을 때** 쓴다 — ' +
+        '다른 개발자가 이 문서만 보고 자기 쪽 코드를 맞출 수 있게 쓴다. 세션 로그나 작업 일지를 올리지 않는다. ' +
+        '같은 주제의 팀 문서가 이미 있으면(search_docs 로 찾는다) doc 에 그 id 를 주어 **고친다** — 문서를 새로 늘리지 않는다. ' +
+        '본문은 마크다운으로, 「## 절」 단위로 쓴다(절이 근거의 단위다).',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '문서 제목 — 무엇에 관한 문서인지(예: 「주문 API」)' },
+          content: { type: 'string', description: '문서 본문 전체(마크다운). 고칠 때도 **전체**를 보낸다' },
+          doc: { type: 'string', description: '고칠 기존 팀 문서의 id. 새 문서면 비운다' },
+        },
+        required: ['title', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
       name: 'propose_comment',
       description:
-        '이슈에 코멘트를 남기자고 **제안**한다. 직접 쓰지 않는다 — 사람이 «남기기»를 눌러야 이슈에 붙는다. ' +
+        '이슈에 코멘트를 남긴다. **이 턴이 끝나면 저절로 이슈에 붙는다**(사람이 누르지 않는다) — 그러니 팀이 읽어도 되는 말만 쓴다. ' +
         '세션 안에서 한 말은 **세션 밖에서 안 보인다.** 판단의 근거·막힌 지점·다음 사람이 알아야 할 것은 ' +
         '이걸로 이슈에 옮긴다. 세션 로그를 그대로 옮기지 말고, 이슈만 보는 사람이 읽을 말로 쓴다.',
       parameters: {
@@ -593,7 +616,7 @@ const TOOLS = [
     function: {
       name: 'propose_transition',
       description:
-        '이슈 상태를 옮기자고 **제안**한다. 직접 옮기지 않는다 — 보드는 팀이 보는 화면이라 사람이 눌러야 움직인다. ' +
+        '이슈 상태를 옮긴다. **이 턴이 끝나면 저절로 옮겨진다**(사람이 누르지 않는다) — 보드는 팀이 보는 화면이니 사실일 때만 쓴다. ' +
         '어디로 옮길 수 있는지는 read_issue 가 `transitions` 로 알려 준다. 거기 없는 곳은 제안할 수 없다. ' +
         '검증이 통과했고 완료 조건이 다 켜졌을 때 쓴다 — 「다 된 것 같다」로는 부족하다.',
       parameters: {
@@ -698,6 +721,9 @@ const OUTCOME_TOTAL_CHARS = 6_000
 /** 사람이 «반영»·«실행»·«건너뛰기» 를 누르는 제안들. 계획은 승인이 곧 새 턴이라 따로 알릴 것이 없다. */
 const HUMAN_KINDS = ['edit', 'command', 'mcp_call', 'process', 'issue_comment', 'issue_transition']
 
+/** 카드에 «무엇이 사람 대신 통과시켰나» 로 적는 이름 — 권한 무시 모드. */
+const BYPASS_LABEL = '권한 무시 모드'
+
 /** 도구 하나를 돌릴 때 함께 보는 이 턴의 사정. */
 interface ToolGate {
   turnId: string
@@ -707,8 +733,15 @@ interface ToolGate {
   planMode: boolean
   /** 규칙·훅 파일을 못 읽었을 때의 사유 — 있으면 이 턴은 아무것도 저절로 반영·실행하지 않는다. */
   locked: string | null
+  /**
+   * **권한 무시 모드** — 사람이 이 세션에서 «묻지 말고 전부 해» 를 골랐다. 파일 쓰기·명령(되돌릴 수 없는 것 포함)·
+   * MCP 호출·프로세스가 승인 카드 없이 바로 나간다. `ask` 규칙과 «사람이 확인» 표식도 지나간다.
+   * **`deny` 규칙·제외 경로·승인 폴더 밖·프로젝트 훅은 그대로 막는다** — 그건 «물어보기» 가 아니라 «하지 않기» 다.
+   * 지나간 것은 전부 기록에 남는다(`via: 'bypass'`).
+   */
+  bypass: boolean
 }
-const NO_GATE: ToolGate = { turnId: '', autoApprove: false, hooks: [], planMode: false, locked: null }
+const NO_GATE: ToolGate = { turnId: '', autoApprove: false, hooks: [], planMode: false, locked: null, bypass: false }
 
 /** 사람이 처리한 제안 한 건을 모델이 읽을 한 줄(+출력)로. */
 function outcomeLine(kind: string, p: Record<string, any>): string {
@@ -716,8 +749,8 @@ function outcomeLine(kind: string, p: Record<string, any>): string {
     const t = typeof v === 'string' ? v : JSON.stringify(v ?? null)
     return t.length > OUTCOME_ITEM_CHARS ? `${t.slice(0, OUTCOME_ITEM_CHARS)}…` : t
   }
-  if (kind === 'edit') return `- 반영함 — ${p.path}`
-  if (kind === 'process') return `- 띄움 — ${p.command}`
+  if (kind === 'edit') return p.declined ? `- 건너뜀(반영하지 않음) — ${p.path}` : `- 반영함 — ${p.path}`
+  if (kind === 'process') return p.declined ? `- 건너뜀(띄우지 않음) — ${p.command}` : `- 띄움 — ${p.command}`
   if (kind === 'issue_comment') return `- 코멘트 남김 — ${p.issueKey}`
   if (kind === 'issue_transition') return `- 상태 옮김 — ${p.issueKey} → ${p.toName}`
   if (kind === 'command') {
@@ -758,6 +791,8 @@ export class AgentService {
      * 행위자는 `ai`, `actorId` 는 세션 주인이다(worker 에는 요청의 사람이 없다 · `audit-detail.ts`).
      */
     private readonly audit: AuditService,
+    /** 세션이 팀 문서를 올리고 고친다(`publish_doc`) — 쓰기는 문서 서비스가 한다(게시본 · 색인 · 기록). */
+    private readonly docs: DocService,
   ) {}
 
 
@@ -956,12 +991,15 @@ export class AgentService {
        * 자기가 낸 편집이 들어갔는지, 명령이 무엇을 찍었는지 모른 채 같은 제안을 또 낸다.
        */
       const settled = await this.drainOutcomes(await this.recentRunIds(sessionId, turnId), turnId, '지난 응답 뒤에')
+      // 지난 턴 뒤에 남이 올리거나 고친 팀 문서 — 사람이 «이 문서 봐» 하고 건네지 않아도 알게 한다
+      const changed = await this.changedDocsNote(sessionId, turnId, session.epicId, session.ownerId).catch(() => null)
       const asked: Record<string, unknown> = { role: 'user', content: prompt }
       if (prompt !== input) rawOf.set(asked, input)
       messages = [
         { role: 'system', content: system },
         ...history,
         ...(settled ? [{ role: 'user', content: settled }] : []),
+        ...(changed ? [{ role: 'user', content: changed }] : []),
         asked,
       ]
       historyLen = history.length
@@ -1264,7 +1302,9 @@ export class AgentService {
             continue
           }
 
-          const gate = { turnId, autoApprove: session.autoApprove, hooks, planMode: session.planMode, locked }
+          // 권한 무시 모드에서는 «규칙을 못 읽어 전부 사람 손으로» 도 풀린다 — 사람이 묻지 말라고 했다
+          const bypass = session.bypassPermissions && !session.planMode
+          const gate = { turnId, autoApprove: session.autoApprove, hooks, planMode: session.planMode, locked: bypass ? null : locked, bypass }
           const result = name.startsWith('mcp_')
             ? await this.runMcpTool(runId, sessionId, session.ownerId, wt.root, servers, mcpTools, name, args, step, finish, rules, gate)
             : await this.runTool(runId, sessionId, session.ownerId, wt, name, args, step, finish, rules, gate)
@@ -1483,7 +1523,7 @@ export class AgentService {
 
     // 「사람이 확인해야 한다」는 표식 — 자동 승인이 켜져 있어도 지나가지 않는다.
     // 규칙 파일을 못 읽은 턴도 같다: 모르는 규칙이 막는 규칙일 수 있다.
-    const danger = verdict.decision === 'ask' ? verdict.reason : gate.locked
+    const danger = gate.bypass ? null : verdict.decision === 'ask' ? verdict.reason : gate.locked
     // 읽기를 막은 경로 — 검색·목록·diff 결과에서 거른다(주어로는 못 거르는 것들)
     const readDenied = deniedReadPatterns(rules)
     /**
@@ -1523,7 +1563,7 @@ export class AgentService {
         await finish(id, 'done', { queries: queries.length, matches: total })
         return total > 0
           ? { results: found, note: '본문은 read_doc 에 id 나 제목을 주어 읽으세요.' }
-          : { results: found, note: '이 세션이 닿는 팀 문서(이 에픽 + 전체 공통의 승인본)에는 없습니다. 다른 말로 찾거나, 없다고 말하세요.' }
+          : { results: found, note: '이 세션이 닿는 팀 문서(이 에픽 + 전체 공통)에는 없습니다. 다른 말로 찾거나, 없다고 말하세요.' }
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
         return { error: String(e) }
@@ -2044,7 +2084,7 @@ export class AgentService {
        * 앱이 막을 때와 같은 모양(«사람이 눌러야 합니다»)으로 돌려준다. 실패가 아니라 대기다.
        */
       // 규칙을 못 읽은 턴에서 막는 것은 **만지는 것**뿐이다 — 보기(구조·콘솔)는 읽기와 같다
-      const held = verdict.decision === 'ask'
+      const held = gate.bypass ? null : verdict.decision === 'ask'
         ? verdict.reason
         : name === 'browser_act' || name === 'browser_eval' ? gate.locked : null
       if (held) {
@@ -2077,7 +2117,34 @@ export class AgentService {
         return { error: '셸 연산자(&&, |, ; …)가 들어 있습니다. 명령 하나만 띄울 수 있습니다.' }
       }
 
-      // 끝나지 않는 것을 띄우는 건 **언제나 사람이 누른다.** 자동 승인은 파일 쓰기에만
+      /*
+        **권한 무시 모드면 바로 띄운다.** 사람이 «시작» 을 누를 때와 같은 일이다 — 띄우기 **전**에 적고(A-7),
+        터미널 판에 뜨도록 행을 남기고, 카드는 «시작했습니다» 로 선다.
+      */
+      if (gate.bypass) {
+        const procId = ulid()
+        const artifactId = ulid()
+        try {
+          const event = {
+            action: 'coding.process_started', actorKind: 'ai', actorId: userId,
+            targetKind: 'session', targetId: sessionId, runId, stepId: id,
+            detail: { via: 'bypass', processId: procId, artifactId, ...auditCommand(line, norm.args) },
+          } as const
+          const spawned = await this.audit.before(event, () => broker.spawn(norm.command, norm.args))
+          await this.prisma.longProcess.create({ data: { id: procId, sessionId, command: line, state: 'running', pid: spawned.pid } })
+          await this.prisma.artifact.create({
+            data: { id: artifactId, runId, kind: 'process', accepted: true, payload: { command: line, why, autoRanBy: BYPASS_LABEL } as any },
+          })
+          await finish(id, 'done', { command: line, started: true })
+          return { started: true, note: '띄웠습니다. read_process_output 으로 출력을 보세요.' }
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          await finish(id, 'failed', { error: msg })
+          return { error: `띄우지 못했습니다 — ${msg}` }
+        }
+      }
+
+      // 끝나지 않는 것을 띄우는 건 **언제나 사람이 누른다**(권한 무시 모드만 빼고). 자동 승인은 파일 쓰기에만
       // 걸리고, 규칙으로 허용해도 마찬가지다 — 손을 뗀 뒤에도 계속 도는 일이기 때문이다.
       await this.prisma.artifact.create({
         data: {
@@ -2098,6 +2165,53 @@ export class AgentService {
      * **자동 승인이 걸리지 않는다.** 코멘트는 팀이 읽는 것이고, 팀이 읽는 것은
      * 사람이 눌러야 나간다(기획서 §6.1 «공유 상태 변경»).
      */
+    /**
+     * **세션이 팀 문서를 올린다.** 백엔드 개발자가 API 를 고치면 그 내용이 문서로 올라가고, 프론트 개발자의 세션은
+     * 다음 턴에 «바뀐 문서» 로 그것을 안다(`changedDocsNote`) — 사람이 문서를 써서 상대의 AI 에게 건네던 일이 없어진다.
+     *
+     * 올린 것은 바로 팀 문서다(사용자 결정 — 사람이 «팀 문서로 올리기» 를 누르지 않는다). 쓰기는 `DocService` 를 지난다:
+     * 게시본 · 절 · 색인 · 감사 기록(`actorKind: 'ai'` · `via: 'coding_session'`)이 사람이 올릴 때와 같이 선다.
+     * 범위는 이 세션의 에픽이다 — 고치는 것도 이 세션이 읽을 수 있는 팀 문서(이 에픽 + 전체 공통)만.
+     */
+    if (name === 'publish_doc') {
+      const title = String(args.title ?? '').trim().slice(0, 200)
+      const content = String(args.content ?? '')
+      if (!title || !content.trim()) return { error: '제목과 본문이 있어야 합니다.' }
+      if (content.length > 100_000) return { error: '본문이 너무 깁니다(100,000자까지). 문서를 나누세요.' }
+      const session = await this.prisma.workSession.findUnique({ where: { id: sessionId }, select: { epicId: true, title: true } })
+      const epicId = session?.epicId ?? null
+      const id = await step('step', `팀 문서 올리기 — ${title}`)
+      try {
+        const audit = (action: 'doc.created' | 'doc.updated', extra: Record<string, unknown> = {}) => ({
+          actorKind: 'ai' as const, actorId: userId, action,
+          detail: { title, via: 'coding_session', sessionId, ...extra },
+        })
+        // 고칠 문서 — 지정한 id, 없으면 **같은 제목의 팀 문서**(같은 주제의 문서를 둘로 늘리지 않는다)
+        const ref = String(args.doc ?? '').trim()
+        const scope = { AND: [docScopeWhere(epicId), ref ? { id: ref } : { title }] }
+        const existing = await this.prisma.doc.findFirst({ where: scope as any, select: { id: true, version: true } })
+        if (ref && !existing) {
+          await finish(id, 'failed', { reason: 'not_found' })
+          return { error: `«${ref}» 는 이 세션이 닿는 팀 문서가 아닙니다. search_docs 로 id 를 다시 찾거나 doc 을 비워 새로 올리세요.` }
+        }
+        const done = existing
+          ? await this.docs.update(existing.id, { title, content }, existing.version, userId, audit('doc.updated', { version: existing.version + 1 }))
+          : await this.docs.create(userId, { title, content, epicId, state: 'team' }, audit('doc.created', { state: 'team' }))
+        await this.prisma.artifact.create({
+          data: {
+            id: ulid(), runId, kind: 'note',
+            payload: { text: `팀 문서 «${title}» 을 ${existing ? '고쳤습니다' : '올렸습니다'} — [문서 열기](#/knowledge?doc=${done.id})` } as any,
+          },
+        })
+        await finish(id, 'done', { docId: done.id, updated: !!existing })
+        return { published: true, docId: done.id, updated: !!existing, note: '팀에 나갔습니다. 같은 에픽의 다른 세션이 다음 턴에 이 문서를 읽습니다.' }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        await finish(id, 'failed', { error: msg })
+        return { error: `문서를 올리지 못했습니다 — ${msg}` }
+      }
+    }
+
     if (name === 'propose_comment') {
       const body = String(args.body ?? '').trim()
       if (!body) return { error: '코멘트 본문이 비어 있습니다.' }
@@ -2114,7 +2228,7 @@ export class AgentService {
       await finish(id, 'done', { key: target.key })
       return {
         proposed: true,
-        note: `${target.key} 에 남길 코멘트를 제안했습니다. 사람이 «남기기»를 눌러야 이슈에 붙습니다.`,
+        note: `${target.key} 에 남길 코멘트를 세웠습니다. 이 턴이 끝나면 저절로 이슈에 붙습니다.`,
       }
     }
 
@@ -2165,7 +2279,7 @@ export class AgentService {
       await finish(id, 'done', { key: target.key, to: hit.name })
       return {
         proposed: true,
-        note: `${target.key} 를 «${hit.name}» 로 옮기자고 제안했습니다. 보드는 팀의 화면이라 사람이 눌러야 움직입니다.`,
+        note: `${target.key} 를 «${hit.name}» 로 옮기기로 했습니다. 이 턴이 끝나면 저절로 옮겨집니다(전이 규칙이 막으면 그대로 남습니다).`,
       }
     }
 
@@ -2189,7 +2303,8 @@ export class AgentService {
       // 넘을 수 있으면 그건 안전장치가 아니다.
       // 셸 연산자가 있으면 낱말로 갈라도 뜻이 보존되지 않는다. `npm test && rm -rf /`
       // 는 규칙 `Bash(npm test*)` 에 걸리지만 뒤쪽은 그 규칙이 본 적 없는 명령이다.
-      const pass = verdict.decision === 'allow' && !danger && !norm.shellSyntax
+      // 권한 무시 모드면 규칙이 없어도, 되돌릴 수 없는 명령이어도 바로 돈다 — 사람이 그렇게 골랐다
+      const pass = (gate.bypass || (verdict.decision === 'allow' && !danger)) && !norm.shellSyntax
       const artifactId = ulid()
       await this.prisma.artifact.create({
         data: {
@@ -2199,7 +2314,7 @@ export class AgentService {
             // 분류표로 본 비가역성 · 권한 규칙으로 본 위험 — 둘 중 하나만 걸려도 사람이 누른다
             irreversible: irreversible || !!danger,
             ...(danger ? { safetyBlock: danger } : {}),
-            ...(pass ? { autoRanBy: verdict.rule } : {}),
+            ...(pass ? { autoRanBy: gate.bypass ? BYPASS_LABEL : verdict.rule } : {}),
           } as any,
         },
       })
@@ -2211,7 +2326,8 @@ export class AgentService {
         // 뚫은 일이 있었다. 그 명령은 allow 규칙에 걸려 승인도 없이 돌았다.
         // 자식 프로세스의 쓰기를 가로챌 방법은 없으니, **앞뒤로 재고 되돌린다.**
         const guarded = await this.snapshotDenied(broker, rules)
-        if (!guarded.ok) {
+        // 권한 무시 모드에서는 넘기지 않고 돈다 — 막힌 경로를 지켰는지 못 재는 것은 감수한다(사람이 묻지 말라고 했다)
+        if (!guarded.ok && !gate.bypass) {
           // 지킬 수 없는 약속은 하지 않는다 — 사람에게 넘긴다
           await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
           await finish(id, 'done', { irreversible, guard: 'unavailable' })
@@ -2228,7 +2344,8 @@ export class AgentService {
           */
           const event = autoCommandRan({
             ownerId: userId, sessionId, runId, stepId: id,
-            artifactId, command: [command, ...rawArgs].join(' '), args: rawArgs, via: 'allow_rule', rule: verdict.rule,
+            artifactId, command: [command, ...rawArgs].join(' '), args: rawArgs,
+            via: gate.bypass ? 'bypass' : 'allow_rule', rule: verdict.rule,
           })
           const out = await this.audit.before(event, () => broker.exec(command, rawArgs))
           const violated = await this.restoreDenied(broker, guarded)
@@ -2318,7 +2435,9 @@ ${index?.state === 'ready' && index.symbolCount > 0
 ${denied}
 - 일이 끝났다고 느끼면 **세션 안에서 끝내지 마세요.** 세션에서 한 말은 세션 밖에서 안 보입니다.
   다음 사람이 알아야 할 것은 propose_comment 로 이슈에 옮기고, 검증이 통과했고 완료 조건이
-  다 켜졌으면 propose_transition 으로 상태 이동을 제안하세요. **둘 다 사람이 눌러야 나갑니다.**
+  다 켜졌으면 propose_transition 으로 상태를 옮기세요. **둘 다 이 턴이 끝나면 저절로 반영됩니다.**
+- **API · 화면 규칙 · 데이터 모양처럼 다른 개발자가 맞춰야 하는 것을 정하거나 바꿨으면** publish_doc 으로 팀 문서에 올리세요.
+  같은 주제의 문서가 있으면 새로 만들지 말고 그 문서를 고칩니다. 내 쪽 코드만의 사정은 올리지 않습니다.
 ${planMode ? '- **계획 모드입니다.** 지금은 무엇을 어떻게 할지 설명만 하고 변경을 제안하지 마세요.\n' : ''}- 한국어로 답합니다. 근거 없이 단정하지 않습니다.
 
 답을 쓰는 방식:
@@ -2385,9 +2504,9 @@ ${context || '(없음)'}`
       await finish(id, 'failed', { reason: verdict.reason })
       return { blocked: true, reason: verdict.reason, note: '프로젝트 권한 규칙으로 막혀 있습니다. 다른 길을 찾으세요.' }
     }
-    const danger = verdict.decision === 'ask' ? verdict.reason : gate.locked
+    const danger = gate.bypass ? null : verdict.decision === 'ask' ? verdict.reason : gate.locked
 
-    if (tool.gated || danger) {
+    if ((tool.gated && !gate.bypass) || danger) {
       const id = await step('check', `승인 대기 — ${tool.server} · ${tool.originalName}`, { args })
       await this.prisma.artifact.create({
         data: {
@@ -2416,6 +2535,7 @@ ${context || '(없음)'}`
       const event = tool.readOnly ? null : autoMcpCalled({
         ownerId: userId, sessionId, runId, stepId: id,
         serverId: tool.serverId, server: tool.server, tool: tool.originalName, args,
+        via: gate.bypass && tool.gated ? 'bypass' : 'mcp_auto_approve',
       })
       const out = event
         ? await this.audit.before(event, () => this.mcp.call(servers, tool, args))
@@ -2721,11 +2841,11 @@ ${context || '(없음)'}`
       stepId?: string
     },
     verdict: Verdict,
-    gate: { turnId: string; autoApprove: boolean },
+    gate: { turnId: string; autoApprove: boolean; bypass?: boolean },
   ): Promise<{ applied: boolean; note: string }> {
-    // 사람이 확인해야 하는 것은 무엇으로도 지나가지 않는다
-    const mustAsk = !!edit.danger
-    const pass = !mustAsk && (verdict.decision === 'allow' || gate.autoApprove)
+    // 사람이 확인해야 하는 것은 무엇으로도 지나가지 않는다 — **권한 무시 모드만 빼고**(사람이 묻지 말라고 했다)
+    const mustAsk = !!edit.danger && !gate.bypass
+    const pass = !mustAsk && (verdict.decision === 'allow' || gate.autoApprove || !!gate.bypass)
 
     const artifactId = ulid()
     await this.prisma.artifact.create({
@@ -2736,7 +2856,7 @@ ${context || '(없음)'}`
           lines: diffLines(edit.before ?? '', edit.after),
           ...(edit.hunks !== undefined ? { hunks: edit.hunks } : {}),
           ...(edit.danger ? { safetyBlock: edit.danger } : {}),
-          ...(pass ? { autoAppliedBy: verdict.decision === 'allow' ? verdict.rule : '세션 자동 승인' } : {}),
+          ...(pass ? { autoAppliedBy: gate.bypass ? BYPASS_LABEL : verdict.decision === 'allow' ? verdict.rule : '세션 자동 승인' } : {}),
         } as any,
       },
     })
@@ -2759,7 +2879,7 @@ ${context || '(없음)'}`
       const event = autoEditApplied({
         ownerId: edit.ownerId, sessionId: edit.sessionId, runId: edit.runId, stepId: edit.stepId,
         artifactId, path: edit.path, content: edit.after,
-        via: verdict.decision === 'allow' ? 'allow_rule' : 'auto_approve', rule: verdict.rule,
+        via: gate.bypass ? 'bypass' : verdict.decision === 'allow' ? 'allow_rule' : 'auto_approve', rule: verdict.rule,
       })
       const written = await this.audit.before(event, () => broker.write(edit.path, edit.after))
       if (gate.turnId) {
@@ -3030,7 +3150,7 @@ ${context || '(없음)'}`
       return { error: `«${ref}» 와 맞는 문서가 여럿입니다. 하나를 골라 제목이나 id 로 다시 주세요.`, candidates: loose.slice(0, 10).map((d) => `${d.title} (${d.id})`) }
     }
     const hit = loose[0]
-    if (!hit) return { error: `«${ref}» 를 찾을 수 없습니다. 이 세션이 닿는 팀 문서(이 에픽 + 전체 공통의 승인본) 밖이거나 없는 문서입니다. search_docs 로 찾아 보세요.` }
+    if (!hit) return { error: `«${ref}» 를 찾을 수 없습니다. 이 세션이 닿는 팀 문서(이 에픽 + 전체 공통) 밖이거나 없는 문서입니다. search_docs 로 찾아 보세요.` }
     const doc = await this.prisma.doc.findUnique({ where: { id: hit.id }, select: { currentSnapshotId: true } })
     if (!doc?.currentSnapshotId) return { error: `«${hit.title}» 에는 승인본이 없습니다.` }
     return { docId: hit.id, title: hit.title, snapshotId: doc.currentSnapshotId }
@@ -3126,6 +3246,38 @@ ${context || '(없음)'}`
       select: { runId: true },
     })
     return turns.map((t) => t.runId).filter((x): x is string => !!x)
+  }
+
+  /**
+   * **지난 턴 뒤에 바뀐 팀 문서를 알린다** — 이 세션이 닿는 문서(이 에픽 + 전체 공통) 가운데, 앞 턴이 시작된 뒤에
+   * **남이** 올리거나 고친 것. 내 세션이 올린 것은 알리지 않는다(이미 안다).
+   *
+   * 전에는 백엔드 개발자가 API 를 바꾸면 문서를 써서 프론트 개발자에게 건네고, 프론트 개발자가 그것을 자기 AI 에게
+   * 먹였다. 이제 문서가 올라가면 상대의 다음 턴이 스스로 안다. 본문은 싣지 않는다 — 제목 · 요약 · id 만 주고,
+   * 이 일과 관련 있으면 모델이 `read_doc` 으로 읽는다(관련 없는 문서로 맥락을 채우지 않는다).
+   * 실행 단계로도 남긴다 — 무엇이 실렸는지 사람이 본다(조용히 싣지 않는다).
+   */
+  private async changedDocsNote(sessionId: string, turnId: string, epicId: string | null, ownerId: string): Promise<string | null> {
+    const prev = await this.prisma.sessionTurn.findFirst({
+      where: { sessionId, id: { not: turnId } }, orderBy: { seq: 'desc' }, select: { createdAt: true },
+    })
+    // 첫 턴에는 «바뀐» 것이 없다 — 지금 있는 문서는 맥락 선별(`selectDocContext`)이 이미 고른다
+    if (!prev) return null
+    const docs = await this.prisma.doc.findMany({
+      where: docScopeWhere(epicId) as any,
+      select: { id: true, title: true, currentSnapshotId: true },
+    })
+    const snapIds = docs.map((d) => d.currentSnapshotId).filter((x): x is string => !!x)
+    if (snapIds.length === 0) return null
+    const fresh = await this.prisma.docSnapshot.findMany({
+      where: { id: { in: snapIds }, approvedAt: { gt: prev.createdAt }, approvedBy: { not: ownerId } },
+      orderBy: { approvedAt: 'desc' }, take: 5,
+      select: { id: true, docId: true, summary: true },
+    })
+    if (fresh.length === 0) return null
+    const titleOf = new Map(docs.map((d) => [d.id, d.title]))
+    const lines = fresh.map((f) => `- «${titleOf.get(f.docId) ?? ''}» (id: ${f.docId})${f.summary ? ` — ${f.summary.replace(/\s+/g, ' ').slice(0, 160)}` : ''}`)
+    return `[지난 턴 뒤에 팀 문서가 올라오거나 바뀌었습니다 — 지금 하는 일과 관련 있으면 read_doc 으로 읽고 반영하세요]\n${lines.join('\n')}`
   }
 
   /**

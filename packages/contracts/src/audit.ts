@@ -107,6 +107,7 @@ export const AUDIT_ACTION_TARGET = {
   //    `detail` 의 나머지 칸은 사람 경로와 같은 모양이다(`code-session/audit-detail.ts`).
   'coding.safety_override': 'artifact', // 안전 차단이 걸린 변경·명령을 사람이 눌러 통과시켰다
   'coding.edit_applied': 'artifact',    // 제안된 변경을 파일에 썼다 — 사람이 «반영», 또는 자동 승인·allow 규칙
+  'coding.edit_declined': 'artifact',   // 제안된 변경을 사람이 «건너뛰기» — 파일에 쓰지 않았다
   'coding.command_approved': 'artifact', // 명령을 돌렸다 — 사람이 «실행», 또는 allow 규칙·확인 명령(`run_verify`)
   'coding.command_declined': 'artifact',
   'coding.mcp_call_approved': 'artifact',
@@ -114,9 +115,11 @@ export const AUDIT_ACTION_TARGET = {
   // 등록의 «자동 승인»으로 MCP 도구를 사람 없이 불렀다 — 카드(산출물)가 서지 않아 세션을 가리킨다.
   // 실행 단계는 `runId` · `stepId` 로 짚는다. 읽기 전용이라고 밝힌 도구는 읽기라 적지 않는다.
   'coding.mcp_call_auto_approved': 'session',
+  'coding.bypass_changed': 'session',   // 세션의 «권한 무시» 모드를 켜거나 껐다 — `detail.on`. 켠 뒤로 승인 없이 나간 것은 `detail.via: 'bypass'`
   'coding.plan_approved': 'artifact',
   'coding.plan_rejected': 'artifact',
   'coding.process_started': 'session',  // 끝나지 않는 프로세스를 띄웠다 — 제안 카드로든 직접이든
+  'coding.process_declined': 'artifact', // 제안된 프로세스를 사람이 «건너뛰기» — 띄우지 않았다
   'coding.issue_comment_applied': 'issue',
   'coding.issue_transition_applied': 'issue',
   'coding.dod_applied': 'issue',

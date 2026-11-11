@@ -73,6 +73,8 @@ export const AUTO_VIA = {
   verify: 'verify',
   /** MCP 등록의 «자동 승인». */
   mcp_auto_approve: 'mcp_auto_approve',
+  /** 세션의 «권한 무시» 모드 — 사람이 묻지 말고 전부 하라고 했다. 파일·명령·MCP·프로세스 전부에 걸린다. */
+  bypass: 'bypass',
 } as const
 export type AutoVia = keyof typeof AUTO_VIA
 
@@ -96,7 +98,7 @@ function via(v: AutoVia, rule?: string | null): Detail {
 
 /** 자동 승인·allow 규칙으로 파일에 바로 썼다 — 대상은 그 편집 카드(산출물, `accepted: true`). */
 export function autoEditApplied(
-  a: AutoActor & { artifactId: string; path: string; content: string; via: 'auto_approve' | 'allow_rule'; rule?: string | null },
+  a: AutoActor & { artifactId: string; path: string; content: string; via: 'auto_approve' | 'allow_rule' | 'bypass'; rule?: string | null },
 ): AuditEventInput {
   return {
     ...base(a), action: 'coding.edit_applied', targetKind: 'artifact', targetId: a.artifactId,
@@ -110,7 +112,7 @@ export function autoEditApplied(
  * 기록은 «돌리려 했다» 로 남는다. 프로세스 띄우기와 같은 규칙).
  */
 export function autoCommandRan(
-  a: AutoActor & { artifactId: string; command: string; args: string[]; via: 'allow_rule' | 'verify'; rule?: string | null },
+  a: AutoActor & { artifactId: string; command: string; args: string[]; via: 'allow_rule' | 'verify' | 'bypass'; rule?: string | null },
 ): AuditEventInput {
   return {
     ...base(a), action: 'coding.command_approved', targetKind: 'artifact', targetId: a.artifactId,
@@ -132,10 +134,10 @@ export function autoWorktreeCreated(a: AutoActor & { branch: string; path: strin
 
 /** 등록의 «자동 승인»으로 MCP 도구를 바로 불렀다 — 카드가 없어 세션을 가리킨다. */
 export function autoMcpCalled(
-  a: AutoActor & { serverId: string; server: string; tool: string; args?: Record<string, unknown> },
+  a: AutoActor & { serverId: string; server: string; tool: string; args?: Record<string, unknown>; via?: 'mcp_auto_approve' | 'bypass' },
 ): AuditEventInput {
   return {
     ...base(a), action: 'coding.mcp_call_auto_approved', targetKind: 'session', targetId: a.sessionId,
-    detail: { ...via('mcp_auto_approve'), ...mcpDetail(a.sessionId, a.serverId, a.server, a.tool, a.args) },
+    detail: { ...via(a.via ?? 'mcp_auto_approve'), ...mcpDetail(a.sessionId, a.serverId, a.server, a.tool, a.args) },
   }
 }

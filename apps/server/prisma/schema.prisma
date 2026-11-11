@@ -757,6 +757,8 @@ model WorkSession {
   currentIssueId String? @map("current_issue_id")
   title     String   @default("")
   autoApprove Boolean @default(false) @map("auto_approve")
+  /// **권한 무시 모드** — 파일 쓰기·명령·MCP·프로세스를 승인 없이 바로 한다. `deny` 규칙·제외 경로는 그대로 막는다.
+  bypassPermissions Boolean @default(false) @map("bypass_permissions")
   planMode  Boolean  @default(false) @map("plan_mode")
   resumeNote String  @default("") @map("resume_note")
   /// 격리 작업 트리의 브랜치. 켜져 있으면 파일 도구가 그 트리 안에서만 움직인다 —

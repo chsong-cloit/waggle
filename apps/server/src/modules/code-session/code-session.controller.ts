@@ -17,7 +17,11 @@ export class CodeSessionController {
   // ===== 세션 수명 =====
 
   @Post('sessions')
-  async create(@Req() req: FastifyRequest, @Body() body: { epicId?: string; issueId?: string; title?: string }) {
+  async create(
+    @Req() req: FastifyRequest,
+    // `input`·`folder` — 에픽도 이슈도 안 골랐을 때 첫 말과 작업 폴더로 자리를 정한다(자동 편성)
+    @Body() body: { epicId?: string; issueId?: string; title?: string; input?: string; folder?: string },
+  ) {
     return this.sessions.create((req as any).userId as string, body)
   }
 
@@ -120,6 +124,12 @@ export class CodeSessionController {
   @Post('turns/:turnId/processes/:artifactId/start')
   async approveProcess(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('artifactId') artifactId: string) {
     return this.sessions.approveProcess(turnId, artifactId, (req as any).userId as string)
+  }
+
+  /** 「건너뛰기」 — 이 프로세스는 띄우지 않는다. */
+  @Post('turns/:turnId/processes/:artifactId/decline')
+  async declineProcess(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('artifactId') artifactId: string) {
+    return this.sessions.declineProcess(turnId, artifactId, (req as any).userId as string)
   }
 
   @Post('sessions/:id/processes/:procId/stop')
@@ -227,6 +237,12 @@ export class CodeSessionController {
   @Post('turns/:turnId/edits/:editId/apply')
   async applyEdit(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('editId') editId: string, @Body() body: { excludeLines?: number[] }) {
     return this.sessions.applyEdit(turnId, editId, (req as any).userId as string, body.excludeLines ?? [])
+  }
+
+  /** 「건너뛰기」 — 이 변경은 반영하지 않는다. */
+  @Post('turns/:turnId/edits/:editId/decline')
+  async declineEdit(@Req() req: FastifyRequest, @Param('turnId') turnId: string, @Param('editId') editId: string) {
+    return this.sessions.declineEdit(turnId, editId, (req as any).userId as string)
   }
 
   /** 승인 대기 중인 MCP 도구 호출을 실제로 보낸다 — 명령 승인과 같은 모양이다. */

@@ -8,10 +8,10 @@
  *
  * | 카드 | 산출물 `kind` | 기다리는 동안 | 끝난 표시 |
  * |------|---------------|---------------|-----------|
- * | 편집 제안 | `edit` | 「반영」 | `accepted` |
+ * | 편집 제안 | `edit` | 「반영」·「건너뛰기」 | `accepted` · `payload.declined` |
  * | 명령 | `command` | 「실행」·「건너뛰기」 | `accepted` · `payload.declined` |
  * | MCP 호출 | `mcp_call` | 「실행」·「건너뛰기」 | `accepted` · `payload.declined` (실패하면 다시 누를 수 있다 — 대기) |
- * | 프로세스 시작 | `process` | 「시작」 | `accepted` |
+ * | 프로세스 시작 | `process` | 「시작」·「건너뛰기」 | `accepted` · `payload.declined` |
  * | 계획 | `plan` | 「이대로 진행」·「다시 계획」 | `accepted` · `payload.rejected` |
  * | 완료 조건 대조 | `dod_check` | 「체크 n개 켜기」 — 켤 «만족» 이 있을 때만 | `accepted` |
  * | 코멘트 제안 | `issue_comment` | 「이슈에 남기기」 — 본문이 있을 때만 | `accepted` |
@@ -28,11 +28,18 @@ export const CARD_KINDS = [
 ] as const
 
 /**
+ * **사람의 컴퓨터에서 나가는** 카드 — 편집·명령·MCP 호출·프로세스. 이것들이 다 처리되면 AI 가 그 결과를
+ * 들고 이어 간다(`CodeSessionService.continueAfter`). 팀이 보는 것(코멘트·전이·완료 조건)은 기다리지 않는다 —
+ * 그건 일의 흐름이 아니라 공유 상태에 남기는 제안이다.
+ */
+export const LOCAL_CARD_KINDS = ['edit', 'command', 'mcp_call', 'process'] as const
+
+/**
  * 판정에 **내용(`payload`)을 보지 않는** 종류 — 목록은 이것들의 내용을 읽지 않는다.
  *
  * 편집 제안은 파일 전문(앞·뒤)을 싣는다. 세션 목록 한 번에 그것을 다 끌어오면 목록이 무거워진다.
- * 이 종류들에는 «건너뛰기» 가 없어 `accepted` 하나로 정해진다. **이 종류에 «건너뛰기» 같은 버튼이
- * 생기면 여기서 빼야 한다** — 안 빼면 건너뛴 카드도 대기로 센다(시험이 지킨다).
+ * 편집·프로세스에는 «건너뛰기» 가 있다 — 목록은 그 표시(`payload.declined`)만 DB 에서 따로 가려 뺀다
+ * (`CodeSessionService.pendingCounts`). 내용을 통째로 읽는 자리에서는 `awaitsHuman` 이 그대로 가린다.
  */
 export const STATE_ONLY_KINDS: ReadonlySet<string> = new Set(['edit', 'process', 'issue_transition'])
 

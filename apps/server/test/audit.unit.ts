@@ -355,8 +355,8 @@ test('에이전트가 사람 클릭 없이 내보내는 쓰기·명령·MCP 호�
     else if (!UNAUDITED.some((u) => u.re.test(line))) unknown.push(`${i + 1}: ${line.trim()}`)
   })
   assert.deepEqual(unknown, [], '기록부를 거치지 않는 바깥 행위가 있다 — 감싸거나 이유와 함께 목록에 더한다')
-  // 파일 쓰기 · allow 규칙 명령 · 확인 명령 · 자동 승인 MCP · 격리 트리 만들기 — 다섯이 기록부를 거친다
-  assert.equal(audited.length, 5, `기록부를 거치는 자리: ${audited.join(', ')}`)
+  // 파일 쓰기 · allow 규칙 명령 · 확인 명령 · 자동 승인 MCP · 격리 트리 만들기 · 권한 무시 모드의 프로세스 띄우기 — 여섯이 기록부를 거친다
+  assert.equal(audited.length, 6, `기록부를 거치는 자리: ${audited.join(', ')}`)
   const text = lines.join('\n')
   for (const name of ['autoEditApplied(', 'autoMcpCalled(', 'autoWorktreeCreated(']) assert.equal(text.split(name).length - 1, 1, name)
   // `-B` 는 같은 이름 브랜치를 리셋한다 — 기록 없이 나가는 길이 남지 않았는지 줄로 본다

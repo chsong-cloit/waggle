@@ -26,6 +26,9 @@ test('«건너뛰기» · «다시 계획» 한 것은 세지 않는다', () => 
   assert.equal(awaitsHuman(card('command', { declined: true })), false)
   assert.equal(awaitsHuman(card('mcp_call', { declined: true })), false)
   assert.equal(awaitsHuman(card('plan', { rejected: true })), false)
+  // 편집·프로세스에도 «건너뛰기» 가 있다 — 원하지 않는 제안이 영영 대기로 남지 않게
+  assert.equal(awaitsHuman(card('edit', { path: 'a.ts', declined: true })), false)
+  assert.equal(awaitsHuman(card('process', { command: 'npm run dev', declined: true })), false)
 })
 
 test('부르다 실패한 MCP 호출은 다시 누를 수 있다 — 대기로 센다', () => {
