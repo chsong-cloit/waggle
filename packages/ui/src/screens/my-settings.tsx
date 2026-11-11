@@ -277,7 +277,7 @@ export function MySettings() {
         <section className="mt-8 max-w-2xl">
           <SectionHeading>외부 도구 연결</SectionHeading>
           <p className="m-0 mt-2 text-body-sm text-ink-secondary">
-            Claude Code · Cursor 같은 도구에서 MCP 로 팀 문서를 읽고 씁니다. 승인은 Waggle 에서만 합니다.
+            Claude Code · Cursor 같은 도구에서 MCP 로 팀 문서를 읽고 씁니다. «읽고 쓰기» 토큰으로 붙이면 거기서 코딩하는 동안 이슈와 스프린트가 저절로 맞춰집니다.
           </p>
           <div className="mt-3">
             <AccessTokens />

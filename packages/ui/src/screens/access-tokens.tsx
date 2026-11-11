@@ -4,7 +4,7 @@ import { api, API_BASE, type ApiError } from '@/lib/api'
 import { CopyButton } from '@/components/primitives'
 
 /**
- * 외부 도구 연결 — Claude Code · Cursor 가 **MCP 로** 팀 문서를 읽고 쓰게 하는 개인 토큰.
+ * 외부 도구 연결 — Claude Code · Cursor 가 **MCP 로** 팀 문서를 읽고 쓰고, 코딩하는 동안 이슈·스프린트를 맞추게 하는 개인 토큰.
  *
  * 사람은 이미 쓰는 도구 안에서 팀 문서를 부르고 싶어 한다 — 그 도구들은 MCP 서버를
  * `주소 + Authorization 머리` 로 붙인다. 그래서 여기서 하는 일은 셋이다:

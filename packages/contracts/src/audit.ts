@@ -131,6 +131,14 @@ export const AUDIT_ACTION_TARGET = {
   'coding.worktree_applied': 'session', // 격리 트리의 변경을 사람의 트리로 옮기고 정리했다
   'coding.worktree_discarded': 'session',
 
+  // ── 바깥 도구가 이슈를 움직였다 (`mcp-host/work-mcp.service.ts`) — 개인 접근 토큰으로 붙은 Claude Code · Cursor.
+  //    행위자는 `ai`(토큰 주인), `detail.via: 'mcp'` · `detail.tokenId` 가 어느 토큰인지. 쓰기는 `work` 서비스의
+  //    트랜잭션이라 같이 묶지 못한다 — 쓰기 **전**에 적는다. 요청 원문·코멘트 본문은 싣지 않는다(길이·개수만).
+  'work.started': 'issue',           // 작업 시작(`start_work`) — 이슈를 세우거나 이어 «진행 중» 으로. `detail.created`
+  'work.dod_checked': 'issue',       // 완료 조건을 켰다 — `detail.turned`
+  'work.commented': 'issue',         // 코멘트를 남겼다
+  'work.moved': 'issue',             // 상태를 다음 단계로 옮겼다(`finish_work`)
+
   // ── 로컬 폴더 승인 (`code-session/code-session.service.ts`) — 경로·권한만
   'grant.created': 'grant',          // 승인 · 새 세션이 앞 세션의 승인을 물려받은 것도
   'grant.updated': 'grant',          // 읽기 ↔ 쓰기

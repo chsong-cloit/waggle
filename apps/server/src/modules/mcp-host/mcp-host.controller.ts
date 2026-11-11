@@ -6,13 +6,14 @@ import { Public } from '../auth/public.decorator.js'
 import { AccessTokenService, type TokenOwner } from '../auth/access-token.service.js'
 import { loadConfig } from '../../config.js'
 import { DocsMcpService } from './docs-mcp.service.js'
+import { WorkMcpService } from './work-mcp.service.js'
 import { originAllowed } from './origin.js'
 
 /**
  * `/api/mcp` — **바깥 도구가 Waggle 에 붙는 자리**(MCP, Streamable HTTP).
  *
  * Claude Code · Cursor 같은 도구가 개인 접근 토큰(`Authorization: Bearer wgl_pat_…`)으로 붙어
- * 팀 문서를 읽고 쓴다. 지금까지 Waggle 의 MCP 는 한 방향뿐이었다 — Waggle 의 AI 가 바깥 도구를
+ * 팀 문서를 읽고 쓰고, 코딩하는 동안 이슈·스프린트를 맞춘다. 지금까지 Waggle 의 MCP 는 한 방향뿐이었다 — Waggle 의 AI 가 바깥 도구를
  * 부르는 쪽. 이쪽은 반대 방향이다: 사람이 늘 쓰는 도구 안에서 팀 문서를 부른다.
  *
  * 왜 `@Public()` 인가: 전역 가드는 **로그인 세션 토큰**만 받는다. 여기는 그 대신 개인 접근
@@ -31,9 +32,16 @@ export class McpHostController implements OnModuleDestroy {
   constructor(
     private readonly tokens: AccessTokenService,
     private readonly docs: DocsMcpService,
+    private readonly work: WorkMcpService,
   ) {
     this.handler = createMcpHandler(
-      (ctx) => this.docs.build(ownerOf(ctx.authInfo?.extra)),
+      (ctx) => {
+        // 서버 하나에 두 묶음 — 팀 문서 도구에 일(이슈 · 스프린트) 도구를 이어 건다.
+        const owner = ownerOf(ctx.authInfo?.extra)
+        const server = this.docs.build(owner, this.work.instructions(owner))
+        this.work.register(server, owner)
+        return server
+      },
       {
         // 도구 결과는 한 번에 끝난다 — 흐름(SSE)으로 열 이유가 없다. 구독 흐름은 SDK 가 알아서 SSE 로 둔다.
         responseMode: 'json',
