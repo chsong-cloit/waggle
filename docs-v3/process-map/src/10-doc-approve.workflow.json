@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "10 문서 승인 처리 · 승인 시 요약(DocDigest)",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "main", "label": "승인 쓰기 순서", "focus": ["click", "guard", "snap", "sections", "update", "notify"], "note": "스냅샷 → 절 → 문서 갱신 → 알림이 트랜잭션 없이 이어진다." },
+      { "id": "digest", "label": "요약 색인", "focus": ["sections", "sched", "llmd", "stuck", "plain"], "note": "요약은 문서 갱신보다 먼저 예약되고, 실패해도 ready 로 보인다." },
+      { "id": "race", "label": "경합 · 중간 실패", "focus": ["snap", "race", "sections", "orphan"], "note": "상태 확인과 쓰기 사이 잠금이 없다." }
+    ]
+  },
+  "lanes": [
+    { "id": "human", "label": "팀장" },
+    { "id": "svc", "label": "DocService.approve" },
+    { "id": "digest", "label": "DocDigest (프로세스 안 비동기)" },
+    { "id": "exc", "label": "빈틈", "variant": "exception" }
+  ],
+  "mainPath": ["click", "guard", "snap", "sections", "update", "notify"],
+  "nodes": [
+    { "id": "click", "lane": "human", "col": 0, "type": "frontend", "label": "approve 클릭", "sublabel": "문서 화면 · 인박스", "width": 140 },
+    { "id": "guard", "lane": "svc", "col": 1, "type": "security", "label": "상태 · 역할 확인", "sublabel": "review · lead/admin", "tag": "자기 승인 허용", "width": 150 },
+    { "id": "snap", "lane": "svc", "col": 2, "type": "database", "label": "스냅샷 생성", "sublabel": "클릭 시점 body", "width": 140 },
+    { "id": "sections", "lane": "svc", "col": 3, "type": "database", "label": "절 N건 생성", "sublabel": "펜스 무시 분해", "width": 140 },
+    { "id": "update", "lane": "svc", "col": 4, "type": "backend", "label": "doc.update", "sublabel": "team · currentSnapshotId", "width": 160 },
+    { "id": "notify", "lane": "svc", "col": 5, "type": "messagebus", "label": "작성자 알림", "sublabel": "인박스 · SSE", "width": 130 },
+    { "id": "sched", "lane": "digest", "col": 4, "type": "messagebus", "label": "indexer.schedule", "sublabel": "void · 직렬 큐", "width": 150 },
+    { "id": "llmd", "lane": "digest", "col": 5, "type": "cloud", "label": "요약 callLlm", "sublabel": "승인자 키 · Run 없음", "width": 150 },
+    { "id": "race", "lane": "exc", "col": 2, "type": "security", "label": "동시 승인", "sublabel": "스냅샷 2개", "width": 130 },
+    { "id": "orphan", "lane": "exc", "col": 3, "type": "security", "label": "중간 실패", "sublabel": "고아 스냅샷", "width": 130 },
+    { "id": "stuck", "lane": "exc", "col": 4, "type": "security", "label": "pending 고착", "sublabel": "선점 뒤 프로세스 종료", "width": 160 },
+    { "id": "plain", "lane": "exc", "col": 5, "type": "security", "label": "plain 으로 ready", "sublabel": "모델 실패를 숨김", "width": 150 }
+  ],
+  "edges": [
+    { "id": "e-click-guard", "from": "click", "to": "guard", "variant": "emphasis", "role": "main" },
+    { "id": "e-guard-snap", "from": "guard", "to": "snap", "variant": "emphasis", "role": "main" },
+    { "id": "e-snap-sections", "from": "snap", "to": "sections", "variant": "emphasis", "role": "main" },
+    { "id": "e-sections-update", "from": "sections", "to": "update", "variant": "emphasis", "role": "main" },
+    { "id": "e-update-notify", "from": "update", "to": "notify", "variant": "emphasis", "role": "main" },
+    { "id": "e-sections-sched", "from": "sections", "to": "sched", "label": "update 보다 먼저", "variant": "dashed", "role": "async" },
+    { "id": "e-sched-llmd", "from": "sched", "to": "llmd", "variant": "dashed", "role": "async" },
+    { "id": "e-snap-race", "from": "snap", "to": "race", "label": "잠금 없음", "variant": "security", "role": "error" },
+    { "id": "e-sections-orphan", "from": "sections", "to": "orphan", "label": "트랜잭션 없음", "variant": "security", "role": "error" },
+    { "id": "e-sched-stuck", "from": "sched", "to": "stuck", "variant": "security", "role": "error" },
+    { "id": "e-llmd-plain", "from": "llmd", "to": "plain", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "본문 고정 안 됨", "items": ["승격 때 해시·버전을 저장하지 않음", "팀장이 본 diff 와 다른 본문이 승인될 수 있음"] },
+    { "dot": "amber", "title": "감사 · 정의", "items": ["승인·승격·삭제에 audit_event 없음", "최신 승인본 정의 두 벌: approvedAt vs currentSnapshotId"] },
+    { "dot": "violet", "title": "요약 재시도", "items": ["백필은 digestState null 만 — pending·failed 재시도 없음", "redigest 는 권한 검사 없이 호출자 키로"] }
+  ]
+}

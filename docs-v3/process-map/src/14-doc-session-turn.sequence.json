@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "14 문서 세션 한 턴",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [1080, 1000],
+    "views": [
+      { "id": "accept", "label": "접수", "focus": ["ui", "svc", "db"], "note": "턴·런을 만들고 곧바로 응답한 뒤 같은 api 프로세스에서 void 로 실행한다." },
+      { "id": "run", "label": "실행", "focus": ["svc", "sel", "llm", "db"], "note": "선별 → 1차 호출 → (펼치기면) 2차 호출 → 산출물·근거." },
+      { "id": "end", "label": "종료 · 취소", "focus": ["ui", "svc", "db", "sse"], "note": "취소는 DB 표시만 하고 실행은 계속되어 done 으로 덮는다." }
+    ]
+  },
+  "participants": [
+    { "id": "ui", "type": "frontend", "label": "문서 세션 화면", "sublabel": "doc-session.tsx" },
+    { "id": "svc", "type": "backend", "label": "DocSessionService", "sublabel": "createTurn · runTurn" },
+    { "id": "sel", "type": "backend", "label": "selectDocContext", "sublabel": "문서 · 이슈 · 첨부" },
+    { "id": "llm", "type": "cloud", "label": "LLM", "sublabel": "callLlm 비스트리밍" },
+    { "id": "db", "type": "database", "label": "PostgreSQL", "sublabel": "turn · run · artifact" },
+    { "id": "sse", "type": "messagebus", "label": "sse_outbox", "sublabel": "2초 폴링" }
+  ],
+  "segments": [
+    { "from": 160, "to": 320, "label": "접수 (요청 안)" },
+    { "from": 336, "to": 700, "label": "runTurn (void · api 프로세스)" },
+    { "from": 716, "to": 950, "label": "종료 · 취소" }
+  ],
+  "messages": [
+    { "from": "ui", "to": "svc", "y": 184, "label": "POST …/turns · 소유·닫힘 확인", "variant": "emphasis" },
+    { "from": "svc", "to": "db", "y": 228, "label": "/스킬 전개 · seq=count+1 · Run running", "variant": "emphasis" },
+    { "from": "svc", "to": "ui", "y": 276, "label": "turnId 즉시 응답", "variant": "return" },
+    { "from": "svc", "to": "db", "y": 360, "label": "앞 대화 6턴 (스킬 본문 없음)" },
+    { "from": "svc", "to": "sel", "y": 404, "label": "선별 요청 · 이슈 고정은 범위 미검증" },
+    { "from": "sel", "to": "svc", "y": 448, "label": "절 + 목록 + note 기록", "variant": "return" },
+    { "from": "svc", "to": "llm", "y": 496, "label": "1차 호출 (60초)", "variant": "emphasis" },
+    { "from": "llm", "to": "svc", "y": 540, "label": "답 · 첫 줄 펼치기: D1?", "variant": "return" },
+    { "from": "svc", "to": "llm", "y": 584, "label": "2차 호출 (펼친 원문)", "variant": "dashed" },
+    { "from": "svc", "to": "db", "y": 636, "label": "note + 근거 = 실은 절 전부" },
+    { "from": "ui", "to": "svc", "y": 740, "label": "취소 → failRun 표시만", "variant": "security" },
+    { "from": "svc", "to": "db", "y": 784, "label": "turn·run done 으로 덮어씀", "variant": "security" },
+    { "from": "svc", "to": "sse", "y": 828, "label": "finally emit('session')", "variant": "dashed" },
+    { "from": "sse", "to": "ui", "y": 872, "label": "프레임 → 화면 재조회", "variant": "dashed" }
+  ],
+  "activations": [
+    { "participant": "svc", "from": 178, "to": 284, "type": "backend" },
+    { "participant": "svc", "from": 354, "to": 836, "type": "backend" },
+    { "participant": "sel", "from": 398, "to": 456, "type": "backend" },
+    { "participant": "llm", "from": 490, "to": 592, "type": "cloud" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "취소 · 고아", "items": ["취소가 실행을 못 멈추고 끝에서 done 으로 덮음", "재시작 시 running 턴 정리 없음"] },
+    { "dot": "amber", "title": "A-9 · A-12", "items": ["적재가 3종 아님 · 개인 메모는 안 실음", "근거 = 실은 절 전부 → 근거 0 가드 절대 안 걸림"] },
+    { "dot": "violet", "title": "동시성", "items": ["seq=count+1 경합 → P2002 → 500", "lastVisionNote 싱글턴 필드를 턴끼리 공유"] }
+  ]
+}

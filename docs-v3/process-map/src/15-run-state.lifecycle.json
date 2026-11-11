@@ -1,0 +1,179 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "15 실행(Run · Turn) 상태 — 실제로 쓰는 값",
+    "quality_profile": "showcase",
+    "viewBox": [
+      980,
+      660
+    ],
+    "views": [
+      {
+        "id": "main",
+        "label": "쓰는 상태",
+        "focus": [
+          "created",
+          "running",
+          "done",
+          "failed"
+        ],
+        "note": "Run 은 running · done · failed 세 값만 쓴다."
+      },
+      {
+        "id": "cancel",
+        "label": "취소",
+        "focus": [
+          "running",
+          "cancel",
+          "done"
+        ],
+        "note": "취소는 failed + terminalReason 표시일 뿐, 실행이 끝나면 done 으로 덮인다."
+      },
+      {
+        "id": "unused",
+        "label": "스키마에만",
+        "focus": [
+          "unused"
+        ],
+        "note": "queued · awaiting · cancelled 는 어디서도 쓰지 않는다."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Run.state (주 경로)"
+    },
+    {
+      "id": "interrupt",
+      "label": "취소 · 미사용 값"
+    },
+    {
+      "id": "terminal",
+      "label": "실패 종료"
+    }
+  ],
+  "states": [
+    {
+      "id": "created",
+      "type": "start",
+      "label": "생성",
+      "sublabel": "createRun · 직접",
+      "lane": "main",
+      "col": 0,
+      "step": "01"
+    },
+    {
+      "id": "running",
+      "type": "active",
+      "label": "running",
+      "sublabel": "재시작 시 영구",
+      "tag": "재개 없음",
+      "lane": "main",
+      "col": 1,
+      "step": "02"
+    },
+    {
+      "id": "done",
+      "type": "success",
+      "label": "done",
+      "sublabel": "한도 멈춤도 done",
+      "lane": "main",
+      "col": 2,
+      "step": "03"
+    },
+    {
+      "id": "cancel",
+      "type": "waiting",
+      "label": "취소 표시",
+      "sublabel": "failed · cancelled",
+      "tag": "루프는 계속",
+      "lane": "interrupt",
+      "col": 1
+    },
+    {
+      "id": "unused",
+      "type": "neutral",
+      "label": "미사용 값",
+      "sublabel": "queued · awaiting",
+      "tag": "스키마에만",
+      "lane": "interrupt",
+      "col": 2
+    },
+    {
+      "id": "failed",
+      "type": "failure",
+      "label": "failed",
+      "sublabel": "terminalReason",
+      "lane": "terminal",
+      "col": 0
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t-start",
+      "from": "created",
+      "to": "running"
+    },
+    {
+      "id": "t-done",
+      "from": "running",
+      "to": "done",
+      "variant": "emphasis"
+    },
+    {
+      "id": "t-cancel",
+      "from": "running",
+      "to": "cancel",
+      "label": "사람 취소",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "t-overwrite",
+      "from": "cancel",
+      "to": "done",
+      "label": "덮어씀",
+      "variant": "security",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "t-fail",
+      "from": "running",
+      "to": "failed",
+      "label": "예외 · 60초",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "덮어쓰기 · 고아",
+      "items": [
+        "상태 전이가 where id 뿐 — cancelled 뒤 done 허용",
+        "재시작 후 running Run·Turn·Step 정리 없음"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "죽은 경로",
+      "items": [
+        "POST /runs/:id/answer 는 queued 단계 필요 → 도달 불가",
+        "Run.skillVersionId 아무도 안 씀"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "쓰이지 않는 모델",
+      "items": [
+        "Approval · RunAttempt · LlmUsage 사용 0회",
+        "run · agent 모듈은 빈 껍데기"
+      ]
+    }
+  ]
+}

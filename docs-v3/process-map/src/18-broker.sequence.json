@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "18 로컬 브로커 — 명령 한 건의 왕복",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [1080, 960],
+    "views": [
+      { "id": "connect", "label": "연결", "focus": ["app", "hub"], "note": "앱이 서버로 거는 HTTP 롱폴. 서버가 앱에 거는 연결은 없다." },
+      { "id": "roundtrip", "label": "명령 왕복", "focus": ["agent", "hub", "app", "lanes", "pc"], "note": "큐에서 빼는 순간 확인 없이 사라지고, 결과는 묶어서 회신한다." },
+      { "id": "fail", "label": "실패 · 시간 초과", "focus": ["agent", "hub", "app"], "note": "서버가 포기해도 큐에 남은 명령은 앱이 나중에 실행할 수 있다." }
+    ]
+  },
+  "participants": [
+    { "id": "agent", "type": "backend", "label": "AgentService", "sublabel": "루프 · 승인 라우트" },
+    { "id": "hub", "type": "messagebus", "label": "BrokerHub", "sublabel": "api 메모리 · userId 키" },
+    { "id": "app", "type": "frontend", "label": "broker-agent", "sublabel": "Electron main" },
+    { "id": "lanes", "type": "backend", "label": "실행 레인", "sublabel": "heavy 2 · light 8" },
+    { "id": "pc", "type": "external", "label": "사용자 PC", "sublabel": "파일 · 셸 · 브라우저" }
+  ],
+  "segments": [
+    { "from": 160, "to": 270, "label": "연결" },
+    { "from": 286, "to": 650, "label": "명령 왕복" },
+    { "from": 666, "to": 910, "label": "실패 · 시간 초과" }
+  ],
+  "messages": [
+    { "from": "app", "to": "hub", "y": 184, "label": "POST /broker/hello · 열린 폴더", "variant": "emphasis" },
+    { "from": "app", "to": "hub", "y": 228, "label": "POST /commands?wait=25000 롱폴" },
+    { "from": "agent", "to": "hub", "y": 310, "label": "hub.call(op) · 오프라인이면 동기 throw", "variant": "emphasis" },
+    { "from": "hub", "to": "app", "y": 354, "label": "큐 splice ≤50 (확인 없음)", "variant": "emphasis" },
+    { "from": "app", "to": "lanes", "y": 398, "label": "rootFor 폴더 확인 → 레인" },
+    { "from": "lanes", "to": "pc", "y": 442, "label": "safePath · exec 120초", "variant": "emphasis" },
+    { "from": "pc", "to": "lanes", "y": 486, "label": "출력 · 파일", "variant": "return" },
+    { "from": "lanes", "to": "app", "y": 530, "label": "ok / bad", "variant": "return" },
+    { "from": "app", "to": "hub", "y": 574, "label": "POST /results · 30ms 묶음", "variant": "emphasis" },
+    { "from": "hub", "to": "agent", "y": 618, "label": "settle → resolve", "variant": "return" },
+    { "from": "hub", "to": "agent", "y": 690, "label": "150초 초과 → 실패 (큐엔 남음)", "variant": "security" },
+    { "from": "hub", "to": "app", "y": 734, "label": "나중에 폴 → 이미 포기한 명령 실행", "variant": "security" },
+    { "from": "app", "to": "hub", "y": 778, "label": "모르는 op → 배치 전체 거부", "variant": "security" },
+    { "from": "app", "to": "hub", "y": 822, "label": "회신 4회 실패 → 버림 (부작용은 남음)", "variant": "security" },
+    { "from": "app", "to": "hub", "y": 866, "label": "401 → 폴 루프 영구 정지", "variant": "security" }
+  ],
+  "activations": [
+    { "participant": "hub", "from": 178, "to": 236, "type": "messagebus" },
+    { "participant": "hub", "from": 304, "to": 626, "type": "messagebus" },
+    { "participant": "app", "from": 348, "to": 582, "type": "frontend" },
+    { "participant": "lanes", "from": 392, "to": 538, "type": "backend" },
+    { "participant": "pc", "from": 436, "to": 494, "type": "external" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "전달 보장", "items": ["at-most-once — 앱이 못 받으면 150초 뒤 실패", "cancel op 없음 — 서버 포기 뒤 실행 가능"] },
+    { "dot": "amber", "title": "병목 · 경계", "items": ["heavy 2칸에 exec·search·훅·git 몰림", "승인 폴더 문자열을 main 이 검증 안 함"] },
+    { "dot": "violet", "title": "다중 · 재시작", "items": ["허브가 api 메모리 — 복제·worker 이전 불가", "같은 사용자 앱 두 대면 한 큐 경쟁 (추측)"] }
+  ]
+}

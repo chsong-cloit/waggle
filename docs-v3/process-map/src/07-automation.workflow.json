@@ -1,0 +1,53 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "07 자동화 — 트리거 → 조건 → 액션",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "run", "label": "발화에서 쓰기까지", "focus": ["events", "fire", "match", "condition", "action", "issue"], "note": "이벤트 두 종이 api 안에서 대기 없이 규칙을 돌린다." },
+      { "id": "setup", "label": "규칙 설정", "focus": ["rulecreate", "dryrun", "enable", "match"], "note": "저장 시 검증이 없고, 시험 실행은 실제 실행과 다른 코드다." },
+      { "id": "gaps", "label": "빈틈", "focus": ["loop", "unsupported", "exec"], "note": "루프 차단은 도달할 수 없고, 미지원 액션은 ok 로 기록된다." }
+    ]
+  },
+  "lanes": [
+    { "id": "setup", "label": "규칙 설정 (사람)" },
+    { "id": "fire", "label": "발화" },
+    { "id": "run", "label": "RuleRunner" },
+    { "id": "store", "label": "기록" },
+    { "id": "exc", "label": "빈틈", "variant": "exception" }
+  ],
+  "mainPath": ["events", "fire", "match", "condition", "action", "issue"],
+  "nodes": [
+    { "id": "rulecreate", "lane": "setup", "col": 0, "type": "frontend", "label": "규칙 저장", "sublabel": "검증 · 역할 검사 없음", "width": 150 },
+    { "id": "dryrun", "lane": "setup", "col": 1, "type": "frontend", "label": "dry-run", "sublabel": "trigger.filter 만 계산", "width": 150 },
+    { "id": "enable", "lane": "setup", "col": 2, "type": "frontend", "label": "enabled 켜기", "sublabel": "PATCH", "width": 140 },
+    { "id": "events", "lane": "fire", "col": 0, "type": "messagebus", "label": "이벤트 2종", "sublabel": "created · transitioned", "width": 150 },
+    { "id": "fire", "lane": "fire", "col": 1, "type": "messagebus", "label": "fire()", "sublabel": "void · 큐·재시도 없음", "width": 150 },
+    { "id": "match", "lane": "run", "col": 2, "type": "backend", "label": "kind 일치 규칙", "sublabel": "from/to 무시", "width": 140 },
+    { "id": "condition", "lane": "run", "col": 3, "type": "backend", "label": "조건 eq/ne", "sublabel": "이슈 재조회 후", "width": 140 },
+    { "id": "action", "lane": "run", "col": 4, "type": "backend", "label": "액션 실행", "sublabel": "set_field · comment", "tag": "사람 클릭 없음", "width": 150 },
+    { "id": "exec", "lane": "store", "col": 3, "type": "database", "label": "RuleExecution", "sublabel": "ok · failed · loop_blocked", "width": 160 },
+    { "id": "issue", "lane": "store", "col": 5, "type": "database", "label": "Issue · Activity", "sublabel": "AuditEvent 없음", "width": 150 },
+    { "id": "loop", "lane": "exc", "col": 2, "type": "security", "label": "루프 차단", "sublabel": "도달 불가 코드", "width": 140 },
+    { "id": "unsupported", "lane": "exc", "col": 4, "type": "security", "label": "미지원 액션", "sublabel": "ok + '건너뜀' 문자열", "width": 160 }
+  ],
+  "edges": [
+    { "id": "e-rule-dry", "from": "rulecreate", "to": "dryrun", "role": "branch" },
+    { "id": "e-dry-enable", "from": "dryrun", "to": "enable", "role": "branch" },
+    { "id": "e-enable-match", "from": "enable", "to": "match", "label": "enabled 규칙", "variant": "dashed", "role": "branch" },
+    { "id": "e-events-fire", "from": "events", "to": "fire", "variant": "emphasis", "role": "main" },
+    { "id": "e-fire-match", "from": "fire", "to": "match", "variant": "emphasis", "role": "main" },
+    { "id": "e-match-cond", "from": "match", "to": "condition", "variant": "emphasis", "role": "main" },
+    { "id": "e-cond-action", "from": "condition", "to": "action", "variant": "emphasis", "role": "main" },
+    { "id": "e-action-issue", "from": "action", "to": "issue", "label": "직접 update", "variant": "emphasis", "role": "main" },
+    { "id": "e-cond-exec", "from": "condition", "to": "exec", "label": "불일치도 ok", "variant": "dashed", "role": "branch" },
+    { "id": "e-match-loop", "from": "match", "to": "loop", "label": "inside 있으면", "variant": "security", "role": "error" },
+    { "id": "e-action-unsup", "from": "action", "to": "unsupported", "label": "그 외 kind", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "발화 범위", "items": ["issue.created 는 IssueService.create 한 곳만", "재시작하면 처리 중 이벤트 유실"] },
+    { "dot": "amber", "title": "값 검증 없음", "items": ["set_field: epicId·sprintId·priority 검증 없음", "액션 여럿 중 일부만 적용된 채 실패 가능"] },
+    { "dot": "violet", "title": "A-11 · A-7", "items": ["담당·에픽·스프린트를 사람 클릭 없이 씀", "스키마 주석은 AuditEvent 원본이라 하나 Activity 만"] }
+  ]
+}

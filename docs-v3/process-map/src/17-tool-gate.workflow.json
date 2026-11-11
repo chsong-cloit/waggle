@@ -1,0 +1,305 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "17 도구 호출 승인 게이트 — 코딩 세션",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "main",
+        "label": "자동 실행 경로",
+        "focus": [
+          "call",
+          "hook",
+          "decide",
+          "kind",
+          "auto",
+          "broker"
+        ],
+        "note": "훅 → decide → 도구별 분기 → 조건을 만족하면 사람 없이 브로커로."
+      },
+      {
+        "id": "human",
+        "label": "사람 승인 경로",
+        "focus": [
+          "decide",
+          "blocked",
+          "kind",
+          "propose",
+          "approve",
+          "broker"
+        ],
+        "note": "deny 는 막고, 나머지는 제안 카드 → 사람 클릭 → 브로커."
+      },
+      {
+        "id": "leaks",
+        "label": "새는 자리",
+        "focus": [
+          "call",
+          "mcp",
+          "decide",
+          "failopen",
+          "kind",
+          "askleak"
+        ],
+        "note": "MCP 는 판정을 건너뛰고, 일부 도구에서 ask 가 무효이며, 규칙 파일 읽기 실패는 규칙 없음이 된다."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "judge",
+      "label": "판정 (AgentService.runTool)"
+    },
+    {
+      "id": "run",
+      "label": "자동 실행"
+    },
+    {
+      "id": "prop",
+      "label": "막음 · 제안 · 사람"
+    },
+    {
+      "id": "exc",
+      "label": "새는 자리",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "call",
+    "hook",
+    "decide",
+    "kind",
+    "auto",
+    "broker"
+  ],
+  "nodes": [
+    {
+      "id": "call",
+      "lane": "judge",
+      "col": 0,
+      "type": "cloud",
+      "label": "tool_call",
+      "sublabel": "인자 깨지면 {}",
+      "width": 130
+    },
+    {
+      "id": "hook",
+      "lane": "judge",
+      "col": 1,
+      "type": "backend",
+      "label": "PreToolUse 훅",
+      "sublabel": "PC 에서 exec · 실패=통과",
+      "width": 170
+    },
+    {
+      "id": "decide",
+      "lane": "judge",
+      "col": 2,
+      "type": "security",
+      "label": "decide()",
+      "sublabel": "deny → 박힌 → ask → allow",
+      "width": 170
+    },
+    {
+      "id": "kind",
+      "lane": "judge",
+      "col": 3,
+      "type": "backend",
+      "label": "도구별 분기",
+      "sublabel": "edit · command · browser",
+      "width": 160
+    },
+    {
+      "id": "auto",
+      "lane": "run",
+      "col": 4,
+      "type": "backend",
+      "label": "즉시 실행",
+      "sublabel": "allow · autoApprove",
+      "width": 150
+    },
+    {
+      "id": "broker",
+      "lane": "run",
+      "col": 5,
+      "type": "messagebus",
+      "label": "브로커",
+      "sublabel": "write · exec · browser",
+      "width": 150
+    },
+    {
+      "id": "blocked",
+      "lane": "prop",
+      "col": 2,
+      "type": "security",
+      "label": "blocked",
+      "sublabel": "제안도 안 세움",
+      "width": 130
+    },
+    {
+      "id": "propose",
+      "lane": "prop",
+      "col": 3,
+      "type": "frontend",
+      "label": "제안 artifact",
+      "sublabel": "accepted false",
+      "width": 140
+    },
+    {
+      "id": "approve",
+      "lane": "prop",
+      "col": 4,
+      "type": "frontend",
+      "label": "사람 apply",
+      "sublabel": "소속·중복 검사 없음",
+      "width": 150
+    },
+    {
+      "id": "mcp",
+      "lane": "exc",
+      "col": 0,
+      "type": "security",
+      "label": "MCP 도구",
+      "sublabel": "훅 · decide 건너뜀",
+      "width": 150
+    },
+    {
+      "id": "failopen",
+      "lane": "exc",
+      "col": 1,
+      "type": "security",
+      "label": "규칙 읽기 실패",
+      "sublabel": "규칙 없음으로 진행",
+      "width": 150
+    },
+    {
+      "id": "askleak",
+      "lane": "exc",
+      "col": 4,
+      "type": "security",
+      "label": "ask 무효",
+      "sublabel": "Browser · run_verify",
+      "width": 150
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-call-hook",
+      "from": "call",
+      "to": "hook",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-hook-decide",
+      "from": "hook",
+      "to": "decide",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-decide-kind",
+      "from": "decide",
+      "to": "kind",
+      "label": "allow · ask",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-kind-auto",
+      "from": "kind",
+      "to": "auto",
+      "label": "!danger",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-auto-broker",
+      "from": "auto",
+      "to": "broker",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-decide-blocked",
+      "from": "decide",
+      "to": "blocked",
+      "label": "deny",
+      "variant": "security",
+      "role": "branch"
+    },
+    {
+      "id": "e-kind-propose",
+      "from": "kind",
+      "to": "propose",
+      "label": "그 외",
+      "role": "branch"
+    },
+    {
+      "id": "e-propose-approve",
+      "from": "propose",
+      "to": "approve",
+      "role": "branch"
+    },
+    {
+      "id": "e-approve-broker",
+      "from": "approve",
+      "to": "broker",
+      "label": "클릭 시 실행",
+      "role": "branch",
+      "fromSide": "right",
+      "toSide": "bottom"
+    },
+    {
+      "id": "e-call-mcp",
+      "from": "call",
+      "to": "mcp",
+      "label": "mcp_ 이름",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-hook-failopen",
+      "from": "hook",
+      "to": "failopen",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-kind-askleak",
+      "from": "kind",
+      "to": "askleak",
+      "variant": "security",
+      "role": "error",
+      "fromSide": "right",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "규칙 우회",
+      "items": [
+        "Read 규칙 주어는 args.path 뿐 — paths·queries·probe 우회",
+        "경로 정규화 없음 — src/../.git 이 박힌 보호 경로를 피함"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "승인 없이 도는 것",
+      "items": [
+        "run_verify 화이트리스트가 find -delete · eslint --fix 통과",
+        "팀 훅 명령 · 세션 종료 progress.md 쓰기"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "기록 · 모드",
+      "items": [
+        "파일 쓰기 · 명령 · 계획 승인에 audit_event 없음",
+        "계획 모드는 도구 목록 필터일 뿐"
+      ]
+    }
+  ]
+}

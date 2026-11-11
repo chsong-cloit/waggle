@@ -1,0 +1,268 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "02 로그인 · 매 요청 인증 · 권한 판정",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1080,
+      960
+    ],
+    "views": [
+      {
+        "id": "login",
+        "label": "로그인",
+        "focus": [
+          "ui",
+          "authctl",
+          "authsvc",
+          "db"
+        ],
+        "note": "계정 조회 → 비활성 판정 → bcrypt → 세션 행 생성. 비활성 판정이 비밀번호 확인보다 먼저다."
+      },
+      {
+        "id": "guard",
+        "label": "매 요청 가드",
+        "focus": [
+          "ui",
+          "guard",
+          "db",
+          "domain"
+        ],
+        "note": "역할은 매 요청 DB 에서 새로 읽지만, 역할을 강제하는 라우트는 일부뿐이다."
+      },
+      {
+        "id": "logout",
+        "label": "종료·만료",
+        "focus": [
+          "ui",
+          "authctl",
+          "db"
+        ],
+        "note": "로그아웃·비밀번호 변경만 행을 지운다. 만료 행 정리는 없다."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "ui",
+      "type": "frontend",
+      "label": "화면 (UI)",
+      "sublabel": "auth.ts · api.ts"
+    },
+    {
+      "id": "authctl",
+      "type": "backend",
+      "label": "AuthController",
+      "sublabel": "@Public 라우트"
+    },
+    {
+      "id": "authsvc",
+      "type": "backend",
+      "label": "AuthService",
+      "sublabel": "bcrypt · 토큰"
+    },
+    {
+      "id": "guard",
+      "type": "security",
+      "label": "AuthGuard",
+      "sublabel": "APP_GUARD 전역"
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "app_user · auth_session"
+    },
+    {
+      "id": "domain",
+      "type": "backend",
+      "label": "도메인 컨트롤러",
+      "sublabel": "work · knowledge …"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 432,
+      "label": "로그인"
+    },
+    {
+      "from": 448,
+      "to": 700,
+      "label": "매 요청"
+    },
+    {
+      "from": 716,
+      "to": 860,
+      "label": "종료·만료"
+    }
+  ],
+  "messages": [
+    {
+      "from": "ui",
+      "to": "authctl",
+      "y": 184,
+      "label": "POST /api/auth/login",
+      "variant": "emphasis"
+    },
+    {
+      "from": "authctl",
+      "to": "authsvc",
+      "y": 224,
+      "label": "ZodPipe → login()",
+      "variant": "emphasis"
+    },
+    {
+      "from": "authsvc",
+      "to": "db",
+      "y": 264,
+      "label": "user.findUnique(loginId)"
+    },
+    {
+      "from": "authsvc",
+      "to": "ui",
+      "y": 304,
+      "label": "403 account_disabled (비번 확인 전)",
+      "variant": "security"
+    },
+    {
+      "from": "authsvc",
+      "to": "db",
+      "y": 344,
+      "label": "bcrypt 통과 → auth_session.create(+72h)",
+      "variant": "emphasis"
+    },
+    {
+      "from": "authsvc",
+      "to": "ui",
+      "y": 392,
+      "label": "평문 토큰 1회 → sessionStorage",
+      "variant": "return"
+    },
+    {
+      "from": "ui",
+      "to": "guard",
+      "y": 472,
+      "label": "Authorization: Bearer",
+      "variant": "emphasis"
+    },
+    {
+      "from": "guard",
+      "to": "db",
+      "y": 512,
+      "label": "sha256 해시 조회 + user include"
+    },
+    {
+      "from": "guard",
+      "to": "ui",
+      "y": 556,
+      "label": "401 session_expired (화면 전역 처리 없음)",
+      "variant": "security"
+    },
+    {
+      "from": "guard",
+      "to": "domain",
+      "y": 600,
+      "label": "req.user · req.userId 주입",
+      "variant": "emphasis"
+    },
+    {
+      "from": "domain",
+      "to": "ui",
+      "y": 652,
+      "label": "역할 검사는 일부 라우트만",
+      "variant": "dashed"
+    },
+    {
+      "from": "ui",
+      "to": "authctl",
+      "y": 740,
+      "label": "POST /api/auth/logout"
+    },
+    {
+      "from": "authctl",
+      "to": "db",
+      "y": 780,
+      "label": "auth_session.deleteMany(tokenHash)"
+    },
+    {
+      "from": "db",
+      "to": "ui",
+      "y": 828,
+      "label": "만료 행은 지워지지 않고 쌓임",
+      "variant": "return"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "authctl",
+      "from": 178,
+      "to": 232,
+      "type": "backend"
+    },
+    {
+      "participant": "authsvc",
+      "from": 218,
+      "to": 400,
+      "type": "backend"
+    },
+    {
+      "participant": "db",
+      "from": 258,
+      "to": 352,
+      "type": "database"
+    },
+    {
+      "participant": "guard",
+      "from": 466,
+      "to": 608,
+      "type": "security"
+    },
+    {
+      "participant": "db",
+      "from": 506,
+      "to": 520,
+      "type": "database"
+    },
+    {
+      "participant": "domain",
+      "from": 594,
+      "to": 660,
+      "type": "backend"
+    },
+    {
+      "participant": "authctl",
+      "from": 734,
+      "to": 788,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "서버가 역할을 강제하는 곳",
+      "items": [
+        "계정 관리 admin · 문서 승인 lead/admin",
+        "스킬 배포 admin · 프로젝트 MCP · 전이 role 조건"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "강제가 없는 곳",
+      "items": [
+        "워크플로·상태·권한 스킴 PUT, 스프린트 시작/종료",
+        "PermissionScheme 은 /me 표시용 투영뿐"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "빠진 장치",
+      "items": [
+        "로그인 시도 제한·잠금 없음",
+        "프로젝트 멤버십 개념 없음 — 첫 프로젝트가 현재"
+      ]
+    }
+  ]
+}

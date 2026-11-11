@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "12 통합 검색",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "main", "label": "검색 한 번", "focus": ["req", "keycheck", "types", "query", "hist", "resp"], "note": "키 판정 → 대상 결정 → 4종 조회 → 이력 저장 → 응답." },
+      { "id": "scope", "label": "권한 범위", "focus": ["query", "epics", "docs", "skills"], "note": "범위 필터는 문서와 스킬에만 있다." },
+      { "id": "fail", "label": "실패 경로", "focus": ["req", "noq", "hist", "histfail"], "note": "입력 검증이 없고, 이력 쓰기 실패가 검색 전체를 실패시킨다." }
+    ]
+  },
+  "lanes": [
+    { "id": "human", "label": "요청 · 응답" },
+    { "id": "svc", "label": "SearchService" },
+    { "id": "tgt", "label": "대상별 조회 (각 20건)" },
+    { "id": "exc", "label": "빈틈", "variant": "exception" }
+  ],
+  "mainPath": ["req", "keycheck", "types", "query", "hist", "resp"],
+  "nodes": [
+    { "id": "req", "lane": "human", "col": 0, "type": "frontend", "label": "GET /api/search", "sublabel": "q · types · cursor", "width": 150 },
+    { "id": "redirect", "lane": "human", "col": 2, "type": "frontend", "label": "redirect 즉시", "sublabel": "이력 저장 안 함", "width": 140 },
+    { "id": "resp", "lane": "human", "col": 5, "type": "frontend", "label": "groups 응답", "sublabel": "nextCursor 항상 null", "width": 150 },
+    { "id": "keycheck", "lane": "svc", "col": 1, "type": "backend", "label": "이슈 키 판정", "sublabel": "^[A-Z]+-\\d+$", "width": 140 },
+    { "id": "types", "lane": "svc", "col": 2, "type": "backend", "label": "대상 결정", "sublabel": "쉼표 분리 · 검증 없음", "width": 150 },
+    { "id": "query", "lane": "svc", "col": 3, "type": "backend", "label": "4종 조회", "sublabel": "contains · 대소문자 무시", "width": 150 },
+    { "id": "hist", "lane": "svc", "col": 4, "type": "database", "label": "searchHistory", "sublabel": "중복 저장", "width": 140 },
+    { "id": "epics", "lane": "tgt", "col": 2, "type": "security", "label": "에픽 · 이슈", "sublabel": "범위 필터 · 정렬 없음", "width": 160 },
+    { "id": "docs", "lane": "tgt", "col": 3, "type": "database", "label": "searchDocs", "sublabel": "visibleDocWhere", "width": 150 },
+    { "id": "skills", "lane": "tgt", "col": 4, "type": "database", "label": "스킬", "sublabel": "published 또는 내 것", "width": 150 },
+    { "id": "noq", "lane": "exc", "col": 0, "type": "security", "label": "q 없음 → 500", "sublabel": "q='' 이면 전부 매치", "width": 150 },
+    { "id": "histfail", "lane": "exc", "col": 5, "type": "security", "label": "이력 실패", "sublabel": "검색 전체 실패", "width": 140 }
+  ],
+  "edges": [
+    { "id": "e-req-key", "from": "req", "to": "keycheck", "variant": "emphasis", "role": "main" },
+    { "id": "e-key-types", "from": "keycheck", "to": "types", "variant": "emphasis", "role": "main" },
+    { "id": "e-types-query", "from": "types", "to": "query", "variant": "emphasis", "role": "main" },
+    { "id": "e-query-hist", "from": "query", "to": "hist", "variant": "emphasis", "role": "main" },
+    { "id": "e-hist-resp", "from": "hist", "to": "resp", "variant": "emphasis", "role": "main" },
+    { "id": "e-key-redirect", "from": "keycheck", "to": "redirect", "label": "키 일치", "role": "branch" },
+    { "id": "e-query-epics", "from": "query", "to": "epics", "role": "branch" },
+    { "id": "e-query-docs", "from": "query", "to": "docs", "role": "branch" },
+    { "id": "e-query-skills", "from": "query", "to": "skills", "role": "branch" },
+    { "id": "e-req-noq", "from": "req", "to": "noq", "variant": "security", "role": "error" },
+    { "id": "e-hist-fail", "from": "hist", "to": "histfail", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "범위 필터", "items": ["에픽·이슈 검색에 권한 범위 필터 없음", "AGENTS.md 「권한 범위 필터 서버 강제」와 다름"] },
+    { "dot": "amber", "title": "순위 · 페이지", "items": ["문서만 updatedAt desc, 나머지는 정렬 없음", "cursor 를 받고 무시"] },
+    { "dot": "violet", "title": "문서 색인 한계", "items": ["스냅샷 500건 선취가 옛 판으로 소비될 수 있음", "같은 searchDocs 를 MCP · 코딩 세션도 씀"] }
+  ]
+}

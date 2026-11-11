@@ -1,0 +1,358 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "01 시스템 구성 — 실제로 무엇이 어디서 도는가",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "clients",
+        "label": "클라이언트 → api",
+        "focus": [
+          "web",
+          "electron",
+          "broker",
+          "extai",
+          "api"
+        ],
+        "note": "화면·데스크톱·브로커·바깥 AI 도구가 모두 api 한 프로세스로 들어온다."
+      },
+      {
+        "id": "ai-exec",
+        "label": "AI 실행 경로",
+        "focus": [
+          "api",
+          "llm",
+          "sandbox",
+          "mcpext"
+        ],
+        "note": "LLM·격리 실행·MCP 호출이 전부 api 프로세스에서 나간다."
+      },
+      {
+        "id": "state",
+        "label": "상태 저장",
+        "focus": [
+          "api",
+          "postgres",
+          "files",
+          "worker"
+        ],
+        "note": "worker 는 같은 DB 에 붙지만 부팅 훅 말고는 일하지 않는다."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "웹 SPA",
+      "sublabel": "React · Vite 프록시",
+      "tag": "운영 서빙 없음",
+      "pos": [
+        40,
+        100
+      ],
+      "size": [
+        170,
+        68
+      ]
+    },
+    {
+      "id": "electron",
+      "type": "frontend",
+      "label": "Electron 셸",
+      "sublabel": "waggle-app://desktop",
+      "pos": [
+        40,
+        290
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "broker",
+      "type": "backend",
+      "label": "로컬 브로커",
+      "sublabel": "파일·명령·브라우저·stdio",
+      "pos": [
+        40,
+        480
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "extai",
+      "type": "external",
+      "label": "바깥 AI 도구",
+      "sublabel": "Claude Code · Cursor",
+      "pos": [
+        420,
+        100
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "api :3000",
+      "sublabel": "Fastify · AppModule 전체",
+      "tag": "모든 AI 실행",
+      "pos": [
+        420,
+        280
+      ],
+      "size": [
+        180,
+        84
+      ]
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "migrate 1회 · 앱 롤",
+      "pos": [
+        320,
+        500
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "files",
+      "type": "database",
+      "label": "attachments 볼륨",
+      "sublabel": "첨부 원본 파일",
+      "pos": [
+        540,
+        500
+      ],
+      "size": [
+        150,
+        64
+      ]
+    },
+    {
+      "id": "worker",
+      "type": "backend",
+      "label": "worker",
+      "sublabel": "60초 setInterval 대기",
+      "tag": "잡 0개",
+      "pos": [
+        320,
+        680
+      ],
+      "size": [
+        160,
+        68
+      ]
+    },
+    {
+      "id": "llm",
+      "type": "cloud",
+      "label": "vLLM / llm-stub",
+      "sublabel": "LLM_BASE_URL",
+      "pos": [
+        820,
+        100
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "sandbox",
+      "type": "security",
+      "label": "sandbox :8100",
+      "sublabel": "read_only · cap_drop",
+      "pos": [
+        820,
+        290
+      ],
+      "size": [
+        170,
+        64
+      ]
+    },
+    {
+      "id": "mcpext",
+      "type": "external",
+      "label": "바깥 MCP 서버",
+      "sublabel": "http 등록분",
+      "pos": [
+        820,
+        480
+      ],
+      "size": [
+        170,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "사용자 PC",
+      "wraps": [
+        "web",
+        "electron",
+        "broker"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "compose 단일 호스트",
+      "wraps": [
+        "api",
+        "postgres",
+        "files",
+        "worker"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "sandbox-net (internal)",
+      "wraps": [
+        "sandbox"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "web-api",
+      "from": "web",
+      "to": "api",
+      "label": "REST · fetch SSE",
+      "variant": "emphasis",
+      "labelSegment": 0
+    },
+    {
+      "id": "electron-api",
+      "from": "electron",
+      "to": "api",
+      "label": "REST · SSE",
+      "variant": "emphasis",
+      "labelAt": [
+        262,
+        322
+      ]
+    },
+    {
+      "id": "electron-broker",
+      "from": "electron",
+      "to": "broker",
+      "label": "IPC",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        125,
+        417
+      ]
+    },
+    {
+      "id": "broker-api",
+      "from": "broker",
+      "to": "api",
+      "label": "롱폴 25s",
+      "variant": "dashed"
+    },
+    {
+      "id": "extai-api",
+      "from": "extai",
+      "to": "api",
+      "label": "/api/mcp · PAT",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [
+        510,
+        222
+      ]
+    },
+    {
+      "id": "api-postgres",
+      "from": "api",
+      "to": "postgres",
+      "label": "Prisma",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "api-files",
+      "from": "api",
+      "to": "files",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "worker-postgres",
+      "from": "worker",
+      "to": "postgres",
+      "label": "부팅 훅만",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "api-llm",
+      "from": "api",
+      "to": "llm",
+      "label": "chat/completions",
+      "variant": "emphasis"
+    },
+    {
+      "id": "api-sandbox",
+      "from": "api",
+      "to": "sandbox",
+      "label": "/execute",
+      "variant": "security",
+      "labelAt": [
+        766,
+        322
+      ]
+    },
+    {
+      "id": "api-mcp",
+      "from": "api",
+      "to": "mcpext",
+      "label": "http MCP"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "amber",
+      "title": "실행 위치",
+      "items": [
+        "LLM 호출 대부분이 api 안 void runTurn",
+        "worker 는 잡 없이 대기 · pg-boss import 0건"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "메모리 상태",
+      "items": [
+        "BrokerHub 큐가 api 메모리 — 재시작 시 소실",
+        "빈 모듈 8개: run·safety·agent·jobs 외"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "설정 어긋남",
+      "items": [
+        ".env.example SANDBOX_URL :8080 ≠ 실제 :8100",
+        "SESSION_SECRET 교체 시 저장된 키 복호화 불가"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,217 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "09 팀 문서 생명주기 — 상태와 전이 권한",
+    "quality_profile": "showcase",
+    "viewBox": [
+      980,
+      660
+    ],
+    "views": [
+      {
+        "id": "approve",
+        "label": "승인 경로",
+        "focus": [
+          "newdoc",
+          "personal",
+          "review",
+          "team"
+        ],
+        "note": "작성자 promote → lead/admin approve. 자기 문서 자기 승인도 막지 않는다."
+      },
+      {
+        "id": "revise",
+        "label": "개정 경로",
+        "focus": [
+          "team",
+          "revised",
+          "review"
+        ],
+        "note": "팀 문서는 누구나 PATCH 로 수정본을 만들 수 있고, 수정본 버리기는 권한 검사가 없다."
+      },
+      {
+        "id": "exit",
+        "label": "삭제",
+        "focus": [
+          "personal",
+          "team",
+          "deleted"
+        ],
+        "note": "삭제는 물리 삭제이고 승인 스냅샷·절까지 지운다."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Doc.state (문자열 · CHECK 없음)"
+    },
+    {
+      "id": "revision",
+      "label": "수정본 (보조 축)"
+    },
+    {
+      "id": "terminal",
+      "label": "종료"
+    }
+  ],
+  "states": [
+    {
+      "id": "newdoc",
+      "type": "start",
+      "label": "새 문서",
+      "sublabel": "웹 · MCP",
+      "lane": "main",
+      "col": 0,
+      "step": "01"
+    },
+    {
+      "id": "personal",
+      "type": "active",
+      "label": "personal",
+      "sublabel": "작성자만 조회",
+      "tag": "promote: 작성자",
+      "lane": "main",
+      "col": 1,
+      "step": "02"
+    },
+    {
+      "id": "review",
+      "type": "waiting",
+      "label": "review",
+      "sublabel": "본문 수정 계속",
+      "tag": "approve: 팀장",
+      "lane": "main",
+      "col": 2,
+      "step": "03"
+    },
+    {
+      "id": "team",
+      "type": "success",
+      "label": "team",
+      "sublabel": "승인 스냅샷",
+      "tag": "PATCH: 누구나",
+      "lane": "main",
+      "col": 3,
+      "step": "04"
+    },
+    {
+      "id": "revised",
+      "type": "decision",
+      "label": "team + 수정본",
+      "sublabel": "body ≠ 승인본",
+      "lane": "revision",
+      "col": 0,
+      "tag": "버리기: 검사 없음"
+    },
+    {
+      "id": "deleted",
+      "type": "failure",
+      "label": "물리 삭제",
+      "sublabel": "어느 상태든 작성자",
+      "tag": "근거 gone",
+      "lane": "terminal",
+      "col": 2
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t-create",
+      "from": "newdoc",
+      "to": "personal"
+    },
+    {
+      "id": "t-promote",
+      "from": "personal",
+      "to": "review",
+      "variant": "emphasis"
+    },
+    {
+      "id": "t-approve",
+      "from": "review",
+      "to": "team",
+      "variant": "emphasis"
+    },
+    {
+      "id": "t-reject",
+      "from": "review",
+      "to": "personal",
+      "label": "reject",
+      "variant": "security",
+      "fromSide": "top",
+      "toSide": "top",
+      "route": "top-channel"
+    },
+    {
+      "id": "t-patch",
+      "from": "team",
+      "to": "revised",
+      "label": "PATCH",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "right",
+      "labelAt": [
+        602,
+        240
+      ]
+    },
+    {
+      "id": "t-discard",
+      "from": "revised",
+      "to": "team",
+      "label": "버리기",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "bottom",
+      "labelAt": [
+        512,
+        240
+      ]
+    },
+    {
+      "id": "t-repromote",
+      "from": "revised",
+      "to": "review",
+      "label": "promote",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "route": "straight"
+    },
+    {
+      "id": "t-del",
+      "from": "team",
+      "to": "deleted",
+      "label": "DELETE",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "top"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "권한 빈틈",
+      "items": [
+        "review·team 은 작성자가 아니어도 PATCH",
+        "자기 문서 자기 승인 차단 없음"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "막다른 길",
+      "items": [
+        "review 철회 경로 없음",
+        "promote 뒤 알림 실패 → review 고착 · 재시도 422"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "빠진 것",
+      "items": [
+        "보관(archived) 상태 없음 · UI 삭제 호출처 없음",
+        "개정본 반려는 team + 수정본으로 복귀"
+      ]
+    }
+  ]
+}

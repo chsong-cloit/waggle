@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "22 MCP host — 바깥 AI 도구가 Waggle 을 부를 때",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1080,
+      960
+    ],
+    "views": [
+      {
+        "id": "auth",
+        "label": "토큰 판정",
+        "focus": [
+          "ext",
+          "ctl",
+          "tok"
+        ],
+        "note": "전역 가드를 @Public 으로 비키고 컨트롤러가 직접 판정한다."
+      },
+      {
+        "id": "tools",
+        "label": "도구 6종",
+        "focus": [
+          "ctl",
+          "sdk",
+          "doc",
+          "db"
+        ],
+        "note": "모든 도구가 토큰 주인 id 로 DocService 를 부르고, 쓰기는 감사 기록을 남긴다."
+      },
+      {
+        "id": "risk",
+        "label": "쓰기 위험",
+        "focus": [
+          "ext",
+          "sdk",
+          "doc",
+          "db"
+        ],
+        "note": "감사가 쓰기 뒤라 실패 시 재시도가 중복을 만들고, 남의 문서 본문도 바꿀 수 있다."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "ext",
+      "type": "external",
+      "label": "바깥 AI 도구",
+      "sublabel": "Claude Code · Cursor"
+    },
+    {
+      "id": "ctl",
+      "type": "security",
+      "label": "McpHostController",
+      "sublabel": "@Public · 직접 판정"
+    },
+    {
+      "id": "tok",
+      "type": "security",
+      "label": "AccessToken",
+      "sublabel": "sha256 해시만"
+    },
+    {
+      "id": "sdk",
+      "type": "backend",
+      "label": "createMcpHandler",
+      "sublabel": "요청마다 McpServer"
+    },
+    {
+      "id": "doc",
+      "type": "backend",
+      "label": "DocService",
+      "sublabel": "토큰 주인 id"
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "audit_event",
+      "sublabel": "actorKind ai"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 410,
+      "label": "요청 · 토큰 판정"
+    },
+    {
+      "from": 426,
+      "to": 690,
+      "label": "도구 호출"
+    },
+    {
+      "from": 706,
+      "to": 880,
+      "label": "쓰기 위험"
+    }
+  ],
+  "messages": [
+    {
+      "from": "ext",
+      "to": "ctl",
+      "y": 184,
+      "label": "POST /api/mcp · Bearer wgl_pat_",
+      "variant": "emphasis"
+    },
+    {
+      "from": "ctl",
+      "to": "tok",
+      "y": 228,
+      "label": "Origin(hostname) → verify",
+      "variant": "emphasis"
+    },
+    {
+      "from": "tok",
+      "to": "ctl",
+      "y": 272,
+      "label": "owner · scope (revoked · active 확인)",
+      "variant": "return"
+    },
+    {
+      "from": "ctl",
+      "to": "ext",
+      "y": 316,
+      "label": "실패 → 401 · 만료 없음 · 횟수 제한 없음",
+      "variant": "security"
+    },
+    {
+      "from": "ctl",
+      "to": "sdk",
+      "y": 364,
+      "label": "웹 Request 변환 · read 면 쓰기 도구 빠짐",
+      "variant": "emphasis"
+    },
+    {
+      "from": "sdk",
+      "to": "doc",
+      "y": 450,
+      "label": "list · search · read"
+    },
+    {
+      "from": "doc",
+      "to": "sdk",
+      "y": 494,
+      "label": "본문 + 승인본/수정본 머리말",
+      "variant": "return"
+    },
+    {
+      "from": "sdk",
+      "to": "doc",
+      "y": 538,
+      "label": "create · update · request_review",
+      "variant": "emphasis"
+    },
+    {
+      "from": "sdk",
+      "to": "db",
+      "y": 582,
+      "label": "쓰기 뒤 audit (트랜잭션 아님)",
+      "variant": "dashed"
+    },
+    {
+      "from": "sdk",
+      "to": "ext",
+      "y": 630,
+      "label": "결과 · 오류는 isError",
+      "variant": "return"
+    },
+    {
+      "from": "ext",
+      "to": "sdk",
+      "y": 730,
+      "label": "audit 실패 isError → 재시도 → 문서 중복",
+      "variant": "security"
+    },
+    {
+      "from": "sdk",
+      "to": "doc",
+      "y": 776,
+      "label": "update_doc · 남의 team/review 본문 교체",
+      "variant": "security"
+    },
+    {
+      "from": "doc",
+      "to": "db",
+      "y": 822,
+      "label": "승인은 클릭 시점 본문 — 바뀐 글이 승인됨",
+      "variant": "security"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "ctl",
+      "from": 178,
+      "to": 372,
+      "type": "security"
+    },
+    {
+      "participant": "tok",
+      "from": 222,
+      "to": 280,
+      "type": "security"
+    },
+    {
+      "participant": "sdk",
+      "from": 358,
+      "to": 638,
+      "type": "backend"
+    },
+    {
+      "participant": "doc",
+      "from": 444,
+      "to": 546,
+      "type": "backend"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "지켜지는 약속",
+      "items": [
+        "해시만 저장 · 끊어도 행 유지 · 승인 도구 없음",
+        "read 토큰엔 쓰기 도구가 목록에서 빠짐"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "범위 규칙 세 벌",
+      "items": [
+        "list · mine · visibleDocWhere 가 각자 식",
+        "상태가 늘면 서로 어긋남"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "기록 · 제한",
+      "items": [
+        "읽기 도구는 감사 없음 — lastUsedAt 뿐",
+        "create_doc content 길이 제한 없음"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "08 에픽 AI · 이슈 AI — 제안에서 사람 확정까지",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "main", "label": "제안 → 확정", "focus": ["req", "ctx", "llm", "gate", "art", "pick"], "note": "HTTP 요청 안에서 동기로 LLM 을 부르고, 인용이 있는 후보만 산출물로 남긴다." },
+      { "id": "fail", "label": "조용한 실패", "focus": ["ctx", "nogrounds", "llm", "swallow"], "note": "근거 0 · LLM 실패가 기록 없이 또는 done 으로 끝나는 자리." },
+      { "id": "after", "label": "확정 이후", "focus": ["pick", "bulk", "art", "runs"], "note": "일괄 생성은 IssueService 를 우회하고, 실행 기록은 누구나 읽는다." }
+    ]
+  },
+  "lanes": [
+    { "id": "human", "label": "사람 (화면)" },
+    { "id": "svc", "label": "EpicAi · IssueAi" },
+    { "id": "llm", "label": "LLM · 실행 기록" },
+    { "id": "exc", "label": "빈틈", "variant": "exception" }
+  ],
+  "mainPath": ["req", "ctx", "llm", "gate", "art", "pick"],
+  "nodes": [
+    { "id": "req", "lane": "human", "col": 0, "type": "frontend", "label": "POST …/split · draft", "sublabel": "에픽 · 이슈 · 스프린트", "width": 160 },
+    { "id": "ctx", "lane": "svc", "col": 1, "type": "backend", "label": "연결 확인 · 맥락", "sublabel": "/models 3초 · buildSections", "width": 170 },
+    { "id": "llm", "lane": "llm", "col": 2, "type": "cloud", "label": "callLlm", "sublabel": "요청 안 동기 1회", "width": 140 },
+    { "id": "gate", "lane": "svc", "col": 3, "type": "security", "label": "인용 게이트", "sublabel": "resolveCites · echo 거름", "width": 160 },
+    { "id": "art", "lane": "llm", "col": 4, "type": "database", "label": "Artifact + Provenance", "sublabel": "한 트랜잭션 · 근거 ≥1", "width": 170 },
+    { "id": "pick", "lane": "human", "col": 5, "type": "frontend", "label": "사람이 골라 넣기", "sublabel": "PATCH · bulk · accept", "width": 160 },
+    { "id": "bulk", "lane": "svc", "col": 5, "type": "backend", "label": "bulkCreate", "sublabel": "IssueService 우회", "tag": "Activity·fire 없음", "width": 160 },
+    { "id": "nogrounds", "lane": "exc", "col": 1, "type": "security", "label": "근거 절 0", "sublabel": "선별 기록 없이 반환", "width": 160 },
+    { "id": "swallow", "lane": "exc", "col": 2, "type": "security", "label": "실패 → 빈 후보", "sublabel": "Run 은 done", "width": 150 },
+    { "id": "runs", "lane": "exc", "col": 4, "type": "security", "label": "GET /runs/:id", "sublabel": "소유자 검사 없음", "width": 150 }
+  ],
+  "edges": [
+    { "id": "e-req-ctx", "from": "req", "to": "ctx", "variant": "emphasis", "role": "main" },
+    { "id": "e-ctx-llm", "from": "ctx", "to": "llm", "variant": "emphasis", "role": "main" },
+    { "id": "e-llm-gate", "from": "llm", "to": "gate", "variant": "emphasis", "role": "main" },
+    { "id": "e-gate-art", "from": "gate", "to": "art", "label": "인용 있는 후보", "variant": "emphasis", "role": "main" },
+    { "id": "e-art-pick", "from": "art", "to": "pick", "label": "제안만 응답", "variant": "emphasis", "role": "main" },
+    { "id": "e-pick-bulk", "from": "pick", "to": "bulk", "label": "POST /issues/bulk", "role": "branch" },
+    { "id": "e-ctx-nog", "from": "ctx", "to": "nogrounds", "variant": "security", "role": "error" },
+    { "id": "e-llm-swallow", "from": "llm", "to": "swallow", "label": "이슈 split · 스프린트 plan", "variant": "security", "role": "error" },
+    { "id": "e-art-runs", "from": "art", "to": "runs", "label": "누구나 조회", "variant": "dashed", "role": "branch" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "지켜지는 것", "items": ["AI 는 제안만 — 이슈 생성은 사람 요청으로만 (A-11)", "에픽 split 은 실패 사유를 구분해 failRun"] },
+    { "dot": "rose", "title": "확정 단계 빈틈", "items": ["accept 는 runId 소속·주체 미검증, UI 가 실패를 숨김", "undo 는 10초 메모리 Map · 소유자 미검증"] },
+    { "dot": "amber", "title": "근거 의미", "items": ["구형 issue draft 는 실은 것 전부를 근거로 붙임", "이슈에 AI 유래 표시가 남지 않음 (actorKind human)"] }
+  ]
+}

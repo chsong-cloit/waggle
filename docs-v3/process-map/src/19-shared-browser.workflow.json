@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "19 공유 브라우저 — AI 도구 한 번",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "main", "label": "도구 → 앱 실행", "focus": ["tool", "deny", "convert", "reparse", "boundary", "act"], "note": "서버는 deny 만 보고, 경계는 앱이 쥔다." },
+      { "id": "human", "label": "사람 개입", "focus": ["grant", "boundary", "needs", "stepfail"], "note": "needs 는 대기가 아니라 failed 스텝으로 끝나고, 스위치 변화는 서버로 가지 않는다." },
+      { "id": "leaks", "label": "새는 자리", "focus": ["act", "navleak", "logleak"], "note": "이동 뒤 경계 검사가 없고, 로그가 오리진별로 갈리지 않는다." }
+    ]
+  },
+  "lanes": [
+    { "id": "srv", "label": "서버 (AgentService)" },
+    { "id": "app", "label": "데스크톱 (browser-view)" },
+    { "id": "human", "label": "사람 (브라우저 패널)" },
+    { "id": "exc", "label": "새는 자리", "variant": "exception" }
+  ],
+  "mainPath": ["tool", "deny", "convert", "reparse", "boundary", "act"],
+  "nodes": [
+    { "id": "tool", "lane": "srv", "col": 0, "type": "cloud", "label": "browser_* 4종", "sublabel": "act 는 항상 노출", "width": 150 },
+    { "id": "deny", "lane": "srv", "col": 1, "type": "security", "label": "deny 규칙만", "sublabel": "ask 무시 · 원문 매칭", "width": 150 },
+    { "id": "convert", "lane": "srv", "col": 2, "type": "backend", "label": "행위 15종 변환", "sublabel": "zod · RunStep 라벨", "width": 150 },
+    { "id": "stepfail", "lane": "srv", "col": 5, "type": "backend", "label": "스텝 failed", "sublabel": "대기·재개 없음", "width": 140 },
+    { "id": "reparse", "lane": "app", "col": 3, "type": "backend", "label": "BrowserArgs 재검증", "sublabel": "light 레인", "width": 160 },
+    { "id": "boundary", "lane": "app", "col": 4, "type": "security", "label": "오리진 경계", "sublabel": "루프백 · 넘긴 오리진", "width": 160 },
+    { "id": "act", "lane": "app", "col": 5, "type": "frontend", "label": "실행", "sublabel": "탐침 IPC · 입력 사건", "width": 150 },
+    { "id": "grant", "lane": "human", "col": 3, "type": "frontend", "label": "AI에 넘기기", "sublabel": "클릭 순간 URL", "width": 140 },
+    { "id": "needs", "lane": "human", "col": 4, "type": "frontend", "label": "needs 배너", "sublabel": "open · reveal · eval", "width": 150 },
+    { "id": "logleak", "lane": "exc", "col": 4, "type": "security", "label": "로그 미분리", "sublabel": "비승인 사이트 기록도", "width": 150 },
+    { "id": "navleak", "lane": "exc", "col": 5, "type": "security", "label": "이동 후 무검사", "sublabel": "리다이렉트 · window.open", "width": 170 }
+  ],
+  "edges": [
+    { "id": "e-tool-deny", "from": "tool", "to": "deny", "variant": "emphasis", "role": "main" },
+    { "id": "e-deny-convert", "from": "deny", "to": "convert", "variant": "emphasis", "role": "main" },
+    { "id": "e-convert-reparse", "from": "convert", "to": "reparse", "label": "op browser", "variant": "emphasis", "role": "main" },
+    { "id": "e-reparse-boundary", "from": "reparse", "to": "boundary", "variant": "emphasis", "role": "main" },
+    { "id": "e-boundary-act", "from": "boundary", "to": "act", "label": "허용", "variant": "emphasis", "role": "main" },
+    { "id": "e-boundary-needs", "from": "boundary", "to": "needs", "label": "밖 · 값 · eval", "role": "branch" },
+    { "id": "e-boundary-stepfail", "from": "boundary", "to": "stepfail", "label": "needs 결과", "variant": "dashed", "role": "return" },
+    { "id": "e-grant-boundary", "from": "grant", "to": "boundary", "label": "granted Set", "role": "branch" },
+    { "id": "e-act-navleak", "from": "act", "to": "navleak", "variant": "security", "role": "error" },
+    { "id": "e-act-logleak", "from": "act", "to": "logleak", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "지켜지는 약속", "items": ["CDP 미사용 · 루프백 자동 · 값/eval 별도 게이트", "비밀번호 칸 값은 기록 제외"] },
+    { "dot": "rose", "title": "경계 빈틈", "items": ["승인 외부 페이지 → localhost 리다이렉트도 자동 허용 (추측)", "스위치 하나가 쿠키 값과 eval 을 함께 엶"] },
+    { "dot": "amber", "title": "시간 · 귀속", "items": ["navigate 시간 상한 없음 — 서버 150초가 먼저", "새 페이지 로드 직후 AI 이동이 사람 것으로 기록 (추측)"] }
+  ]
+}

@@ -1,0 +1,274 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "11 AI 에 팀 문서 싣기 — selectDocContext",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1068,
+      560
+    ],
+    "views": [
+      {
+        "id": "select",
+        "label": "선별",
+        "focus": [
+          "cand",
+          "query",
+          "score",
+          "pinned",
+          "related",
+          "catalog"
+        ],
+        "note": "범위 안 승인본 절 전부를 읽어 점수를 매기고 셋으로 나눈다."
+      },
+      {
+        "id": "render",
+        "label": "렌더 · 절단",
+        "focus": [
+          "pinned",
+          "related",
+          "catalog",
+          "render",
+          "note"
+        ],
+        "note": "보고서에는 예산 초과만 적히고, 절당 1,200자 절단은 적히지 않는다."
+      },
+      {
+        "id": "call",
+        "label": "호출 · 펼치기",
+        "focus": [
+          "render",
+          "llm",
+          "expand"
+        ],
+        "note": "문서 세션만 펼치기 2차 호출이 있다."
+      }
+    ]
+  },
+  "stages": [
+    {
+      "label": "입력"
+    },
+    {
+      "label": "점수"
+    },
+    {
+      "label": "분류"
+    },
+    {
+      "label": "렌더"
+    },
+    {
+      "label": "호출 · 기록"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "cand",
+      "type": "database",
+      "label": "후보 로드",
+      "sublabel": "범위 안 승인본",
+      "tag": "매 호출 전 절",
+      "stage": 0,
+      "row": 0
+    },
+    {
+      "id": "query",
+      "type": "frontend",
+      "label": "질의 글",
+      "sublabel": "요청 + 이슈 제목",
+      "stage": 0,
+      "row": 2
+    },
+    {
+      "id": "score",
+      "type": "backend",
+      "label": "scoreDoc",
+      "sublabel": "핵심어 3 · 제목 2 · 절 1",
+      "stage": 1,
+      "row": 1
+    },
+    {
+      "id": "pinned",
+      "type": "backend",
+      "label": "고정",
+      "sublabel": "절 전부 · 예산 70%",
+      "stage": 2,
+      "row": 0
+    },
+    {
+      "id": "related",
+      "type": "backend",
+      "label": "관련",
+      "sublabel": "≤6건 × ≤3절",
+      "stage": 2,
+      "row": 1
+    },
+    {
+      "id": "catalog",
+      "type": "backend",
+      "label": "나머지",
+      "sublabel": "[D n] 한 줄 · 넘치면 뺌",
+      "stage": 2,
+      "row": 2
+    },
+    {
+      "id": "render",
+      "type": "security",
+      "label": "renderSections",
+      "sublabel": "절당 1,200자 절단",
+      "tag": "보고 안 됨",
+      "stage": 3,
+      "row": 1
+    },
+    {
+      "id": "note",
+      "type": "database",
+      "label": "RunStep note",
+      "sublabel": "N건 중 실린 …",
+      "stage": 3,
+      "row": 0
+    },
+    {
+      "id": "llm",
+      "type": "cloud",
+      "label": "callLlm",
+      "sublabel": "근거 = 실은 것 / 인용",
+      "stage": 4,
+      "row": 1
+    },
+    {
+      "id": "expand",
+      "type": "backend",
+      "label": "펼치기 D1",
+      "sublabel": "2차 호출 · 문서 세션만",
+      "stage": 4,
+      "row": 2
+    }
+  ],
+  "flows": [
+    {
+      "id": "f-cand-score",
+      "from": "cand",
+      "to": "score",
+      "label": "승인 절",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-query-score",
+      "from": "query",
+      "to": "score",
+      "label": "요청 낱말"
+    },
+    {
+      "id": "f-score-pinned",
+      "from": "score",
+      "to": "pinned",
+      "label": "고정 id",
+      "fromSide": "top",
+      "toSide": "left",
+      "via": [
+        [
+          315,
+          157
+        ]
+      ]
+    },
+    {
+      "id": "f-score-related",
+      "from": "score",
+      "to": "related",
+      "label": "score>0",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-score-catalog",
+      "from": "score",
+      "to": "catalog",
+      "label": "나머지",
+      "fromSide": "bottom",
+      "toSide": "left",
+      "via": [
+        [
+          315,
+          385
+        ]
+      ]
+    },
+    {
+      "id": "f-pinned-render",
+      "from": "pinned",
+      "to": "render",
+      "label": "절"
+    },
+    {
+      "id": "f-related-render",
+      "from": "related",
+      "to": "render",
+      "label": "절",
+      "variant": "emphasis",
+      "labelAt": [
+        611,
+        271
+      ]
+    },
+    {
+      "id": "f-catalog-render",
+      "from": "catalog",
+      "to": "render",
+      "label": "목록 줄"
+    },
+    {
+      "id": "f-render-note",
+      "from": "render",
+      "to": "note",
+      "label": "보고",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-render-llm",
+      "from": "render",
+      "to": "llm",
+      "label": "프롬프트",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-llm-expand",
+      "from": "llm",
+      "to": "expand",
+      "label": "첫 줄 펼치기",
+      "variant": "dashed",
+      "labelAt": [
+        960,
+        314
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "조용한 절단 · 누락",
+      "items": [
+        "고정 「절 전부」·펼치기 16,000자도 실제론 절당 1,200자",
+        "에픽 draft 근거 0 · split 0건은 note 없이 끝"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "범위 (A-8 · A-9)",
+      "items": [
+        "코딩 세션: 개인 문서 초안·search_docs 초안 스니펫 실림",
+        "코딩 세션 contextItem take:80 → 고정 문서 유실"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "규칙 어긋남",
+      "items": [
+        "DOC_EXPAND_MAX=0 이어도 1건 펼침",
+        "근거 의미 두 벌: 실은 것 전부 vs 인용한 것"
+      ]
+    }
+  ]
+}

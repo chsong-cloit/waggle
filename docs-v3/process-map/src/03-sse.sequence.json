@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "03 실시간 알림 (SSE) — 발행에서 화면 재조회까지",
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "viewBox": [
+      1080,
+      960
+    ],
+    "views": [
+      {
+        "id": "publish",
+        "label": "발행 → 전송",
+        "focus": [
+          "domain",
+          "outbox",
+          "sse",
+          "stream"
+        ],
+        "note": "발행은 DB 행 INSERT 이고, 전송은 연결마다 2초 폴링이 한다."
+      },
+      {
+        "id": "consume",
+        "label": "화면 반영",
+        "focus": [
+          "stream",
+          "screen",
+          "api"
+        ],
+        "note": "화면은 payload 를 쓰지 않고 이벤트마다 전체를 다시 불러온다."
+      },
+      {
+        "id": "reconnect",
+        "label": "재연결·인증",
+        "focus": [
+          "stream",
+          "sse",
+          "outbox"
+        ],
+        "note": "커서는 화면 메모리에만 있어 새로고침마다 outbox 를 처음부터 재생한다."
+      }
+    ]
+  },
+  "participants": [
+    {
+      "id": "domain",
+      "type": "backend",
+      "label": "도메인 서비스",
+      "sublabel": "doc · comment · transition"
+    },
+    {
+      "id": "outbox",
+      "type": "database",
+      "label": "sse_outbox",
+      "sublabel": "삭제 코드 없음"
+    },
+    {
+      "id": "sse",
+      "type": "messagebus",
+      "label": "SseService",
+      "sublabel": "연결마다 setInterval"
+    },
+    {
+      "id": "stream",
+      "type": "frontend",
+      "label": "stream.ts",
+      "sublabel": "fetch 스트림 싱글턴"
+    },
+    {
+      "id": "screen",
+      "type": "frontend",
+      "label": "화면 useStream",
+      "sublabel": "보드 · 오늘 · 벨 …"
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "조회 API",
+      "sublabel": "GET 재조회"
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 300,
+      "label": "연결"
+    },
+    {
+      "from": 316,
+      "to": 640,
+      "label": "발행 → 반영"
+    },
+    {
+      "from": 656,
+      "to": 880,
+      "label": "끊김 · 재연결"
+    }
+  ],
+  "messages": [
+    {
+      "from": "stream",
+      "to": "sse",
+      "y": 186,
+      "label": "GET /api/stream (가드 1회 인증)",
+      "variant": "emphasis"
+    },
+    {
+      "from": "sse",
+      "to": "stream",
+      "y": 228,
+      "label": "200 raw writeHead · : open",
+      "variant": "return"
+    },
+    {
+      "from": "sse",
+      "to": "stream",
+      "y": 268,
+      "label": "15초 : heartbeat",
+      "variant": "dashed"
+    },
+    {
+      "from": "domain",
+      "to": "outbox",
+      "y": 342,
+      "label": "emit / broadcast → INSERT",
+      "variant": "emphasis"
+    },
+    {
+      "from": "sse",
+      "to": "outbox",
+      "y": 384,
+      "label": "2초 폴링 id > cursor take 50"
+    },
+    {
+      "from": "outbox",
+      "to": "sse",
+      "y": 426,
+      "label": "새 행 (버전 필드 없음)",
+      "variant": "return"
+    },
+    {
+      "from": "sse",
+      "to": "stream",
+      "y": 470,
+      "label": "id · event · data 프레임",
+      "variant": "emphasis"
+    },
+    {
+      "from": "stream",
+      "to": "screen",
+      "y": 514,
+      "label": "전 리스너 호출 → 타입 필터"
+    },
+    {
+      "from": "screen",
+      "to": "api",
+      "y": 558,
+      "label": "load() 전체 재조회",
+      "variant": "emphasis"
+    },
+    {
+      "from": "api",
+      "to": "screen",
+      "y": 602,
+      "label": "최신 목록",
+      "variant": "return"
+    },
+    {
+      "from": "stream",
+      "to": "sse",
+      "y": 684,
+      "label": "1~30초 백오프 + last-event-id",
+      "variant": "dashed"
+    },
+    {
+      "from": "sse",
+      "to": "outbox",
+      "y": 728,
+      "label": "새로고침이면 cursor null → 처음부터",
+      "variant": "security"
+    },
+    {
+      "from": "sse",
+      "to": "stream",
+      "y": 772,
+      "label": "연결 뒤 세션 만료돼도 계속 전송",
+      "variant": "security"
+    },
+    {
+      "from": "stream",
+      "to": "sse",
+      "y": 820,
+      "label": "401 이어도 재시도만 반복",
+      "variant": "security"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "sse",
+      "from": 180,
+      "to": 276,
+      "type": "messagebus"
+    },
+    {
+      "participant": "outbox",
+      "from": 336,
+      "to": 434,
+      "type": "database"
+    },
+    {
+      "participant": "sse",
+      "from": 378,
+      "to": 478,
+      "type": "messagebus"
+    },
+    {
+      "participant": "screen",
+      "from": 508,
+      "to": 610,
+      "type": "frontend"
+    },
+    {
+      "participant": "sse",
+      "from": 678,
+      "to": 828,
+      "type": "messagebus"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "발행되는 이벤트",
+      "items": [
+        "promotion · change · inbox · mention · session",
+        "issue 는 전원 broadcast (본인 제외)"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "구독만 있고 발행 없음",
+      "items": [
+        "sprint — 보드·백로그가 기다리지만 아무도 안 보냄",
+        "코딩 세션 진행은 SSE 아님 — 화면 4초 폴링"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "오류 전파 불균일",
+      "items": [
+        "broadcast 는 삼키고, inbox·mention 은 500",
+        "DB 쓰기 뒤 알림 실패 → 상태만 바뀐 채 500"
+      ]
+    }
+  ]
+}

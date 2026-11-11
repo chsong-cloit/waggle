@@ -1,0 +1,285 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "13 첨부 요약 — 붙일 때 한 번 읽기",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "main",
+        "label": "업로드 → 요약",
+        "focus": [
+          "up",
+          "put",
+          "row",
+          "sched",
+          "kind",
+          "summ"
+        ],
+        "note": "업로드 응답은 pending 행을 그대로 돌려주고, 요약은 프로세스 안 void 로 돈다."
+      },
+      {
+        "id": "extract",
+        "label": "오피스 · pdf",
+        "focus": [
+          "kind",
+          "sandbox",
+          "summ",
+          "unsupported"
+        ],
+        "note": "오피스·pdf 는 샌드박스에서 글을 뽑고, 나머지는 그림·글·미지원으로 갈린다."
+      },
+      {
+        "id": "gaps",
+        "label": "접근 · 고착",
+        "focus": [
+          "put",
+          "access",
+          "sched",
+          "stuck"
+        ],
+        "note": "id 만 알면 내려받기·삭제·재요약이 되고, 재시작 시 pending 이 영구히 남는다."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "req",
+      "label": "업로드 (이슈 · 문서 · 문서 세션)"
+    },
+    {
+      "id": "store",
+      "label": "저장"
+    },
+    {
+      "id": "dig",
+      "label": "AttachmentDigest (void)"
+    },
+    {
+      "id": "ext",
+      "label": "샌드박스"
+    },
+    {
+      "id": "exc",
+      "label": "빈틈",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "up",
+    "put",
+    "row",
+    "sched",
+    "kind",
+    "summ"
+  ],
+  "nodes": [
+    {
+      "id": "up",
+      "lane": "req",
+      "col": 0,
+      "type": "frontend",
+      "label": "POST …/attachments",
+      "sublabel": "base64 · 10MB/5MB",
+      "width": 160
+    },
+    {
+      "id": "put",
+      "lane": "store",
+      "col": 1,
+      "type": "database",
+      "label": "FileStore.put",
+      "sublabel": "sha256 이름",
+      "width": 140
+    },
+    {
+      "id": "row",
+      "lane": "store",
+      "col": 2,
+      "type": "database",
+      "label": "Attachment 행",
+      "sublabel": "pending 그대로 응답",
+      "width": 150
+    },
+    {
+      "id": "use",
+      "lane": "store",
+      "col": 5,
+      "type": "backend",
+      "label": "AI 맥락 A1",
+      "sublabel": "최신 8건 · 펼치기",
+      "width": 140
+    },
+    {
+      "id": "sched",
+      "lane": "dig",
+      "col": 3,
+      "type": "messagebus",
+      "label": "digest 예약",
+      "sublabel": "off · 쌍둥이 복사",
+      "width": 140
+    },
+    {
+      "id": "kind",
+      "lane": "dig",
+      "col": 4,
+      "type": "backend",
+      "label": "종류 판별",
+      "sublabel": "그림 · 글 · 추출",
+      "width": 140
+    },
+    {
+      "id": "summ",
+      "lane": "dig",
+      "col": 5,
+      "type": "cloud",
+      "label": "summarize",
+      "sublabel": "callLlm · 실패면 plain",
+      "width": 150
+    },
+    {
+      "id": "sandbox",
+      "lane": "ext",
+      "col": 5,
+      "type": "security",
+      "label": "sandbox /execute",
+      "sublabel": "pdf · 오피스 글 뽑기",
+      "width": 160
+    },
+    {
+      "id": "access",
+      "lane": "exc",
+      "col": 1,
+      "type": "security",
+      "label": "GET · DELETE",
+      "sublabel": "소유 검사 없음",
+      "tag": "mime 그대로 inline",
+      "width": 150
+    },
+    {
+      "id": "stuck",
+      "lane": "exc",
+      "col": 3,
+      "type": "security",
+      "label": "pending 고착",
+      "sublabel": "재시작 복구 없음",
+      "width": 140
+    },
+    {
+      "id": "unsupported",
+      "lane": "exc",
+      "col": 4,
+      "type": "security",
+      "label": "unsupported",
+      "sublabel": "형식 · 글자 없음",
+      "width": 140
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-up-put",
+      "from": "up",
+      "to": "put",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-put-row",
+      "from": "put",
+      "to": "row",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-row-sched",
+      "from": "row",
+      "to": "sched",
+      "variant": "dashed",
+      "role": "main"
+    },
+    {
+      "id": "e-sched-kind",
+      "from": "sched",
+      "to": "kind",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-kind-summ",
+      "from": "kind",
+      "to": "summ",
+      "label": "그림 · 글",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-kind-sandbox",
+      "from": "kind",
+      "to": "sandbox",
+      "label": "추출",
+      "role": "branch"
+    },
+    {
+      "id": "e-sandbox-summ",
+      "from": "sandbox",
+      "to": "summ",
+      "label": "stdout",
+      "role": "branch"
+    },
+    {
+      "id": "e-summ-use",
+      "from": "summ",
+      "to": "use",
+      "label": "ready",
+      "role": "branch"
+    },
+    {
+      "id": "e-put-access",
+      "from": "put",
+      "to": "access",
+      "label": "id 로 접근",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-sched-stuck",
+      "from": "sched",
+      "to": "stuck",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-kind-unsup",
+      "from": "kind",
+      "to": "unsupported",
+      "variant": "security",
+      "role": "error"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "접근 경계",
+      "items": [
+        "첨부 GET·DELETE·digest 에 소유·범위 검사 없음",
+        "문서 첨부 업로드는 작성자·상태 검사 없이 AI 맥락에 실림"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "크기 · 종류",
+      "items": [
+        "Fastify bodyLimit 미설정 — 기본 1MiB 면 상한 전 413 (추측)",
+        "세션 업로드 기본 text/plain → xlsx 가 글로 분류"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "정리 · 이력",
+      "items": [
+        "문서 삭제 시 첨부 행·파일 고아",
+        "요약·추출은 Run 이력 없음"
+      ]
+    }
+  ]
+}

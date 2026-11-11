@@ -1,0 +1,299 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "23 스킬 — 가져오기 · 시드 · 전개",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "import",
+        "label": "가져오기",
+        "focus": [
+          "pick",
+          "zod",
+          "parse",
+          "judge",
+          "write",
+          "expand"
+        ],
+        "note": "화면이 dryRun 으로 먼저 보고, 같은 해석기로 판정해 새 판을 올린다."
+      },
+      {
+        "id": "seed",
+        "label": "부팅 시드",
+        "focus": [
+          "seedboot",
+          "walk",
+          "parse",
+          "seedput",
+          "write"
+        ],
+        "note": "api·worker 양쪽이 부팅 때 내용이 바뀐 시드만 새 판으로 올린다."
+      },
+      {
+        "id": "gaps",
+        "label": "빈틈",
+        "focus": [
+          "walk",
+          "seedfail",
+          "parse",
+          "origin",
+          "write",
+          "autoupdate"
+        ],
+        "note": "한 장 실패로 시드 중단, 출처 위장, 공개 스킬의 재승인 없는 갱신."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "imp",
+      "label": "가져오기 (화면 → 서버)"
+    },
+    {
+      "id": "seed",
+      "label": "시드 (부팅)"
+    },
+    {
+      "id": "core",
+      "label": "해석 · 판정 · 저장"
+    },
+    {
+      "id": "use",
+      "label": "세션에서 소비"
+    },
+    {
+      "id": "exc",
+      "label": "빈틈",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "pick",
+    "zod",
+    "parse",
+    "judge",
+    "write",
+    "expand"
+  ],
+  "nodes": [
+    {
+      "id": "pick",
+      "lane": "imp",
+      "col": 0,
+      "type": "frontend",
+      "label": "폴더 고르기",
+      "sublabel": "dryRun 먼저 · 청크",
+      "width": 150
+    },
+    {
+      "id": "zod",
+      "lane": "imp",
+      "col": 1,
+      "type": "security",
+      "label": "ZodPipe",
+      "sublabel": "경로 · 256KB · 2000개",
+      "width": 160
+    },
+    {
+      "id": "seedboot",
+      "lane": "seed",
+      "col": 0,
+      "type": "backend",
+      "label": "onModuleInit",
+      "sublabel": "api · worker 양쪽",
+      "width": 150
+    },
+    {
+      "id": "walk",
+      "lane": "seed",
+      "col": 1,
+      "type": "backend",
+      "label": "walk · PACK.yaml",
+      "sublabel": "서문 합치기",
+      "width": 160
+    },
+    {
+      "id": "seedput",
+      "lane": "seed",
+      "col": 3,
+      "type": "database",
+      "label": "put()",
+      "sublabel": "advisory lock · digest",
+      "width": 160
+    },
+    {
+      "id": "parse",
+      "lane": "core",
+      "col": 2,
+      "type": "backend",
+      "label": "readSkillPackages",
+      "sublabel": "가져오기·시드 공용",
+      "width": 170
+    },
+    {
+      "id": "judge",
+      "lane": "core",
+      "col": 3,
+      "type": "backend",
+      "label": "스킬별 판정",
+      "sublabel": "digest 같으면 skip",
+      "width": 150
+    },
+    {
+      "id": "write",
+      "lane": "core",
+      "col": 4,
+      "type": "database",
+      "label": "새 판 seq+1",
+      "sublabel": "스킬마다 트랜잭션",
+      "width": 150
+    },
+    {
+      "id": "expand",
+      "lane": "use",
+      "col": 5,
+      "type": "cloud",
+      "label": "/이름 전개",
+      "sublabel": "최신 seq · 값은 되묻기 문장",
+      "width": 180
+    },
+    {
+      "id": "seedfail",
+      "lane": "exc",
+      "col": 1,
+      "type": "security",
+      "label": "시드 중단",
+      "sublabel": "한 장 실패로 중단",
+      "width": 150
+    },
+    {
+      "id": "origin",
+      "lane": "exc",
+      "col": 2,
+      "type": "security",
+      "label": "출처 위장",
+      "sublabel": "머리말 origin 우선",
+      "width": 150
+    },
+    {
+      "id": "autoupdate",
+      "lane": "exc",
+      "col": 4,
+      "type": "security",
+      "label": "재승인 없는 갱신",
+      "sublabel": "published 에 새 판",
+      "width": 160
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-pick-zod",
+      "from": "pick",
+      "to": "zod",
+      "label": "POST import",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-zod-parse",
+      "from": "zod",
+      "to": "parse",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-parse-judge",
+      "from": "parse",
+      "to": "judge",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-judge-write",
+      "from": "judge",
+      "to": "write",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-write-expand",
+      "from": "write",
+      "to": "expand",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-seedboot-walk",
+      "from": "seedboot",
+      "to": "walk",
+      "role": "branch"
+    },
+    {
+      "id": "e-walk-parse",
+      "from": "walk",
+      "to": "parse",
+      "role": "branch"
+    },
+    {
+      "id": "e-parse-seedput",
+      "from": "parse",
+      "to": "seedput",
+      "label": "시드",
+      "role": "branch"
+    },
+    {
+      "id": "e-seedput-write",
+      "from": "seedput",
+      "to": "write",
+      "role": "branch"
+    },
+    {
+      "id": "e-walk-seedfail",
+      "from": "walk",
+      "to": "seedfail",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-parse-origin",
+      "from": "parse",
+      "to": "origin",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-write-autoupdate",
+      "from": "write",
+      "to": "autoupdate",
+      "variant": "security",
+      "role": "error"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "공개 · 출처",
+      "items": [
+        "공개 스킬도 소유자 새 판이 곧바로 전원에게",
+        "origin: waggle 로 쓰면 「Waggle」 그룹에 섞임"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "검증 · 제약",
+      "items": [
+        "Skill 이름 유일 제약 없음 · 가져오기 락 없음",
+        "create·update·versions 는 Zod 없이 body"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "실행 · 기록",
+      "items": [
+        "단계 0개면 validate 통과 · check 는 글로만",
+        "Run.skillVersionId 미기록 · publish/import 감사 없음"
+      ]
+    }
+  ]
+}

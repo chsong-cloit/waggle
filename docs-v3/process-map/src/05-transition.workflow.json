@@ -1,0 +1,295 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "05 상태 전이 · AI 전이 제안 · 상태 편집",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "main",
+        "label": "사람 전이",
+        "focus": [
+          "click",
+          "version",
+          "def",
+          "cond",
+          "tx",
+          "post"
+        ],
+        "note": "version → 정의 → 조건·검증 → 트랜잭션 → 발화·방송. 권한 스킴 평가는 없다."
+      },
+      {
+        "id": "ai",
+        "label": "AI 제안 → 클릭",
+        "focus": [
+          "ai",
+          "apply",
+          "version"
+        ],
+        "note": "AI 는 제안만 만들고, 사람 클릭이 같은 전이를 override 없이 탄다."
+      },
+      {
+        "id": "edit",
+        "label": "상태 편집의 부작용",
+        "focus": [
+          "edit",
+          "cascade",
+          "def"
+        ],
+        "note": "상태 저장이 전이 정의를 전부 지운다."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "human",
+      "label": "사람"
+    },
+    {
+      "id": "edit",
+      "label": "상태 편집",
+      "variant": "exception"
+    },
+    {
+      "id": "svc",
+      "label": "TransitionService"
+    },
+    {
+      "id": "ai",
+      "label": "AI 제안 경로"
+    },
+    {
+      "id": "exc",
+      "label": "실패",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "click",
+    "version",
+    "def",
+    "cond",
+    "tx",
+    "post"
+  ],
+  "nodes": [
+    {
+      "id": "click",
+      "lane": "human",
+      "col": 0,
+      "type": "frontend",
+      "label": "POST …/transition",
+      "sublabel": "override.reason 가능",
+      "width": 140
+    },
+    {
+      "id": "edit",
+      "lane": "edit",
+      "col": 2,
+      "type": "security",
+      "label": "PUT /statuses",
+      "sublabel": "deleteMany → 재생성",
+      "width": 150
+    },
+    {
+      "id": "cascade",
+      "lane": "edit",
+      "col": 3,
+      "type": "security",
+      "label": "전이 전부 삭제",
+      "sublabel": "FK CASCADE · 이슈는 고아",
+      "width": 150
+    },
+    {
+      "id": "version",
+      "lane": "svc",
+      "col": 1,
+      "type": "backend",
+      "label": "version 비교",
+      "sublabel": "읽고 비교 (CAS 아님)",
+      "width": 130
+    },
+    {
+      "id": "def",
+      "lane": "svc",
+      "col": 2,
+      "type": "backend",
+      "label": "전이 정의 조회",
+      "sublabel": "없으면 사유로 통과",
+      "width": 140
+    },
+    {
+      "id": "cond",
+      "lane": "svc",
+      "col": 3,
+      "type": "security",
+      "label": "조건 · 검증기",
+      "sublabel": "override 면 전부 건너뜀",
+      "tag": "스킴 평가 없음",
+      "width": 150
+    },
+    {
+      "id": "tx",
+      "lane": "svc",
+      "col": 4,
+      "type": "backend",
+      "label": "$transaction",
+      "sublabel": "상태 · doneAt · Activity",
+      "width": 150
+    },
+    {
+      "id": "post",
+      "lane": "svc",
+      "col": 5,
+      "type": "messagebus",
+      "label": "fire · broadcast",
+      "sublabel": "트랜잭션 밖",
+      "width": 130
+    },
+    {
+      "id": "ai",
+      "lane": "ai",
+      "col": 0,
+      "type": "external",
+      "label": "propose_transition",
+      "sublabel": "Artifact 직접 생성",
+      "width": 160
+    },
+    {
+      "id": "apply",
+      "lane": "ai",
+      "col": 1,
+      "type": "frontend",
+      "label": "사람 apply",
+      "sublabel": "소유·fromStatus 확인",
+      "width": 130
+    },
+    {
+      "id": "denied",
+      "lane": "exc",
+      "col": 3,
+      "type": "security",
+      "label": "422 transition_denied",
+      "sublabel": "checks · failed",
+      "width": 160
+    },
+    {
+      "id": "wrapped",
+      "lane": "exc",
+      "col": 4,
+      "type": "security",
+      "label": "422 후처리 실패",
+      "sublabel": "예외를 한 문구로",
+      "width": 140
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-click-version",
+      "from": "click",
+      "to": "version",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-version-def",
+      "from": "version",
+      "to": "def",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-def-cond",
+      "from": "def",
+      "to": "cond",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-cond-tx",
+      "from": "cond",
+      "to": "tx",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-tx-post",
+      "from": "tx",
+      "to": "post",
+      "label": "issue.transitioned",
+      "variant": "dashed",
+      "role": "async"
+    },
+    {
+      "id": "e-cond-denied",
+      "from": "cond",
+      "to": "denied",
+      "label": "실패",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-tx-wrapped",
+      "from": "tx",
+      "to": "wrapped",
+      "label": "예외",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-ai-apply",
+      "from": "ai",
+      "to": "apply",
+      "label": "카드 클릭",
+      "role": "branch"
+    },
+    {
+      "id": "e-apply-version",
+      "from": "apply",
+      "to": "version",
+      "label": "override 없이",
+      "role": "branch"
+    },
+    {
+      "id": "e-edit-cascade",
+      "from": "edit",
+      "to": "cascade",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-cascade-def",
+      "from": "cascade",
+      "to": "def",
+      "label": "이후 전부 '정의 없음'",
+      "variant": "dashed",
+      "role": "branch"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "우회와 파괴",
+      "items": [
+        "override 사유만 있으면 역할 조건·검증 모두 건너뜀",
+        "상태 저장 = 전이 전멸 · 사라진 상태의 이슈는 열 밖"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "AI 경로 어긋남",
+      "items": [
+        "statusChoices 는 role 없이 조회 → 항상 member 기준",
+        "확정 시 status Activity 가 두 줄 (모양 다름)"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "계약과 서버",
+      "items": [
+        "contracts 후처리 4종 중 set_done_at 만 실행",
+        "WorkflowService 의 평가 함수는 호출처 없는 죽은 코드"
+      ]
+    }
+  ]
+}

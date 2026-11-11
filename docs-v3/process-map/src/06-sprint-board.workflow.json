@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "06 스프린트 · 보드 · 캘린더",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "sprint", "label": "스프린트 수명", "focus": ["create", "fill", "start", "close", "carry"], "note": "생성 → 담기 → 시작 → 닫기·이월. 이월만 트랜잭션이다." },
+      { "id": "board", "label": "보드 조회", "focus": ["board", "cards", "cols"], "note": "열은 Status 테이블, 카드 조건에 클라이언트 filters 가 그대로 펼쳐진다." },
+      { "id": "cal", "label": "캘린더 합성", "focus": ["cal", "synth"], "note": "스프린트·이슈 일정은 저장하지 않고 조회할 때 계산한다." }
+    ]
+  },
+  "lanes": [
+    { "id": "sprint", "label": "스프린트" },
+    { "id": "board", "label": "보드 조회" },
+    { "id": "cal", "label": "캘린더" },
+    { "id": "exc", "label": "빈틈", "variant": "exception" }
+  ],
+  "mainPath": ["create", "fill", "start", "close", "carry"],
+  "nodes": [
+    { "id": "create", "lane": "sprint", "col": 0, "type": "frontend", "label": "POST /sprints", "sublabel": "planned · 날짜 검증 없음", "width": 150 },
+    { "id": "fill", "lane": "sprint", "col": 1, "type": "backend", "label": "이슈 담기", "sublabel": "patch · bulk · AI commit", "width": 150 },
+    { "id": "start", "lane": "sprint", "col": 2, "type": "backend", "label": "start", "sublabel": "다른 active 있으면 409", "width": 150 },
+    { "id": "close", "lane": "sprint", "col": 3, "type": "backend", "label": "close 행선지 확정", "sublabel": "moves 또는 carryOver", "width": 150 },
+    { "id": "carry", "lane": "sprint", "col": 4, "type": "database", "label": "$transaction", "sublabel": "이슈 이월 + closed", "width": 140 },
+    { "id": "board", "lane": "board", "col": 0, "type": "frontend", "label": "GET /api/board", "sublabel": "filters = JSON 문자열", "width": 150 },
+    { "id": "cards", "lane": "board", "col": 1, "type": "backend", "label": "카드 조회", "sublabel": "{...base, ...filters}", "tag": "where 덮어쓰기", "width": 150 },
+    { "id": "cols", "lane": "board", "col": 2, "type": "backend", "label": "열 · 스윔레인", "sublabel": "Status 테이블 기준", "width": 150 },
+    { "id": "cal", "lane": "cal", "col": 0, "type": "frontend", "label": "GET /api/calendar", "sublabel": "from · to", "width": 150 },
+    { "id": "synth", "lane": "cal", "col": 1, "type": "backend", "label": "조회 시 합성", "sublabel": "이벤트 + 스프린트 + 이슈", "width": 160 },
+    { "id": "self", "lane": "exc", "col": 4, "type": "security", "label": "자기 자신으로 이월", "sublabel": "usable = closed 아님뿐", "width": 160 },
+    { "id": "nosse", "lane": "exc", "col": 2, "type": "security", "label": "sprint 이벤트 없음", "sublabel": "보드는 구독만", "width": 150 }
+  ],
+  "edges": [
+    { "id": "e-create-fill", "from": "create", "to": "fill", "variant": "emphasis", "role": "main" },
+    { "id": "e-fill-start", "from": "fill", "to": "start", "variant": "emphasis", "role": "main" },
+    { "id": "e-start-close", "from": "start", "to": "close", "variant": "emphasis", "role": "main" },
+    { "id": "e-close-carry", "from": "close", "to": "carry", "variant": "emphasis", "role": "main" },
+    { "id": "e-carry-self", "from": "carry", "to": "self", "label": "대상 = 닫는 스프린트", "variant": "security", "role": "error" },
+    { "id": "e-board-cards", "from": "board", "to": "cards", "variant": "emphasis" },
+    { "id": "e-cards-cols", "from": "cards", "to": "cols", "variant": "emphasis" },
+    { "id": "e-cols-nosse", "from": "cols", "to": "nosse", "label": "실시간 갱신 없음", "variant": "security", "role": "error" },
+    { "id": "e-cal-synth", "from": "cal", "to": "synth", "variant": "emphasis" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "스프린트 상태 가드 없음", "items": ["closed 를 다시 start, planned 를 바로 close 가능", "단일 active 는 조회 후 갱신 — 동시 요청에 깨짐"] },
+    { "dot": "amber", "title": "보드", "items": ["filters 로 projectId·archived·level 덮어쓰기 가능", "sprintId 비면 프로젝트 전체 이슈가 올라옴"] },
+    { "dot": "violet", "title": "캘린더", "items": ["스프린트 이벤트는 저장 안 됨 · M365 어댑터 없음", "합성 id 로 PATCH/DELETE 하면 500"] }
+  ]
+}

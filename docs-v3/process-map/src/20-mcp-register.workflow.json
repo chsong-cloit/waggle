@@ -1,0 +1,290 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "20 MCP 서버 등록",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "main",
+        "label": "등록",
+        "focus": [
+          "req",
+          "guard",
+          "rules",
+          "seal",
+          "create",
+          "view"
+        ],
+        "note": "역할 → stdio·이름 규칙 → 비밀 봉투 → 저장 → 이름만 내려감."
+      },
+      {
+        "id": "probe",
+        "label": "연결 확인 · 배포 설정",
+        "focus": [
+          "create",
+          "probe",
+          "decrypt",
+          "env",
+          "view"
+        ],
+        "note": "probe 는 저장 뒤에만 되고, 배포 설정 서버는 고칠 수 없게 목록 앞에 붙는다."
+      },
+      {
+        "id": "gaps",
+        "label": "빈틈",
+        "focus": [
+          "guard",
+          "ssrf",
+          "rules",
+          "hijack",
+          "seal",
+          "urlswap"
+        ],
+        "note": "개인 등록 URL 제한 없음, 수정 경로의 검사 누락."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "req",
+      "label": "요청 · 화면"
+    },
+    {
+      "id": "svc",
+      "label": "McpServerService"
+    },
+    {
+      "id": "store",
+      "label": "저장 · 바깥 호출"
+    },
+    {
+      "id": "exc",
+      "label": "빈틈",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "req",
+    "guard",
+    "rules",
+    "seal",
+    "create",
+    "view"
+  ],
+  "nodes": [
+    {
+      "id": "req",
+      "lane": "req",
+      "col": 0,
+      "type": "frontend",
+      "label": "POST mcp-servers",
+      "sublabel": "프로젝트 · 개인",
+      "width": 150
+    },
+    {
+      "id": "env",
+      "lane": "req",
+      "col": 3,
+      "type": "external",
+      "label": "MCP_SERVERS",
+      "sublabel": "autoApprove 기본 true",
+      "width": 160
+    },
+    {
+      "id": "view",
+      "lane": "req",
+      "col": 5,
+      "type": "frontend",
+      "label": "목록 view",
+      "sublabel": "비밀은 이름만",
+      "width": 140
+    },
+    {
+      "id": "guard",
+      "lane": "svc",
+      "col": 1,
+      "type": "security",
+      "label": "역할 확인",
+      "sublabel": "project 만 팀장",
+      "width": 160
+    },
+    {
+      "id": "rules",
+      "lane": "svc",
+      "col": 2,
+      "type": "backend",
+      "label": "stdio · 이름 규칙",
+      "sublabel": "project+stdio 422",
+      "width": 150
+    },
+    {
+      "id": "seal",
+      "lane": "svc",
+      "col": 3,
+      "type": "security",
+      "label": "비밀 봉투",
+      "sublabel": "AES-GCM · HKDF",
+      "width": 140
+    },
+    {
+      "id": "create",
+      "lane": "store",
+      "col": 4,
+      "type": "database",
+      "label": "mcpServer.create",
+      "sublabel": "FK · CHECK 없음",
+      "width": 150
+    },
+    {
+      "id": "probe",
+      "lane": "store",
+      "col": 5,
+      "type": "cloud",
+      "label": "probe tools/list",
+      "sublabel": "저장 후에만",
+      "width": 150
+    },
+    {
+      "id": "ssrf",
+      "lane": "exc",
+      "col": 1,
+      "type": "security",
+      "label": "임의 URL",
+      "sublabel": "개인 등록 · SSRF 무방비",
+      "width": 160
+    },
+    {
+      "id": "hijack",
+      "lane": "exc",
+      "col": 2,
+      "type": "security",
+      "label": "이름 가로채기",
+      "sublabel": "PATCH 충돌 미검사",
+      "width": 150
+    },
+    {
+      "id": "urlswap",
+      "lane": "exc",
+      "col": 3,
+      "type": "security",
+      "label": "URL 만 교체",
+      "sublabel": "PATCH · 헤더 유지",
+      "width": 140
+    },
+    {
+      "id": "decrypt",
+      "lane": "exc",
+      "col": 5,
+      "type": "security",
+      "label": "복호화 실패",
+      "sublabel": "{} 로 조용히",
+      "width": 140
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-req-guard",
+      "from": "req",
+      "to": "guard",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-guard-rules",
+      "from": "guard",
+      "to": "rules",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-rules-seal",
+      "from": "rules",
+      "to": "seal",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-seal-create",
+      "from": "seal",
+      "to": "create",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-create-view",
+      "from": "create",
+      "to": "view",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-create-probe",
+      "from": "create",
+      "to": "probe",
+      "label": "연결 확인",
+      "role": "branch"
+    },
+    {
+      "id": "e-env-view",
+      "from": "env",
+      "to": "view",
+      "label": "managed",
+      "role": "branch"
+    },
+    {
+      "id": "e-guard-ssrf",
+      "from": "guard",
+      "to": "ssrf",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-rules-hijack",
+      "from": "rules",
+      "to": "hijack",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-seal-urlswap",
+      "from": "seal",
+      "to": "urlswap",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-probe-decrypt",
+      "from": "probe",
+      "to": "decrypt",
+      "variant": "security",
+      "role": "error"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "지켜지는 약속",
+      "items": [
+        "stdio 는 팀 공용에 못 둠",
+        "화면에는 비밀값이 안 내려감"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "수정 경로",
+      "items": [
+        "Patch url 스킴 검사 없음 · 비밀 삭제 경로 없음",
+        "URL 은 member 전원에게 평문"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "설정 의존",
+      "items": [
+        "SESSION_SECRET 교체 → 모든 봉투 무효",
+        "MCP_SERVERS 파싱 실패는 조용히 []"
+      ]
+    }
+  ]
+}

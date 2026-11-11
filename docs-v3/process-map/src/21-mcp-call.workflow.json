@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "21 MCP 도구 호출 — Waggle 에서 바깥으로",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "auto", "label": "자동 호출", "focus": ["forsess", "load", "expose", "gatedq", "call", "result"], "note": "읽기 전용 선언이나 autoApprove 면 사람 없이 호출하고 결과를 모델에 돌려준다." },
+      { "id": "human", "label": "사람 승인", "focus": ["gatedq", "card", "approve", "call", "nofeedback"], "note": "gated 면 카드만 세우고 턴이 끝난다. 승인 결과는 모델로 돌아가지 않는다." },
+      { "id": "stdio", "label": "stdio · 캐시", "focus": ["load", "cache", "call", "stdio"], "note": "도구 목록 캐시가 실패를 고정하고, stdio 는 데스크톱이 대조 없이 띄운다." }
+    ]
+  },
+  "lanes": [
+    { "id": "srv", "label": "서버 (코딩 세션 루프)" },
+    { "id": "tx", "label": "전송 (http · 브로커)" },
+    { "id": "human", "label": "사람" },
+    { "id": "exc", "label": "빈틈", "variant": "exception" }
+  ],
+  "mainPath": ["forsess", "load", "expose", "gatedq", "call", "result"],
+  "nodes": [
+    { "id": "forsess", "lane": "srv", "col": 0, "type": "backend", "label": "forSession", "sublabel": "실패면 [] 로 삼킴", "width": 150 },
+    { "id": "load", "lane": "srv", "col": 1, "type": "backend", "label": "McpClient.load", "sublabel": "tools/list · 세션 캐시", "width": 160 },
+    { "id": "expose", "lane": "srv", "col": 2, "type": "cloud", "label": "mcp_서버_도구", "sublabel": "plan 모드면 gated 제외", "width": 170 },
+    { "id": "gatedq", "lane": "srv", "col": 3, "type": "security", "label": "gated?", "sublabel": "readOnlyHint · autoApprove", "tag": "자기 선언 신뢰", "width": 170 },
+    { "id": "result", "lane": "srv", "col": 5, "type": "backend", "label": "tool 결과", "sublabel": "isError 도 성공 처리", "width": 150 },
+    { "id": "call", "lane": "tx", "col": 4, "type": "messagebus", "label": "mcp.call", "sublabel": "http 30초 · stdio 브로커", "width": 170 },
+    { "id": "stdio", "lane": "tx", "col": 5, "type": "external", "label": "데스크톱 spawn", "sublabel": "command 대조 없음", "width": 150 },
+    { "id": "card", "lane": "human", "col": 3, "type": "frontend", "label": "mcp_call 카드", "sublabel": "실행 버튼만", "width": 150 },
+    { "id": "approve", "lane": "human", "col": 4, "type": "frontend", "label": "approveMcpCall", "sublabel": "소속·중복 검사 없음", "width": 170 },
+    { "id": "cache", "lane": "exc", "col": 1, "type": "security", "label": "캐시 고정", "sublabel": "forget 호출처 없음", "width": 150 },
+    { "id": "nofeedback", "lane": "exc", "col": 5, "type": "security", "label": "결과 미전달", "sublabel": "모델은 proposed 만 앎", "width": 160 }
+  ],
+  "edges": [
+    { "id": "e-forsess-load", "from": "forsess", "to": "load", "variant": "emphasis", "role": "main" },
+    { "id": "e-load-expose", "from": "load", "to": "expose", "variant": "emphasis", "role": "main" },
+    { "id": "e-expose-gatedq", "from": "expose", "to": "gatedq", "variant": "emphasis", "role": "main" },
+    { "id": "e-gatedq-call", "from": "gatedq", "to": "call", "label": "자동", "variant": "emphasis", "role": "main" },
+    { "id": "e-call-result", "from": "call", "to": "result", "variant": "emphasis", "role": "main" },
+    { "id": "e-call-stdio", "from": "call", "to": "stdio", "label": "stdio", "role": "branch" },
+    { "id": "e-gatedq-card", "from": "gatedq", "to": "card", "label": "gated", "role": "branch" },
+    { "id": "e-card-approve", "from": "card", "to": "approve", "role": "branch" },
+    { "id": "e-approve-call", "from": "approve", "to": "call", "role": "branch" },
+    { "id": "e-load-cache", "from": "load", "to": "cache", "variant": "security", "role": "error" },
+    { "id": "e-approve-nofeedback", "from": "approve", "to": "nofeedback", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "판정 · 기록", "items": ["MCP 는 PreToolUse 훅 · deny 규칙을 거치지 않음", "자동·승인 호출 모두 audit_event 없음"] },
+    { "dot": "amber", "title": "사람 경로", "items": ["거절 버튼 없음 — 안 누르면 영구 대기", "더블클릭 → 쓰기 도구 두 번 실행"] },
+    { "dot": "violet", "title": "stdio 프로세스", "items": ["signature 가 env 키만 봄 — 토큰 교체 ~11분 미반영", "로드 실패는 Logger.warn 뿐, 세션엔 안 보임"] }
+  ]
+}

@@ -1,0 +1,289 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "16 코딩 세션 에이전트 루프",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "main",
+        "label": "한 홉",
+        "focus": [
+          "input",
+          "accept",
+          "start",
+          "hop",
+          "gate",
+          "exec"
+        ],
+        "note": "접수 → 시작 검사 → LLM 홉 → 가드·권한 → 브로커 실행 → 다음 홉."
+      },
+      {
+        "id": "human",
+        "label": "사람 접점",
+        "focus": [
+          "hop",
+          "gate",
+          "proposal",
+          "answer"
+        ],
+        "note": "화면은 DB 폴링으로 보고, 제안은 루프가 끝난 뒤 별도 HTTP 로 승인한다."
+      },
+      {
+        "id": "gaps",
+        "label": "멈추지 않는 루프",
+        "focus": [
+          "accept",
+          "orphan",
+          "hop",
+          "cancel",
+          "gate",
+          "limit"
+        ],
+        "note": "취소 확인이 없고, 한도에서 멈춰도 done, 재시작하면 턴이 고아가 된다."
+      }
+    ]
+  },
+  "lanes": [
+    {
+      "id": "human",
+      "label": "사람 (화면)"
+    },
+    {
+      "id": "svc",
+      "label": "CodeSessionService"
+    },
+    {
+      "id": "loop",
+      "label": "AgentService.runTurn (api 안)"
+    },
+    {
+      "id": "broker",
+      "label": "브로커 (사용자 PC)"
+    },
+    {
+      "id": "exc",
+      "label": "빈틈",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "input",
+    "accept",
+    "start",
+    "hop",
+    "gate",
+    "exec"
+  ],
+  "nodes": [
+    {
+      "id": "input",
+      "lane": "human",
+      "col": 0,
+      "type": "frontend",
+      "label": "POST …/turns",
+      "sublabel": "입력 · /스킬",
+      "width": 140
+    },
+    {
+      "id": "proposal",
+      "lane": "human",
+      "col": 4,
+      "type": "frontend",
+      "label": "제안 카드",
+      "sublabel": "edit · command · mcp",
+      "width": 150
+    },
+    {
+      "id": "accept",
+      "lane": "svc",
+      "col": 1,
+      "type": "backend",
+      "label": "createTurn",
+      "sublabel": "running 이면 steer 큐",
+      "width": 150
+    },
+    {
+      "id": "answer",
+      "lane": "svc",
+      "col": 3,
+      "type": "backend",
+      "label": "answer · done",
+      "sublabel": "messages 는 성공만",
+      "width": 150
+    },
+    {
+      "id": "start",
+      "lane": "loop",
+      "col": 2,
+      "type": "security",
+      "label": "시작 검사",
+      "sublabel": "LocalGrant · 온라인",
+      "width": 140
+    },
+    {
+      "id": "hop",
+      "lane": "loop",
+      "col": 3,
+      "type": "cloud",
+      "label": "LLM 홉",
+      "sublabel": "스트림 → DB → 화면 폴링",
+      "tag": "≤60 홉",
+      "width": 170
+    },
+    {
+      "id": "gate",
+      "lane": "loop",
+      "col": 4,
+      "type": "security",
+      "label": "가드 · 권한",
+      "sublabel": "반복 · 150회 · decide",
+      "width": 150
+    },
+    {
+      "id": "exec",
+      "lane": "broker",
+      "col": 5,
+      "type": "messagebus",
+      "label": "브로커 실행",
+      "sublabel": "read · write · exec",
+      "width": 150
+    },
+    {
+      "id": "orphan",
+      "lane": "exc",
+      "col": 1,
+      "type": "security",
+      "label": "running 고아",
+      "sublabel": "재시작 후 steer 만 쌓임",
+      "width": 160
+    },
+    {
+      "id": "cancel",
+      "lane": "exc",
+      "col": 3,
+      "type": "security",
+      "label": "취소 무시",
+      "sublabel": "끝에 done 덮어씀",
+      "width": 140
+    },
+    {
+      "id": "limit",
+      "lane": "exc",
+      "col": 4,
+      "type": "security",
+      "label": "한도 멈춤",
+      "sublabel": "턴은 done",
+      "width": 130
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-input-accept",
+      "from": "input",
+      "to": "accept",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-accept-start",
+      "from": "accept",
+      "to": "start",
+      "label": "void runTurn",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-start-hop",
+      "from": "start",
+      "to": "hop",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-hop-gate",
+      "from": "hop",
+      "to": "gate",
+      "label": "tool_calls",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-gate-exec",
+      "from": "gate",
+      "to": "exec",
+      "label": "허용",
+      "variant": "emphasis",
+      "role": "main"
+    },
+    {
+      "id": "e-exec-hop",
+      "from": "exec",
+      "to": "hop",
+      "label": "결과 → 다음 홉",
+      "variant": "dashed",
+      "role": "return"
+    },
+    {
+      "id": "e-hop-answer",
+      "from": "hop",
+      "to": "answer",
+      "label": "도구 없음",
+      "role": "branch"
+    },
+    {
+      "id": "e-gate-proposal",
+      "from": "gate",
+      "to": "proposal",
+      "label": "ask · gated",
+      "role": "branch"
+    },
+    {
+      "id": "e-accept-orphan",
+      "from": "accept",
+      "to": "orphan",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-hop-cancel",
+      "from": "hop",
+      "to": "cancel",
+      "variant": "security",
+      "role": "error"
+    },
+    {
+      "id": "e-gate-limit",
+      "from": "gate",
+      "to": "limit",
+      "variant": "security",
+      "role": "error"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "승인은 대기가 아님",
+      "items": [
+        "제안 뒤 턴은 done — 승인 결과가 다음 턴 history 에 안 들어감",
+        "실패한 턴의 대화는 저장되지 않음"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "조용한 처리",
+      "items": [
+        "도구 인자 JSON 깨지면 {} 로 실행",
+        "LLM 60초 타임아웃이 스트림 본문까지 덮음"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "A-10 · A-2",
+      "items": [
+        "인덱스·repo-map 엔드포인트 소유자 검사 없음",
+        "루프 전체가 api 프로세스 안에서 돎"
+      ]
+    }
+  ]
+}

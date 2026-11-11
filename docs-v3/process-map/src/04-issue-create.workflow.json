@@ -1,0 +1,50 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "04 이슈 생성 · 계층 · epicId",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "main", "label": "정상 생성", "focus": ["req", "level", "statkey", "create", "activity", "fire"], "note": "레벨 결정 → 첫 상태·키 → insert → 이력 → 자동화 발화(대기 안 함)." },
+      { "id": "holes", "label": "계층 빈틈", "focus": ["level", "orphan", "sub"], "note": "canBeChildOf 는 epicId 가 있을 때만 불린다." },
+      { "id": "bypass", "label": "우회 쓰기", "focus": ["others", "epicwrite", "db"], "note": "IssueService 를 거치지 않는 생성·epicId 쓰기 경로." }
+    ]
+  },
+  "lanes": [
+    { "id": "api", "label": "요청" },
+    { "id": "svc", "label": "IssueService.create" },
+    { "id": "store", "label": "저장" },
+    { "id": "bypass", "label": "우회 · 예외 경로", "variant": "exception" }
+  ],
+  "mainPath": ["req", "level", "statkey", "create", "activity", "fire"],
+  "nodes": [
+    { "id": "req", "lane": "api", "col": 0, "type": "frontend", "label": "POST /api/issues", "sublabel": "body: any (Zod 없음)", "width": 150 },
+    { "id": "sub", "lane": "api", "col": 2, "type": "backend", "label": "createSubtask", "sublabel": "epicId·상태 상속 · fire 없음", "width": 170 },
+    { "id": "level", "lane": "svc", "col": 1, "type": "backend", "label": "레벨 결정", "sublabel": "TYPE_LEVEL[type]", "tag": "canBeChildOf 조건부", "width": 150 },
+    { "id": "statkey", "lane": "svc", "col": 2, "type": "backend", "label": "첫 상태 · 키 발급", "sublabel": "issueCounter.upsert", "width": 150 },
+    { "id": "create", "lane": "svc", "col": 3, "type": "backend", "label": "issue.create", "sublabel": "epicId = body 값", "width": 140 },
+    { "id": "activity", "lane": "svc", "col": 4, "type": "backend", "label": "Activity 기록", "sublabel": "별도 쓰기", "width": 130 },
+    { "id": "fire", "lane": "svc", "col": 5, "type": "messagebus", "label": "rules.fire", "sublabel": "void · 대기 안 함", "width": 130 },
+    { "id": "db", "lane": "store", "col": 3, "type": "database", "label": "Issue · IssueCounter", "sublabel": "epicId FK 검증 없음", "width": 170 },
+    { "id": "orphan", "lane": "bypass", "col": 1, "type": "security", "label": "부모 없는 subtask", "sublabel": "level=subtask 그대로 저장", "width": 170 },
+    { "id": "others", "lane": "bypass", "col": 3, "type": "external", "label": "우회 생성 5곳", "sublabel": "EpicAi · SprintAi · clone …", "width": 170 },
+    { "id": "epicwrite", "lane": "bypass", "col": 5, "type": "external", "label": "epicId 직접 쓰기", "sublabel": "patch · bulk · 자동화 · AI", "width": 170 }
+  ],
+  "edges": [
+    { "id": "e-req-level", "from": "req", "to": "level", "label": "parentId 없음", "variant": "emphasis", "role": "main" },
+    { "id": "e-req-sub", "from": "req", "to": "sub", "label": "parentId 있음", "role": "branch" },
+    { "id": "e-level-statkey", "from": "level", "to": "statkey", "variant": "emphasis", "role": "main" },
+    { "id": "e-statkey-create", "from": "statkey", "to": "create", "variant": "emphasis", "role": "main" },
+    { "id": "e-create-activity", "from": "create", "to": "activity", "variant": "emphasis", "role": "main" },
+    { "id": "e-activity-fire", "from": "activity", "to": "fire", "label": "issue.created", "variant": "dashed", "role": "async" },
+    { "id": "e-create-db", "from": "create", "to": "db", "label": "insert" },
+    { "id": "e-level-orphan", "from": "level", "to": "orphan", "label": "subtask + epicId 없음", "variant": "security", "role": "error" },
+    { "id": "e-others-db", "from": "others", "to": "db", "label": "Activity·fire 없음", "variant": "dashed", "role": "branch" },
+    { "id": "e-epic-db", "from": "epicwrite", "to": "db", "label": "에픽 검증 없음", "variant": "dashed", "role": "branch" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "계층 빈틈", "items": ["canBeChildOf 는 epicId 있을 때만 호출", "clone · remove detach 도 고아 subtask 를 만듦"] },
+    { "dot": "amber", "title": "우회 경로", "items": ["키 발급 코드 5벌 복제", "issue.created 발화는 6개 생성 경로 중 1곳"] },
+    { "dot": "violet", "title": "프로젝트 생성", "items": ["약 10번 쓰기 · 트랜잭션 없음 → 반쪽이면 영구 409", "동시 같은 키 → P2002 → 500 · 역할 검사 없음"] }
+  ]
+}
