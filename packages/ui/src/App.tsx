@@ -57,8 +57,8 @@ const SCREEN_COMPONENTS: Record<ScreenId, () => ReactNode> = {
   releases: Releases,
   trace: Trace,
   admin: Admin,
-  'project-settings': ProjectSettings,
-  'my-settings': MySettings,
+  'project-settings': () => <ProjectSettings initialTab={new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab') || undefined} />,
+  'my-settings': () => <MySettings section={new URLSearchParams(window.location.hash.split('?')[1] || '').get('section') || undefined} />,
   calendar: Calendar,
 }
 

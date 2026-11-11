@@ -69,4 +69,6 @@ export const WAITING_KIND_LABEL: Readonly<Record<string, string>> = Object.freez
   question: '되묻기',
   run_done: '실행 완료',
   mention: '멘션',
+  // 컨벤션 후보 — 내가 되풀이한 정정 · 팀원이 제안한 컨벤션 (R-144)
+  suggestion: '제안',
 })

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { getMe, refreshMe } from '@/lib/auth'
 import { SectionHeading } from '@/components/primitives'
 import { McpServers } from '@/screens/mcp-servers'
 import { AccessTokens } from '@/screens/access-tokens'
+import { ConventionCandidates } from '@/components/convention-candidates'
 import { useTheme } from '@/lib/theme'
 import { THEME_OPTIONS } from '@/components/theme-switch'
 import { desktop } from '@waggle/contracts/desktop'
@@ -28,8 +29,13 @@ interface LlmKeyView {
   masked: string
 }
 
-export function MySettings() {
+export function MySettings({ section }: { section?: string } = {}) {
   const me = getMe()
+  // 주소의 `?section=conventions` — «나를 기다리는 것» 의 줄이 그 절로 데려온다
+  const conventionsRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (section === 'conventions') conventionsRef.current?.scrollIntoView({ block: 'start' })
+  }, [section])
   const [key, setKey] = useState<LlmKeyView | null>(null)
   /** 키를 못 받았다 — «불러오는 중»에 머물지 않고 그렇다고 말한다. 다시 받을 길을 함께 둔다. */
   const [keyFailed, setKeyFailed] = useState(false)
@@ -281,6 +287,20 @@ export function MySettings() {
           </p>
           <div className="mt-3">
             <AccessTokens />
+          </div>
+        </section>
+
+        {/*
+          여러 코딩 세션에서 되풀이한 말 — 팀이 적어 두지 않은 규칙일 수 있다(R-144). 나만 본다.
+          제안해야 팀장에게 가고, 받아들인 뒤부터 모든 세션의 AI 가 따른다.
+        */}
+        <section ref={conventionsRef} className="mt-8 max-w-2xl">
+          <SectionHeading>컨벤션 후보</SectionHeading>
+          <p className="m-0 mt-2 text-body-sm text-ink-secondary">
+            여러 코딩 세션에서 되풀이한 말입니다. 팀 컨벤션으로 제안하면 팀장이 받아들인 뒤부터 모든 세션의 AI 가 따릅니다. 제안하기 전에는 나만 봅니다.
+          </p>
+          <div className="mt-3">
+            <ConventionCandidates />
           </div>
         </section>
 

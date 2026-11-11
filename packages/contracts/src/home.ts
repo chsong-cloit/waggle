@@ -8,7 +8,7 @@ import { IsoDate, IsoDateTime, Ulid } from './common.js'
  * 착지 화면이 통째로 죽으면 사람이 갈 곳이 없다.
  */
 
-export const WaitingKind = z.enum(['promotion', 'change', 'question', 'run_done', 'mention'])
+export const WaitingKind = z.enum(['promotion', 'change', 'question', 'run_done', 'mention', 'suggestion'])
 
 export const WaitingItem = z
   .object({

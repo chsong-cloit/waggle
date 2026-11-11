@@ -59,6 +59,16 @@ const ROUTES: MockRoute[] = [
   ]],
   ['GET', /^\/api\/projects\/[^/]+\/mcp-servers$/, () => f.mcpServers],
   // 프로젝트 설정 «코드 저장소» 탭 · 이슈 한 장 «개발» 절 (F-16)
+  // 팀 컨벤션(R-144) — 프로젝트 설정 탭 · 내 설정 «컨벤션 후보»
+  ['GET', /^\/api\/projects\/[^/]+\/conventions$/, () => f.projectConventions],
+  ['POST', /^\/api\/projects\/[^/]+\/conventions$/, () => f.projectConventions.rules[0]],
+  ['PATCH', /^\/api\/conventions\/[^/]+$/, () => f.projectConventions.rules[0]],
+  ['DELETE', /^\/api\/conventions\/[^/]+$/, () => ({ id: 'cv-1' })],
+  ['GET', /^\/api\/me\/convention-candidates$/, () => f.myConventionCandidates],
+  ['POST', /^\/api\/convention-candidates\/[^/]+\/propose$/, () => ({ id: 'cc-1', state: 'proposed' })],
+  ['POST', /^\/api\/convention-candidates\/[^/]+\/dismiss$/, () => ({ id: 'cc-1', state: 'dismissed' })],
+  ['POST', /^\/api\/convention-candidates\/[^/]+\/accept$/, () => f.projectConventions.rules[0]],
+  ['POST', /^\/api\/convention-candidates\/[^/]+\/decline$/, () => ({ id: 'cc-9', state: 'declined' })],
   ['GET', /^\/api\/projects\/[^/]+\/repos$/, () => f.repoConnections],
   ['POST', /^\/api\/projects\/[^/]+\/repos$/, () => ({ ...f.repoConnections[0], id: 'repo-new', hookSecret: 'preview-hook-secret-1a2b3c4d5e6f' })],
   ['PATCH', /^\/api\/repos\/[^/]+$/, () => f.repoConnections[0]],

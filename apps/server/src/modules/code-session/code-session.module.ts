@@ -17,6 +17,8 @@ import { JobsModule } from '../jobs/jobs.module.js'
  */
 // 세션이 팀 문서를 올린다(`publish_doc`) — 쓰기는 문서 서비스가 한다
 import { KnowledgeModule } from '../knowledge/knowledge.module.js'
+// 팀 컨벤션 — 턴마다 맥락에 싣고, 되풀이한 정정을 관찰한다
+import { ConventionModule } from '../convention/convention.module.js'
 
 @Module({
   // WorkModule — 이슈 상태·코멘트의 **쓰기 경로는 거기 하나뿐이다.** 세션이 따로
@@ -24,7 +26,7 @@ import { KnowledgeModule } from '../knowledge/knowledge.module.js'
   // McpModule — MCP 서버는 이제 **화면에서 등록**한다. 클라이언트를 여기서 들고 있지
   // 않고 그 모듈에서 받아 쓴다(A-1: 남의 모듈 속살을 직접 주입하지 않는다).
   // JobsModule — 턴은 잡 큐로 간다. api 는 넣고, 에이전트 루프는 worker 에서 돈다(A-2).
-  imports: [LlmModule, WorkModule, McpModule, JobsModule, KnowledgeModule],
+  imports: [LlmModule, WorkModule, McpModule, JobsModule, KnowledgeModule, ConventionModule],
   controllers: [CodeSessionController],
   providers: [CodeSessionService, CodeIndexService, AgentService, WorkAutoService],
   // WorkAutoService — 자리 정하기·시작하기는 바깥 도구(MCP `start_work`)도 같은 길로 간다

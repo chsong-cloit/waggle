@@ -33,7 +33,7 @@ export type AuditActorKind = z.infer<typeof AuditActorKind>
  */
 export const AuditTargetKind = z.enum([
   'doc', 'skill', 'mcp_server', 'user', 'access_token', 'project', 'rule', 'run', 'artifact',
-  'issue', 'grant', 'session', 'repo',
+  'issue', 'grant', 'session', 'repo', 'convention',
 ])
 export type AuditTargetKind = z.infer<typeof AuditTargetKind>
 
@@ -153,6 +153,15 @@ export const AUDIT_ACTION_TARGET = {
   // `detail.event` 가 열림인지 머지인지 · `detail.ref` 가 어느 PR 인지. 쓰기는 `work` 의 전이 서비스가 하므로 그 **전에** 적는다.
   'repo.issue_moved': 'issue',
   'repo.ref_unlinked': 'issue',      // 이슈에 붙은 브랜치·커밋·PR 을 사람이 뗐다 — `detail.ref`
+
+  // ── 팀 컨벤션 (`convention/convention.service.ts`) — R-144. 컨벤션은 팀이 함께 보는 글이라 문장을 싣는다.
+  //    **후보의 근거(세션에서 한 말)는 싣지 않는다** — 세션은 개인 소유다(A-10).
+  'convention.added': 'convention',     // 팀장·관리자가 직접 적었다
+  'convention.updated': 'convention',   // 문장을 고쳤다
+  'convention.removed': 'convention',   // 지웠다
+  'convention.proposed': 'convention',  // 팀원이 되풀이한 정정을 다듬어 팀에 제안했다 — 대상은 후보 id
+  'convention.accepted': 'convention',  // 제안된 후보를 받아들여 컨벤션이 됐다 — `detail.candidateId`
+  'convention.declined': 'convention',  // 제안된 후보를 받지 않았다 — 대상은 후보 id
 
   // ── 로컬 폴더 승인 (`code-session/code-session.service.ts`) — 경로·권한만
   'grant.created': 'grant',          // 승인 · 새 세션이 앞 세션의 승인을 물려받은 것도

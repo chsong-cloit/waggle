@@ -279,6 +279,13 @@ created: 2026-08-19
 | 세션 닫기·보관 | `POST /api/sessions/:id/close` | 남은 프로세스 처리 지정 |
 | 세션 메뉴 → 인계 남기기 (R-143) | `GET /api/sessions/:id/handoff` | `{ text, issue: { id, key, title } \| null }` — 기록에서 지은 초안(모델 없음). 아무것도 쓰지 않는다. 주인만(403) |
 | 인계 창 «이슈에 남기기» (R-143) | `POST /api/sessions/:id/handoff` `{ text }` | `{ issueKey, commentId }` — 그 세션이 가리키는 이슈에 주인 이름의 코멘트. 이슈 없음 · 빈 글 · 20,000자 초과는 422. 감사 `coding.handoff_posted`(본문 없음) |
+| 정보 판 «팀 컨벤션 N» (R-144) | `GET /api/sessions/:id/context` 의 `conventions: [{ rule }]` | 프로젝트에서 바로 읽는다 — 턴이 싣는 것과 같은 목록 |
+| 프로젝트 설정 «팀 컨벤션» 탭 (R-144) | `GET /api/projects/:projectId/conventions` | `{ rules[{ id, rule, source, createdBy, createdAt }], candidates[{ id, rule, sessions, proposedBy, proposedAt }], canEdit }` — 컨벤션은 누구나, `candidates` 는 팀장·관리자만(팀원에게는 빈 목록) |
+| «새 컨벤션» · «더하기» | `POST /api/projects/:projectId/conventions` `{ rule }` | 팀장·관리자(403). 같은 문장 · 50개 초과는 422. 감사 `convention.added` |
+| 줄의 «고치기» · «삭제» | `PATCH /api/conventions/:id` `{ rule }` · `DELETE /api/conventions/:id` | 감사 `convention.updated`(고치기 전 문장) · `convention.removed`(지운 문장) |
+| 내 설정 «컨벤션 후보» (R-144) | `GET /api/me/convention-candidates` | `[{ id, rule, state, sessions, evidence[{ sessionId, sessionTitle, text, at }], createdAt, proposedAt }]` — **내 것만.** 넘긴 것은 내려오지 않는다 |
+| «팀 컨벤션으로 제안» · «넘기기» | `POST /api/convention-candidates/:id/propose` `{ rule }` · `…/dismiss` | 주인만(남의 것은 404). 이미 제안·넘긴 것은 422. 제안은 감사 `convention.proposed`(문장 · 세션 수 — 근거는 싣지 않는다) |
+| «받아들이기» · «받지 않기» | `POST /api/convention-candidates/:id/accept` `{ rule? }` · `…/decline` | 팀장·관리자(403). 제안되지 않은 후보는 404, 이미 처리한 것은 422. 감사 `convention.accepted` · `convention.declined` |
 | 세션 이름 변경 | `PATCH /api/sessions/:id` `{ title }` | 자동 생성 이름 덮어쓰기 |
 | 코드 인덱스 상태·재색인 | `GET /api/sessions/:id/index` · `POST .../index/rebuild` | 진행률 · 저하 여부 |
 | 탐색 중단 | `POST /api/turns/:turnId/probes/stop` | |

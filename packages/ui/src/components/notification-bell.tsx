@@ -58,7 +58,7 @@ export function NotificationBell() {
   useEffect(() => { void load() }, [load])
 
   // 승인이 오가면 바로 반영된다. 사람이 새로 고치러 가지 않게.
-  useStream(['promotion', 'change', 'inbox', 'mention'], () => { void load() })
+  useStream(['promotion', 'change', 'inbox', 'mention', 'suggestion'], () => { void load() })
   const status = useStreamStatus()
 
   useEffect(() => {

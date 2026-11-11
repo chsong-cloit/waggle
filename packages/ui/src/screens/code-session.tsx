@@ -91,7 +91,8 @@ interface Context {
   issues: ContextRef[]
   comments: Array<{ id: string }>
   notes: ContextRef[]
-  conventions: Array<{ id: string }>
+  /** 이 팀의 컨벤션 — 매 턴 실리는 그 문장들(R-144) */
+  conventions: Array<{ rule: string }>
   codeIndex: { state: string; symbolCount: number; fileCount: number } | null
   /** 서버가 아는 «이 사람의 앱이 붙어 있는가». 창과 무관하다. */
   broker?: { attached: boolean }
@@ -2380,14 +2381,15 @@ function InfoPane({
             <>
               {/*
                 **무엇이 실렸는지 열어 볼 수 있어야 한다.** 이 자리의 약속은 «실린 것이 보임. 누르면 원문».
-                코멘트·컨벤션은 여는 자리가 따로 없어 숫자로만 둔다 — 없는 링크를 만들어 붙이지 않는다.
+                코멘트는 여는 자리가 따로 없어 숫자로만 둔다 — 없는 링크를 만들어 붙이지 않는다.
+                팀 컨벤션은 펴면 문장이 그대로 보인다 — AI 가 무엇을 지키는 중인지(R-144).
               */}
               <ul className="m-0 list-none p-0 text-body-sm text-foreground">
                 <li>팀 문서 {context.docScope ?? context.docs.length}</li>
                 <ContextGroup label="이슈" items={context.issues} />
                 <li>코멘트 {context.comments.length}</li>
                 <ContextGroup label="개인 문서" items={context.notes} />
-                <li>컨벤션 {context.conventions.length}</li>
+                <ConventionGroup rules={context.conventions} />
               </ul>
               <p className="m-0 text-label text-ink-secondary">이 에픽과 전체 공통의 팀 문서만 읽습니다.</p>
               <DocPins session={{ kind: 'code', id: session.id }} onError={setPinNote} className="mt-1" />
@@ -2507,6 +2509,30 @@ function ResumeNote({ session, offline, onChanged }: { session: Session; offline
  * 실린 것 한 묶음 — 개수를 누르면 목록이 펴지고, 항목을 누르면 원문으로 간다.
  * 기본은 접힌 상태다. 에픽에 이슈가 서른 개면 판이 그걸로 가득 찬다.
  */
+/** 팀 컨벤션 — 펴면 지금 따르는 문장이 한 줄씩. 고치는 자리는 프로젝트 설정이다(팀장·관리자). */
+function ConventionGroup({ rules }: { rules: Array<{ rule: string }> }) {
+  const [open, setOpen] = useState(false)
+  if (rules.length === 0) return <li>팀 컨벤션 0</li>
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="rounded px-0 text-body-sm text-foreground hover:underline"
+      >
+        팀 컨벤션 {rules.length}
+        <span aria-hidden="true" className="ml-1 text-ink-secondary">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <ul className="m-0 mb-1 ml-2 mt-0.5 list-none border-l border-line pl-2" aria-label="팀 컨벤션">
+          {rules.map((r, i) => <li key={i} className="py-0.5 text-label text-ink-secondary">{r.rule}</li>)}
+        </ul>
+      )}
+    </li>
+  )
+}
+
 function ContextGroup({ label, items }: { label: string; items: ContextRef[] }) {
   const [open, setOpen] = useState(false)
   const openable = items.some((i) => i.link)

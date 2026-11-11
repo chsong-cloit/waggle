@@ -1056,7 +1056,7 @@ export const codeRuns: Record<string, unknown> = {
 
 export const codeContext = {
   docs: [{ id: 'd-1', kind: 'team' }, { id: 'd-2', kind: 'team' }],
-  issues: [{ id: 'i-1' }], comments: [{ id: 'c-1' }], notes: [], conventions: [{ id: 'cv-1' }],
+  issues: [{ id: 'i-1' }], comments: [{ id: 'c-1' }], notes: [], conventions: [{ rule: 'default export 를 쓰지 않는다' }],
   codeIndex: { state: 'ready', symbolCount: 4812, fileCount: 316 },
 }
 export const codeIndexStatus = { state: 'ready', symbolCount: 4812, fileCount: 316, rootPath: '~/work/waggle' }
@@ -1153,6 +1153,34 @@ export const llmKey = { source: 'default', value: 'chsong-waggle', masked: 'chso
  * 프로젝트 설정 «코드 저장소» 탭 — 연결 둘. 하나는 방금 맞췄고, 하나는 토큰이 거절돼 사유가 서 있다
  * (못 맞춘 줄이 어떻게 보이는지가 이 탭에서 가장 자주 보게 될 «이상한 상태» 다).
  */
+/** 팀 컨벤션(R-144) — 프로젝트 설정 «팀 컨벤션» 탭. 후보는 제안한 사람이 다듬은 문장과 세션 수뿐이다. */
+export const projectConventions = {
+  rules: [
+    { id: 'cv-1', rule: 'default export 를 쓰지 않는다', source: 'manual', createdBy: { id: 'u-2', name: '박팀장' }, createdAt: '2026-11-03T02:10:00.000Z' },
+    { id: 'cv-2', rule: '에러 메시지는 한국어로 쓴다', source: 'correction', createdBy: { id: 'u-2', name: '박팀장' }, createdAt: '2026-11-08T06:40:00.000Z' },
+  ],
+  candidates: [
+    { id: 'cc-9', rule: '상태 이름을 코드에 적지 않는다 — 프로젝트 설정에서 읽는다', sessions: 3, proposedBy: { id: 'u-1', name: '김지원' }, proposedAt: '2026-11-10T05:20:00.000Z' },
+  ],
+  canEdit: true,
+}
+
+/** 내 설정 «컨벤션 후보» — 내가 여러 세션에서 되풀이한 말. 나만 본다. */
+export const myConventionCandidates = [
+  {
+    id: 'cc-1', rule: 'any 말고 unknown 으로 받아서 좁혀', state: 'suggested', sessions: 2,
+    evidence: [
+      { sessionId: 's-1', sessionTitle: '컨텍스트 패널 근거 인용', text: 'any 쓰지 말고 unknown 으로 받아', at: '2026-11-06T01:10:00.000Z' },
+      { sessionId: 's-3', sessionTitle: '검색 결과 줄 세우기', text: 'any 말고 unknown 으로 받아서 좁혀', at: '2026-11-09T04:30:00.000Z' },
+    ],
+    createdAt: '2026-11-09T04:30:05.000Z', proposedAt: null,
+  },
+  {
+    id: 'cc-9', rule: '상태 이름을 코드에 적지 않는다 — 프로젝트 설정에서 읽는다', state: 'proposed', sessions: 3,
+    evidence: [], createdAt: '2026-11-07T02:00:00.000Z', proposedAt: '2026-11-10T05:20:00.000Z',
+  },
+]
+
 export const repoConnections = [
   {
     id: 'repo-1', provider: 'github', baseUrl: 'https://api.github.com', repo: 'acme/waggle-app', defaultBranch: 'main',

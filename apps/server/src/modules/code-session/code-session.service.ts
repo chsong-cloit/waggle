@@ -21,6 +21,8 @@ import { CommentService } from '../work/comment.service.js'
 import { assertLeadOrAdmin } from '../work/guards.js'
 import { docsInScope, pinnedDocIds, setPinnedDocs } from '../llm/doc-selector.js'
 import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
+import { ConventionService } from '../convention/convention.service.js'
+import { currentProjectId } from '../../current-project.js'
 
 /**
  * 코딩 세션 서비스 — `code-session` 화면(R-43~R-58).
@@ -68,6 +70,8 @@ export class CodeSessionService implements OnModuleInit {
      * 명령 원문·인자 값·파일 본문은 싣지 않는다(`auditCommand` · 경로·해시·길이·개수만).
      */
     private readonly audit: AuditService,
+    /** 팀 컨벤션 — 턴을 보낼 때 되풀이한 정정을 관찰하고, 정보 판에 지금 따르는 규칙을 보인다(R-144). */
+    private readonly conventions: ConventionService,
   ) {}
 
   /** 턴의 처리기와 복구를 잡 큐에 건다 — 도는 것은 worker 뿐이다(`JobsService.consume`). */
@@ -778,6 +782,8 @@ export class CodeSessionService implements OnModuleInit {
         // 모델에게는 전개본(`text`)이, 기록에는 사람이 친 그대로(`raw`)가 남는다 — 스킬 본문이 앞 대화에 쌓이지 않게
         data: { steer: [...queue, { text: prompt, ...(prompt !== input ? { raw: input } : {}), at: new Date().toISOString() }] as any },
       })
+      // 끼어든 말이 정정일 때가 가장 많다 — 되풀이인지 본다(기다리지 않는다 · 실패해도 말은 닿는다)
+      void this.conventions.observe(userId)
       return {
         steered: true,
         turnId: running.id,
@@ -839,6 +845,8 @@ export class CodeSessionService implements OnModuleInit {
       return runId
     })
 
+    // 여러 세션에서 같은 정정을 되풀이했나 — 그러면 «컨벤션 후보» 가 선다(기다리지 않는다 · 실패해도 턴은 간다)
+    void this.conventions.observe(userId)
     return { turnId, seq, runId }
   }
 
@@ -2169,7 +2177,8 @@ export class CodeSessionService implements OnModuleInit {
     const docs = items.filter((i) => i.kind === 'doc')
     const issues = items.filter((i) => i.kind === 'issue')
     const notes = items.filter((i) => i.kind === 'personal_doc')
-    const conventions = items.filter((i) => i.kind === 'convention')
+    // 팀 컨벤션은 맥락 행이 아니라 프로젝트에서 바로 읽는다 — 턴이 싣는 것과 같은 목록이다(`AgentService.buildContext`)
+    const conventions = await this.conventions.rulesFor(await currentProjectId(this.prisma))
 
     const comments = session.currentIssueId
       ? await this.prisma.comment.findMany({
@@ -2234,7 +2243,8 @@ export class CodeSessionService implements OnModuleInit {
       codeIndex: codeIndex && codeIndex.state !== 'none'
         ? { state: codeIndex.state, symbolCount: codeIndex.symbolCount ?? 0, fileCount: codeIndex.fileCount ?? 0 }
         : null,
-      conventions: conventions.map((c) => ({ id: c.refId })),
+      /** 이 팀의 컨벤션 — 매 턴 실리는 그 문장들. */
+      conventions: conventions.map((rule) => ({ rule })),
       /**
        * 로컬에 닿을 수 있는가 — **서버가 아는 사실.**
        *

@@ -67,6 +67,7 @@ model User {
   sessions AuthSession[]
   searchHistory SearchHistory[]
   accessTokens AccessToken[]
+  conventionCandidates ConventionCandidate[]
 
   @@map("app_user")
 }
@@ -660,15 +661,51 @@ model DocSection {
   @@map("doc_section")
 }
 
-/// 팀 문서 + 코드베이스에서 뽑아낸 컨벤션. 세션이 지킨다.
+/// 팀 컨벤션 — 이 프로젝트의 코딩 세션이 늘 따르는 한 줄 규칙(R-144).
+/// 팀장·관리자가 직접 적거나(`manual`), 되풀이한 정정에서 올라온 후보를 받아들여 생긴다(`correction`).
 model Convention {
   id        String   @id
-  source    String   // doc | codebase
+  projectId String?  @map("project_id")
+  source    String   // manual | correction | (doc | codebase — 처음 설계의 자리, 지금은 만들지 않는다)
+  /// `correction` 이면 그 후보(`convention_candidate.id`)
   refId     String?  @map("ref_id")
   rule      String
+  createdBy String?  @map("created_by")
   createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
 
+  @@index([projectId, createdAt])
   @@map("convention")
+}
+
+/// 컨벤션 후보 — 한 사람이 **여러 세션에서 되풀이한 정정**(`convention/corrections.ts`).
+///
+/// 세션은 개인 소유다(A-10). 그래서 후보는 먼저 주인에게만 보이고(`suggested`), 주인이 문장을 다듬어
+/// 제안해야(`proposed`) 팀장·관리자가 본다. `evidence`(그 말을 한 세션과 그 말)는 끝까지 주인만 본다.
+model ConventionCandidate {
+  id           String    @id
+  projectId    String    @map("project_id")
+  ownerId      String    @map("owner_id")
+  /// 제안할 문장 — 처음에는 가장 최근에 한 말 그대로다
+  rule         String
+  /// 묶음을 알아보는 낱말 — 다음 관찰 때 «이미 올린 후보인가» 를 이걸로 견준다(넘긴 후보를 되살리지 않게)
+  terms        String[]  @default([])
+  /// `[{ sessionId, text, at }]`
+  evidence     Json      @default("[]")
+  sessions     Int       @default(0)
+  state        String    @default("suggested") // suggested | proposed | accepted | declined | dismissed
+  proposedAt   DateTime? @map("proposed_at")
+  decidedBy    String?   @map("decided_by")
+  decidedAt    DateTime? @map("decided_at")
+  conventionId String?   @map("convention_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, state])
+  @@index([projectId, state])
+  @@map("convention_candidate")
 }
 
 // ─────────────────────────────────────────── skill

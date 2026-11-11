@@ -5,6 +5,8 @@ import { loadConfig } from '../../config.js'
 import { visionAvailable } from '../llm/vision.js'
 import { BrokerHub, BrokerUnavailable } from '../broker/broker.hub.js'
 import { DocService } from '../knowledge/doc.service.js'
+import { ConventionService } from '../convention/convention.service.js'
+import { currentProjectId } from '../../current-project.js'
 import { docScopeWhere } from '../llm/grounding.js'
 import { browserCall } from './browser-tools.js'
 import type { BrokerSession } from '../broker/broker.session.js'
@@ -793,6 +795,8 @@ export class AgentService {
     private readonly audit: AuditService,
     /** 세션이 팀 문서를 올리고 고친다(`publish_doc`) — 쓰기는 문서 서비스가 한다(게시본 · 색인 · 기록). */
     private readonly docs: DocService,
+    /** 팀 컨벤션 — 이 프로젝트의 코딩 세션이 늘 따르는 규칙. 매 턴 맥락에 싣는다(R-144). */
+    private readonly conventions: ConventionService,
   ) {}
 
 
@@ -3480,13 +3484,13 @@ ${context || '(없음)'}`
       for (const n of notes) out.push(`## 개인 문서 — ${n.title}\n${n.body.slice(0, 1200)}`)
     }
 
-    // ── 컨벤션 ──
-    const convIds = byKind('convention')
-    if (convIds.length > 0) {
-      const convs = await this.prisma.convention.findMany({
-        where: { id: { in: convIds } }, select: { rule: true },
-      })
-      if (convs.length > 0) out.push(`## 이 팀의 컨벤션\n${convs.map((c) => `- ${c.rule}`).join('\n')}`)
+    /*
+      ── 팀 컨벤션 ── **프로젝트에서 바로 읽는다**(R-144). 전에는 세션의 맥락 행(`convention`)을 읽었는데 그 행을
+      세우는 곳이 없어 늘 비어 있었다. 세션을 연 뒤에 팀장이 받아들인 컨벤션도 다음 턴부터 실린다.
+    */
+    const rules = await this.conventions.rulesFor(await currentProjectId(this.prisma))
+    if (rules.length > 0) {
+      out.push(`## 이 팀의 컨벤션\n팀이 정한 규칙입니다. 코드를 쓰고 고칠 때 따르세요.\n${rules.map((r) => `- ${r}`).join('\n')}`)
     }
 
     return { text: out.join('\n\n'), docText, docs }

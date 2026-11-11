@@ -159,7 +159,7 @@ export function Today() {
   useEffect(() => { if (auth.token) void load() }, [auth.token, load])
 
   // 「나를 기다리는 것」은 남이 만드는 것이라, 내 화면이 가만히 있으면 영영 안 보인다.
-  useStream(['promotion', 'change', 'inbox', 'mention', 'issue'], () => { if (auth.token) void load() })
+  useStream(['promotion', 'change', 'inbox', 'mention', 'suggestion', 'issue'], () => { if (auth.token) void load() })
 
   /*
     **처리한 뒤 포커스를 잃지 않는다**(§8 인라인 처리 «다음 항목으로»).
