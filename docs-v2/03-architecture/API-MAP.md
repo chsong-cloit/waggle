@@ -277,6 +277,8 @@ created: 2026-08-19
 | 고를 수 있는 이슈 | `GET /api/sessions/:id/issues` | 세션 경계(에픽이냐 이슈 하나냐)를 서버가 안다 |
 | 이어가기 메모 | `POST /api/sessions/:id/resume-note` | 개인 문서 레일 |
 | 세션 닫기·보관 | `POST /api/sessions/:id/close` | 남은 프로세스 처리 지정 |
+| 세션 메뉴 → 인계 남기기 (R-143) | `GET /api/sessions/:id/handoff` | `{ text, issue: { id, key, title } \| null }` — 기록에서 지은 초안(모델 없음). 아무것도 쓰지 않는다. 주인만(403) |
+| 인계 창 «이슈에 남기기» (R-143) | `POST /api/sessions/:id/handoff` `{ text }` | `{ issueKey, commentId }` — 그 세션이 가리키는 이슈에 주인 이름의 코멘트. 이슈 없음 · 빈 글 · 20,000자 초과는 422. 감사 `coding.handoff_posted`(본문 없음) |
 | 세션 이름 변경 | `PATCH /api/sessions/:id` `{ title }` | 자동 생성 이름 덮어쓰기 |
 | 코드 인덱스 상태·재색인 | `GET /api/sessions/:id/index` · `POST .../index/rebuild` | 진행률 · 저하 여부 |
 | 탐색 중단 | `POST /api/turns/:turnId/probes/stop` | |

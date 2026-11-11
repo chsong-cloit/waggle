@@ -125,6 +125,7 @@ export const AUDIT_ACTION_TARGET = {
   'coding.process_started': 'session',  // 끝나지 않는 프로세스를 띄웠다 — 제안 카드로든 직접이든
   'coding.process_declined': 'artifact', // 제안된 프로세스를 사람이 «건너뛰기» — 띄우지 않았다
   'coding.issue_comment_applied': 'issue',
+  'coding.handoff_posted': 'issue',     // 세션 주인이 인계 글을 이슈의 코멘트로 남겼다 — `detail.sessionId` · 글자 수(본문은 싣지 않는다)
   'coding.issue_transition_applied': 'issue',
   'coding.dod_applied': 'issue',
   'coding.checkpoint_reverted': 'session',

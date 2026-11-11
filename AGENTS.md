@@ -468,6 +468,10 @@ docs-v2/
   «보내기» 가 안 된다. 같은 에픽의 앞 세션 폴더를 미리 채운다. 화면은 세션을 만든 직후 폴더를 걸고(`POST /api/sessions/:id/grants`),
   앱이 그 폴더를 연 뒤에(`startBroker`) 첫 턴을 보낸다 — 전에는 첫 턴이 반드시 «승인된 폴더가 없습니다» 로 실패했다.
   폴더 없는 세션은 머리줄에 «작업 폴더 없음» 칩이 뜨고, 입력 위 띠에서 바로 고르며, 고르기 전에는 보내기가 비활성이다.
+- **세션 인계**(R-143 · T-14) — 세션은 남에게 열리지 않는다. 주인이 세션 메뉴 «인계 남기기» 로 **이슈의 코멘트**를 남긴다.
+  초안은 `code-session/handoff.ts` 가 **기록에서만** 짓는다(요청한 말 · 반영한 파일 · 돌린 명령 · 남은 것 — 모델 없음, 단위 시험 `handoff.unit.ts`).
+  `GET /api/sessions/:id/handoff` 는 아무것도 쓰지 않고, `POST …/handoff { text }` 가 사람이 고친 글을 그 세션의 «지금 이 이슈» 에
+  주인 이름으로 단다(이슈가 없으면 422 · 남의 세션 403 · 닫힌 세션도 된다). 감사 `coding.handoff_posted` 에 본문은 싣지 않는다.
 - **승인 카드에는 반대편 단추가 있다** — 편집·프로세스에도 «건너뛰기»(`POST /api/turns/:turnId/edits/:editId/decline` ·
   `…/processes/:artifactId/decline`, 감사 `coding.edit_declined` · `coding.process_declined`). 건너뛴 표시는 `payload.declined`.
   명령은 실행 뒤 종료 코드와 출력을 카드에 보인다.

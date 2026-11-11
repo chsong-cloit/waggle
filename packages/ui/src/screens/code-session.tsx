@@ -9,6 +9,7 @@ import { Icon, icons } from '@/components/icon'
 import { Markdown } from '@/components/markdown'
 import { CopyButton, OfflineNotice } from '@/components/primitives'
 import { DocPins } from '@/components/doc-pins'
+import { HandoffDialog } from '@/components/handoff-dialog'
 import { DocReport } from '@/components/doc-report'
 import {
   Composer, ComposerButton, ConversationScroll, Elapsed, HeadChip, LineButton, MainMessage, MenuButton,
@@ -712,6 +713,8 @@ function SessionView({
   const [input, setInput] = useState('')
   /** 안내(끼어들기·작업 사본) — 중립 줄. 오류와 같은 빨강 띠에 섞지 않는다. */
   const [info, setInfo] = useState<string | null>(null)
+  /** «인계 남기기» 창이 열려 있나 (R-143) */
+  const [handoff, setHandoff] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -984,18 +987,22 @@ function SessionView({
             </>
           )}
           toggles={<PaneToggles panes={PANES} open={pane} onToggle={setPane} />}
-          menu={!closed && (
+          menu={(
             <MenuButton
               label="세션 메뉴"
               button={<span aria-hidden="true">⋯</span>}
-              items={[{
-                key: 'close',
-                label: '세션 닫기',
-                onSelect: async () => {
-                  try { await api.post(`/api/sessions/${sessionId}/close`, {}); await load(); onChanged() }
-                  catch (e) { setError(errorText(e)) }
-                },
-              }]}
+              items={[
+                // 세션은 개인 소유다 — 다음 사람에게 넘길 것은 이슈의 코멘트로 내놓는다(R-143). 닫힌 세션에서도 남긴다
+                { key: 'handoff', label: '인계 남기기', onSelect: () => setHandoff(true) },
+                ...(closed ? [] : [{
+                  key: 'close',
+                  label: '세션 닫기',
+                  onSelect: async () => {
+                    try { await api.post(`/api/sessions/${sessionId}/close`, {}); await load(); onChanged() }
+                    catch (e) { setError(errorText(e)) }
+                  },
+                }]),
+              ]}
             />
           )}
         />
@@ -1036,6 +1043,13 @@ function SessionView({
           )}
           {info && <NoticeLine tone="info" actions={<LineButton onClick={() => setInfo(null)}>닫기</LineButton>}>{info}</NoticeLine>}
           {error && <NoticeLine tone="error" actions={<LineButton onClick={() => setError(null)}>닫기</LineButton>}>{error}</NoticeLine>}
+          {handoff && (
+            <HandoffDialog
+              sessionId={sessionId}
+              onClose={() => setHandoff(false)}
+              onPosted={(key) => { setHandoff(false); setInfo(`${key} 에 인계를 남겼습니다.`) }}
+            />
+          )}
         </>
       )}
       body={(

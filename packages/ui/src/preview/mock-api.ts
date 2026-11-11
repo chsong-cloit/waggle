@@ -153,6 +153,9 @@ const ROUTES: MockRoute[] = [
   ['GET', /^\/api\/sessions\/[^/]+\/grants$/, () => f.codeGrants],
   ['GET', /^\/api\/sessions\/[^/]+\/processes$/, () => f.codeProcesses],
   ['GET', /^\/api\/sessions\/[^/]+\/progress$/, () => f.codeProgress],
+  // 인계 남기기(R-143) — 기록에서 지은 초안을 주고, 남기면 어느 이슈에 남겼는지를 돌려준다
+  ['GET', /^\/api\/sessions\/[^/]+\/handoff$/, () => f.codeHandoff],
+  ['POST', /^\/api\/sessions\/[^/]+\/handoff$/, () => ({ issueKey: f.codeHandoff.issue.key, commentId: 'c-handoff' })],
   ['GET', /^\/api\/sessions\/([^/]+)$/, (m) => ({ ...f.codeSession, id: m[1] })],
   ['GET', /^\/api\/grants\/exclusions/, () => []],
   ['POST', /^\/api\/sessions\/[^/]+\/grants$/, () => f.codeGrants[0]],

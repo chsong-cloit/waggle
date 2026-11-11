@@ -115,6 +115,7 @@ const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   'coding.mcp_call_declined': 'MCP 도구 호출 건너뜀',
   'coding.mcp_call_auto_approved': 'MCP 도구 자동 호출',
   'coding.bypass_changed': '권한 무시 모드 바꿈',
+  'coding.handoff_posted': '세션 인계 남김',
   'coding.plan_approved': '계획 승인',
   'coding.plan_rejected': '계획 다시',
   'coding.process_started': '프로세스 시작',

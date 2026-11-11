@@ -1071,6 +1071,28 @@ export const codeProcesses = [
 ]
 export const codeProgress = { path: '.waggle/PROGRESS.md', content: '', hasProgress: false }
 
+/** 인계 초안(R-143) — 서버가 기록에서 지은 글 그대로다(`code-session/handoff.ts`). */
+export const codeHandoff = {
+  text: [
+    '## 인계 — 컨텍스트 패널 근거 인용',
+    '',
+    '**요청한 것**',
+    '1. 컨텍스트 패널에 근거 인용문을 한 줄로 보여 줘',
+    '2. 인용문이 길면 두 줄에서 자르고 전체는 툴팁으로',
+    '',
+    '**반영한 파일** 2개',
+    '- `packages/ui/src/screens/code-session.tsx`',
+    '- `packages/ui/src/components/session-frame.tsx`',
+    '',
+    '**돌린 명령**',
+    '- `pnpm --filter @waggle/ui typecheck` → 종료 코드 0',
+    '',
+    '**남은 것**',
+    '- 아직 반영하지 않은 변경 — `packages/ui/e2e/code-session.spec.ts`',
+  ].join('\n'),
+  issue: { id: 'i-1', key: 'WGL-118', title: '세션 컨텍스트 패널 근거 인용 표시' },
+}
+
 /** 문서 세션 한 장 — 산출물 본문도 마크다운이다(코딩 세션과 같은 렌더러를 쓴다). */
 export const docSession = {
   id: 'gs-1', kind: 'doc', title: '스프린트 24 회고 초안', closedAt: null, createdAt: '2026-08-26T00:30:00.000Z',

@@ -371,10 +371,89 @@ test.describe('코딩 세션 — 목록과 머리줄', () => {
     await expect(sendButton(page)).toBeDisabled()
     await expect(modePicker(page)).toBeDisabled()
     await expect(issuePicker(page)).toBeDisabled()
-    await expect(menu).toHaveCount(0)
+    // 닫힌 세션에도 세션 메뉴는 남는다 — «인계 남기기» 만 있고 «세션 닫기» 는 빠진다 (§10-2 · R-143)
+    await menu.click()
+    const closedMenu = page.getByRole('menu', { name: '세션 메뉴' })
+    await expect(closedMenu.getByRole('menuitem')).toHaveText(['인계 남기기'])
+    await page.keyboard.press('Escape')
+    await expect(closedMenu).toHaveCount(0)
     // 닫힌 세션에는 보낼 일이 없다 — 폴더를 고르라는 띠와 칩도 거둔다
     await expect(needFolderBand(page)).toHaveCount(0)
     await expect(noFolderChip(page)).toHaveCount(0)
+  })
+
+  test('세션 메뉴 → «인계 남기기» — 기록에서 지은 초안이 글 상자에 서고, 닫으면 아무것도 안 나간다. 고쳐서 «이슈에 남기기» 를 누르면 그 글이 이슈의 코멘트가 되고 안내 줄이 선다 — 키보드만으로 (§10 · R-143)', async ({ page, api, tag }) => {
+    const epic = await freshEpic(api.member, tag, '인계')
+    const issue = await api.member.createIssue({ type: 'task', title: `인계할 이슈 ${tag}`, epicId: epic.id })
+    const session = await api.member.ok<{ id: string; title: string }>('POST', '/api/sessions', { issueId: issue.id, title: `인계할 세션 ${tag}` })
+    const ask = `오류 문구를 고쳐 줘 ${tag}`
+    await runCodeTurn(api.member, session.id, ask)
+    const comments = () => api.member.ok<Array<{ id: string; body: string }>>('GET', `/api/issues/${issue.id}/comments`)
+    const before = (await comments()).length
+    await openSession(page, 'code-session', session.id, session.title)
+
+    // 키보드로 연다 — 메뉴 단추에서 Enter, 첫 항목이 «인계 남기기» 다
+    const menu = page.getByRole('button', { name: '세션 메뉴', exact: true })
+    await menu.focus()
+    const drafted = waitForApi(page, 'GET', `/api/sessions/${session.id}/handoff`)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menuitem', { name: '인계 남기기', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    expect((await drafted).ok()).toBe(true)
+
+    const dialog = page.getByRole('dialog', { name: '인계 남기기' })
+    await expect(dialog.getByText('이 세션에서 있었던 일을 이슈의 코멘트로 남깁니다. 세션의 대화는 나가지 않습니다 — 아래 글만 나갑니다.', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(`남길 곳 ${issue.key} ${issue.title}`, { exact: true })).toBeVisible()
+    const box = dialog.getByRole('textbox', { name: '남길 글 — 왜 그렇게 했는지, 다음에 무엇을 할지를 덧붙이세요' })
+    await expect(box).toBeFocused()
+    await expect(box).toHaveValue(new RegExp(`^## 인계 — ${escapeRegExp(session.title)}`))
+    await expect(box).toHaveValue(new RegExp(escapeRegExp(ask)))
+
+    // Esc 로 닫으면 아무것도 나가지 않는다
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    expect((await comments()).length).toBe(before)
+
+    // 다시 열어 덧붙이고 남긴다 — 글 상자에서 Tab 두 번이면 «이슈에 남기기» 다(«취소» 다음)
+    await menu.click()
+    await page.getByRole('menuitem', { name: '인계 남기기', exact: true }).click()
+    await expect(box).toBeFocused()
+    const why = `문구는 용어집 표기에 맞췄다 ${tag}`
+    await box.press('ControlOrMeta+End')
+    await page.keyboard.type(`\n\n${why}`)
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: '취소', exact: true })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: '이슈에 남기기', exact: true })).toBeFocused()
+    const posted = waitForApi(page, 'POST', `/api/sessions/${session.id}/handoff`)
+    await page.keyboard.press('Enter')
+    const res = await posted
+    expect(res.ok()).toBe(true)
+    expect(String((res.request().postDataJSON() as { text: string }).text)).toContain(why)
+
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: `${issue.key} 에 인계를 남겼습니다.` })).toBeVisible()
+    const after = await comments()
+    expect(after.length).toBe(before + 1)
+    expect(after.at(-1)!.body).toContain(ask)
+    expect(after.at(-1)!.body).toContain(why)
+    expect(after.at(-1)!.body).toContain(`— 코딩 세션 «${session.title}» 의 인계입니다.`)
+  })
+
+  test('가리키는 이슈가 없는 세션은 인계 창이 사유를 말하고 «이슈에 남기기» 가 눌리지 않는다 — 요청이 없던 세션은 초안이 비어 있다고 말한다 (§10-4 · R-143)', async ({ page, api, tag }) => {
+    const { session } = await freshCodeSession(api.member, tag, `갈 곳 없는 세션 ${tag}`)
+    await openSession(page, 'code-session', session.id, session.title)
+
+    await page.getByRole('button', { name: '세션 메뉴', exact: true }).click()
+    await page.getByRole('menuitem', { name: '인계 남기기', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '인계 남기기' })
+    await expect(dialog.getByText('이 세션이 가리키는 이슈가 없습니다 — 입력 아래 «지금 이 이슈» 를 고른 뒤 남기세요.', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('아직 요청한 것이 없어 초안이 비어 있습니다.', { exact: true })).toBeVisible()
+    const box = dialog.getByRole('textbox')
+    await box.fill('직접 적은 글')
+    await expect(dialog.getByRole('button', { name: '이슈에 남기기', exact: true })).toBeDisabled()
+    await dialog.getByRole('button', { name: '취소', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
   })
 
   test('세션 이름을 눌러 고친다 — Enter 는 저장(PATCH {title}), Esc 는 취소 (§9-3 · §4-5 · §6 · §7 「세션 이름 바꾸기」)', async ({ page, api, tag }) => {
@@ -879,7 +958,7 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await modePicker(page).click()
     const modes = page.getByRole('listbox', { name: '승인 방식' })
     // 고른 것 앞의 ✓ 는 낭독에서 빠지는 장식이라 글자 비교는 끝을 맞춘다
-    await expect(modes.getByRole('option')).toHaveText([/매번 묻기$/, /자동 승인 — 파일 쓰기$/, /계획 모드 — 쓰기 도구 제외$/])
+    await expect(modes.getByRole('option')).toHaveText([/매번 묻기$/, /자동 승인 — 파일 쓰기$/, /권한 무시 — 묻지 않고 전부 실행$/, /계획 모드 — 쓰기 도구 제외$/])
     await expect(modes.getByRole('option', { name: '매번 묻기', exact: true })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByText(MODE_NOTE, { exact: true })).toBeVisible()
     let patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)
@@ -897,11 +976,13 @@ test.describe('코딩 세션 — 입력 줄', () => {
     await expect(modePicker(page)).toBeFocused()
     await expect(modePicker(page)).toContainText('계획 모드')
 
-    // 키보드로 자동 승인 — ↓ 로 펴면 지금 것(계획 모드)에 서 있다. ↑ 한 번이 자동 승인
+    // 키보드로 자동 승인 — ↓ 로 펴면 지금 것(계획 모드)에 서 있다. ↑ 두 번이 자동 승인(사이에 «권한 무시» 가 있다 — 지나가기만 한다)
     await page.keyboard.press('ArrowDown')
     // 목록이 포커스를 받은 뒤에 옮긴다 — 그 전에 누른 ↑ 는 버튼이 받는다(사람 손보다 빠른 시험만의 경합)
     await expect(modes).toBeFocused()
     await expect(modes.getByRole('option', { name: '계획 모드 — 쓰기 도구 제외', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await page.keyboard.press('ArrowUp')
+    await expect(modes).toHaveAttribute('aria-activedescendant', /-2$/)
     await page.keyboard.press('ArrowUp')
     await expect(modes).toHaveAttribute('aria-activedescendant', /-1$/)
     patched = waitForApi(page, 'PATCH', `/api/sessions/${session.id}`)

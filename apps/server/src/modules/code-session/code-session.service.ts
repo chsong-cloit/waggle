@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma.service.js'
 import { AuditService } from '../safety/audit.service.js'
 import { sessionTitle } from '../session/session-title.js'
 import { CARD_KINDS, LOCAL_CARD_KINDS, STATE_ONLY_KINDS, awaitsHuman } from './pending.js'
+import { handoffDraft, hasHandoff, type HandoffCard } from './handoff.js'
 import { auditCommand, commandDetail, editDetail, mcpDetail } from './audit-detail.js'
 import { RunService } from '../llm/run.service.js'
 import { AgentService } from './agent.service.js'
@@ -565,6 +566,74 @@ export class CodeSessionService implements OnModuleInit {
     } catch {
       return { path: 'progress.md', content: '', hasProgress: false }
     }
+  }
+
+  /**
+   * `GET /api/sessions/:id/handoff` — **인계 글의 초안** (R-143).
+   *
+   * 세션은 개인 소유다(A-10) — 남은 볼 수 없다. 인계는 주인이 눌러서, 그 세션에서 있었던 일을 이슈의 코멘트로 내놓는 길이다.
+   * 초안은 **기록에서만** 짓는다(`handoff.ts` — 요청한 말 · 반영한 파일 · 돌린 명령 · 아직 누르지 않은 제안). 모델을 부르지 않는다.
+   * 여기서는 아무것도 쓰지 않는다 — 사람이 읽고 고친 뒤 `postHandoff` 로 남긴다.
+   */
+  async handoffDraft(id: string, userId: string) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 인계를 남길 수 있습니다.' })
+
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, input: true, state: true, runId: true },
+    })
+    const runIds = turns.map((t) => t.runId).filter((x): x is string => !!x)
+    // 가장 최근 것부터 넉넉히 — 편집 제안은 파일 전문을 싣고 있어 세션이 길면 통째로 읽기에 무겁다
+    const rows = runIds.length > 0
+      ? (await this.prisma.artifact.findMany({
+          where: { runId: { in: runIds }, kind: { in: [...LOCAL_CARD_KINDS] } },
+          orderBy: { createdAt: 'desc' }, take: 300,
+          select: { kind: true, accepted: true, payload: true },
+        })).reverse()
+      : []
+    const cards: HandoffCard[] = rows.map((r) => {
+      const p = (r.payload && typeof r.payload === 'object' ? r.payload : {}) as Record<string, any>
+      return {
+        kind: r.kind, accepted: r.accepted, declined: p.declined === true, waiting: awaitsHuman(r),
+        ...(typeof p.path === 'string' ? { path: p.path } : {}),
+        ...(typeof p.command === 'string' ? { command: p.command } : {}),
+        ...(typeof p.result?.exitCode === 'number' ? { exitCode: p.result.exitCode } : {}),
+      }
+    })
+    const issue = session.currentIssueId
+      ? await this.prisma.issue.findFirst({ where: { id: session.currentIssueId, archived: false }, select: { id: true, key: true, title: true } })
+      : null
+    const input = { title: session.title, turns, cards, resumeNote: session.resumeNote, branch: session.worktreeBranch }
+    return { text: hasHandoff(input) ? handoffDraft(input) : '', issue }
+  }
+
+  /**
+   * `POST /api/sessions/:id/handoff` `{ text }` — 인계 글을 **이 세션이 가리키는 이슈의 코멘트**로 남긴다.
+   *
+   * 나가는 것은 사람이 읽고 고친 그 글뿐이다 — 세션의 대화는 여전히 주인만 본다. 코멘트는 주인의 이름으로 달린다
+   * (AI 가 쓴 것이 아니다). 다음 사람이 그 이슈에서 세션을 열면 AI 도 이 코멘트를 읽는다(이슈 맥락에 코멘트가 실린다).
+   */
+  async postHandoff(id: string, userId: string, raw: unknown) {
+    const session = await this.prisma.workSession.findUnique({ where: { id } })
+    if (!session) throw new NotFoundException({ code: 'target_gone', message: '세션을 찾을 수 없습니다.' })
+    if (session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 인계를 남길 수 있습니다.' })
+    const text = typeof raw === 'string' ? raw.trim() : ''
+    if (!text) throw new UnprocessableEntityException({ code: 'validation_failed', message: '남길 글이 비어 있습니다.' })
+    if (text.length > 20_000) throw new UnprocessableEntityException({ code: 'validation_failed', message: '인계 글이 너무 깁니다(20,000자까지).' })
+    const issue = session.currentIssueId
+      ? await this.prisma.issue.findFirst({ where: { id: session.currentIssueId, archived: false }, select: { id: true, key: true } })
+      : null
+    if (!issue) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '이 세션이 가리키는 이슈가 없습니다 — «지금 이 이슈» 를 고른 뒤 남기세요.' })
+    }
+    // 코멘트 쓰기는 `CommentService` 의 트랜잭션이라 같이 묶지 못한다 — 쓰기 **전에** 적는다(A-7). 본문은 싣지 않는다
+    await this.audit.record({
+      action: 'coding.handoff_posted', actorKind: 'human', actorId: userId,
+      targetKind: 'issue', targetId: issue.id, detail: { sessionId: id, issueKey: issue.key, chars: text.length },
+    })
+    const comment = await this.comments.create(issue.id, userId, `${text}\n\n— 코딩 세션 «${session.title}» 의 인계입니다.`)
+    return { issueKey: issue.key, commentId: comment.id }
   }
 
   /**

@@ -296,6 +296,18 @@ export class CodeSessionController {
     return this.sessions.setRefDocs(id, (req as any).userId as string, body.docIds ?? [])
   }
 
+  /** 인계 글의 초안 — 기록에서 지은 글과, 남길 이슈. 아무것도 쓰지 않는다(R-143). */
+  @Get('sessions/:id/handoff')
+  async handoffDraft(@Req() req: FastifyRequest, @Param('id') id: string) {
+    return this.sessions.handoffDraft(id, (req as any).userId as string)
+  }
+
+  /** 인계 남기기 — `{ text }` 를 이 세션이 가리키는 이슈의 코멘트로. */
+  @Post('sessions/:id/handoff')
+  async postHandoff(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { text?: unknown }) {
+    return this.sessions.postHandoff(id, (req as any).userId as string, body?.text)
+  }
+
   @Post('sessions/:id/resume-note')
   async saveResumeNote(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: { note: string }) {
     return this.sessions.saveResumeNote(id, (req as any).userId as string, body.note)
