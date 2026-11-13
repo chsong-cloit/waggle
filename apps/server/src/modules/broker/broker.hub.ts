@@ -8,6 +8,8 @@ import { loadConfig } from '../../config.js'
 import { PrismaService } from '../../prisma.service.js'
 import { openSecret, sealSecret } from '../../secret-box.js'
 import { closedSince, isOpen, openSet } from '../code-session/paths.js'
+import { WorkspaceClient, WorkspaceError } from '../workspace/workspace.client.js'
+import { workspaceIdOf } from '../workspace/paths.js'
 import { BrokerSession } from './broker.session.js'
 import { BrokerListener } from './broker.signal.js'
 import {
@@ -50,6 +52,20 @@ export class BrokerUnavailable extends Error {
     super(`로컬 브로커에 연결할 수 없습니다. 데스크탑 앱이 켜져 있고 폴더가 승인되어 있어야 합니다. (${cause})`)
   }
 }
+
+/**
+ * 서버 작업 공간에 닿지 못했다(T-20) — 같은 갈래의 오류다(부르는 쪽이 «파일이 없다» 와 갈라 읽고, 화면에는 422 와 사유로 나간다).
+ * 다만 할 말이 다르다: 앱을 켜라고 하면 안 된다. 그 세션은 앱으로 가지 않는다.
+ */
+export class WorkspaceUnavailable extends BrokerUnavailable {
+  constructor(cause: string) {
+    super(cause)
+    this.message = cause
+  }
+}
+
+/** 작업 공간의 주인 확인을 이만큼 기억한다 — 명령마다 DB 를 묻지 않게. 지운 작업 공간은 이 시간 안에 반영된다. */
+const WORKSPACE_OWNER_TTL_MS = 30_000
 
 /**
  * 사다리의 숫자는 **규약이 갖는다**(`@waggle/contracts`) — 서버와 앱이 같은 값을
@@ -121,7 +137,14 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
   /** 주기 작업이 겹쳐 돌지 않게 — 느린 DB 앞에서 같은 청소가 줄줄이 쌓이면 그게 장애가 된다. */
   private readonly busy = new Set<string>()
 
-  constructor(private readonly prisma: PrismaService) {}
+  /** 서버 작업 공간의 주인 확인 — `사용자 id + 경로` → 그때까지 믿는다. */
+  private readonly workspaceOwners = new Map<string, number>()
+
+  constructor(
+    private readonly prisma: PrismaService,
+    /** 작업 폴더가 서버 작업 공간인 세션의 명령은 사람의 앱이 아니라 여기로 간다(T-20). */
+    private readonly workspaces: WorkspaceClient,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     // 그림부터 채운다 — 재시작 직후 「앱이 꺼져 있습니다」를 말하지 않게. 연결은 DB 에 남아 있다.
@@ -337,6 +360,10 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
    *   폴더를 준다 — 주지 않으면 **가장 최근에 연 폴더**로 간다.
    */
   async call<T>(userId: string, op: BrokerOp, args: unknown, workdir?: string): Promise<T> {
+    // 작업 폴더가 서버 작업 공간이면 앱의 줄에 세우지 않는다 — 그 세션은 앱 없이 돈다.
+    const workspaceId = workspaceIdOf(workdir)
+    if (workspaceId && workdir) return this.callWorkspace<T>(userId, workspaceId, workdir, op, args)
+
     // **거절도 Promise 로 돌려준다**(async 라 던지면 거절이 된다). 예전에 여기서 동기로
     // 던졌을 때는 `hub.call(…).catch(…)` 의 `.catch` 가 아무것도 못 잡았다 —
     // 「앱이 꺼져 있습니다」가 처리되지 않은 예외로 요청 하나를 통째로 죽였다.
@@ -389,6 +416,52 @@ export class BrokerHub implements OnModuleInit, OnModuleDestroy {
     this.wake(waiterKey(userId, route.connectionId))
     void this.signal({ k: 'cmd', u: userId, c: route.connectionId })
     return promise
+  }
+
+  /* ── 서버 작업 공간 (T-20) ──────────────────────────── */
+
+  /** 서버 작업 공간이 켜져 있는가 — 앱의 «붙어 있는가» 에 해당하는 질문이다. 닿는지는 명령을 걸 때 안다. */
+  workspaceReady(): boolean {
+    return this.workspaces.enabled()
+  }
+
+  /**
+   * 명령 하나를 서버 작업 공간에서 실행한다.
+   *
+   * **그 작업 공간이 이 사람의 것인지 먼저 본다.** 경로는 세션의 폴더 승인에서 오고, 사람은 그 경로를 승인할 수 없지만
+   * (`grantAccess` 가 거절한다) 여기서 한 번 더 본다 — 이 문 하나가 뚫리면 남의 프로젝트의 코드가 읽힌다.
+   */
+  private async callWorkspace<T>(userId: string, id: string, workdir: string, op: BrokerOp, args: unknown): Promise<T> {
+    const key = `${userId}\n${workdir}`
+    const now = Date.now()
+    if ((this.workspaceOwners.get(key) ?? 0) < now) {
+      const row = await this.prisma.delegation.findFirst({
+        where: { workspace: workdir, ownerId: userId },
+        select: { workspaceGoneAt: true },
+      })
+      if (!row) throw new WorkspaceUnavailable('이 세션의 서버 작업 공간을 찾지 못했습니다.')
+      if (row.workspaceGoneAt) {
+        throw new WorkspaceUnavailable('이 세션의 서버 작업 공간은 정리되었습니다. 올린 것은 브랜치에 남아 있습니다. 이어서 하려면 이슈에서 다시 맡기세요.')
+      }
+      this.workspaceOwners.set(key, now + WORKSPACE_OWNER_TTL_MS)
+    }
+    let reply: { ok: true; data: unknown } | { ok: false; error: string }
+    try {
+      reply = await this.workspaces.op(id, op, args, loadConfig().BROKER_TIMEOUT_MS)
+    } catch (e) {
+      this.workspaceOwners.delete(key)
+      throw new WorkspaceUnavailable(e instanceof WorkspaceError ? e.message : `서버 작업 공간에 닿지 못했습니다. ${errorText(e)}`)
+    }
+    // 작업 공간이 돌려준 실패는 앱이 돌려준 실패와 같다 — 그 말 그대로 평범한 오류다.
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.data as T
+  }
+
+  /** 작업 공간을 지웠다 — 기억해 둔 주인 확인을 버린다(이 프로세스의 것만. 다른 프로세스는 TTL 안에 따라온다). */
+  forgetWorkspace(workdir: string): void {
+    for (const key of this.workspaceOwners.keys()) {
+      if (key.endsWith(`\n${workdir}`)) this.workspaceOwners.delete(key)
+    }
   }
 
   /* ── 줄에서 꺼내기 ──────────────────────────────────── */

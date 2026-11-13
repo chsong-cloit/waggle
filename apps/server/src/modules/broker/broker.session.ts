@@ -1,5 +1,6 @@
 import type { BrokerOp } from '@waggle/contracts'
 import type { BrokerHub } from './broker.hub.js'
+import { workspaceIdOf } from '../workspace/paths.js'
 import { chunkReads, collectReads } from './read-batch.js'
 
 /**
@@ -54,6 +55,8 @@ export class BrokerSession {
 
   /** 왕복이 아니다 — 연결이 붙어 있는지만 본다. */
   available(): boolean {
+    // 서버 작업 공간에 묶인 손잡이는 앱을 보지 않는다(T-20) — 그 세션은 앱이 꺼져 있어도 돈다.
+    if (workspaceIdOf(this.root)) return this.hub.workspaceReady()
     return this.hub.online(this.userId)
   }
 
@@ -65,6 +68,7 @@ export class BrokerSession {
    * 사람은 켜져 있는 앱을 껐다 켜게 된다.
    */
   serving(): boolean {
+    if (workspaceIdOf(this.root)) return this.hub.workspaceReady()
     return this.root ? this.hub.serves(this.userId, this.root) : this.available()
   }
 

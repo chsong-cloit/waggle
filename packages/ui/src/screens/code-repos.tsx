@@ -13,7 +13,8 @@ import { CopyButton } from '@/components/primitives'
  * 프로젝트 설정 «코드 저장소» 탭 — 이 프로젝트의 코드가 있는 저장소를 연결한다(F-16 · R-134 · R-136 · R-137).
  *
  * 연결하면 브랜치·커밋·PR 이 **이슈 키로** 이슈에 붙고, PR 이 열리고 머지되면 이슈가 따라 움직인다.
- * Waggle 은 저장소를 읽기만 한다(A-17) — 그래서 받는 것도 읽기 토큰이다.
+ * Waggle 은 저장소를 읽기만 한다(A-17) — 그래서 받는 것도 읽기 토큰이다. 쓰는 일은 「AI에게 맡기기」 하나뿐이고(T-20),
+ * 그 토큰은 연결 줄 아래에서 따로 받는다(`WriteToken`).
  *
  * 비밀은 둘이고 다루는 법이 다르다:
  *  · **읽기 토큰** — 넣을 수만 있고 다시 못 읽는다. 목록에는 없다. 바꾸려면 새로 넣는다.
@@ -54,6 +55,8 @@ export function CodeRepos({ projectId, locked }: { projectId: string; locked: bo
   const [adding, setAdding] = useState(false)
   /** 방금 받은 웹훅 비밀 값 — 닫으면 다시 못 본다. */
   const [hook, setHook] = useState<RepoConnectionCreated | null>(null)
+  /** 이 서버에 서버 작업 공간이 켜져 있는가 — 꺼져 있으면 쓰기 토큰 칸 대신 안내만 보인다. 못 읽었으면 그 자리를 그리지 않는다. */
+  const [delegation, setDelegation] = useState<boolean | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -64,6 +67,9 @@ export function CodeRepos({ projectId, locked }: { projectId: string; locked: bo
   }, [base])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    void api.get<{ enabled: boolean }>('/api/delegation').then((d) => setDelegation(d.enabled)).catch(() => setDelegation(null))
+  }, [])
   useEffect(() => {
     // 고르기의 선택지 — 못 읽어도 «자동 · 옮기지 않음» 은 고를 수 있다
     void api.get<StatusRow[]>(`/api/projects/${projectId}/statuses`).then(setStatuses).catch(() => setStatuses([]))
@@ -132,7 +138,7 @@ export function CodeRepos({ projectId, locked }: { projectId: string; locked: bo
         <ul className="m-0 list-none">
           {rows.map((r) => (
             <RepoRow
-              key={r.id} repo={r} statuses={statuses} locked={locked}
+              key={r.id} repo={r} statuses={statuses} locked={locked} delegation={delegation}
               act={act}
               onHook={setHook}
               onGone={() => { if (hook?.id === r.id) setHook(null) }}
@@ -144,10 +150,11 @@ export function CodeRepos({ projectId, locked }: { projectId: string; locked: bo
   )
 }
 
-function RepoRow({ repo: r, statuses, locked, act, onHook, onGone }: {
+function RepoRow({ repo: r, statuses, locked, delegation, act, onHook, onGone }: {
   repo: RepoConnectionView
   statuses: StatusRow[]
   locked: boolean
+  delegation: boolean | null
   act: (fn: () => Promise<unknown>, ok: string | ((value: unknown) => Note)) => Promise<boolean>
   onHook: (conn: RepoConnectionCreated) => void
   onGone: () => void
@@ -262,7 +269,91 @@ function RepoRow({ repo: r, statuses, locked, act, onHook, onGone }: {
           onChange={(onMerge) => void act(() => api.patch(`/api/repos/${r.id}`, { onMerge }), '저장했습니다.')}
         />
       </div>
+
+      {delegation !== null && <WriteToken repo={r} enabled={delegation} locked={locked} act={act} />}
     </li>
+  )
+}
+
+/**
+ * 쓰기 토큰 — 「AI에게 맡기기」 를 여는 열쇠(R-148 · T-20).
+ *
+ * 읽기 토큰과 **다른 칸**이다. 넣은 저장소의 이슈만 AI에게 맡길 수 있고, AI 는 `waggle/` 가지에 올리고 PR 을 여는 데만 쓴다.
+ * 넣은 값은 다시 내려오지 않는다 — 들어 있는지만 안다(`canWrite`). 서버에 작업 공간이 꺼져 있으면 칸 대신 안내만 보인다.
+ */
+function WriteToken({ repo: r, enabled, locked, act }: {
+  repo: RepoConnectionView
+  enabled: boolean
+  locked: boolean
+  act: (fn: () => Promise<unknown>, ok: string | ((value: unknown) => Note)) => Promise<boolean>
+}) {
+  const [open, setOpen] = useState(false)
+  const [token, setToken] = useState('')
+  const hint = useId()
+
+  return (
+    <section aria-label={`${r.repo} AI에게 맡기기`} className="mt-2 rounded-lg border border-line bg-panel p-3">
+      <h4 className="m-0 text-body-sm font-semibold text-foreground">AI에게 맡기기</h4>
+      {!enabled
+        ? (
+          <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+            이 서버에는 서버 작업 공간이 꺼져 있습니다. 서버 설정에서 켜야 이슈를 AI에게 맡길 수 있습니다.
+          </p>
+        )
+        : (
+          <>
+            <p className="m-0 mt-1 text-body-sm text-ink-secondary">
+              쓰기 토큰을 넣으면 이 저장소의 이슈를 AI에게 맡길 수 있습니다. AI는 waggle/ 로 시작하는 브랜치에 커밋을 올리고 PR 을 엽니다.
+              기본 브랜치에 쓰거나 머지하지 않습니다.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <p className="m-0 min-w-0 flex-1 text-body-sm text-foreground">
+                {r.canWrite ? '쓰기 토큰이 들어 있습니다.' : '쓰기 토큰이 없습니다.'}
+              </p>
+              {!open && (
+                <button onClick={() => { setToken(''); setOpen(true) }} disabled={locked} className={btnCls}>
+                  {r.canWrite ? '바꾸기' : '넣기'}
+                </button>
+              )}
+              {!open && r.canWrite && (
+                <button
+                  onClick={() => void act(() => api.patch(`/api/repos/${r.id}`, { writeToken: null }), '쓰기 토큰을 삭제했습니다.')}
+                  disabled={locked}
+                  className={btnCls}
+                >
+                  삭제
+                </button>
+              )}
+            </div>
+            {open && (
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="block min-w-0 flex-1">
+                  <span className="text-label text-ink-secondary">쓰기 토큰</span>
+                  <input
+                    type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)}
+                    aria-describedby={hint}
+                    className={cn(inputCls, 'mt-1 font-mono text-mono-sm')}
+                  />
+                </label>
+                <button onClick={() => setOpen(false)} className={btnCls}>취소</button>
+                <button
+                  onClick={async () => {
+                    // 거절되면 칸을 닫지 않는다 — 사유를 보고 다른 토큰을 넣을 수 있게
+                    if (await act(() => api.patch(`/api/repos/${r.id}`, { writeToken: token.trim() }), '쓰기 토큰을 넣었습니다.')) setOpen(false)
+                  }}
+                  disabled={!token.trim()}
+                  className={primaryCls}
+                >
+                  넣기
+                </button>
+                <p id={hint} className="m-0 w-full text-label text-ink-secondary">
+                  브랜치를 올리고 PR 을 열 권한만 있는 토큰을 따로 만들어 넣으세요. 읽기 토큰과 다른 칸입니다.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+    </section>
   )
 }
 

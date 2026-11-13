@@ -116,6 +116,19 @@ const schema = z.object({
   SANDBOX_SESSION_WALL_SECONDS: z.coerce.number().int().positive().default(120),
 
   /**
+   * 서버 작업 공간(T-20) — 「AI에게 맡기기」 의 코딩 세션이 파일을 고치고 명령을 돌리는 컨테이너.
+   *
+   * **열쇠가 비어 있으면 그 기능이 꺼진다.** 서버가 팀의 코드를 고쳐 올릴 수 있게 되는 일이라
+   * 배포한 사람이 일부러 켠다(A-18). 열쇠는 작업 공간 컨테이너와 같은 값이어야 한다.
+   */
+  WORKSPACE_URL: z.string().url().default('http://workspace:8200'),
+  WORKSPACE_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(16).optional()),
+  /** 호스트에서 소스(보관 파일)를 받아 작업 공간에 넘기는 일 하나의 상한. */
+  WORKSPACE_SOURCE_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+  /** 조용한 작업 공간을 지우기까지(시간). 세션을 닫으면 바로 지운다. */
+  WORKSPACE_TTL_HOURS: z.coerce.number().int().positive().default(168),
+
+  /**
    * 첨부 파일이 실제로 놓이는 곳.
    *
    * 예전에는 파일 내용이 **DB 안에** 들어갔다. 첨부와 본문이 함께 백업되는 장점이 있었지만,

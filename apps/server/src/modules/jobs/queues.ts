@@ -59,6 +59,11 @@ export interface JobPayloads {
    * 그 일을 고른 채팅방마다 나눠 다시 넣는다. 있으면 그 채팅방에 보낼 한 줄이다.
    */
   'messenger.post': MessengerJob
+  /**
+   * 맡긴 이슈의 작업 공간을 세우고 첫 턴을 연다(`DelegationService.prepare`). 키: 맡김 id.
+   * 그 뒤의 턴은 `code-session.turn` 으로 돈다 — 여기는 소스를 받아 넘기는 데까지다.
+   */
+  'delegation.prepare': { delegationId: string }
 }
 
 export type QueueName = keyof JobPayloads
@@ -144,6 +149,17 @@ export const QUEUES: Record<QueueName, QueueSpec> = {
     retryDelay: 20,
     retryBackoff: true,
     expireInSeconds: 2 * 60,
+    deleteAfterSeconds: KEEP,
+    concurrency: 2,
+  },
+  /*
+    맡긴 이슈의 준비 — **다시 돌리지 않는다.** 반쯤 세운 작업 공간 위에 다시 세우지 않는다. 못 세운 사유는 맡김 줄에 남고,
+    사람이 다시 맡긴다. 큰 저장소를 받아 푸는 데 몇 분이 걸릴 수 있어 시간 상한을 넉넉히 둔다.
+  */
+  'delegation.prepare': {
+    policy: 'exclusive',
+    retryLimit: 0,
+    expireInSeconds: 20 * 60,
     deleteAfterSeconds: KEEP,
     concurrency: 2,
   },

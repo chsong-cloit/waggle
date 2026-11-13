@@ -154,6 +154,14 @@ export const AUDIT_ACTION_TARGET = {
   'repo.issue_moved': 'issue',
   'repo.ref_unlinked': 'issue',      // 이슈에 붙은 브랜치·커밋·PR 을 사람이 뗐다 — `detail.ref`
 
+  // ── 이슈를 AI에게 맡기기 (`delegation/delegation.service.ts`) — R-148 · T-20.
+  //    **서버가 팀의 저장소에 쓰는 유일한 자리다** — 올리기와 PR 열기는 호스트를 부르기 «전» 에 적는다.
+  //    토큰 · 파일 내용 · 세션의 대화는 싣지 않는다. 저장소 · 가지 · 파일 수 · 세션 id 만.
+  'delegation.started': 'issue',     // 사람이 이슈를 AI에게 맡겼다 — `detail.repo` · `detail.branch` · `detail.sessionId`
+  'delegation.pushed': 'issue',      // 가지에 커밋을 올린다. 행위자는 `ai`(세션 주인) · `detail.files` 는 개수
+  'delegation.opened': 'issue',      // 그 가지로 PR(MR)을 연다. 행위자는 `ai`
+  'delegation.stopped': 'issue',     // 사람이 그만뒀다
+
   // ── 팀 컨벤션 (`convention/convention.service.ts`) — R-144. 컨벤션은 팀이 함께 보는 글이라 문장을 싣는다.
   //    **후보의 근거(세션에서 한 말)는 싣지 않는다** — 세션은 개인 소유다(A-10).
   'convention.added': 'convention',     // 팀장·관리자가 직접 적었다

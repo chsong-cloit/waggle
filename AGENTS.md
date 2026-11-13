@@ -91,9 +91,11 @@ apps/
 | `grant` | 로컬 접근 승인·제외 경로 | 골격 |
 | `verify` | 결정적 검사 (완료 대조) | 골격 |
 | `convention` | 팀 컨벤션 — 코딩 세션이 늘 따르는 규칙 · 되풀이한 정정에서 올라오는 후보 | 구현 |
+| `delegation` | **이슈를 AI에게 맡기기** — 맡긴 사람의 코딩 세션이 서버 작업 공간에서 돌고, 바뀐 것이 `waggle/` 브랜치와 PR 로 올라간다 | 구현 |
+| `workspace` | 서버 작업 공간 컨테이너에 말을 거는 길(@Global) — 소스 넘기기 · 명령 · 바뀐 파일 | 구현 |
 
 - Prisma 스키마: `prisma/schema.prisma` (55개+ 모델, forward-only)
-- E2E: `test/v2-core.e2e.mjs` · `test/repo.e2e.mjs`(코드 저장소 — 가짜 호스트를 스스로 띄운다) — 러너는 `test/run-all.mjs` (`test/` **바로 아래만** 본다)
+- E2E: `test/v2-core.e2e.mjs` · `test/repo.e2e.mjs`(코드 저장소 — 가짜 호스트를 스스로 띄운다) · `test/delegation.e2e.mjs`(이슈를 AI에게 맡기기 — 가짜 호스트 + 서버 작업 공간) — 러너는 `test/run-all.mjs` (`test/` **바로 아래만** 본다)
 - ⚠ v1 스위트 19개는 `test/_v1/` 에 있고 **돌지 않는다** — Keycloak·JWT 클레임·없어진 라우트.
   목록에 남겨 두면 「18스위트 통과」 같은 문장이 문서에 적힌다(실제로 그랬다).
 - 단위 테스트: `test/*.unit.ts` (`context.unit.ts`, `grounding.unit.ts`, `repo-*.unit.ts` …)
@@ -133,10 +135,10 @@ apps/
 | A-12 | 근거 없는 AI 산출물 금지 — 근거 필수 (최소 1개) | 산출 스키마 전역 |
 | A-13 | 워크플로는 프로젝트가 소유 — 상태·전이 리터럴 하드코딩 금지 | `work/workflow.service.ts` |
 | A-13.1 | 권한 스킴은 승인 파이프라인의 선행 평가자 — 스킴→승인 순서 고정 | `safety/`, `work/` |
-| A-14 | 로컬 실행 평면 — 앱→서버 한 방향, 보고 실패 = 실행 실패 | `broker/`, `apps/desktop/` |
-| A-15 | 격리 실행 — 일반 세션 코드 실행은 네트워크 차단 컨테이너 | `sandbox/` |
+| A-14 | 로컬 실행 평면 — 앱→서버 한 방향, 보고 실패 = 실행 실패. **2026-11-13 확장**: 맡긴 세션의 작업 폴더는 서버 작업 공간이다 | `broker/`, `apps/desktop/`, `workspace/` |
+| A-15 | 격리 실행 — 일반 세션 코드 실행은 네트워크 차단 컨테이너. 서버 작업 공간은 다른 컨테이너다(망이 열려 있고 토큰이 없다) | `sandbox/` |
 | A-16 | 단일 이벤트 스트림 — 사용자당 SSE 1개, additive-only | `inbox/sse.service.ts` |
-| A-17 | 외부 연동은 읽기 전용 어댑터 — M365 · **코드 저장소**(2026-11-11) 읽기 전용 | `calendar/` · `repo/` |
+| A-17 | 외부 연동은 읽기 전용 어댑터 — M365 · **코드 저장소**(2026-11-11) 읽기 전용. **2026-11-13 개정**: 코드 저장소에 쓰는 길이 둘 생겼다(「AI에게 맡기기」 만 — `waggle/` 브랜치에 커밋 · PR 열기) | `calendar/` · `repo/` · `repo/host-write.ts` |
 | A-18 | 배포 봉투 — 단일 호스트, 서버 구축 시점 고정, 앱에 설정 UI 없음 | `infra/compose/` |
 
 > **A-17·A-18 과 MCP.** 배포가 정하는 것(AI 엔드포인트·인증)은 그대로 서버 설정이다.
@@ -188,6 +190,8 @@ pnpm e2e:up && pnpm test:e2e      # 기본 스택은 건드리지 않는다
   그대로라 `e2e:up` 이 컨테이너를 다시 만들지 않고, 떠 있는 프로세스는 **옛 코드**를 돈다.
   `docker restart waggle-e2e-llm-1` 이면 된다(bind mount). `compose up --force-recreate llm` 은 옛 `waggle-e2e_default`
   망 잔재 때문에 실패하고 스텁을 내린 채로 둔다 — 그랬으면 `docker start waggle-e2e-llm-1`.
+- E2E 스택에는 **서버 작업 공간**(`workspace`)이 켜져 있다(오버레이가 `WORKSPACE_KEY` 를 준다) — 코딩 세션의 턴이 앱 없이 끝까지 도는 유일한 시험 길이다
+  (`delegation.e2e.mjs`). `infra/compose/workspace/` 를 고쳤으면 `pnpm e2e:up` 이 이미지를 다시 빌드한다.
 - 스텁은 프롬프트의 `형식: {…}` 견본을 **중첩까지** 채운다(에픽 초안·쪼개기·하위 이슈·스프린트 쪼개기의 성공 경로가 돈다).
   평평한 견본은 예전 답 그대로. 자세한 규칙은 `packages/ui/e2e/README.md` 「스텁 모델」.
 
@@ -235,13 +239,15 @@ docs-v2/
 
 2026-11-11 기준. 브랜치 `feat/git-host-integration`(`feat/mcp-shared-browser-skill-package` 위에 섰다).
 
-- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, repo, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록), convention, messenger, error-source
+- **구현 완료 모듈**: auth, work, knowledge, attachment, code-session, skill, mcp, mcp-host, repo, session, llm, inbox, calendar, search, insight, automation, broker, health, jobs, sandbox, safety(감사 기록), convention, messenger, error-source, delegation, workspace
 - **골격 모듈**: run, agent, code-index, grant, verify, safety(권한 게이트)
 - 2026-10 구조 변경(T-3X): AI 실행 worker 이전(pg-boss) · 브로커 DB 이전(앱마다 연결 id) · 감사 기록 전면 · MCP 연결 시점 주소 검사 · stdio 명령 첫 확인
 - 2026-11-11 **확장 묶음 ①~⑤** — 코드 저장소 연동 · 문서 낡음 감지 · 팀 문서에 비춰 보기 · 코드에 묻기 · 낱말로 찾기 · 비슷한 이슈 ·
-  세션 인계 · 팀 컨벤션 · 메신저 연동 · 오류 추적 연동 · 스탠드업 초안(아래 절마다). «이슈를 AI 에게 맡기기» 는 **보류**(사람이 정해야 한다).
-  순서와 진행 · 보류한 것은 `docs-v3/EXPANSION.md`, 결정은 `docs-v3/TERMS.md` §4.6~§4.15 (T-9~T-18).
+  세션 인계 · 팀 컨벤션 · 메신저 연동 · 오류 추적 연동 · 스탠드업 초안(아래 절마다).
+  순서와 진행은 `docs-v3/EXPANSION.md`, 결정은 `docs-v3/TERMS.md` §4.6~§4.15 (T-9~T-18).
   ⚠ 바깥과 닿는 것(GitHub · GitLab · Slack · Teams · Sentry)은 전부 흉내로만 확인했다 — 실제로 붙여 본 적이 없다.
+- 2026-11-13 **이슈를 AI에게 맡기기**(T-20) — 보류했던 것을 사용자가 「서버 작업 공간」 으로 정했다. 아래 「이슈를 AI에게 맡기기」.
+  **서버가 팀의 저장소에 쓰는 유일한 자리다.** 배포가 `WORKSPACE_KEY` 를 줘야 켜진다(기본은 꺼짐).
 - 2026-11-10 제품 결정 둘: **문서 승인 폐지**(개인 문서 / 팀 문서 · 파일이 곧 문서 — 아래 「팀 문서 맥락」) ·
   **코딩 세션은 폴더를 먼저 고르고, 승인이 끝나면 AI 가 이어 간다**(아래 「코딩 세션」). 결정 기록: `docs-v3/TERMS.md` §4 (T-5 · T-6)
 - 최근 커밋 흐름: code-session 하네스 검증 + desktop 브로커 안정화 (T-2H ~ T-2Q 시리즈)
@@ -489,6 +495,47 @@ docs-v2/
   (`LOCAL_CARD_KINDS`)가 전부 처리되고 사람이 실행한 것이 하나라도 있으면, 서버가 「승인한 것을 처리했습니다. 결과를 확인하고
   이어서 진행하세요.」 턴을 연다(계획 승인과 같은 방식). 전부 건너뛰었거나, 도는 턴이 있거나, 그 턴이 제대로 끝나지 않았으면 열지 않는다.
   코멘트·상태 이동·완료 조건은 기다리지 않는다 — 그건 턴이 끝날 때 저절로 반영된다(위 `settleShared`).
+
+## 이슈를 AI에게 맡기기
+
+- **이슈에서 사람이 누르면 그 사람의 코딩 세션이 서버 작업 공간에서 돈다**(R-148 · T-20, 2026-11-13 사용자 결정). 그 사람의 앱이 꺼져 있어도 된다.
+  끝까지 간 턴의 바뀐 것은 `waggle/` 로 시작하는 브랜치에 올라가고, 처음이면 PR(MR)이 열린다. 기획서 `docs-v2/06-screens/issue.md` §11 · `code-repo.md` §11.
+- **기본은 꺼져 있다.** 배포가 `WORKSPACE_KEY`(16자 이상)를 api · worker · `workspace` 컨테이너에 같은 값으로 줘야 켜진다(A-18 — 화면에 켜는 자리가 없다).
+  꺼져 있으면 이슈에 그 자리가 없고, 프로젝트 설정의 쓰기 토큰 칸 대신 안내 한 줄이 보인다.
+- **서버가 팀의 저장소에 쓰는 유일한 자리다.** 쓰는 포트는 읽는 포트와 다른 파일이고(`repo/host-write.ts`) 길은 둘뿐이다 — 브랜치에 커밋 하나 · 그 브랜치로 PR 열기.
+  어댑터는 `repo/github-write.ts`(Git Data API: blob → tree → commit → ref, `force: false`) · `repo/gitlab-write.ts`(커밋 API 하나 · `start_sha` 는 새 브랜치에만).
+  **git 을 쓰지 않는다** — REST 로 올린다. 그래서 토큰이 작업 공간에 갈 일이 없다. 쓰기 직전에 `writableBranch`(`delegation/brief.ts`)가 브랜치 이름을 다시 본다 —
+  `waggle/` 머리말이 없거나 기본 브랜치와 같으면 쓰지 않는다. 머지 · 코멘트 · 브랜치 지우기 · 강제 덮어쓰기는 포트에 없다. 읽는 포트(`repo/host.ts`)는 그대로 읽기만 한다.
+- **쓰기 토큰은 읽기 토큰과 따로다**(`RepoConnection.writeToken` · 봉투 `REPO_WRITE_TOKEN_BOX`). 팀장 · 관리자가 `PATCH /api/repos/:id { writeToken }` 으로 넣는다 —
+  닿는지와 브랜치를 올릴 수 있는지(`canPush`) 본 뒤에만 저장한다. `null` 이면 지운다. 화면에는 `canWrite` 만 내려간다.
+- **토큰은 작업 공간에 들어가지 않는다.** 소스는 worker 가 읽기 토큰으로 받아(`RepoWriteHost.source` — 기본 브랜치 머리의 보관 파일, `repo/egress-send.ts` 의
+  `guardedDownload`) 작업 공간에 흘려 넘긴다. GitHub 이 보관 파일을 다른 호스트로 넘기면(302) **한 번만 따라가고, 그때는 인증 머리를 싣지 않는다.**
+  올리는 것도 worker 가 한다: 작업 공간에 «마지막으로 올린 뒤에 바뀐 파일» 을 물어(`WorkspaceClient.changes`) 호스트에 쓴다.
+- **서버 작업 공간**은 따로 선 컨테이너다(`infra/compose/workspace/` — `server.mjs` · `helper.mjs`). `workspace-net` 에 api · worker 와 셋만 있다(DB · 모델에 닿지 못한다).
+  바깥으로 나가는 길은 열려 있다(의존성 설치) — 격리 실행기(A-15)와 다른 점이다. 루트로 뜨되 권한을 좁혔고(`cap_drop: ALL` + 계정 바꾸기 · 소유 바꾸기 · 프로세스 내리기),
+  **작업 공간마다 다른 계정(uid 30000~)으로 실행기를 띄운다** — 파일 읽기 · 쓰기 · 명령이 전부 그 계정으로 돌아, 다른 작업 공간(0700)과 서버의 환경값(열쇠)을 못 읽는다.
+  `/health` 말고는 열쇠가 있어야 한다 — 작업 공간 안의 명령이 `localhost` 로 이 서버를 불러 남의 작업 공간을 건드리지 못하게.
+- **바뀐 것을 세는 저장소는 루트만 여는 자리에 따로 있다**(`/waggle-meta/<id>/git`). 모델은 작업 폴더의 `.git` 을 마음대로 다룬다(커밋도 한다) — 그걸 믿으면
+  모델이 커밋한 것이 빠진다. `.gitignore` 는 따른다(설치한 의존성이 올라가지 않게). 심볼릭 링크 · 안에 든 다른 저장소는 올리지 않고 맡김 줄에 적는다.
+  한 번에 300개 · 20MB 를 넘으면 하나도 올리지 않고 사유를 남긴다.
+- **교환대가 경로의 머리말로 가른다** — 작업 폴더가 `/waggle-workspace/<맡김 id>` 면 `BrokerHub.call` 이 앱의 줄에 세우지 않고 `WorkspaceClient.op` 로 보낸다
+  (`workspace/paths.ts`). 명령의 모양과 답의 모양은 앱과 같다 — `AgentService` 는 고친 것이 없다(격리 트리 도구만 뺐다). 코드 색인 · 브라우저 · 개인 stdio MCP 는 거기 없다.
+  명령마다 **그 작업 공간이 그 사람의 것인지** 본다(`delegation.workspace + ownerId`, 30초 기억). 사람은 그 경로를 자기 세션의 폴더로 승인하지 못하고
+  (`grantAccess` 가 422), 맡긴 세션의 작업 폴더를 바꾸거나 해제하지도 못한다. 같은 에픽의 다른 세션이 그 폴더를 물려받지 않는다.
+- **그 세션은 묻지 않고 돈다**(`CodeSessionService.create(…, { workspace })` 가 `bypassPermissions` 를 켜고 감사에 `via: 'delegation'` 으로 남긴다) — 앞에 사람이 없어
+  승인 카드를 세우면 턴이 영영 기다린다. `deny` 규칙 · 프로젝트 훅은 그대로 막는다. 세션은 맡긴 사람의 것이다(A-10): `DelegationView.sessionId` 는 그 사람에게만 내려간다.
+- **턴이 끝날 때마다 올린다** — `CodeSessionService.subscribe` 로 `turn_start` · `turn_end` · `closed` 를 듣는다(A-1 핸들러 역전). **끝까지 간 턴(`done`)의 것만** 올린다 —
+  멈춘 턴 · 실패한 턴의 것은 작업 공간에 남아 다음 턴이 이어 간다. 올리기와 PR 열기는 호스트를 부르기 **전에** 감사에 적는다(`delegation.pushed` · `delegation.opened`,
+  행위자 `ai` · 파일 내용과 토큰은 싣지 않는다). PR 제목 앞에 이슈 키가 온다 — 그 PR 은 앞서 만든 연동(`repo/keys.ts`)으로 이슈의 「개발」 절에 붙고 이슈를 옮긴다.
+  올린 뒤 `repo.sync` 를 한 번 넣는다(웹훅이 닿지 않는 망에서도 곧 붙게).
+- 상태는 `preparing` → `working` → `published` | `empty` | `failed`, 사람이 그만두면 `stopped`. 한 이슈에 끝나지 않은 맡김은 하나다(부분 유일 색인
+  `delegation_issue_live_key`) · 프로젝트에 셋까지(`MAX_LIVE_DELEGATIONS`). 준비는 잡 큐 `delegation.prepare`(다시 돌리지 않는다).
+  복구 순회(1분)가 죽은 준비 · 턴 없이 «작업 중» 인 것을 실패로 닫고, 닫힌 세션 · 그만둔 맡김 · 이레(`WORKSPACE_TTL_HOURS`) 조용한 작업 공간과
+  **줄 없는 작업 공간**(저장소 연결을 해제하면 맡김이 함께 지워진다)을 지운다.
+- ⚠ 판정 파일(`delegation/brief.ts` · `workspace/paths.ts` · `repo/github-write.ts` · `repo/gitlab-write.ts`)은 상대 경로 런타임 import 를 하지 않는다 — 단위 시험이 바로 읽는다.
+- ⚠ 작업 공간의 도구(node · pnpm · yarn · git · python3 · make · g++)는 이미지가 정한다. 다른 도구가 필요한 저장소는 `infra/compose/workspace/Dockerfile` 을 고쳐 다시 빌드한다.
+- ⚠ **실제 GitHub · GitLab 으로 확인하지 않았다**(시험은 가짜 호스트 — `delegation.e2e.mjs` · `delegation.global.spec.ts`). 실제 모델로 돌려 본 적도 없다(스텁이 파일 하나를 쓴다).
+  PR 의 리뷰 코멘트를 읽어 이어 고치는 것 · 자동화 규칙이 스스로 맡기는 것은 없다.
 
 ## 스탠드업
 

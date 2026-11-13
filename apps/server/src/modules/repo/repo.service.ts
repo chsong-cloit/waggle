@@ -11,15 +11,18 @@ import { loadConfig } from '../../config.js'
 import { openSecret, sealSecret } from '../../secret-box.js'
 import { AuditService } from '../safety/audit.service.js'
 import { JobsService } from '../jobs/jobs.service.js'
-import { hostFor } from './hosts.js'
+import { hostFor, writeHostFor } from './hosts.js'
 import { guardedGet, repoEgressProblem } from './egress-get.js'
-import { hostHttp, RepoHostError } from './http.js'
+import { guardedSend } from './egress-send.js'
+import { hostHttp, hostWriteHttp, RepoHostError } from './http.js'
 import { changeLabel } from './moves.js'
 import { reviewView } from './repo-review.service.js'
 
 /** 봉투의 용도 — 용도마다 열쇠가 다르다(`secret-box.ts`). 토큰 봉투를 웹훅 비밀 값 칸에 밀어 넣지 못한다. */
 export const REPO_TOKEN_BOX = 'repo-token/v1'
 export const REPO_HOOK_BOX = 'repo-hook-secret/v1'
+/** 쓰기 토큰의 봉투 — 읽기 토큰과 열쇠가 다르다. 「AI에게 맡기기」 만 연다(T-20). */
+export const REPO_WRITE_TOKEN_BOX = 'repo-write-token/v1'
 
 /** «맞추는 중» 이 이보다 오래면 죽은 것으로 본다 — 워커가 죽어도 화면이 영영 «맞추는 중» 으로 남지 않게. */
 export const SYNC_STALE_MS = 15 * 60_000
@@ -34,6 +37,7 @@ export interface RepoRow {
   defaultBranch: string | null
   headSha: string | null
   token: string
+  writeToken: string | null
   hookId: string
   hookSecret: string
   hookSeenAt: Date | null
@@ -129,9 +133,12 @@ export class RepoService {
     const row = await this.own(id)
     await this.assertMoves(row.projectId, [patch.onOpen, patch.onMerge])
     const found = patch.token !== undefined ? await this.reach(row.provider as RepoProvider, row.baseUrl, row.repo, patch.token) : null
+    // 쓰기 토큰도 닿는지 본 뒤에만 넣는다 — 못 올리는 토큰을 넣어 두면 맡긴 일이 끝에서야 실패한다.
+    if (typeof patch.writeToken === 'string') await this.reachForWrite(row.provider as RepoProvider, row.baseUrl, row.repo, patch.writeToken)
 
     const changed = [
       ...(patch.token !== undefined ? ['token'] : []),
+      ...(patch.writeToken !== undefined ? [patch.writeToken === null ? 'writeTokenRemoved' : 'writeToken'] : []),
       ...(patch.onOpen !== undefined ? ['onOpen'] : []),
       ...(patch.onMerge !== undefined ? ['onMerge'] : []),
     ]
@@ -140,6 +147,9 @@ export class RepoService {
         where: { id },
         data: {
           ...(patch.token !== undefined ? { token: sealSecret(REPO_TOKEN_BOX, patch.token), lastError: null } : {}),
+          ...(patch.writeToken !== undefined
+            ? { writeToken: patch.writeToken === null ? null : sealSecret(REPO_WRITE_TOKEN_BOX, patch.writeToken) }
+            : {}),
           ...(found ? { defaultBranch: found.defaultBranch } : {}),
           ...(patch.onOpen !== undefined ? { onOpen: patch.onOpen } : {}),
           ...(patch.onMerge !== undefined ? { onMerge: patch.onMerge } : {}),
@@ -324,6 +334,21 @@ export class RepoService {
     }
   }
 
+  /**
+   * 쓰기 토큰이 이 저장소에 닿고, 호스트가 말해 주는 한 **가지를 올릴 수 있는지** 본다. 아무것도 쓰지 않는다 —
+   * 저장소 정보를 한 번 읽을 뿐이다. 호스트가 권한을 말해 주지 않으면(범위를 좁힌 토큰) 그대로 받는다.
+   */
+  private async reachForWrite(provider: RepoProvider, baseUrl: string, repo: string, token: string): Promise<void> {
+    try {
+      const http = hostWriteHttp(baseUrl, hostFor(provider).headers(token), loadConfig().REPO_TIMEOUT_MS, guardedGet, guardedSend)
+      const can = await writeHostFor(provider).canPush(http, repo)
+      if (can === false) throw invalid('이 토큰으로는 이 저장소에 브랜치를 올릴 수 없습니다. 쓰기 권한이 있는 토큰을 넣으세요.')
+    } catch (e) {
+      if (e instanceof RepoHostError) throw invalid(e.message)
+      throw e
+    }
+  }
+
   /** 고른 상태는 **이 프로젝트의 것**이어야 한다 — 남의 프로젝트 상태로 옮기면 어느 열에도 없는 카드가 된다. */
   private async assertMoves(projectId: string, moves: Array<RepoMove | undefined>): Promise<void> {
     const ids = moves.flatMap((m) => (m?.kind === 'status' ? [m.statusId] : []))
@@ -370,6 +395,7 @@ export function view(r: RepoRow): RepoConnectionView {
     lastError: r.lastError,
     hookPath: `/api/hooks/repo/${r.hookId}`,
     hookSeenAt: r.hookSeenAt?.toISOString() ?? null,
+    canWrite: r.writeToken !== null,
     createdAt: r.createdAt.toISOString(),
   }
 }

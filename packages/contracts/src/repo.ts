@@ -4,7 +4,8 @@ import { z } from 'zod'
  * 코드 저장소 연결 (F-16 · R-134 ~ R-137).
  *
  * 저장소의 브랜치·커밋·PR 이 **이슈 키로** 이슈에 붙고, PR 이 열리고 머지되면 이슈가 따라 움직인다.
- * Waggle 은 저장소를 **읽기만** 한다(A-17) — 여기 있는 어떤 모양도 저장소에 쓰는 일을 표현하지 않는다.
+ * 여기까지는 **읽기만** 한다(A-17). 쓰는 일은 하나뿐이다 — 「AI에게 맡기기」(T-20, `delegation.ts`)가 쓰기 토큰으로
+ * `waggle/` 가지에 커밋을 올리고 PR 을 연다. 그 토큰은 읽기 토큰과 따로 받는다.
  *
  * 호스트는 둘이다. 화면과 서버는 호스트를 가리지 않고 아래 한 벌을 쓴다 — 호스트마다 다른 것은
  * 서버의 어댑터(`modules/repo/github.ts` · `gitlab.ts`)가 이 모양으로 옮긴다.
@@ -66,11 +67,19 @@ export type RepoConnectionInput = z.infer<typeof RepoConnectionInput>
 export const RepoConnectionPatch = z
   .object({
     token: RepoToken.optional(),
+    /**
+     * **쓰기 토큰**(T-20) — 「AI에게 맡기기」 가 가지를 올리고 PR 을 여는 데만 쓴다. 읽기 토큰과 다른 칸이다.
+     * `null` 을 주면 지운다(그 저장소에는 더 맡길 수 없다).
+     */
+    writeToken: RepoToken.nullable().optional(),
     onOpen: RepoMove.optional(),
     onMerge: RepoMove.optional(),
   })
   .strict()
-  .refine((p) => p.token !== undefined || p.onOpen !== undefined || p.onMerge !== undefined, '바꿀 것이 없습니다.')
+  .refine(
+    (p) => p.token !== undefined || p.writeToken !== undefined || p.onOpen !== undefined || p.onMerge !== undefined,
+    '바꿀 것이 없습니다.',
+  )
 export type RepoConnectionPatch = z.infer<typeof RepoConnectionPatch>
 
 /**
@@ -95,6 +104,8 @@ export const RepoConnectionView = z
     lastError: z.string().nullable(),
     hookPath: z.string(),
     hookSeenAt: z.string().nullable(),
+    /** 쓰기 토큰이 들어 있는가 — 들어 있으면 이 저장소의 이슈를 AI에게 맡길 수 있다. **토큰 자체는 내려가지 않는다** */
+    canWrite: z.boolean(),
     createdAt: z.string(),
   })
   .strict()

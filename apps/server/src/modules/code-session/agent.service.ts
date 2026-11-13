@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { workspaceIdOf } from '../workspace/paths.js'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { loadConfig } from '../../config.js'
@@ -1052,7 +1053,8 @@ export class AgentService {
         // 이번 요청이 스킬로 풀렸거나 앞 턴의 스킬을 이어 가면 그 파일을 열 이유가 있다
         skill: !!opts.skill || !!carried || /스킬|skill/i.test(built.docText ? context.replace(built.docText, '') : context),
         docs: built.docs.report.scope > 0,
-        worktree: !!session.worktreePath,
+        // 서버 작업 공간은 그 자체가 버려도 되는 격리된 자리다 — 그 안에서 또 격리 트리로 들어가지 않는다(T-20)
+        worktree: !!session.worktreePath || workspaceIdOf(work.path) !== null,
         vision: await visionAvailable(apiKey).catch(() => true),
       }
       /**

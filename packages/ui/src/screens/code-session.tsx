@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
+import { SERVER_WORKSPACE_PREFIX, STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
 import { desktop, type BrowserPaneActivity, type BrowserPaneState } from '@waggle/contracts/desktop'
 import { api, ApiError, errorText, getAccessToken } from '@/lib/api'
 import { cn } from '@/lib/cn'
@@ -57,7 +57,13 @@ interface Session {
   isClosed?: boolean
   /** 지금 도는 턴이 있는가 — 목록이 서버에서 받아 온다. */
   running?: boolean
+  /** 작업 폴더가 서버 작업 공간인가 — 이슈를 AI에게 맡겨 선 세션이다. 그 세션은 데스크탑 앱 없이 돈다. */
+  workspace?: 'server' | 'local'
 }
+
+/** 서버 작업 공간의 경로인가 — 화면은 그 경로 대신 이름을 보인다. 사람 컴퓨터의 폴더가 아니다. */
+const isServerWorkspace = (path: string | undefined): boolean => !!path && path.startsWith(SERVER_WORKSPACE_PREFIX)
+const SERVER_WORKSPACE_LABEL = '서버 작업 공간'
 /** 목록 한 줄. 승인 대기 수·에픽 이름은 서버가 곧 내려 준다 — 없으면 그 표시를 그리지 않는다. */
 interface SessionItem extends Session {
   pendingCount?: number
@@ -163,6 +169,13 @@ function useBroker(workPath: string | undefined, serverSaysAttached?: boolean): 
   const [state, setState] = useState<{ on: boolean; reason: string | null }>({ on: false, reason: null })
 
   useEffect(() => {
+    // 서버 작업 공간의 세션은 앱을 거치지 않는다 — 앱에 그 경로를 열라고 하지 않는다(사람 컴퓨터에 없는 폴더다).
+    if (isServerWorkspace(workPath)) {
+      setState(serverSaysAttached === false
+        ? { on: false, reason: '서버 작업 공간에 닿지 못했습니다.' }
+        : { on: true, reason: null })
+      return
+    }
     const bridge = desktop()
     if (!bridge) {
       /**
@@ -419,6 +432,8 @@ export function CodeSession() {
       try {
         const grants = await api.get<Grant[]>(`/api/sessions/${x.id}/grants`)
         const work = grants.find((g) => g.tier === 'work')
+        // 맡긴 세션의 서버 작업 공간은 내 컴퓨터의 폴더가 아니다 — 제안하지 않고 다음 세션을 본다
+        if (work && isServerWorkspace(work.path)) continue
         if (work) return work.path
         if (grants.length > 0) return null
       } catch { /* 다음 세션을 본다 */ }
@@ -959,9 +974,12 @@ function SessionView({
             <>
               {epicName && session.epicId && <HeadChip href={`#/epics?epic=${session.epicId}`}>{epicName}</HeadChip>}
               {workPath && (
-                <HeadChip mono onClick={openAccess} tone={broker.on ? undefined : 'warning'} title={broker.on ? workPath : broker.reason ?? undefined}>
+                <HeadChip
+                  mono={!isServerWorkspace(workPath)} onClick={openAccess} tone={broker.on ? undefined : 'warning'}
+                  title={broker.on ? (isServerWorkspace(workPath) ? undefined : workPath) : broker.reason ?? undefined}
+                >
                   {!broker.on && <Icon paths={icons.warning} size={11} className="flex-none" />}
-                  <span className="truncate">{workPath}</span>
+                  <span className="truncate">{isServerWorkspace(workPath) ? SERVER_WORKSPACE_LABEL : workPath}</span>
                 </HeadChip>
               )}
               {/* 폴더가 없을 때도 들어가는 길은 있어야 한다 — 칩이 없으면 정보 판을 열고 한 번 더 눌러야 했다 */}
@@ -2462,7 +2480,9 @@ function InfoPane({
         )}
       >
         {work
-          ? <p className="m-0 break-all font-mono text-mono-sm text-foreground">{work.path}</p>
+          ? isServerWorkspace(work.path)
+            ? <p className="m-0 text-body-sm text-foreground">{SERVER_WORKSPACE_LABEL}. 내 앱이 꺼져 있어도 돕니다. 바뀐 것은 턴이 끝날 때 브랜치에 올라갑니다.</p>
+            : <p className="m-0 break-all font-mono text-mono-sm text-foreground">{work.path}</p>
           : refs.length > 0
             // **무엇이 문제인지 말한다.** 「없습니다」만 있으면 읽기로 승인해 둔 사람은 「승인했는데?」 하고 막힌다.
             ? <p className="m-0 text-body-sm text-warning">읽기 전용입니다. 정보 판의 '로컬 접근 관리'에서 편집을 허용하세요.</p>
@@ -2774,7 +2794,9 @@ function AccessPane({
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {grants.map((g) => (
                 <li key={g.id} className="flex flex-col gap-1 border-b border-line pb-2 last:border-b-0">
-                  <span className="break-all font-mono text-mono-sm text-foreground">{g.path}</span>
+                  {isServerWorkspace(g.path)
+                    ? <span className="text-body-sm text-foreground">{SERVER_WORKSPACE_LABEL}</span>
+                    : <span className="break-all font-mono text-mono-sm text-foreground">{g.path}</span>}
                   <span className="flex flex-wrap items-center gap-1.5">
                     {/* 권한과 등급은 사람에게 축이 하나다 — 고칠 수 있는가, 읽기만인가. 모양(아이콘)과 글자가 같이 말한다. */}
                     <span className={cn(
@@ -2788,6 +2810,8 @@ function AccessPane({
                       {new Date(g.grantedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}
                     </span>
                     <span className="flex-1" />
+                    {/* 서버 작업 공간은 이 세션의 작업 폴더로 못 박혀 있다 — 바꾸거나 해제하는 단추가 없다 */}
+                    {!isServerWorkspace(g.path) && <>
                     <button
                       type="button"
                       onClick={async () => {
@@ -2810,6 +2834,7 @@ function AccessPane({
                     >
                       해제
                     </button>
+                    </>}
                   </span>
                 </li>
               ))}

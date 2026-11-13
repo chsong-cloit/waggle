@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, ForbiddenException, UnprocessableEntityException, BadRequestException, HttpException, type OnModuleInit } from '@nestjs/common'
+import { looksLikeWorkspace, workspaceIdOf } from '../workspace/paths.js'
 import { ulid } from 'ulid'
 import { PrismaService } from '../../prisma.service.js'
 import { AuditService } from '../safety/audit.service.js'
@@ -74,6 +75,21 @@ export class CodeSessionService implements OnModuleInit {
     private readonly conventions: ConventionService,
   ) {}
 
+  /** 세션에서 일어난 일을 듣는 쪽 — 「AI에게 맡기기」 가 붙는다(A-1 핸들러 역전). */
+  private readonly listeners: Array<(event: SessionEvent) => Promise<void>> = []
+
+  /**
+   * 턴이 돌기 시작하고 · 끝나고 · 세션이 닫히는 순간을 **다른 모듈도 듣는다.**
+   * `turn_start` · `turn_end` 는 worker 에서, `closed` 는 api 에서 난다. 듣는 쪽이 던져도 턴과 닫기는 그대로 간다.
+   */
+  subscribe(listener: (event: SessionEvent) => Promise<void>): void {
+    this.listeners.push(listener)
+  }
+
+  private async tell(event: SessionEvent): Promise<void> {
+    for (const listener of this.listeners) await listener(event).catch(() => undefined)
+  }
+
   /** 턴의 처리기와 복구를 잡 큐에 건다 — 도는 것은 worker 뿐이다(`JobsService.consume`). */
   onModuleInit(): void {
     this.jobs.handle('code-session.turn', ({ turnId }) => this.startTurn(turnId))
@@ -105,7 +121,17 @@ export class CodeSessionService implements OnModuleInit {
    * 그러면 급히 들어온 버그 하나를 고치려고 먼저 에픽부터 만들어야 한다.
    * 대신 그 세션은 **그 이슈 하나만 보고 간다** — 옆 이슈에서 정한 것을 모르는 것은 감수한다.
    */
-  async create(ownerId: string, given: { epicId?: string; issueId?: string; title?: string; input?: string; folder?: string }) {
+  async create(
+    ownerId: string,
+    given: {
+      epicId?: string; issueId?: string; title?: string; input?: string; folder?: string
+      /**
+       * **서버 작업 공간에서 도는 세션**(T-20) — 이 경로가 작업 폴더로 걸리고, 앞 세션의 폴더를 물려받지 않으며,
+       * 묻지 않고 돈다(권한 무시). 화면에서 오는 요청에는 이 칸이 없다 — 「AI에게 맡기기」 만 준다.
+       */
+      workspace?: string
+    },
+  ) {
     /*
       **에픽도 이슈도 고르지 않았다 — 첫 말에서 자리를 정한다**(`WorkAutoService.place`). 코딩이 먼저고 이슈·에픽은 따라온다.
       정해진 뒤로는 «이슈에서 연 세션» 과 같은 길이다: 그 이슈가 «지금 하는 것» 이 되고 에픽은 이슈에서 따라온다.
@@ -140,21 +166,43 @@ export class CodeSessionService implements OnModuleInit {
     const title = body.title
       || (issue ? `${issue.key} ${issue.title}` : `${epicTitle} #${existingCount + 1}`)
 
-    const session = await this.prisma.workSession.create({
-      data: {
-        id: ulid(),
-        kind: 'code',
-        ownerId,
-        epicId,
-        currentIssueId: issue?.id ?? null,
-        title,
-      },
+    const session = await this.prisma.$transaction(async (tx) => {
+      const made = await tx.workSession.create({
+        data: {
+          id: ulid(),
+          kind: 'code',
+          ownerId,
+          epicId,
+          currentIssueId: issue?.id ?? null,
+          title,
+          // 서버 작업 공간에는 앞에 앉은 사람이 없다 — 승인 카드를 세우면 그 턴은 영영 기다린다.
+          ...(body.workspace ? { bypassPermissions: true } : {}),
+        },
+      })
+      if (body.workspace) {
+        const grantId = ulid()
+        await tx.localGrant.create({
+          data: { id: grantId, sessionId: made.id, path: body.workspace, mode: 'write', tier: 'work', grantedBy: ownerId },
+        })
+        // 이 세션의 AI 가 어디에 닿고, 무엇을 묻지 않고 하게 되는지 — 세션과 같은 트랜잭션으로 남긴다(A-7).
+        await this.audit.record({
+          action: 'grant.created', actorKind: 'human', actorId: ownerId,
+          targetKind: 'grant', targetId: grantId,
+          detail: { sessionId: made.id, path: body.workspace, mode: 'write', tier: 'work', via: 'delegation' },
+        }, tx)
+        await this.audit.record({
+          action: 'coding.bypass_changed', actorKind: 'human', actorId: ownerId,
+          targetKind: 'session', targetId: made.id, detail: { on: true, via: 'delegation' },
+        }, tx)
+      }
+      return made
     })
 
     // T-62: 컨텍스트 4종 자동 적재
     await this.autoLoadContext(session.id, epicId, ownerId, issue?.id ?? null)
 
-    const inherited = await this.inheritGrants(session.id, ownerId, epicId, issue?.id ?? null)
+    // 서버 작업 공간의 세션은 폴더를 물려받지 않는다 — 사람 컴퓨터의 폴더가 걸리면 명령이 그 사람의 앱으로 간다.
+    const inherited = body.workspace ? [] : await this.inheritGrants(session.id, ownerId, epicId, issue?.id ?? null)
 
     return {
       id: session.id, title: session.title, kind: session.kind,
@@ -201,10 +249,12 @@ export class CodeSessionService implements OnModuleInit {
       orderBy: { createdAt: 'desc' },
       include: { grants: { where: { revokedAt: null }, orderBy: { grantedAt: 'asc' } } },
     })
-    if (!prev || prev.grants.length === 0) return []
+    // 서버 작업 공간은 그 세션의 것이다(T-20) — 물려주면 다른 세션이 맡긴 일의 폴더를 고치게 된다.
+    const grants = prev?.grants.filter((g) => !looksLikeWorkspace(g.path)) ?? []
+    if (!prev || grants.length === 0) return []
 
     // 물려받은 것도 **새 승인**이다 — 이 세션의 AI 가 그 폴더에 닿게 된다. 한 줄씩 같은 트랜잭션으로 남긴다.
-    const rows = prev.grants.map((g) => ({
+    const rows = grants.map((g) => ({
       id: ulid(),
       sessionId,
       path: g.path,
@@ -222,7 +272,7 @@ export class CodeSessionService implements OnModuleInit {
         }, tx)
       }
     })
-    return prev.grants.map((g) => ({ path: g.path, mode: g.mode, tier: g.tier }))
+    return grants.map((g) => ({ path: g.path, mode: g.mode, tier: g.tier }))
   }
 
   /** `GET /api/sessions?epicId=` — 목록 (소유자 서버 강제) */
@@ -344,6 +394,8 @@ export class CodeSessionService implements OnModuleInit {
       ...session,
       currentIssue,
       isClosed: session.closedAt !== null,
+      /** 작업 폴더가 사람의 컴퓨터인가 서버 작업 공간인가(T-20) — 화면이 폴더 자리에 무엇을 적을지 정한다 */
+      workspace: session.grants.some((g) => g.tier === 'work' && workspaceIdOf(g.path) !== null) ? 'server' as const : 'local' as const,
     }
   }
 
@@ -648,6 +700,8 @@ export class CodeSessionService implements OnModuleInit {
    */
   private async saveProgress(id: string, userId: string): Promise<void> {
     const broker = await this.brokerFor(id, userId)
+    // 서버 작업 공간은 세션을 닫으면 지워진다 — 거기 남긴 메모는 읽을 사람이 없고, 남기면 올릴 변경에 섞인다.
+    if (workspaceIdOf(broker.workdir())) return
     try {
       const turns = await this.prisma.sessionTurn.findMany({
         where: { sessionId: id }, orderBy: { seq: 'asc' }, select: { seq: true, input: true },
@@ -691,6 +745,7 @@ export class CodeSessionService implements OnModuleInit {
     })
     // 이 세션이 들고 있던 MCP 도구 목록을 버린다 — 닫힌 세션의 목록이 서버가 사는 동안 남지 않게
     this.mcp.forget(id)
+    await this.tell({ kind: 'closed', sessionId: id })
     return closed
   }
 
@@ -868,8 +923,11 @@ export class CodeSessionService implements OnModuleInit {
     const prompt = typeof given.prompt === 'string' ? given.prompt : turn.input
     // 코딩을 시작하는 순간 이슈가 «진행 중» 이 된다 — 못 옮겨도 턴은 돈다.
     await this.beginIssue(turnId).catch(() => undefined)
+    await this.tell({ kind: 'turn_start', sessionId: turn.sessionId, turnId })
     // runTurn 이 스스로 실패를 기록한다 — 여기서 던지는 것은 그 기록마저 못 한 경우뿐이다(복구가 닫는다).
     await this.agent.runTurn(turnId, turn.runId, turn.sessionId, turn.input, { prompt, skill: !!given.skillId })
+    // 맡긴 일이면 여기서 바뀐 것을 가지에 올린다 — 이슈를 옮기기 전에(옮길 때 PR 이 이미 있도록).
+    await this.tell({ kind: 'turn_end', sessionId: turn.sessionId, turnId })
     // 턴이 끝났다 — 이슈에 남길 것(완료 조건 · 코멘트 · 상태 이동)을 사람 손을 기다리지 않고 반영한다.
     await this.settleShared(turnId).catch(() => undefined)
   }
@@ -927,6 +985,15 @@ export class CodeSessionService implements OnModuleInit {
 
     // 정규화 — 심링크·상대 경로 처리 (단순화: 절대 경로로 정규화)
     const normalizedPath = body.path.replace(/\/+$/, '') // trailing slash 제거
+    // 서버 작업 공간의 경로는 「AI에게 맡기기」 가 건다(T-20) — 사람이 걸 수 있으면 남의 작업 공간을 자기 세션에 붙이는 길이 된다.
+    if (looksLikeWorkspace(normalizedPath)) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: '이 경로는 승인할 수 없습니다. 서버 작업 공간의 자리입니다.' })
+    }
+    // 서버 작업 공간에서 도는 세션에 고칠 폴더를 하나 더 걸면 명령이 어느 쪽으로 갈지 모른다 — 작업 폴더는 하나다.
+    const tier = body.tier ?? (body.mode === 'read' ? 'reference' : 'work')
+    if (tier === 'work' && await this.onWorkspace(id)) {
+      throw new UnprocessableEntityException({ code: 'validation_failed', message: WORKSPACE_FOLDER_FIXED })
+    }
 
     // 폴더 승인은 «AI 가 내 컴퓨터의 어디에 닿는가» 를 정한다 — 같은 트랜잭션으로 남긴다(A-7).
     return this.prisma.$transaction(async (tx) => {
@@ -949,6 +1016,12 @@ export class CodeSessionService implements OnModuleInit {
       }, tx)
       return made
     })
+  }
+
+  /** 이 세션의 작업 폴더가 서버 작업 공간인가(T-20). */
+  private async onWorkspace(sessionId: string): Promise<boolean> {
+    const work = await this.prisma.localGrant.findMany({ where: { sessionId, tier: 'work', revokedAt: null }, select: { path: true } })
+    return work.some((g) => workspaceIdOf(g.path) !== null)
   }
 
   /** `GET /api/sessions/:id/grants` — 승인 목록 */
@@ -2475,6 +2548,7 @@ export class CodeSessionService implements OnModuleInit {
     const grant = await this.prisma.localGrant.findUnique({ where: { id: grantId }, include: { session: true } })
     if (!grant) throw new NotFoundException({ code: 'target_gone', message: '승인을 찾을 수 없습니다.' })
     if (grant.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 변경할 수 있습니다.' })
+    if (looksLikeWorkspace(grant.path)) throw new UnprocessableEntityException({ code: 'validation_failed', message: WORKSPACE_FOLDER_FIXED })
 
     const data: any = {}
     if (body.mode) {
@@ -2513,6 +2587,7 @@ export class CodeSessionService implements OnModuleInit {
     const grant = await this.prisma.localGrant.findUnique({ where: { id: grantId }, include: { session: true } })
     if (!grant) throw new NotFoundException({ code: 'target_gone', message: '승인을 찾을 수 없습니다.' })
     if (grant.session.ownerId !== userId) throw new ForbiddenException({ code: 'forbidden', message: '세션 소유자만 삭제할 수 있습니다.' })
+    if (looksLikeWorkspace(grant.path)) throw new UnprocessableEntityException({ code: 'validation_failed', message: WORKSPACE_FOLDER_FIXED })
 
     return this.prisma.$transaction(async (tx) => {
       const gone = await tx.localGrant.delete({ where: { id: grantId } })
@@ -2612,3 +2687,12 @@ export class CodeSessionService implements OnModuleInit {
     return rows
   }
 }
+
+/** 서버 작업 공간의 세션에서 작업 폴더를 바꾸려 할 때 — 화면의 그 줄 아래에 그대로 뜬다. */
+const WORKSPACE_FOLDER_FIXED = '이 세션의 작업 폴더는 서버 작업 공간입니다. 바꾸거나 해제할 수 없습니다.'
+
+/** 세션에서 일어난 일 — `subscribe` 로 듣는다. */
+export type SessionEvent =
+  | { kind: 'turn_start'; sessionId: string; turnId: string }
+  | { kind: 'turn_end'; sessionId: string; turnId: string }
+  | { kind: 'closed'; sessionId: string }

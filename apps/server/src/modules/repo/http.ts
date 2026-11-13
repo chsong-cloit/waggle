@@ -1,4 +1,5 @@
 import type { HostHttp } from './host.js'
+import type { HostWriteHttp } from './host-write.js'
 
 /**
  * 호스트의 답을 **사람이 읽을 사유**로 — 그리고 어댑터가 쓰는 길(`HostHttp`)을 만든다.
@@ -62,6 +63,64 @@ export function hostHttp(baseUrl: string, headers: Record<string, string>, timeo
       } catch {
         throw new RepoHostError('저장소의 답을 읽지 못했습니다. 주소가 API 를 가리키는지 확인하세요.', reply.status)
       }
+    },
+  }
+}
+
+/* ── 쓰기 (T-20 — 「AI에게 맡기기」 만 쓴다) ─────────────────── */
+
+/** 한 번의 쓰기 — 실제 것은 `egress-send.ts` 의 `guardedSend`, 시험은 가짜를 끼운다. */
+export type RawSend = (method: 'POST' | 'PATCH', url: string, headers: Record<string, string>, body: string, timeoutMs: number) => Promise<RawReply>
+
+/** 호스트가 본문에 적어 준 말 — GitHub 은 `message`, GitLab 은 `message` 나 `error`. 없으면 빈 글. */
+function hostSaid(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    const said = parsed.message ?? parsed.error
+    const line = typeof said === 'string' ? said : said ? JSON.stringify(said) : ''
+    return line.replace(/\s+/g, ' ').trim().slice(0, 200)
+  } catch {
+    return ''
+  }
+}
+
+/** 쓰기를 거절한 사유 — 무엇을 고쳐야 하는지까지 말한다. 맡김 줄에 그대로 뜬다. */
+export function writeRefusal(status: number, headers: RawReply['headers'], body: string): string {
+  if ((status === 403 || status === 429) && (headers['x-ratelimit-remaining'] === '0' || status === 429)) {
+    return '저장소 호스트의 호출 한도를 넘었습니다. 조금 뒤에 다시 해 보세요.'
+  }
+  if (status === 401) return '저장소가 쓰기 토큰을 받아 주지 않았습니다(401): 토큰을 확인하세요.'
+  if (status === 403) return '저장소가 쓰기를 거절했습니다(403): 쓰기 토큰에 브랜치를 올리고 PR 을 열 권한이 있는지 확인하세요.'
+  if (status === 404) return '저장소를 찾지 못했습니다(404): 쓰기 토큰의 범위에 이 저장소가 들어 있는지 확인하세요.'
+  const said = hostSaid(body)
+  return said ? `저장소가 받지 않았습니다(${status}): ${said}` : `저장소가 받지 않았습니다(${status}).`
+}
+
+/** 쓰는 어댑터의 길 — 읽기와 쓰기를 같은 주소 머리 · 같은 인증 머리로 부른다. */
+export function hostWriteHttp(
+  baseUrl: string, headers: Record<string, string>, timeoutMs: number, get: RawGet, send: RawSend,
+): HostWriteHttp {
+  const base = baseUrl.replace(/\/+$/, '')
+  const parse = (reply: RawReply): unknown => {
+    if (reply.status < 200 || reply.status >= 300) {
+      throw new RepoHostError(writeRefusal(reply.status, reply.headers, reply.body), reply.status)
+    }
+    if (!reply.body.trim()) return null
+    try {
+      return JSON.parse(reply.body) as unknown
+    } catch {
+      throw new RepoHostError('저장소의 답을 읽지 못했습니다. 주소가 API 를 가리키는지 확인하세요.', reply.status)
+    }
+  }
+  return {
+    async get(path, query) {
+      const qs = query && Object.keys(query).length > 0
+        ? `?${new URLSearchParams(Object.entries(query).map(([k, v]): [string, string] => [k, String(v)])).toString()}`
+        : ''
+      return parse(await get(`${base}${path}${qs}`, headers, timeoutMs))
+    },
+    async send(method, path, body) {
+      return parse(await send(method, `${base}${path}`, headers, JSON.stringify(body), timeoutMs))
     },
   }
 }

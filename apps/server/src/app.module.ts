@@ -22,9 +22,11 @@ import { VerifyModule } from './modules/verify/verify.module.js'
 import { ConventionModule } from './modules/convention/convention.module.js'
 import { MessengerModule } from './modules/messenger/messenger.module.js'
 import { ErrorSourceModule } from './modules/error-source/error-source.module.js'
+import { DelegationModule } from './modules/delegation/delegation.module.js'
 import { AutomationModule } from './modules/automation/automation.module.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { BrokerModule } from './modules/broker/broker.module.js'
+import { WorkspaceModule } from './modules/workspace/workspace.module.js'
 import { McpModule } from './modules/mcp/mcp.module.js'
 // 반대 방향 — 바깥 도구가 MCP 로 Waggle 팀 문서를 읽고 쓴다(`/api/mcp`).
 import { McpHostModule } from './modules/mcp-host/mcp-host.module.js'
@@ -48,6 +50,7 @@ import { AttachmentModule } from './modules/attachment/attachment.module.js'
     AuthModule,
     // 로컬 실행 평면 — 데스크탑 앱이 «자기 컴퓨터» 를 붙이는 곳. 전역이다.
     BrokerModule,
+    WorkspaceModule,
     // 도메인
     WorkModule,
     KnowledgeModule,
@@ -83,6 +86,7 @@ import { AttachmentModule } from './modules/attachment/attachment.module.js'
     MessengerModule,
     // 오류 추적 도구가 알린 오류 → 버그 이슈 — 받기만 한다
     ErrorSourceModule,
+    DelegationModule,
     // 운영 표면 — 도메인이 아니다.
     HealthModule,
   ],

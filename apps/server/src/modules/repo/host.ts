@@ -7,6 +7,7 @@ import type { CodeChangeState, CodeChecks } from '@waggle/contracts'
  * (`github.ts` · `gitlab.ts`)가 여기 모양으로 옮긴다. 그 위(`repo-sync.service.ts`)는 어느 호스트인지 모른다.
  *
  * **읽기만 있다.** 이 포트에 쓰는 길이 없으므로, 호스트에 쓰려면 포트부터 고쳐야 한다 — 그게 의도다.
+ * 쓰는 일은 「AI에게 맡기기」 하나뿐이고(T-20), 그 포트는 일부러 다른 파일이다(`host-write.ts`) — 이 포트를 쓰는 코드는 여전히 읽기만 한다.
  *
  * ⚠ 이 파일은 타입뿐이다(런타임 import 없음). 어댑터는 여기서 `import type` 만 한다 — 단위 시험이
  *   노드 타입 지우기로 어댑터 파일을 바로 읽는다.

@@ -72,6 +72,7 @@ services:
       LLM_API_KEY: ''
       LLM_TIMEOUT_MS: '60000'
       SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
+      WORKSPACE_KEY: waggle_e2e_workspace_key
     ports: !override
       - '127.0.0.1:${E2E_API_PORT:-53000}:3000'
     # 기본 스택의 api 는 llm 에 의존하지 «않는다»(운영은 사내 vLLM 이라 스텁이 없다).
@@ -92,8 +93,13 @@ services:
       LLM_API_KEY: ''
       LLM_TIMEOUT_MS: '60000'
       SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
+      WORKSPACE_KEY: waggle_e2e_workspace_key
 
   # 샌드박스는 기본 스택과 같은 Dockerfile·같은 컨텍스트라 결과 이미지가 동일하다.
+  workspace:
+    environment:
+      WORKSPACE_KEY: waggle_e2e_workspace_key
+
   sandbox:
     build: !reset null
     image: ${E2E_SANDBOX_IMAGE:-waggle-sandbox:latest}

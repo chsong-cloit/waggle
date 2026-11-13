@@ -222,6 +222,9 @@ created: 2026-08-19
 |---|---|---|
 | «개발» 절 | `GET /api/issues/:id/code-refs` | `{ connected, refs: CodeRefView[] }` — `connected: false` 이고 비었으면 화면은 절을 그리지 않는다 |
 | «연결 끊기» | `DELETE /api/issues/:id/code-refs/:refId` | 다음 동기화에서 다시 붙지 않는다 |
+| 「AI에게 맡기기」 자리 (R-148) | `GET /api/issues/:id/delegation` | `{ enabled, repos[{ id, provider, repo }], current: DelegationView \| null, blocked, canStop }` — `enabled: false` 이거나 `repos` 가 비고 `current` 가 없으면 화면은 자리를 그리지 않는다. `current.sessionId` 는 맡긴 사람에게만 온다 |
+| 「AI에게 맡기기」 · 「다시 맡기기」 (R-148) | `POST /api/issues/:id/delegation` `{ connectionId }` | `DelegationView`(`state: 'preparing'`). 권한 스킴의 `issue_edit`. 쓰기 토큰 없는 저장소 · 에픽 · 끝난 이슈 · 프로젝트의 상한은 `422` + 사유, 이미 맡겨져 있으면 `409`. 준비는 잡 큐(`delegation.prepare`)에 넣는다. 감사 `delegation.started` |
+| 「그만두기」 (R-148) | `POST /api/issues/:id/delegation/stop` | 맡긴 사람 · 팀장 · 관리자. 도는 턴을 멈추고 작업 공간을 지운다. 도는 맡김이 없으면 `422`. 감사 `delegation.stopped` |
 | «팀 문서에 비춰 보기» (R-139) | `POST /api/issues/:id/code-refs/:refId/review` | 동기 — `CodeReview`(`findings[]` 에 근거 필수 · `dropped` · `reason` · `partial` · `outdated` · `runId`). PR 이 아니면 `422`, 호스트가 변경을 안 주면 `422` + 사유, AI 미연결 `503 ai_unavailable`. 결과는 `code-refs` 의 그 줄 `review` 에도 실린다 |
 | (화면 없음 — 호스트가 부른다) | `POST /api/hooks/repo/:hookId` | **로그인 없이** 받는다. GitHub 은 `X-Hub-Signature-256`(HMAC), GitLab 은 `X-Gitlab-Token` 으로 확인 — 틀리면 `401`. 모르는 사건은 `{ ignored: true }` |
 
@@ -428,6 +431,7 @@ created: 2026-08-19
 | 오류 추적 — 고치기 · 해제 | `PATCH /api/error-sources/:id` `{ name?, minLevel?, enabled? }` · `DELETE …` | 해제해도 이미 만든 이슈는 남는다 |
 | 오류 추적 — 비밀 값 | `POST /api/error-sources/:id/hook-secret` `{ secret? }` | `sentry` 는 새 `secret` 필수(`422`), `generic` 은 새 값을 만들어 한 번 돌려준다 |
 | 코드 저장소 (R-134) | `GET/POST /api/projects/:id/repos` · `PATCH/DELETE /api/repos/:id` | **팀장·관리자만**. 연결 전에 저장소에 닿는지 확인 — 못 닿으면 `422` + 사유. 응답에 토큰이 없다. `hookSecret` 은 만든 응답에만 |
+| 코드 저장소 — 쓰기 토큰 (R-148) | `PATCH /api/repos/:id` `{ writeToken }` · `GET /api/delegation` | 넣기 전에 닿는지와 가지를 올릴 수 있는지 본다 — 아니면 `422` + 사유. `null` 이면 지운다. 응답에는 `canWrite` 만 있다(토큰은 다시 내려가지 않는다). `GET /api/delegation` 은 `{ enabled }` — 서버에 작업 공간이 켜져 있는가 |
 | 코드 저장소 — 옮길 상태 (R-136) | `PATCH /api/repos/:id` `{ onOpen, onMerge }` | `{ kind: 'auto' \| 'off' \| 'status', statusId }` — 고른 상태가 이 프로젝트 것이 아니면 `422` |
 | 코드 저장소 — 확인 · 맞추기 (R-137) | `POST /api/repos/:id/probe` · `POST /api/repos/:id/sync` | 맞추기는 잡 큐(`repo.sync`)에 넣고 돌아온다 — 결과는 목록의 `syncState` · `syncedAt` · `lastError` |
 | 코드 저장소 — 웹훅 비밀 값 (R-134) | `POST /api/repos/:id/hook-secret` | 새 값을 **한 번** 돌려준다 |
