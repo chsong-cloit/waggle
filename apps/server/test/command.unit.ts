@@ -6,7 +6,7 @@
  */
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { normalizeCommand, tokenize } from '../src/modules/code-session/command.ts'
+import { normalizeCommand, stripCdToRoot, tokenize } from '../src/modules/code-session/command.ts'
 
 test('따옴표 안의 공백으로는 가르지 않는다', () => {
   assert.deepEqual(tokenize('node -e "console.log(2+3)"'), ['node', '-e', 'console.log(2+3)'])
@@ -50,4 +50,49 @@ test('실제로 죽었던 그 명령', () => {
   const n = normalizeCommand('node -e "console.log(2+3)"', [])
   assert.equal(n.command, 'node')
   assert.deepEqual(n.args, ['-e', 'console.log(2+3)'])
+})
+
+test('한 줄로 쓰고 인자 칸에 꼬리를 되풀이하면 한 번만 쓴다', () => {
+  // 로컬 모델이 실제로 이렇게 줬고, 카드의 첫 낱말 + 인자 칸인 `bash 10.228.197.237` 이 돌았다
+  const n = normalizeCommand('bash components/osenv/doctor-remote.sh 10.228.197.237', ['10.228.197.237'])
+  assert.equal(n.command, 'bash')
+  assert.deepEqual(n.args, ['components/osenv/doctor-remote.sh', '10.228.197.237'])
+  assert.equal(n.split, true)
+})
+
+test('한 줄로 쓰고 인자를 더 주면 뒤에 잇는다', () => {
+  const n = normalizeCommand('npm run', ['test', '--', '--watch=false'])
+  assert.equal(n.command, 'npm')
+  assert.deepEqual(n.args, ['run', 'test', '--', '--watch=false'])
+  assert.equal(normalizeCommand('npm run', ['test', '&&', 'reboot']).shellSyntax, true, '이은 인자의 셸 연산자도 밝힌다')
+})
+
+test('경로로 준 프로그램은 공백이 있어도 건드리지 않는다', () => {
+  const n = normalizeCommand('/Applications/My App/bin/tool', ['--version'])
+  assert.equal(n.command, '/Applications/My App/bin/tool')
+  assert.deepEqual(n.args, ['--version'])
+  assert.equal(n.split, false)
+})
+
+test('인자 칸이 줄을 다르게 갈라 되풀이해도 줄만 쓴다', () => {
+  // 실제로 `ssh … cat x 10.228.197.237 cat x` 가 돌았다 — 줄 전체 뒤에 인자 칸이 한 번 더 붙어서
+  const n = normalizeCommand('ssh axion-installer@10.228.197.237 cat /var/lib/axion/state/system.json', ['10.228.197.237', 'cat /var/lib/axion/state/system.json'])
+  assert.equal(n.command, 'ssh')
+  assert.deepEqual(n.args, ['axion-installer@10.228.197.237', 'cat', '/var/lib/axion/state/system.json'])
+})
+
+test('작업 폴더로 가는 앞머리 cd 는 뗀다 — 이미 거기서 돈다', () => {
+  const root = '/Users/me/axion-install-wizard'
+  assert.equal(stripCdToRoot(`cd ${root} && bash components/osenv/doctor-remote.sh 10.0.0.1`, root), 'bash components/osenv/doctor-remote.sh 10.0.0.1')
+  assert.equal(stripCdToRoot(`cd "${root}/" && npm test`, root), 'npm test')
+  assert.equal(stripCdToRoot('cd . && npm test', root), 'npm test')
+  assert.equal(normalizeCommand(stripCdToRoot(`cd ${root} && npm test`, root), []).shellSyntax, false)
+})
+
+test('다른 폴더로 가는 cd 는 그대로 둔다 — 셸 연산자로 걸린다', () => {
+  const root = '/Users/me/axion-install-wizard'
+  for (const line of ['cd /tmp && rm -rf x', `cd ${root}/sub && npm test`, 'cd .. && ls', `cd ${root}; npm test`]) {
+    assert.equal(stripCdToRoot(line, root), line)
+  }
+  assert.equal(normalizeCommand(stripCdToRoot('cd /tmp && rm -rf x', root), []).shellSyntax, true)
 })

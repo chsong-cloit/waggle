@@ -64,6 +64,21 @@ export function tokenize(line: string): string[] {
 }
 
 /**
+ * 앞머리의 `cd <작업 폴더> &&` 를 뗀다.
+ *
+ * 명령은 이미 작업 폴더에서 돈다. 그런데 로컬 모델은 `cd /작업/폴더 && bash a.sh` 로 낸다 — 셸이 없어
+ * `&&` 가 걸리고 사람은 «실행» 을 눌러도 실패만 본다. 가는 곳이 **작업 폴더 자신**일 때만 뗀다
+ * (다른 폴더로 가려는 것은 뜻이 다르니 그대로 두어 셸 연산자로 걸리게 한다).
+ */
+export function stripCdToRoot(command: string, root: string): string {
+  const m = /^\s*cd\s+("([^"]+)"|'([^']+)'|(\S+))\s*&&\s*(\S[\s\S]*)$/.exec(String(command ?? ''))
+  if (!m) return command
+  const where = (m[2] ?? m[3] ?? m[4] ?? '').replace(/\/+$/, '')
+  const here = String(root ?? '').replace(/\/+$/, '')
+  return where === '.' || (here !== '' && where === here) ? m[5] : command
+}
+
+/**
  * 모델이 준 것을 실행할 수 있는 모양으로.
  *
  * **인자가 이미 있으면 건드리지 않는다.** 그건 모델이 제대로 갈라서 준 것이고,
@@ -71,6 +86,23 @@ export function tokenize(line: string): string[] {
  */
 export function normalizeCommand(command: string, args: string[]): NormalizedCommand {
   const raw = String(command ?? '').trim()
+  /*
+    **한 줄로 쓰고 인자도 준 것.** 로컬 모델이 `{command:'bash a.sh 10.0.0.1', args:['10.0.0.1']}` 처럼 줬다 —
+    그대로 두면 카드에는 줄 전체가 보이는데 실제로는 `bash 10.0.0.1` 이 돈다(카드의 첫 낱말 + 인자 칸).
+    프로그램 이름에 경로가 없으면(`bash` · `npm` · `ssh`) 공백은 이름의 일부일 수 없으니 가른다.
+    인자 칸이 줄에 이미 있는 것을 되풀이한 것이면(꼬리 그대로이든, `ssh user@host cat x` 에 `['host', 'cat x']` 처럼
+    다르게 가른 것이든 — 인자마다 줄 안에 그대로 들어 있다) 줄만 쓰고, 아니면 뒤에 잇는다.
+    경로로 준 것(`/Applications/My App/bin`)은 진짜 그런 이름일 수 있어 건드리지 않는다.
+  */
+  if (args.length > 0 && /\s/.test(raw) && !/[\\/]/.test(raw.split(/\s/)[0])) {
+    const parts = tokenize(raw)
+    if (parts.length > 1) {
+      const tail = parts.slice(1)
+      const repeated = args.every((a) => a !== '' && raw.includes(a))
+      const merged = repeated ? tail : [...tail, ...args]
+      return { command: parts[0], args: merged, split: true, shellSyntax: SHELL_OPERATORS.test([raw, ...(repeated ? [] : args)].join(' ')) }
+    }
+  }
   if (args.length > 0 || !/\s/.test(raw)) {
     return { command: raw, args, split: false, shellSyntax: SHELL_OPERATORS.test([raw, ...args].join(' ')) }
   }
