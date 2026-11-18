@@ -11,6 +11,7 @@ import { AuditService } from '../safety/audit.service.js'
 import { isRenderableImage, toContentParts, visionAvailable, type VisionImage } from './vision.js'
 import { canActOnRun, canSeeRun, isPersonalRun } from './run-access.js'
 import { readStream } from './stream.js'
+import { reasoningParam } from './reasoning.js'
 
 /**
  * 아직 끝나지 않은 실행 상태. 끝내는 쓰기(`completeRun`·`failRun`)는 **이 상태에서만** 먹는다.
@@ -451,6 +452,7 @@ export class RunService {
         ],
         temperature: 0.3,
         max_tokens: config.LLM_MAX_TOKENS,
+        ...reasoningParam('text'),
         ...(how.stream ? { stream: true } : {}),
       }),
       signal: how.signal ? AbortSignal.any([timeout, how.signal]) : timeout,

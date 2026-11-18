@@ -63,6 +63,13 @@ const schema = z.object({
    * 틀린 방향이 «창이 더 크다»면 요청이 통째로 거부된다.
    */
   LLM_CONTEXT_TOKENS: z.coerce.number().int().min(0).default(0),
+  /**
+   * 모델이 답하기 전에 «생각» 에 쓰는 정도 — 용도별(코드 짓기 / 글 만들기). `llm/reasoning.ts`.
+   * **비워 두면 보내지 않는다**(제공 측의 기본). `none` 은 생각을 끈다 — 사람 컴퓨터에서 도는 느린 모델에서
+   * 글 만들기(문서 세션 · 쪼개기 · 초안)가 분 단위로 늘어지는 것을 막는 자리다.
+   */
+  LLM_REASONING_CODE: z.enum(['', 'none', 'low', 'medium', 'high']).default(''),
+  LLM_REASONING_TEXT: z.enum(['', 'none', 'low', 'medium', 'high']).default(''),
 
   /**
    * 로컬 브로커 명령 하나의 총 예산 — **줄에서 기다린 시간까지 포함한다.**

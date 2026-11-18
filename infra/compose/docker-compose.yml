@@ -76,6 +76,9 @@ services:
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-16000}
       # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
       LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
+      # 생각하는 정도(용도별). 비우면 보내지 않는다 — 제공 측의 기본을 따른다(`llm/reasoning.ts`).
+      LLM_REASONING_CODE: ${LLM_REASONING_CODE:-}
+      LLM_REASONING_TEXT: ${LLM_REASONING_TEXT:-}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
       # 사람이 브라우저로 여는 Waggle 의 주소. 채팅방에 올리는 줄(메신저 연동)의 링크가 이걸로 만들어진다 — 비우면 링크 없이 나간다.
       APP_URL: ${APP_URL:-}
@@ -140,6 +143,9 @@ services:
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-16000}
       # 0 이면 모델에게 직접 묻는다(`/v1/models` 의 max_model_len). 박아 두지 않는 게 기본.
       LLM_CONTEXT_TOKENS: ${LLM_CONTEXT_TOKENS:-0}
+      # 생각하는 정도(용도별). 비우면 보내지 않는다 — 제공 측의 기본을 따른다(`llm/reasoning.ts`).
+      LLM_REASONING_CODE: ${LLM_REASONING_CODE:-}
+      LLM_REASONING_TEXT: ${LLM_REASONING_TEXT:-}
       MCP_SERVERS: ${MCP_SERVERS:-[]}
       # 사람이 브라우저로 여는 Waggle 의 주소. 채팅방에 올리는 줄(메신저 연동)의 링크가 이걸로 만들어진다 — 비우면 링크 없이 나간다.
       APP_URL: ${APP_URL:-}

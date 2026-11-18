@@ -37,10 +37,11 @@ import {
   decide, deniedPathPatterns, deniedPathsNote, deniedReadPatterns, isDeniedPath, normalizePath, parseRules,
   withoutDeniedDiff, withoutDeniedMatches,
 } from './permissions.js'
-import { normalizeCommand } from './command.js'
+import { normalizeCommand, stripCdToRoot } from './command.js'
 import { verifyCheck } from './verify.js'
 import { STOPPABLE, stoppedTools, toldKey, untoldStops } from './stop.js'
 import { readStream, type StreamProgress } from '../llm/stream.js'
+import { reasoningParam } from '../llm/reasoning.js'
 import { manyArgs } from './many-args.js'
 import { PLAN_ALLOWED, describeContext, toolAllowed, type ToolContext } from './tool-set.js'
 import { readSkillFile } from '../skill/skill-command.js'
@@ -108,6 +109,14 @@ const MAX_TOOL_STEPS = 150
 const REPEAT_LIMIT = 3
 /** 모델 왕복 상한 — 도구 호출 상한과 별개의 최후 방어선. */
 const MAX_HOPS = 60
+
+/**
+ * 무언가를 **바꾸거나 남기는** 도구 — 파일 · 명령 · 팀 문서 · 이슈의 코멘트와 상태.
+ * 맡긴 일의 첫 턴이 이 가운데 하나도 부르지 않고 끝내려 하면 한 번 되묻는다(읽기만 하고 「하겠습니다」 로 끝내는 응답).
+ */
+const ACTING_TOOLS = new Set([
+  'edit_file', 'propose_edit', 'propose_command', 'start_process', 'publish_doc', 'propose_comment', 'propose_transition',
+])
 
 const TOOLS = [
   {
@@ -638,7 +647,9 @@ const TOOLS = [
     function: {
       name: 'propose_command',
       description:
-        '명령을 실행하자고 **제안**한다. 실제로 돌리지 않는다 — 사람이 «실행»을 눌러야 나간다.',
+        '명령을 실행하자고 **제안**한다. 실제로 돌리지 않는다 — 사람이 «실행»을 눌러야 나간다. ' +
+        '명령은 셸 없이 그대로 뜨고 **입력을 받지 못한다** — 비밀번호나 확인을 묻는 명령은 실패한다. ' +
+        '비밀번호·토큰 같은 인증 값을 지어내지 않는다(모르면 사람에게 묻는다).',
       parameters: {
         type: 'object',
         properties: {
@@ -719,8 +730,22 @@ const SKILL_CARRY_TURNS = 10
 
 /** 사람이 처리한 제안을 모델에게 알릴 때 산출물 하나에 쓰는 글자 수 — 출력·결과가 길면 자른다. */
 const OUTCOME_ITEM_CHARS = 1_200
+/**
+ * 명령의 출력은 따로 넉넉히 준다 — 사람이 «실행» 을 누른 명령은 **이 한 줄이 모델이 결과를 보는 유일한 길**이다.
+ * 1,200자에서 앞만 남기면 `xrandr` 처럼 긴 조회는 첫 항목만 보이고(모니터 넷 중 하나), 시험 출력은 끝의 요약이 사라진다.
+ * 그래서 앞과 끝을 함께 남긴다(`cutEnds`). 저절로 돈 명령이 도구 결과로 받는 몫(8,000자)보다는 작다.
+ */
+const OUTCOME_COMMAND_CHARS = 6_000
 /** 한 번에 알리는 전체 상한 — 이걸 넘는 것은 «외 N건» 으로 센다. */
-const OUTCOME_TOTAL_CHARS = 6_000
+const OUTCOME_TOTAL_CHARS = 12_000
+
+/** 긴 글의 앞과 끝을 남긴다 — 가운데를 얼마나 뺐는지 적는다(조용히 자르지 않는다). */
+function cutEnds(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const head = Math.floor(limit * 0.6)
+  const tail = limit - head
+  return `${text.slice(0, head)}\n…(가운데 ${text.length - limit}자 생략)…\n${text.slice(text.length - tail)}`
+}
 /** 사람이 «반영»·«실행»·«건너뛰기» 를 누르는 제안들. 계획은 승인이 곧 새 턴이라 따로 알릴 것이 없다. */
 const HUMAN_KINDS = ['edit', 'command', 'mcp_call', 'process', 'issue_comment', 'issue_transition']
 
@@ -760,7 +785,7 @@ function outcomeLine(kind: string, p: Record<string, any>): string {
     if (p.declined) return `- 건너뜀(돌리지 않음) — 명령 ${p.command}`
     const r = (p.result ?? {}) as { exitCode?: number; stdout?: string; stderr?: string }
     const out = `${String(r.stdout ?? '')}\n${String(r.stderr ?? '')}`.trim()
-    return `- 실행함 — 명령 ${p.command} → 종료 코드 ${r.exitCode ?? '?'}${out ? `\n  출력: ${cut(out)}` : ''}`
+    return `- 실행함 — 명령 ${p.command} → 종료 코드 ${r.exitCode ?? '?'}${out ? `\n  출력: ${cutEnds(out, OUTCOME_COMMAND_CHARS)}` : ''}`
   }
   // mcp_call
   const what = `MCP ${p.server} · ${p.tool}`
@@ -1018,6 +1043,15 @@ export class AgentService {
       let cancelled = false
       /** 답 본문이 빈 응답을 한 번 되물었는가 — 두 번은 묻지 않는다. */
       let askedForText = false
+      /**
+       * **맡긴 일의 첫 턴인가** — 서버 작업 공간에서 돌고 앞선 대화가 없다. 앞에 사람이 없는 턴이다.
+       * 이어지는 턴은 사람이 세션에 들어와 말을 건 것이라 여기 들지 않는다(물음에 답만 하고 끝나도 된다).
+       */
+      const unattended = workspaceIdOf(work.path) !== null && history.length === 0 && !session.planMode
+      /** 이 턴에서 무언가를 바꾸거나 남기는 도구를 부른 적이 있는가(`ACTING_TOOLS`). */
+      let acted = false
+      /** 「하겠다」 고만 하고 끝내려는 응답을 한 번 되물었는가 — 두 번은 묻지 않는다. */
+      let nudged = false
       // 워크트리가 켜져 있으면 파일 도구가 그 안에서만 움직인다.
       // `root` 는 이 세션이 승인한 폴더 — 도구 하나하나가 **그 폴더로** 나가야 한다.
       const wt = { branch: session.worktreeBranch, path: session.worktreePath, root: work.path }
@@ -1209,6 +1243,28 @@ export class AgentService {
           }
 
           const text = String(reply.content ?? '').trim()
+          /**
+           * **맡긴 일을 «하겠습니다» 로 끝내지 않는다.**
+           *
+           * 작은 모델은 파일을 읽고 「먼저 src/cart.js 를 수정하겠습니다」 라고 말한 뒤 도구를 부르지 않고 끝낸다.
+           * 사람이 앞에 있으면 「계속」 한마디면 되지만, 맡긴 턴에는 그 말을 해 줄 사람이 없다 — 턴은 «완료» 로 서고
+           * 맡김은 «바뀐 것 없음» 으로 닫힌다. 아무것도 바꾸거나 남기지 않은 채 끝내려 하면 한 번 되묻는다.
+           * 글의 말투를 보고 가리지 않는다(«하겠습니다» 를 찾지 않는다) — 한 일이 없다는 사실만 본다.
+           */
+          if (text && unattended && !acted && !nudged) {
+            nudged = true
+            await dropDraft()
+            messages.push({ role: 'assistant', content: text })
+            messages.push({
+              role: 'user',
+              content:
+                '[앞에 사람이 없습니다] 아직 아무것도 바꾸지 않았습니다. 하겠다고 한 일을 지금 도구로 직접 하세요(파일 고치기 · 명령 실행). ' +
+                '고칠 것이 없다고 판단했다면 그 근거를 이슈의 코멘트로 남기고 끝내세요.',
+            })
+            const id = await step('note', '바꾼 것 없이 끝내려 해서 한 번 되물었습니다')
+            await finish(id, 'done')
+            continue
+          }
           if (text) {
             messages.push({ role: 'assistant', content: text })
             // 흐르던 자리를 **그대로 굳힌다.** 새로 만들면 화면에서 답이 한 번 사라졌다
@@ -1311,6 +1367,7 @@ export class AgentService {
           // 권한 무시 모드에서는 «규칙을 못 읽어 전부 사람 손으로» 도 풀린다 — 사람이 묻지 말라고 했다
           const bypass = session.bypassPermissions && !session.planMode
           const gate = { turnId, autoApprove: session.autoApprove, hooks, planMode: session.planMode, locked: bypass ? null : locked, bypass }
+          if (ACTING_TOOLS.has(name)) acted = true
           const result = name.startsWith('mcp_')
             ? await this.runMcpTool(runId, sessionId, session.ownerId, wt.root, servers, mcpTools, name, args, step, finish, rules, gate)
             : await this.runTool(runId, sessionId, session.ownerId, wt, name, args, step, finish, rules, gate)
@@ -2292,7 +2349,7 @@ export class AgentService {
     if (name === 'propose_command') {
       // 모델이 한 줄로 줬으면 낱말로 가른다 — 안 그러면 «npm run test» 라는 이름의
       // 실행파일을 찾다가 ENOENT 로 죽고, 그 빈 결과를 모델이 성공으로 읽는다
-      const norm = normalizeCommand(String(args.command ?? ''), Array.isArray(args.args) ? args.args.map(String) : [])
+      const norm = normalizeCommand(stripCdToRoot(String(args.command ?? ''), wt.root), Array.isArray(args.args) ? args.args.map(String) : [])
       const command = norm.command
       const rawArgs = norm.args
       const why = String(args.why ?? '')
@@ -2429,7 +2486,9 @@ ${index?.state === 'ready' && index.symbolCount > 0
     '  특정 이름을 찾는 거라면 search_code 가 낫습니다.'
   : '- 어디를 봐야 할지 모르면 search_code 로 먼저 찾으세요. (색인이 아직 없습니다.)'}
 - 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. **제안**만 하고, 사람이 승인합니다.
-- 파일을 고칠 때는 **edit_file 을 먼저 생각하세요.** 고칠 자리의 원문과 바꿀 내용만 보내면 됩니다.
+${planMode ? '' : `- **돌려야 할 명령은 본문에 적지 말고 propose_command 로 내세요.** 시험·빌드·git 뿐 아니라 원격 서버를 보는 \`ssh 호스트 명령\` 도 같습니다.
+  사람에게 터미널에서 대신 돌려 달라고 하지 않습니다. 승인되면 사람 컴퓨터에서 돌고, 종료 코드와 출력이 돌아옵니다.
+`}- 파일을 고칠 때는 **edit_file 을 먼저 생각하세요.** 고칠 자리의 원문과 바꿀 내용만 보내면 됩니다.
   파일 전체를 다시 쓰는 propose_edit 은 새 파일을 만들거나 거의 전부를 바꿀 때만 쓰세요 —
   긴 파일을 통째로 옮겨 적으면 도중에 빠뜨리기 쉽고, 그렇게 빠뜨린 줄은 삭제로 반영됩니다.
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
@@ -3714,6 +3773,7 @@ ${context || '(없음)'}`
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         temperature: 0.1, // 판정은 매번 같아야 한다
         max_tokens: config.LLM_MAX_TOKENS,
+        ...reasoningParam('code'),
       }),
       signal: AbortSignal.timeout(config.LLM_TIMEOUT_MS),
     })
@@ -3774,6 +3834,7 @@ ${context || '(없음)'}`
         ...(tools.length ? { tools } : {}),
         temperature: 0.2,
         max_tokens: config.LLM_MAX_TOKENS,
+        ...reasoningParam('code'),
         stream: true,
         // 사용량은 스트리밍에서 **달라고 해야** 온다. 안 받으면 창이 얼마나 찼는지를
         // 글자 수로 어림하게 되고, 한국어·코드·JSON 이 섞이면 몇 배씩 틀린다.

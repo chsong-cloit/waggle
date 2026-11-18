@@ -111,8 +111,37 @@ pnpm install && pnpm dev
 - `--stub` — 개발용 LLM 스텁을 함께 띄웁니다. 사내 vLLM 을 보는 형상이면 **빼세요.**
 - `--seed` — 최초 1회 팀·계정·프로젝트를 발급합니다.
 - `--down` — 앱 스택만 내립니다. DB 와 첨부 볼륨은 그대로 둡니다.
+- `--local` — AI 를 이 컴퓨터의 Ollama 로 돌립니다(아래).
+- `--no-build` — 이미지를 다시 빌드하지 않습니다. 망이 없을 때 씁니다.
 
 **Keycloak 은 없습니다** — v2 인증은 서버 발급 계정 + 세션 토큰입니다(A-18).
+
+### 사내망 없이 — 로컬 모델(Ollama)
+
+인증 · DB · 격리 실행 · 화면은 원래 이 컴퓨터 안에서 돕니다. 바깥에 기대는 것은 **AI 주소(사내 vLLM) 하나**이고,
+그것을 이 컴퓨터의 [Ollama](https://ollama.com) 로 돌리면 사내망이 닿지 않는 곳에서도 전부 돕니다.
+
+```bash
+ollama pull <모델 태그>                 # 망이 닿는 곳에서 미리 — 도구 호출이 되는 모델이어야 코딩 세션이 돕니다
+echo 'LOCAL_LLM_MODEL=<모델 태그>' >> infra/compose/.env
+pnpm local:up                           # 망이 없으면: pnpm local:up --no-build
+```
+
+같은 스택 · 같은 DB 에서 api · worker 의 AI 주소만 바뀝니다(`docker-compose.local.yml`). 되돌릴 때는 오버레이 없이
+다시 띄웁니다: `docker compose -f infra/compose/docker-compose.yml up -d`. `scripts/up.sh` 로 띄우는 형상이면 `--local` 을 붙입니다.
+
+- **창을 박은 별칭을 만듭니다.** Ollama 는 창을 컴퓨터의 메모리를 보고 스스로 정하고, 넘치는 프롬프트를 거절하지 않고
+  앞에서부터 조용히 자릅니다. 스크립트가 `LOCAL_LLM_CONTEXT`(기본 32768)로 별칭 `waggle-code` · `waggle-text` 를 만들고
+  서버에 같은 값을 줍니다. 메모리가 넉넉하면 65536 을 권합니다.
+- **용도별로 다른 모델**을 쓰려면 `LOCAL_LLM_MODEL_CODE` · `LOCAL_LLM_MODEL_TEXT`. 서로 다른 모델 둘은 메모리에 따로 올라갑니다.
+- **글 만들기는 생각을 끈 채로 돕니다**(`LOCAL_LLM_REASONING_TEXT`, 기본 `none`). 켜면 문서 세션의 첫 글자가 분 단위로 늦습니다.
+  코드 짓기는 모델의 기본을 따릅니다(`LOCAL_LLM_REASONING_CODE`).
+- **어떤 모델을 쓸지**는 `AGENTS.md` 「로컬 모델」 의 재 본 표를 보세요. 48GB 맥에서는 `qwen3.6` 하나로 두 용도를 다 맡기는 것이
+  가장 빨랐고, 9.5GB 급(e4b)은 코딩 세션을 끝까지 하지 못했습니다.
+- **망이 없는 곳에 가기 전에** 해 둘 것: 모델 받기 · 이미지 빌드(`pnpm local:up` 한 번) · `pnpm install`.
+  빌드는 기반 이미지 · npm · apt 를 내려받으므로, 가서는 `--no-build` 로 띄웁니다.
+- 로컬이 아닌 채로 남는 것: 「AI에게 맡기기」(팀의 저장소와 의존성 설치) · 코드 저장소 · 메신저 · 오류 추적 연동.
+  바깥 서비스를 부르는 기능이라 그 서비스에 닿아야 합니다.
 
 ### 백업
 

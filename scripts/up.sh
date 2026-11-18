@@ -13,11 +13,16 @@
 # 쓰기:
 #   ./scripts/up.sh              사내 vLLM 을 보는 형상 (LLM 스텁 없음)
 #   ./scripts/up.sh --stub       개발용 LLM 스텁을 함께 띄운다
+#   ./scripts/up.sh --local      이 컴퓨터의 Ollama 를 보는 형상 (사내망 없이 전부 로컬)
+#   ./scripts/up.sh --no-build   이미지를 다시 빌드하지 않는다 (망이 없을 때 — 빌드는 내려받기를 한다)
 #   ./scripts/up.sh --seed       띄운 뒤 최초 1회 시드까지 (팀·계정·프로젝트)
 #   ./scripts/up.sh --down       앱 스택만 내린다 (DB 는 그대로 둔다)
 #
 # 몇 번을 실행해도 같은 결과가 되게 썼다 — 이미 있는 망을 다시 만들지 않고,
 # 이미 도는 컨테이너는 그대로 둔다.
+#
+# --local 은 형상을 «바꾸는» 것이다: 같은 스택 · 같은 DB 에서 AI 주소만 Ollama 로 돌린다.
+# 옵션 없이 다시 실행하면 사내 vLLM 형상으로 돌아간다. 쓸 모델은 `.env` 의 LOCAL_LLM_MODEL 로 정한다.
 
 set -euo pipefail
 
@@ -26,20 +31,25 @@ ROOT="$(cd "$HERE/.." && pwd)"
 COMPOSE_DIR="$ROOT/infra/compose"
 DB_FILE="$COMPOSE_DIR/docker-compose.db.yml"
 APP_FILE="$COMPOSE_DIR/docker-compose.yml"
+LOCAL_FILE="$COMPOSE_DIR/docker-compose.local.yml"
 ENV_FILE="$COMPOSE_DIR/.env"
 ENV_EXAMPLE="$COMPOSE_DIR/.env.example"
 NETWORK="waggle-net"
 
 STUB=0
+LOCAL=0
+BUILD=1
 SEED=0
 DOWN=0
 for arg in "$@"; do
   case "$arg" in
     --stub) STUB=1 ;;
+    --local) LOCAL=1 ;;
+    --no-build) BUILD=0 ;;
     --seed) SEED=1 ;;
     --down) DOWN=1 ;;
     -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "모르는 옵션: $arg (--stub · --seed · --down)"; exit 2 ;;
+    *) echo "모르는 옵션: $arg (--stub · --local · --no-build · --seed · --down)"; exit 2 ;;
   esac
 done
 
@@ -48,6 +58,8 @@ die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 command -v docker >/dev/null 2>&1 || die "docker 가 없습니다. Docker 를 먼저 설치하세요."
 docker compose version >/dev/null 2>&1 || die "docker compose (v2) 가 필요합니다."
+
+[ "$STUB" = "1" ] && [ "$LOCAL" = "1" ] && die "--stub 과 --local 은 함께 쓸 수 없습니다. AI 는 스텁이거나 Ollama 이거나 둘 중 하나입니다."
 
 if [ "$DOWN" = "1" ]; then
   say "앱 스택을 내립니다 — DB 와 데이터는 그대로 둡니다."
@@ -91,6 +103,13 @@ if grep -q '<POSTGRES_PASSWORD>\|<WAGGLE_APP_PASSWORD>' "$ENV_FILE"; then
   die "DATABASE_URL_OWNER · DATABASE_URL_APP 안의 <…> 자리를 실제 비밀번호로 바꿔 주세요."
 fi
 
+# ── 로컬 모델 (--local) ──────────────────────────────────────────────────
+#
+# 스택을 띄우기 «전에» 본다(Ollama · 모델 · 창을 박은 별칭) — 하는 일은 `local-llm.sh` 머리말에 있다.
+if [ "$LOCAL" = "1" ]; then
+  bash "$HERE/local-llm.sh" prepare
+fi
+
 # ── 1. 망 ────────────────────────────────────────────────────────────────
 if docker network inspect "$NETWORK" >/dev/null 2>&1; then
   say "① 망 $NETWORK — 이미 있습니다."
@@ -113,12 +132,24 @@ done
 
 # ── 3. 앱 스택 ───────────────────────────────────────────────────────────
 say "③ 앱 스택을 띄웁니다 (migrate → api → worker 순서가 강제됩니다)."
+COMPOSE=(docker compose -f "$APP_FILE")
+if [ "$LOCAL" = "1" ]; then
+  echo "   AI 는 이 컴퓨터의 Ollama 를 봅니다 — 사내 vLLM 형상으로 돌아가려면 --local 을 빼고 다시 실행하세요."
+  COMPOSE+=(-f "$LOCAL_FILE")
+fi
 if [ "$STUB" = "1" ]; then
   echo "   개발용 LLM 스텁을 함께 띄웁니다 — 사내 vLLM 형상이면 --stub 를 빼세요."
-  docker compose -f "$APP_FILE" --profile stub up -d --build
-else
-  docker compose -f "$APP_FILE" up -d --build
+  COMPOSE+=(--profile stub)
 fi
+UP=(up -d)
+if [ "$BUILD" = "1" ]; then
+  UP+=(--build)
+else
+  # 빌드는 기반 이미지 · npm · apt 를 내려받는다 — 망이 없거나 느린 곳에서는 여기서 멈춘다.
+  echo "   이미지를 다시 빌드하지 않습니다 — 소스를 고쳤다면 반영되지 않습니다."
+  UP+=(--no-build)
+fi
+"${COMPOSE[@]}" "${UP[@]}"
 
 # ── 4. 확인 ──────────────────────────────────────────────────────────────
 API_PORT="$(grep -E '^API_PORT=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
@@ -131,6 +162,11 @@ for _ in $(seq 1 60); do
   printf '.'; sleep 2
 done
 [ "$ok" = "0" ] && die "$(printf 'API 가 응답하지 않습니다.\n로그를 보세요: docker compose -f %s logs api --tail 50' "$APP_FILE")"
+
+# 호스트에서 Ollama 가 보이는 것과 «컨테이너에서» 보이는 것은 다른 일이다 — 서버가 부르는 자리에서 한 번 본다.
+if [ "$LOCAL" = "1" ]; then
+  bash "$HERE/local-llm.sh" verify
+fi
 
 # ── 5. 시드 ──────────────────────────────────────────────────────────────
 if [ "$SEED" = "1" ]; then

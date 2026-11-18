@@ -7,6 +7,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  CITE_RULE,
+  GROUND_RULE,
   dedupeSections,
   docSectionRef,
   extractJson,
@@ -105,4 +107,14 @@ test('imageSection 이 만든 근거는 해시를 잃지 않는다', () => {
   assert.equal(g.refId, 'att9#deadbeef')
   // 첨부 행이 지워져도 「무엇이었는지」가 남아야 한다 — 이름은 quote 로 간다.
   assert.match(g.quote, /bug\.png/)
+})
+
+test('자유 글로 답을 받는 자리의 규칙에는 cites 가 없다 — 칸이 없으면 모델이 본문에 적는다', () => {
+  // 문서 세션은 답의 형식을 못박지 않는다. 거기에 「cites 에 적으세요」 를 실으면 글자 그대로 따르는 모델이
+  // 답 끝에 `cites: [3]` 을 적는다(로컬 모델에서 봤다). 근거 밖의 말을 막는 문장은 그대로 남아야 한다.
+  assert.equal(/cites/i.test(GROUND_RULE), false)
+  assert.match(GROUND_RULE, /근거 목록/)
+  assert.match(GROUND_RULE, /지어내지 마세요/)
+  assert.equal(CITE_RULE.startsWith(GROUND_RULE), true)
+  assert.match(CITE_RULE, /cites/)
 })

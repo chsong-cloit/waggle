@@ -12,7 +12,7 @@ import { DIGEST_LIST_LIMIT } from '../attachment/digest.js'
 import { guessMime } from '../attachment/mime.js'
 import type { VisionImage } from '../llm/vision.js'
 import {
-  CITE_RULE,
+  GROUND_RULE,
   DOC_SUMMARY_KIND,
   dedupeSections,
   renderSections,
@@ -658,7 +658,7 @@ export class DocSessionService implements OnModuleInit {
     return [
       p.history ? `지금까지 오간 것:\n${p.history}\n` : '',
       p.skill ? `앞에서 쓰던 스킬 — 이어지는 요청이면 이 절차를 따른다:\n"""${p.skill}"""\n` : '',
-      `${CITE_RULE}\n`,
+      `${GROUND_RULE}\n`,
       `요청:\n"""${p.prompt}"""\n`,
       `근거 목록:\n${renderSections(p.sections)}`,
       p.expanded ? `\n펼친 첨부 원문:\n${p.expanded}` : '',
