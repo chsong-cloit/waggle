@@ -396,15 +396,30 @@ export function docExpandRule(max: number): string {
 }
 
 /**
+ * 펼치기 요청 줄 — **첫 줄이거나 마지막 줄**이고, 그 줄이 통째로 요청일 때만.
+ *
+ * 규칙은 «답을 쓰지 말고 첫 줄에» 인데 로컬 모델은 「요약에는 값이 없어 원문을 봐야 합니다」 라고 설명한 뒤
+ * 마지막 줄에 `펼치기: A2` 를 적었다 — 첫 줄만 보면 그 요청을 놓치고, 사람은 «원문을 확인해야 합니다» 를 답으로 받는다.
+ * 본문 한가운데의 줄은 여전히 보지 않는다(다 쓴 답을 버리게 된다).
+ */
+function expandLine(reply: string): RegExpMatchArray | null {
+  const lines = reply.split('\n').map((l) => l.trim()).filter(Boolean)
+  for (const line of [lines[0], lines[lines.length - 1]]) {
+    // 마지막 줄은 굵게(`**펼치기: A2**`) 싸여 오기도 한다
+    const m = line?.replace(/^[*_`\s]+|[*_`\s]+$/g, '').match(/^(?:펼치기|펼쳐|expand)\s*[:：]\s*(.+)$/i)
+    if (m) return m
+  }
+  return null
+}
+
+/**
  * 모델의 답이 «이 문서를 펼쳐 달라» 인가. **첫 줄만 본다**(첨부 펼치기와 같은 규칙).
  * 돌려주는 것은 0-based 자리 번호다.
  */
 export function parseDocExpand(reply: string, count: number, max: number): number[] {
   // 상한이 0 이면 펼치지 않는다 — 넣고 나서 상한을 보면 `DOC_EXPAND_MAX=0` 에서도 한 건이 펼쳐진다.
   if (max <= 0) return []
-  const first = reply.split('\n').find((l) => l.trim())
-  if (!first) return []
-  const m = first.trim().match(/^(?:펼치기|펼쳐|expand)\s*[:：]\s*(.+)$/i)
+  const m = expandLine(reply)
   if (!m) return []
   const out: number[] = []
   for (const token of m[1].matchAll(/[Dd]\s*(\d+)/g)) {

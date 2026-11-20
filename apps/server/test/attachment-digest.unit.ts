@@ -82,7 +82,15 @@ test('기계가 센 것 — 줄 수와 칸 이름은 모델에게 묻지 않는�
   assert.ok(!fileShape('note.txt', '한 줄\n두 줄\n', 12).includes('칸 '))
 })
 
-test('펼치기 요청은 첫 줄에서만 읽는다', () => {
+test('펼치기 요청은 마지막 줄에 와도 읽는다 — 설명을 먼저 쓰는 모델', () => {
+  // qwen3.6 이 실제로 이렇게 답했다: 요약에 값이 없다고 설명한 뒤 마지막 줄에 요청
+  assert.deepEqual(parseExpandRequest('요약에는 숫자가 없고 원문은 실려 있지 않습니다.\n\n펼치기: A2', 3, 2), [1])
+  assert.deepEqual(parseExpandRequest('원문을 봐야 합니다.\n**펼치기: A1**', 3, 2), [0])
+  // 한가운데의 줄은 읽지 않는다 — 다 쓴 답을 버리게 된다
+  assert.deepEqual(parseExpandRequest('확인합니다.\n펼치기: A1\n답은 14개입니다.', 3, 2), [])
+})
+
+test('펼치기 요청은 첫 줄에서 읽는다', () => {
   assert.deepEqual(parseExpandRequest('펼치기: A1, A3', 3, 2), [0, 2])
   assert.deepEqual(parseExpandRequest('펼치기:A2', 3, 2), [1])
   // 답 한가운데의 말은 요청이 아니다 — 요청은 답 대신 오는 것이다
