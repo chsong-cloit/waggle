@@ -48,7 +48,7 @@ export function SectionHeading({
     <div className="flex items-center gap-2">
       <h2
         className={cn(
-          'm-0 text-label font-semibold uppercase tracking-[0.06em]',
+          'm-0 text-label font-semibold',
           accent ? 'text-accent' : 'text-ink-muted',
         )}
       >

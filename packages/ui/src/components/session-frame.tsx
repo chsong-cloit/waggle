@@ -255,11 +255,11 @@ export function SessionList({
           onClick={onNew}
           disabled={newDisabled}
           className={cn(
-            'flex w-full items-center gap-1.5 rounded-md border px-2.5 py-1 text-left text-label text-foreground hover:bg-inset disabled:opacity-60',
-            newActive ? 'border-line-strong bg-inset font-semibold' : 'border-line-mid',
+            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-body-sm text-foreground hover:bg-inset disabled:opacity-60',
+            newActive && 'bg-inset font-semibold',
           )}
         >
-          <span aria-hidden="true" className="text-ink-secondary">+</span>
+          <Icon paths={icons.plus} size={14} className="flex-none text-ink-secondary" />
           {newLabel}
         </button>
       </div>
@@ -327,7 +327,7 @@ export function SessionRow({
         {sub && <span className="block truncate text-caption font-normal text-ink-muted">{sub}</span>}
       </span>
       {pending}
-      {closed && <span className="flex-none rounded-sm border border-line bg-inset px-1.5 py-0.5 text-label font-normal text-ink-secondary">닫힘</span>}
+      {closed && <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label font-normal text-ink-secondary">닫힘</span>}
     </button>
   )
 }
@@ -366,8 +366,8 @@ export function SessionHead({
     // 이름을 가진 영역으로 둔다(«세션 머리줄») — 판·시작 화면처럼 낭독기의 영역 목록에서 바로 간다.
     <header role="region" aria-label="세션 머리줄" className="@container flex h-12 flex-none items-center gap-2 border-b border-border bg-panel px-4">
       <EditableTitle value={title} onSave={onRename} />
-      {closed && <span className="flex-none rounded-sm border border-line bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
-      {chips && <div className="flex min-w-0 items-center gap-2 @max-md:hidden">{chips}</div>}
+      {closed && <span className="flex-none rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">닫힘</span>}
+      {chips && <div className="flex min-w-0 items-center gap-1 @max-3xl:hidden">{chips}</div>}
       <div className="ml-auto flex flex-none items-center gap-1">
         {toggles}
         {menu}
@@ -388,8 +388,8 @@ export function HeadChip({
   title?: string
 }) {
   const cls = cn(
-    'inline-flex min-w-0 max-w-[16rem] flex-shrink items-center gap-1 truncate rounded-sm border px-2 py-0.5 text-caption no-underline',
-    tone === 'warning' ? 'border-warning/40 bg-warning-surface text-warning' : 'border-line-mid bg-inset text-ink-secondary hover:text-foreground',
+    'inline-flex min-w-0 max-w-[16rem] flex-shrink items-center gap-1 truncate rounded-md px-1.5 py-0.5 text-caption no-underline',
+    tone === 'warning' ? 'bg-warning-surface text-warning' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
     mono && 'font-mono',
   )
   if (href) return <a href={href} className={cls} title={title}>{children}</a>
@@ -412,7 +412,7 @@ export function EditableTitle({ value, onSave }: { value: string; onSave?: (next
     if (!editing && refocus.current) { refocus.current = false; btn.current?.focus() }
   }, [editing])
 
-  if (!onSave) return <h1 className="m-0 min-w-0 truncate text-heading-sm text-foreground">{value}</h1>
+  if (!onSave) return <h1 className="m-0 min-w-[7rem] truncate text-heading text-foreground">{value}</h1>
 
   const commit = async () => {
     if (done.current) return
@@ -439,18 +439,18 @@ export function EditableTitle({ value, onSave }: { value: string; onSave?: (next
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); refocus.current = true; void commit() }
           if (e.key === 'Escape') { e.preventDefault(); refocus.current = true; done.current = true; setDraft(value); setEditing(false) }
         }}
-        className="min-w-0 max-w-[24rem] flex-1 rounded-md border border-line-strong bg-canvas px-2 py-0.5 text-heading-sm text-foreground"
+        className="min-w-[7rem] max-w-[24rem] flex-1 rounded-md border border-line-strong bg-canvas px-2 py-0.5 text-heading text-foreground"
       />
     )
   }
 
   return (
-    <h1 className="m-0 min-w-0 flex-shrink">
+    <h1 className="m-0 min-w-[7rem] flex-shrink">
       <button
         ref={btn}
         type="button"
         onClick={() => { done.current = false; setEditing(true) }}
-        className="relative block max-w-full truncate rounded-sm px-1 text-left text-heading-sm text-foreground hover:bg-inset"
+        className="relative block max-w-full truncate rounded-md px-1 text-left text-heading text-foreground hover:bg-inset"
       >
         {value}
         <span className="sr-only"> 세션 이름 바꾸기</span>
@@ -476,8 +476,8 @@ export function PaneToggles<P extends string>({
             aria-label={on ? `${p.label} 판 닫기` : `${p.label} 판 열기`}
             onClick={() => onToggle(on ? null : p.id)}
             className={cn(
-              'whitespace-nowrap rounded-sm border px-2 py-1 text-label',
-              on ? 'border-line-mid bg-inset text-foreground' : 'border-transparent text-ink-secondary hover:bg-inset hover:text-foreground',
+              'whitespace-nowrap rounded-md px-2 py-1 text-label',
+              on ? 'bg-inset font-semibold text-foreground' : 'text-ink-secondary hover:bg-inset hover:text-foreground',
             )}
           >
             {p.label}
@@ -639,7 +639,7 @@ export function Composer({
           {slash.menu}
           <div
             ref={boxRef}
-            className="flex flex-col gap-2 rounded-xl border border-line-strong bg-card px-3 py-2 focus-within:border-focus-ring"
+            className="flex flex-col gap-2 rounded-xl border border-line-mid bg-card px-3 py-2 shadow-[0_1px_2px_rgb(28_26_24/0.05)] focus-within:border-focus-ring"
           >
             {top && <div className="flex flex-wrap items-center gap-2">{top}</div>}
             <AutoTextarea
@@ -682,8 +682,9 @@ export function ComposerButton({
       disabled={disabled}
       aria-label={label}
       className={cn(
-        'flex-none rounded-md px-3 py-1 text-label font-medium disabled:opacity-60',
-        kind === 'primary' && 'bg-accent text-accent-fg hover:bg-accent-hover',
+        'flex-none rounded-md px-3 py-1 text-label font-medium',
+        kind === 'primary' && 'bg-accent text-accent-fg hover:bg-accent-hover disabled:bg-inset disabled:text-ink-muted',
+        kind !== 'primary' && 'disabled:opacity-60',
         kind === 'outline' && 'border border-line-strong text-foreground hover:bg-inset',
         kind === 'danger' && 'bg-danger text-danger-fg hover:opacity-90',
       )}
@@ -808,11 +809,11 @@ export function Picker<V>({
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); show() }
         }}
-        className="relative inline-flex max-w-[20rem] items-center gap-1 rounded-sm border border-line-mid bg-inset px-2 py-1 text-label text-ink-secondary hover:text-foreground disabled:opacity-60"
+        className="relative inline-flex max-w-[20rem] items-center gap-1 rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground disabled:opacity-60"
       >
         {!hideLabel && <span className="sr-only">{label} </span>}
         <span className="min-w-0 truncate">{display}</span>
-        <span aria-hidden="true" className="flex-none text-ink-muted">▾</span>
+        <Icon paths={icons.chevronDown} size={12} className="flex-none text-ink-muted" />
       </button>
       {open && (
         <div
@@ -851,7 +852,7 @@ export function Picker<V>({
                       o.selected && 'font-semibold',
                     )}
                   >
-                    <span aria-hidden="true" className="w-3 flex-none text-ink-muted">{o.selected ? '✓' : ''}</span>
+                    <span className="flex w-3 flex-none self-center text-ink-secondary">{o.selected && <Icon paths={icons.check} size={12} />}</span>
                     <span className="min-w-0 flex-1">{o.label}</span>
                   </li>
                 ))}

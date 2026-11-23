@@ -70,7 +70,7 @@ const pendingDeepLinks: string[] = []
 
 /**
  * 렌더러가 못 뜬 상황에서도 색은 필요하다 — 스타일시트가 없는 자리라 값을 직접 쓴다.
- * `packages/ui/src/styles/tokens.css` 의 zinc 팔레트를 그대로 옮긴 것이고,
+ * `packages/ui/src/styles/tokens.css` 의 중성 팔레트를 그대로 옮긴 것이고,
  * 저기가 정본이므로 팔레트를 바꾸면 여기도 같이 바꿔야 한다.
  */
 interface ShellColors {
@@ -82,8 +82,8 @@ interface ShellColors {
 }
 
 const SHELL_COLORS: Record<'dark' | 'light', ShellColors> = {
-  dark: { sunken: '#09090b', ink: '#f4f4f5', inkMuted: '#a1a1aa', code: '#18181b', line: '#3f3f46' },
-  light: { sunken: '#f4f4f5', ink: '#18181b', inkMuted: '#71717a', code: '#ffffff', line: '#e4e4e7' },
+  dark: { sunken: '#0f0e0d', ink: '#f3f1ef', inkMuted: '#9e9b97', code: '#181715', line: '#373532' },
+  light: { sunken: '#f5f3f1', ink: '#1c1a18', inkMuted: '#716d69', code: '#ffffff', line: '#e5e3e1' },
 }
 
 function shellColors(): ShellColors {

@@ -60,7 +60,8 @@ function inline(src: string, k: string): ReactNode[] {
     const key = `${k}-${m.index}`
     if (m[1] !== undefined) {
       out.push(
-        <code key={key} className="rounded-sm border border-line bg-inset px-1 py-px font-mono text-mono text-foreground">
+        // 테두리 없이 옅은 면만 — 줄글 안의 칩이 줄마다 튀면 문단이 얼룩처럼 보인다(디자인 점검).
+        <code key={key} className="rounded-sm bg-inset/55 px-[0.3em] py-px font-mono text-[0.9em] text-foreground">
           {m[1]}
         </code>,
       )
@@ -254,7 +255,7 @@ function Block({ block: b, k, size }: { block: Chunk; k: string; size: Size }) {
             <thead>
               <tr className="border-b border-line text-left">
                 {b.head.map((h, j) => (
-                  <th key={j} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">
+                  <th key={j} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold text-ink-secondary">
                     {inline(h, `${k}-h${j}`)}
                   </th>
                 ))}
@@ -304,13 +305,13 @@ function List({ nodes, k, size, top }: { nodes: Node[]; k: string; size: Size; t
  */
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   return (
-    <div className="mt-2 overflow-hidden rounded-md border border-line bg-code-surface">
-      <div className="flex items-center gap-2 border-b border-line px-2 py-1">
+    <div className="mt-2 overflow-hidden rounded-md bg-code-surface">
+      <div className="flex items-center gap-2 px-2.5 pt-1.5">
         <span className="font-mono text-mono-sm text-ink-secondary">{lang || 'text'}</span>
         <div className="flex-1" />
         <CopyButton text={code} />
       </div>
-      <pre className="m-0 overflow-x-auto p-2.5 font-mono text-mono leading-relaxed text-foreground">
+      <pre className="m-0 overflow-x-auto px-2.5 pb-2.5 pt-1 font-mono text-mono leading-relaxed text-foreground">
         <code>{code}</code>
       </pre>
     </div>

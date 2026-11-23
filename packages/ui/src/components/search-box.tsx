@@ -214,7 +214,7 @@ export function SearchBox() {
           {q.trim().length < 2 ? (
             recent.length > 0 ? (
               <>
-                <p className="m-0 px-2 py-1 text-label uppercase tracking-[0.06em] text-ink-secondary">최근 검색</p>
+                <p className="m-0 px-2 py-1 text-label text-ink-secondary">최근 검색</p>
                 {recent.map((r) => (
                   <button
                     key={r.id}
@@ -246,7 +246,7 @@ export function SearchBox() {
             (groups ?? []).map((g) =>
               g.items.length === 0 ? null : (
                 <div key={g.type} className="py-1">
-                  <p className="m-0 px-2 py-1 text-label uppercase tracking-[0.06em] text-ink-secondary">
+                  <p className="m-0 px-2 py-1 text-label text-ink-secondary">
                     {GROUP_LABEL[g.type]} {g.items.length}
                     {/* 낱말이 전부 맞은 것이 없을 때만 — 무엇을 보고 있는지 말한다 */}
                     {g.partial && <span className="normal-case tracking-normal">, 낱말 일부만 맞은 것</span>}

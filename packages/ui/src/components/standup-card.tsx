@@ -64,7 +64,7 @@ export function StandupCard() {
   return (
     <section className="flex flex-col gap-2" aria-labelledby={headingId}>
       <div className="flex items-center gap-2">
-        <h2 id={headingId} className="m-0 text-body-sm font-semibold tracking-[0.06em] text-ink-secondary">스탠드업</h2>
+        <h2 id={headingId} className="m-0 text-body-sm font-semibold text-ink-secondary">스탠드업</h2>
         {data && <span className="font-mono text-mono-sm text-ink-secondary">{data.date}</span>}
       </div>
 
@@ -149,7 +149,7 @@ export function StandupCard() {
 function Group({ title, lines }: { title: string; lines: StandupLineView[] }) {
   return (
     <div>
-      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">{title}</p>
+      <p className="m-0 text-label text-ink-secondary">{title}</p>
       {lines.length === 0
         ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">없음</p>
         : (

@@ -531,7 +531,7 @@ export function Backlog() {
               */}
               {!shut && cap && (cap.totalSize > 0 || cap.pastThroughput.length > 0) && (
                 <div className="flex flex-wrap items-end gap-3 border-t border-line px-3 py-2">
-                  <span className="self-center text-label uppercase tracking-[0.06em] text-ink-secondary">포인트</span>
+                  <span className="self-center text-label text-ink-secondary">포인트</span>
                   <Bar label="이번" value={cap.totalSize} />
                   {cap.pastThroughput.map((p) => <Bar key={p.sprint} label={p.sprint} value={p.points} muted />)}
                   {/* 무엇끼리 견주는지는 막대마다 적지 않고 여기서 한 번 말한다 */}

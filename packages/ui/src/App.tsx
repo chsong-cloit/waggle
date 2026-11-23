@@ -227,7 +227,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
           {groups.map((grp) => (
             <div key={grp.group} className="mb-1">
               {expanded && GROUP_LABEL[grp.group as ScreenGroup] && (
-                <p className="m-0 px-2 pb-1 pt-3 text-label tracking-[0.06em] text-ink-secondary">
+                <p className="m-0 px-2 pb-1 pt-3 text-label text-ink-secondary">
                   {GROUP_LABEL[grp.group as ScreenGroup]}
                 </p>
               )}
@@ -281,7 +281,7 @@ export function App({ initialScreen = 'today' }: { initialScreen?: ScreenId } = 
             레일의 활성 항목이 위치를 표시한다 — 셋이 같은 말을 세 번 하지 않는다.
             T-17 이 정한 상단 구성은 검색·실행·대기·보류함·내 계정이다.
           */}
-          <span className="text-label font-semibold uppercase tracking-[0.08em] text-ink-secondary">
+          <span className="text-label font-semibold text-ink-secondary">
             {me?.team.name ?? ''}
           </span>
           {/*

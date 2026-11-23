@@ -142,8 +142,7 @@ export function ProjectSettings({ initialTab }: { initialTab?: string } = {}) {
       <div role="tabpanel" id="ps-panel" aria-labelledby={`ps-tab-${tab}`} className="min-h-0 min-w-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-4">
           <div>
-            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">프로젝트 설정</p>
-            <h1 className="m-0 mt-1 text-heading text-foreground">{current.label}</h1>
+            <h1 className="m-0 text-heading text-foreground">{current.label}</h1>
             <p className="m-0 mt-1 text-body-sm text-ink-secondary">{current.desc}</p>
           </div>
           <TabBody tab={tab} projectId={me.projectId} />

@@ -19,7 +19,7 @@ interface Member { id: string; name: string; active: boolean }
 
 const inputCls = 'w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-body-sm text-foreground'
 const btnCls = 'rounded-md border border-line px-2.5 py-1 text-label text-foreground hover:bg-inset disabled:opacity-60'
-const thCls = 'px-2 py-1.5 text-left text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary'
+const thCls = 'px-2 py-1.5 text-left text-label font-semibold text-ink-secondary'
 
 function useMembers(): Member[] {
   const [members, setMembers] = useState<Member[]>([])
@@ -546,7 +546,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
       <Note note={note} />
 
       <section>
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">카드를 묶는 기준</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">카드를 묶는 기준</h2>
         <div className="mt-2 flex gap-1" role="group" aria-label="카드를 묶는 기준">
           {[{ id: 'epic', label: '에픽' }, { id: 'assignee', label: '담당' }, { id: 'priority', label: '우선순위' }, { id: 'none', label: '없음' }].map((o) => (
             <button
@@ -563,7 +563,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
       </section>
 
       <section>
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">상태별 동시 진행 상한</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">상태별 동시 진행 상한</h2>
         <ul className="m-0 mt-2 list-none">
           {statuses.map((s) => (
             <li key={s.id} className="flex items-center gap-3 border-b border-line py-1.5 text-body-sm">
@@ -590,7 +590,7 @@ export function BoardTab({ projectId, locked }: { projectId: string; locked: boo
       </section>
 
       <section>
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">카드 표시 필드</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">카드 표시 필드</h2>
         <div className="mt-2 flex flex-wrap gap-2">
           {CARD_FIELDS.map((f) => (
             <label key={f.id} className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-body-sm text-foreground">

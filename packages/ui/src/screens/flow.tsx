@@ -349,7 +349,7 @@ function BurndownChart({ data, onPick }: { data: Burndown; onPick: (date: string
   return (
     <>
       <div className="flex items-baseline gap-3">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">남은 양 추이</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">남은 양 추이</h2>
         <span className="text-label text-ink-secondary">기준: 크기</span>
         {data.unsized > 0 && <span className="text-label text-warning">크기 미입력 {data.unsized}건은 1로 셌습니다</span>}
       </div>
@@ -394,7 +394,7 @@ function BurndownChart({ data, onPick }: { data: Burndown; onPick: (date: string
         <thead>
           <tr className="border-b border-line text-left">
             {['일차', '날짜', '담긴 양', '남은 양'].map((th) => (
-              <th key={th} className="px-2 py-1 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{th}</th>
+              <th key={th} className="px-2 py-1 text-label font-semibold text-ink-secondary">{th}</th>
             ))}
           </tr>
         </thead>
@@ -419,7 +419,7 @@ function ThroughputChart({ data }: { data: Throughput }) {
   const max = Math.max(...data.byDay.map((d) => Math.max(d.created, d.done)), 1)
   return (
     <>
-      <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">처리량</h2>
+      <h2 className="m-0 text-label font-semibold text-ink-secondary">처리량</h2>
       {data.byDay.length === 0
         ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">아직 집계할 날이 없습니다.</p>
         : (
@@ -427,7 +427,7 @@ function ThroughputChart({ data }: { data: Throughput }) {
             <thead>
               <tr className="border-b border-line text-left">
                 {['날짜', '추가', '완료', ''].map((th, i) => (
-                  <th key={i} className="px-2 py-1 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{th}</th>
+                  <th key={i} className="px-2 py-1 text-label font-semibold text-ink-secondary">{th}</th>
                 ))}
               </tr>
             </thead>
@@ -479,9 +479,9 @@ function CfdTable({ data, statuses }: { data: Cfd; statuses: Array<{ id: string;
         <table className="w-full border-collapse text-body-sm">
           <thead>
             <tr className="border-b border-line text-left">
-              <th className="px-2 py-1.5 text-label uppercase tracking-[0.06em] text-ink-secondary">날짜</th>
+              <th className="px-2 py-1.5 text-label text-ink-secondary">날짜</th>
               {cols.map((c) => (
-                <th key={c} className="px-2 py-1.5 text-right text-label uppercase tracking-[0.06em] text-ink-secondary">{nameOf(c)}</th>
+                <th key={c} className="px-2 py-1.5 text-right text-label text-ink-secondary">{nameOf(c)}</th>
               ))}
             </tr>
           </thead>
@@ -518,7 +518,7 @@ function SprintCompareTable({ data }: { data: SprintCompare }) {
         <thead>
           <tr className="border-b border-line text-left">
             {['스프린트', '기간', '담긴 크기', '끝낸 크기', '끝낸 비율', '이슈'].map((h) => (
-              <th key={h} className="px-2 py-1.5 text-label uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+              <th key={h} className="px-2 py-1.5 text-label text-ink-secondary">{h}</th>
             ))}
           </tr>
         </thead>
@@ -547,7 +547,7 @@ function SprintCompareTable({ data }: { data: SprintCompare }) {
 function EpicTable({ data }: { data: EpicReport }) {
   return (
     <>
-      <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">에픽 리포트</h2>
+      <h2 className="m-0 text-label font-semibold text-ink-secondary">에픽 리포트</h2>
       {data.epics.length === 0
         ? <p className="m-0 mt-2 text-body-sm text-ink-secondary">에픽이 없습니다.</p>
         : (
@@ -555,7 +555,7 @@ function EpicTable({ data }: { data: EpicReport }) {
             <thead>
               <tr className="border-b border-line text-left">
                 {['에픽', '진척', '잔여', ''].map((th, i) => (
-                  <th key={i} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{th}</th>
+                  <th key={i} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{th}</th>
                 ))}
               </tr>
             </thead>

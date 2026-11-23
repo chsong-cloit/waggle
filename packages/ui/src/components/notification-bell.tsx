@@ -94,7 +94,7 @@ export function NotificationBell() {
       {open && (
         <div className="absolute right-0 top-full z-50 mt-1 w-[24rem] max-w-[80vw] overflow-hidden rounded-md border border-border bg-panel shadow-lg">
           <div className="flex items-center justify-between border-b border-border px-3 py-2">
-            <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">나를 기다리는 것</span>
+            <span className="text-label text-ink-secondary">나를 기다리는 것</span>
             {/* 실시간이 아닐 때 조용히 낡지 않는다 — 지금 무엇을 보고 있는지 말한다. */}
             {status !== 'open' && (
               <span className="text-label text-ink-secondary">

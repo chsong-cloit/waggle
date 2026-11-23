@@ -974,7 +974,7 @@ function CloseSprint({
                   <thead>
                     <tr className="border-b border-line text-left">
                       {['키', '제목', '보낼 곳'].map((h) => (
-                        <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                        <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                       ))}
                     </tr>
                   </thead>

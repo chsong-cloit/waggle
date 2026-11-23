@@ -151,7 +151,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
     <div className="flex min-h-0 min-w-0 flex-1">
       <nav aria-label="스킬" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
         <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
-          <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">스킬</span>
+          <span className="text-label font-semibold text-ink-secondary">스킬</span>
           <div className="flex-1" />
           <button
             onClick={() => setImporting(true)}
@@ -186,7 +186,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
           )}
           {common.length > 0 && (
             <>
-              <p className="m-0 px-1 pb-1 pt-2 text-label tracking-[0.06em] text-ink-secondary">공통 (관리자 배포)</p>
+              <p className="m-0 px-1 pb-1 pt-2 text-label text-ink-secondary">공통 (관리자 배포)</p>
               {common.map((g) => (
                 <OriginSection
                   key={g.group.key} group={g.group} items={g.items} openId={openId}
@@ -197,7 +197,7 @@ export function Skills({ initialSkillId }: { initialSkillId?: string } = {}) {
           )}
           {mine.length > 0 && (
             <>
-              <p className="m-0 px-1 pb-1 pt-3 text-label tracking-[0.06em] text-ink-secondary">내 것</p>
+              <p className="m-0 px-1 pb-1 pt-3 text-label text-ink-secondary">내 것</p>
               {mine.map((g) => (
                 <OriginSection
                   key={g.group.key} group={g.group} items={g.items} openId={openId}
@@ -340,7 +340,7 @@ function VersionHistory({ skillId, versions }: { skillId: string; versions: Arra
   return (
     <section className="mt-4 border-t border-line pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">지난 버전</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">지난 버전</h2>
         {[...versions].sort((a, b) => b.seq - a.seq).map((v) => (
           <button
             key={v.id}
@@ -392,7 +392,7 @@ function SkillFiles({ skillId, files }: { skillId: string; files: Array<{ path: 
   return (
     <section className="mb-4">
       <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">파일</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">파일</h2>
         <span className="font-mono text-mono-sm text-ink-secondary">{files.length}</span>
         <span className="h-px flex-1 bg-line" />
       </div>
@@ -629,7 +629,7 @@ function SkillDetail({
         {(body || canEdit) && (
           <section className="mb-4">
             <div className="flex items-center gap-2">
-              <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">본문</h2>
+              <h2 className="m-0 text-label font-semibold text-ink-secondary">본문</h2>
               <span className="font-mono text-mono-sm text-ink-secondary">{body.length.toLocaleString('ko-KR')}자</span>
               <span className="h-px flex-1 bg-line" />
               {canEdit && (
@@ -660,7 +660,7 @@ function SkillDetail({
         {(skill.files?.length ?? 0) > 0 && <SkillFiles skillId={skill.id} files={skill.files ?? []} />}
 
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">단계</h2>
+          <h2 className="m-0 text-label font-semibold text-ink-secondary">단계</h2>
           <span className="font-mono text-mono-sm text-ink-secondary">{steps.length}</span>
           <span className="h-px flex-1 bg-line" />
         </div>

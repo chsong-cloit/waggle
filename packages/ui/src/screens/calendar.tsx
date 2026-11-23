@@ -3,6 +3,7 @@ import { api, ApiError, errorText } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { dateOnly, localHm, localMidnight, localToIso, localYmd } from '@/lib/local-date'
 import { OfflineNotice } from '@/components/primitives'
+import { Icon, icons } from '@/components/icon'
 
 /**
  * `calendar` — 캘린더(R-111 · R-78). 시안 Cal1~3.
@@ -133,9 +134,9 @@ export function Calendar() {
       <header className="flex h-12 flex-none items-center gap-3 border-b border-border bg-panel px-4">
         <h1 className="m-0 flex-none text-heading text-foreground">캘린더</h1>
         <div className="flex flex-none items-center gap-1">
-          <button onClick={() => shift(-1)} aria-label="이전" className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">←</button>
+          <button onClick={() => shift(-1)} aria-label="이전" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-secondary hover:bg-inset hover:text-foreground"><Icon paths={icons.chevronLeft} size={16} /></button>
           <span className="min-w-32 text-center text-body-sm text-foreground">{title}</span>
-          <button onClick={() => shift(1)} aria-label="다음" className="rounded-md px-2 py-1 text-label text-ink-secondary hover:bg-inset hover:text-foreground">→</button>
+          <button onClick={() => shift(1)} aria-label="다음" className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-secondary hover:bg-inset hover:text-foreground"><Icon paths={icons.chevronRight} size={16} /></button>
           <button onClick={() => setBase(new Date())} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset">오늘</button>
         </div>
         <div className="flex flex-none gap-1" role="group" aria-label="보기 단위">

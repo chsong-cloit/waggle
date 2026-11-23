@@ -41,7 +41,7 @@ export function DocPins({ session, onError, className }: {
   return (
     <div className={className}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">참조 문서</span>
+        <span className="text-label text-ink-secondary">참조 문서</span>
         <span className="text-label text-ink-secondary">
           {data.picked.length === 0
             ? `${data.candidates.length}건 중 요청에 맞는 것`

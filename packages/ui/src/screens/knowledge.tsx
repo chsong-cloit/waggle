@@ -378,7 +378,7 @@ export function Knowledge({ docId }: { docId?: string } = {}) {
             <thead>
               <tr className="border-b border-line text-left">
                 {['제목', '상태', '소속 에픽', '고친 날', '작성'].map((h) => (
-                  <th key={h} className="whitespace-nowrap px-4 py-2 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  <th key={h} className="whitespace-nowrap px-4 py-2 text-label font-semibold text-ink-secondary">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -603,7 +603,7 @@ function SnapshotSections({ snapshotId, sections, onError }: {
 
   return (
     <div className="mb-2 rounded-md border border-line bg-inset p-2">
-      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">목차</p>
+      <p className="m-0 text-label text-ink-secondary">목차</p>
       <div className="mt-1 flex flex-wrap gap-1">
         {[...sections].sort((a, b) => a.order - b.order).map((sec) => (
           <button
@@ -1030,7 +1030,7 @@ function DocDetail({
           {doc.currentSnapshotId && <DocDigestPanel docId={docId} digest={doc.digest} onChanged={refresh} />}
 
           <div className="mt-3 border-t border-line pt-3">
-            <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">딸린 파일</p>
+            <p className="m-0 text-label text-ink-secondary">딸린 파일</p>
             {attachments.length === 0
               ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">딸린 파일이 없습니다.</p>
               : (
@@ -1142,7 +1142,7 @@ function HistoryView({ rows, members, personal }: { rows: HistoryRow[]; members:
         <thead>
           <tr className="border-b border-line text-left">
             {['시각', '행위', '주체', '보기'].map((h) => (
-              <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+              <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
             ))}
           </tr>
         </thead>
@@ -1171,7 +1171,7 @@ function HistoryView({ rows, members, personal }: { rows: HistoryRow[]; members:
       {openReason !== null && (
         <div className="mt-3 rounded-lg border border-line bg-inset p-3">
           <div className="flex items-center gap-2">
-            <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">반려 사유</span>
+            <span className="text-label text-ink-secondary">반려 사유</span>
             <div className="flex-1" />
             <button onClick={() => setOpenReason(null)} className="rounded-md px-2 py-0.5 text-label text-ink-secondary hover:text-foreground">닫기</button>
           </div>
@@ -1223,7 +1223,7 @@ function DocDigestPanel({ docId, digest, onChanged }: { docId: string; digest: D
 
   return (
     <div className="mt-3 border-t border-line pt-3">
-      <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">AI 요약</p>
+      <p className="m-0 text-label text-ink-secondary">AI 요약</p>
       {ready
         ? (
           <>

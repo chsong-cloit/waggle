@@ -200,7 +200,7 @@ export function WorkflowEditor({ projectId }: { projectId: string }) {
           <thead>
             <tr className="border-b border-line text-left">
               {['이름', '시작', '도착', TAB_LABEL.conditions, TAB_LABEL.validators, TAB_LABEL.postFunctions, ''].map((h, i) => (
-                <th key={i} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">
+                <th key={i} className="whitespace-nowrap px-2 py-1.5 text-label font-semibold text-ink-secondary">
                   {h}
                 </th>
               ))}

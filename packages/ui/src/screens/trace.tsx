@@ -318,7 +318,7 @@ export function Trace() {
                     <thead>
                       <tr className="border-b border-line text-left">
                         {['시각', '주체', '행위', '대상'].map((h) => (
-                          <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                          <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                         ))}
                       </tr>
                     </thead>
@@ -545,7 +545,7 @@ function RunView({ runId, originTitle, nameOf }: { runId: string; originTitle: s
               {run.artifacts.map((a) => (
                 <li key={a.id} className="border-b border-line py-1.5 last:border-b-0">
                   <div className="flex items-center gap-2 text-body-sm">
-                    <span className="text-label uppercase tracking-[0.06em] text-ink-secondary">
+                    <span className="text-label text-ink-secondary">
                       {ARTIFACT_KIND_LABEL[a.kind] ?? a.kind}
                     </span>
                     <div className="flex-1" />
@@ -596,7 +596,7 @@ function VersionBox({ label, version, empty }: { label: string; version: GroundV
   return (
     <figure aria-labelledby={labelId} className="m-0 min-w-0">
       <figcaption className="flex items-baseline gap-2">
-        <span id={labelId} className="text-label uppercase tracking-[0.06em] text-ink-secondary">{label}</span>
+        <span id={labelId} className="text-label text-ink-secondary">{label}</span>
         {version && <span className="font-mono text-mono-sm text-ink-secondary">{when(version.approvedAt)} 승인본</span>}
       </figcaption>
       <pre className="m-0 mt-1 overflow-x-auto whitespace-pre-wrap rounded-md border border-line bg-code-surface p-2 font-mono text-mono-sm text-foreground">
@@ -612,7 +612,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return (
     <section aria-labelledby={id} className="mt-4">
       <div className="flex items-center gap-2">
-        <h3 id={id} className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{title}</h3>
+        <h3 id={id} className="m-0 text-label font-semibold text-ink-secondary">{title}</h3>
         <span className="h-px flex-1 bg-line" />
       </div>
       <div className="mt-1.5">{children}</div>

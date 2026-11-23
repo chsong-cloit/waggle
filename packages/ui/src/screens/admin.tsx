@@ -39,7 +39,7 @@ function inviteUrl(token: string): string {
 
 const ROLE_LABEL: Record<string, string> = { admin: '관리자', lead: '팀장', member: '팀원' }
 
-const thCls = 'px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary'
+const thCls = 'px-2 py-1.5 text-label font-semibold text-ink-secondary'
 
 /**
  * 저장·실패 안내 한 줄 — 낭독 영역은 비어 있어도 자리에 둔다(글과 함께 생기는 영역은 낭독기가 놓친다).
@@ -217,7 +217,7 @@ export function Admin() {
           <>
             <section>
               <div className="flex items-center gap-2">
-                <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포됨</h2>
+                <h2 className="m-0 text-label font-semibold text-ink-secondary">배포됨</h2>
                 <span className="font-mono text-mono-sm text-ink-secondary">{published.length}</span>
                 <span className="h-px flex-1 bg-line" />
               </div>
@@ -260,7 +260,7 @@ export function Admin() {
 
             <section className="mt-5">
               <div className="flex items-center gap-2">
-                <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">배포 후보</h2>
+                <h2 className="m-0 text-label font-semibold text-ink-secondary">배포 후보</h2>
                 <span className="font-mono text-mono-sm text-ink-secondary">{candidates.length}</span>
                 <span className="h-px flex-1 bg-line" />
               </div>
@@ -337,7 +337,7 @@ export function Admin() {
 
         <section className="mt-6">
           <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">사람</h2>
+            <h2 className="m-0 text-label font-semibold text-ink-secondary">사람</h2>
             <span className="font-mono text-mono-sm text-ink-secondary">{members.length}</span>
             <span className="h-px flex-1 bg-line" />
           </div>
@@ -578,7 +578,7 @@ function AiStatus({ onError }: { onError: (m: string) => void }) {
   return (
     <section className="mb-6">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">AI</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">AI</h2>
         <span
           className={cn(
             'rounded-sm px-1.5 py-0.5 text-label',

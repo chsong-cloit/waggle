@@ -327,7 +327,7 @@ export function Today() {
                       </span>
                     )
                   ) : (
-                    <a href={w.deepLink} className="flex-none text-body-sm text-ink-secondary" aria-label="처리 지점으로 이동">→</a>
+                    <a href={w.deepLink} className="inline-flex h-7 w-7 flex-none items-center justify-center rounded-md text-ink-secondary hover:bg-inset hover:text-foreground" aria-label="처리 지점으로 이동"><Icon paths={icons.arrowRight} size={15} /></a>
                   )}
                 </div>
               ))}
@@ -616,7 +616,7 @@ function SprintFlow({ sprint }: { sprint: SprintSummary }) {
     // 이 섹션은 홈의 좁은 칸에 선다 — 두 상자를 옆으로 놓으면 제목이 몇 글자로 눌린다. 세로로 쌓는다.
     <div className="mt-2 flex flex-col gap-2">
       <div className="rounded-lg border border-border bg-card p-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">진행 중인 작업</p>
+        <p className="m-0 text-label text-ink-secondary">진행 중인 작업</p>
         {working.length === 0
           ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">진행 중인 이슈가 없습니다.</p>
           : (
@@ -638,7 +638,7 @@ function SprintFlow({ sprint }: { sprint: SprintSummary }) {
           )}
       </div>
       <div className="rounded-lg border border-border bg-card p-3">
-        <p className="m-0 text-label uppercase tracking-[0.06em] text-ink-secondary">최근 움직임</p>
+        <p className="m-0 text-label text-ink-secondary">최근 움직임</p>
         {recent.length === 0
           ? <p className="m-0 mt-1 text-body-sm text-ink-secondary">아직 움직임이 없습니다.</p>
           : (
@@ -677,7 +677,7 @@ function Section({
     // 제목으로 이름을 단다 — 화면 낭독기가 «나를 기다리는 것» 영역으로 읽고 그리로 건너뛴다(§8 섹션).
     <section className="flex flex-col gap-2" aria-labelledby={headingId}>
       <div className="flex items-center gap-2">
-        <h2 id={headingId} className="m-0 text-body-sm font-semibold tracking-[0.06em] text-ink-secondary">{title}</h2>
+        <h2 id={headingId} className="m-0 text-body-sm font-semibold text-ink-secondary">{title}</h2>
         {count !== undefined && (
           <span className="rounded-sm bg-inset px-1.5 font-mono text-mono-sm text-ink-secondary">{count}</span>
         )}

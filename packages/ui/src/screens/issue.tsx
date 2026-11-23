@@ -662,7 +662,7 @@ function BodySection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<str
 
       <section>
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">설명</h2>
+          <h2 className="m-0 text-label font-semibold text-ink-secondary">설명</h2>
           {unsaved && <span className="text-label text-warning" aria-live="polite">저장 안 됨</span>}
           <span className="h-px flex-1 bg-line" />
           {/* 에픽 설명 AI는 에픽 화면(팀 문서 근거)이 정본 — 여기 것은 형제 이슈 기반이라 에픽엔 근거가 성립하지 않는다 */}
@@ -746,7 +746,7 @@ function CustomFields({ issue }: { issue: Issue }) {
       {mine.map((def) => (
         <section key={def.id} id={`field-${def.id}`}>
           <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{def.name}</h2>
+            <h2 className="m-0 text-label font-semibold text-ink-secondary">{def.name}</h2>
             {def.required && <span className="rounded-sm bg-inset px-1.5 py-0.5 text-label text-ink-secondary">필수</span>}
             {def.appliesTo.length > 0 && def.appliesTo.length < 4 && (
               <span className="text-label text-ink-secondary">
@@ -820,7 +820,7 @@ function DodSection({ issue, onPatch }: { issue: Issue; onPatch: (b: Record<stri
   return (
     <section id="field-dod">
       <div className="flex items-center gap-2">
-        <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">완료 조건</h2>
+        <h2 className="m-0 text-label font-semibold text-ink-secondary">완료 조건</h2>
         <span className="font-mono text-mono-sm text-ink-secondary">
           {dod.length > 0 ? `${dod.filter((d) => d.checked).length} / ${dod.length}` : ''}
         </span>
@@ -1062,7 +1062,7 @@ function ChildrenSection({
             <thead>
               <tr className="border-b border-line text-left">
                 {['키', '제목', '담당', '우선순위', '크기', '종료 예정', '상태', '차례'].map((h) => (
-                  <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -1389,7 +1389,7 @@ function LinksSection({ issue, links, onChanged }: { issue: Issue; links: LinkRo
             <thead>
               <tr className="border-b border-line text-left">
                 {['관계', '키', '제목', '작업'].map((h) => (
-                  <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -1421,7 +1421,7 @@ function LinksSection({ issue, links, onChanged }: { issue: Issue; links: LinkRo
       {err && <p className="m-0 mt-2 text-body-sm text-danger">{err}</p>}
 
       <div className="mt-4">
-        <h3 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">링크 추가</h3>
+        <h3 className="m-0 text-label font-semibold text-ink-secondary">링크 추가</h3>
         <div className="mt-2 flex gap-2">
           <select
             value={kind}
@@ -1541,7 +1541,7 @@ function ActivitySection({ activities, members, statuses, epics, sprints }: {
             <thead>
               <tr className="border-b border-line text-left">
                 {['시각', '주체', '변경'].map((h) => (
-                  <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                  <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                 ))}
               </tr>
             </thead>

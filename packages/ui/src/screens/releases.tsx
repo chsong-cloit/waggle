@@ -72,7 +72,7 @@ export function Releases() {
     <div className="flex min-h-0 min-w-0 flex-1">
       <nav aria-label="릴리스" className="flex w-56 flex-none flex-col border-r border-border bg-panel">
         <div className="flex flex-none items-center gap-2 border-b border-line px-3 py-2">
-          <span className="text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">릴리스</span>
+          <span className="text-label font-semibold text-ink-secondary">릴리스</span>
           <div className="flex-1" />
           {canManage && (
             <button onClick={() => setCreating(true)} disabled={offline} className="rounded-md border border-line px-2 py-0.5 text-label text-foreground hover:bg-inset disabled:opacity-60">
@@ -300,7 +300,7 @@ function ReleaseDetail({
 
         <section>
           <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">담긴 이슈</h2>
+            <h2 className="m-0 text-label font-semibold text-ink-secondary">담긴 이슈</h2>
             <span className="font-mono text-mono-sm text-ink-secondary">{issues.length}</span>
             <span className="h-px flex-1 bg-line" />
           </div>
@@ -311,7 +311,7 @@ function ReleaseDetail({
                 <thead>
                   <tr className="border-b border-line text-left">
                     {['키', '제목', '상태', '작업'].map((h) => (
-                      <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                      <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                     ))}
                   </tr>
                 </thead>
@@ -348,7 +348,7 @@ function ReleaseDetail({
 
         <section className="mt-5">
           <div className="flex items-center gap-2">
-            <h2 className="m-0 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">릴리스 설명</h2>
+            <h2 className="m-0 text-label font-semibold text-ink-secondary">릴리스 설명</h2>
             <span className="h-px flex-1 bg-line" />
           </div>
           <textarea
@@ -426,7 +426,7 @@ function IssuePicker({
                   <tr className="border-b border-line text-left">
                     <th className="w-8 px-2 py-1.5" />
                     {['키', '제목', '상태'].map((h) => (
-                      <th key={h} className="px-2 py-1.5 text-label font-semibold uppercase tracking-[0.06em] text-ink-secondary">{h}</th>
+                      <th key={h} className="px-2 py-1.5 text-label font-semibold text-ink-secondary">{h}</th>
                     ))}
                   </tr>
                 </thead>
