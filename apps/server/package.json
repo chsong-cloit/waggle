@@ -12,6 +12,7 @@
     "test:e2e": "node test/run-all.mjs"
   },
   "dependencies": {
+    "@cursor/sdk": "1.4.2",
     "@modelcontextprotocol/server": "2.0.0",
     "@nestjs/common": "11.2.0",
     "@nestjs/core": "11.2.0",

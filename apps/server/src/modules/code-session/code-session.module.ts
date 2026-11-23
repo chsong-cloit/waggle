@@ -6,6 +6,7 @@ import { LlmModule } from '../llm/llm.module.js'
 import { WorkModule } from '../work/work.module.js'
 import { AgentService } from './agent.service.js'
 import { WorkAutoService } from './work-auto.service.js'
+import { CursorEngine } from './cursor-engine.service.js'
 import { McpModule } from '../mcp/mcp.module.js'
 import { JobsModule } from '../jobs/jobs.module.js'
 
@@ -28,7 +29,8 @@ import { ConventionModule } from '../convention/convention.module.js'
   // JobsModule — 턴은 잡 큐로 간다. api 는 넣고, 에이전트 루프는 worker 에서 돈다(A-2).
   imports: [LlmModule, WorkModule, McpModule, JobsModule, KnowledgeModule, ConventionModule],
   controllers: [CodeSessionController],
-  providers: [CodeSessionService, CodeIndexService, AgentService, WorkAutoService],
+  // CursorEngine — 코딩 세션의 모델 호출을 Cursor SDK 로 돌리는 자리(`CODE_ENGINE=cursor`). 꺼져 있으면 아무것도 하지 않는다
+  providers: [CodeSessionService, CodeIndexService, AgentService, WorkAutoService, CursorEngine],
   // WorkAutoService — 자리 정하기·시작하기는 바깥 도구(MCP `start_work`)도 같은 길로 간다
   exports: [CodeSessionService, CodeIndexService, WorkAutoService],
 })

@@ -71,6 +71,9 @@ services:
       LLM_MODEL_TEXT: waggle-stub-text
       LLM_API_KEY: ''
       LLM_TIMEOUT_MS: '60000'
+      # LLM_* 와 같은 이유로 `.env` 의 값을 받지 않는다 — 거기 Cursor 실행기가 켜져 있어도 시험은 스텁으로 돈다(결정적 · 요금 없음).
+      # Cursor 실행기의 길을 스텁으로 돌려 볼 때만 `E2E_CODE_ENGINE=cursor-loopback` 을 준다(`docs-v3/CURSOR-ENGINE.md`).
+      CODE_ENGINE: ${E2E_CODE_ENGINE:-builtin}
       SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
       WORKSPACE_KEY: waggle_e2e_workspace_key
     ports: !override
@@ -92,6 +95,9 @@ services:
       LLM_MODEL_TEXT: waggle-stub-text
       LLM_API_KEY: ''
       LLM_TIMEOUT_MS: '60000'
+      # LLM_* 와 같은 이유로 `.env` 의 값을 받지 않는다 — 거기 Cursor 실행기가 켜져 있어도 시험은 스텁으로 돈다(결정적 · 요금 없음).
+      # Cursor 실행기의 길을 스텁으로 돌려 볼 때만 `E2E_CODE_ENGINE=cursor-loopback` 을 준다(`docs-v3/CURSOR-ENGINE.md`).
+      CODE_ENGINE: ${E2E_CODE_ENGINE:-builtin}
       SESSION_SECRET: waggle_e2e_session_secret_at_least_32_chars_long
       WORKSPACE_KEY: waggle_e2e_workspace_key
 

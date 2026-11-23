@@ -4,7 +4,11 @@
 # 빌드 컨텍스트는 **저장소 루트**다 — 서버가 `@waggle/contracts` 워크스페이스 패키지에
 # 의존하므로 워크스페이스 밖에서는 설치가 성립하지 않는다.
 
-FROM node:24-alpine AS build
+# **glibc 이미지다(bookworm-slim) — alpine 이 아니다.** Cursor SDK 의 로컬 실행기가 플랫폼별 네이티브 모듈
+# (`@cursor/sdk-linux-<arch>` 의 tree-sitter)을 읽는데 glibc 로 묶여 있다. alpine(musl)에서는 첫 턴이
+# 「Error loading shared library ld-linux-aarch64.so.1」 로 죽는다 — 서버는 멀쩡히 뜨고, 켠 사람만 밟는다.
+# 빌드와 런타임을 같은 libc 로 둔다(설치되는 네이티브 꾸러미가 libc 를 따른다). 마이그레이션 이미지는 그대로 alpine 이다.
+FROM node:24-bookworm-slim AS build
 RUN corepack enable
 WORKDIR /repo
 
@@ -36,7 +40,7 @@ RUN rm -rf /out/node_modules/@waggle/contracts && \
     mkdir -p /out/node_modules/.prisma && \
     cp -R apps/server/node_modules/.prisma/. /out/node_modules/.prisma/
 
-FROM node:24-alpine AS runtime
+FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 # 첨부가 놓이는 곳(`ATTACHMENT_DIR`). **이미지 안에 미리 만들어 둔다.**
@@ -47,7 +51,8 @@ WORKDIR /app
 # 원인이 권한이라는 단서가 응답에 없다.
 #
 # 미리 만들고 주인을 정해 두면 Docker 가 그 소유·권한을 볼륨에 그대로 옮긴다.
-RUN mkdir -p /data/attachments && chown -R node:node /data
+# `/data/cursor` 도 같은 이유로 만든다 — Cursor 실행기의 대화 기록에 볼륨이 붙는다.
+RUN mkdir -p /data/attachments /data/cursor && chown -R node:node /data
 # 루트로 돌지 않는다.
 USER node
 COPY --from=build --chown=node:node /out/node_modules ./node_modules
@@ -56,6 +61,9 @@ COPY --from=build --chown=node:node /out/package.json ./
 # 마이그레이션 실행용(AD-15: api·worker 기동 전 전용 스텝에서 1회).
 COPY --from=build --chown=node:node /repo/apps/server/prisma ./prisma
 COPY --from=build --chown=node:node /repo/apps/server/prisma.config.ts ./
+# Cursor 실행기의 확인 스크립트 — **이 컨테이너에서** 키 · 망 · 모델 · 플랫폼이 되는지 본다(호스트에서 되는 것과 다른 일이다):
+#   docker compose exec -e CURSOR_MODEL=… worker node scripts/cursor-probe.mjs
+COPY --from=build --chown=node:node /repo/apps/server/scripts ./scripts
 EXPOSE 3000
 CMD ["node", "dist/entry/api.js"]
 

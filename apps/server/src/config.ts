@@ -72,6 +72,37 @@ const schema = z.object({
   LLM_REASONING_TEXT: z.enum(['', 'none', 'low', 'medium', 'high']).default(''),
 
   /**
+   * **코딩 세션의 턴을 누가 돌리나** — `builtin`(기본 · `LLM_*` 의 코드 짓기 모델) | `cursor`(Cursor SDK).
+   *
+   * `cursor` 면 모델과 «다음에 무엇을 할지» 는 Cursor 가, 도구의 실행은 Waggle 이 한다(`code-session/cursor-turn.ts`).
+   * 승인 카드 · 권한 규칙 · 브로커 · 감사 기록은 그대로다. **추론은 Cursor 의 서버에서 돈다** — 코드와 요청이
+   * 바깥으로 나가고 요금이 붙는다. 그래서 배포한 사람이 일부러 켠다(A-18 — 화면에 켜는 자리가 없다).
+   * 문서 세션 · 이슈 AI 같은 글 만들기와 코딩 세션의 짧은 판정은 여전히 `LLM_*` 로 간다.
+   *
+   * `cursor-loopback` 은 **시험용**이다 — Cursor 대신 `LLM_*` 의 모델로 같은 길을 돈다(`code-session/cursor-loopback.ts`).
+   * E2E 스택이 그 길을 키 없이 돌려 보려고 있다. 운영에 쓰지 않는다.
+   */
+  CODE_ENGINE: z.enum(['builtin', 'cursor', 'cursor-loopback']).default('builtin'),
+  /** Cursor 의 사용자 키 또는 서비스 계정 키. 팀 관리자 키는 SDK 가 받지 않는다. */
+  CURSOR_API_KEY: z.string().default(''),
+  /** 쓸 모델의 id — 계정마다 목록이 다르다(`pnpm cursor:probe` 가 보여 준다). 기본값이 없다(A-3). */
+  CURSOR_MODEL: z.string().default(''),
+  /** 모델 매개변수 — `id=value` 를 쉼표로 잇는다(예: 생각하는 정도). 무엇이 되는지는 모델 목록이 말한다. */
+  CURSOR_MODEL_PARAMS: z.string().default(''),
+  /**
+   * Cursor 에이전트의 대화 기록을 둘 자리. 비우면 임시 폴더다 — **컨테이너를 다시 만들면 사라진다**
+   * (그때는 세션의 지난 대화를 글로 옮겨 새로 시작한다 — 도구 결과는 옮기지 않는다). 볼륨을 붙이면 이어진다.
+   */
+  CURSOR_STATE_DIR: z.string().default(''),
+  /**
+   * Waggle 의 시스템 프롬프트를 어떻게 넘기나 — `prepend`(기본 · 턴의 첫 글 앞에 붙인다) |
+   * `replace`(Cursor 의 시스템 프롬프트를 갈아 끼운다 · 계정에 그 권한이 있어야 한다).
+   */
+  CURSOR_SYSTEM_PROMPT: z.enum(['prepend', 'replace']).default('prepend'),
+  /** 이만큼 Cursor 에서 아무 소식이 없으면 그 왕복을 끊는다. */
+  CURSOR_IDLE_MS: z.coerce.number().int().positive().default(180_000),
+
+  /**
    * 로컬 브로커 명령 하나의 총 예산 — **줄에서 기다린 시간까지 포함한다.**
    *
    * **주소도 열쇠도 여기 없다.** 데스크탑 앱이 서버로 연결을 걸어 오고, 그 연결의

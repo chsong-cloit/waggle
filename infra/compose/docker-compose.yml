@@ -86,6 +86,14 @@ services:
       # 서버 작업 공간(「AI에게 맡기기」). **열쇠를 비워 두면 그 기능이 꺼진다** — 켜려면 추측할 수 없는 값을 넣는다.
       WORKSPACE_URL: ${WORKSPACE_URL:-http://workspace:8200}
       WORKSPACE_KEY: ${WORKSPACE_KEY:-}
+      # 코딩 세션의 턴을 Cursor SDK 로 돌린다(기본은 꺼짐 · `docs-v3/CURSOR-ENGINE.md`). 켜면 코드와 요청이 Cursor 의
+      # 서버로 나가고 요금이 붙는다. 문서 세션 · 이슈 AI 는 여전히 위의 LLM_* 로 간다. 대화 기록은 worker 의 볼륨에 둔다.
+      CODE_ENGINE: ${CODE_ENGINE:-builtin}
+      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
+      CURSOR_MODEL: ${CURSOR_MODEL:-}
+      CURSOR_MODEL_PARAMS: ${CURSOR_MODEL_PARAMS:-}
+      CURSOR_SYSTEM_PROMPT: ${CURSOR_SYSTEM_PROMPT:-prepend}
+      CURSOR_STATE_DIR: /data/cursor
       # 첨부의 **내용**이 놓이는 곳. DB 에는 해시만 남는다 — pg_dump 가 첨부 용량을 따라
       # 커지지 않게 하려는 것이다. 볼륨이라 앱을 다시 배포해도 파일은 그대로 있다.
       ATTACHMENT_DIR: /data/attachments
@@ -153,6 +161,14 @@ services:
       # 서버 작업 공간(「AI에게 맡기기」). **열쇠를 비워 두면 그 기능이 꺼진다** — 켜려면 추측할 수 없는 값을 넣는다.
       WORKSPACE_URL: ${WORKSPACE_URL:-http://workspace:8200}
       WORKSPACE_KEY: ${WORKSPACE_KEY:-}
+      # 코딩 세션의 턴을 Cursor SDK 로 돌린다(기본은 꺼짐 · `docs-v3/CURSOR-ENGINE.md`). 켜면 코드와 요청이 Cursor 의
+      # 서버로 나가고 요금이 붙는다. 문서 세션 · 이슈 AI 는 여전히 위의 LLM_* 로 간다. 대화 기록은 worker 의 볼륨에 둔다.
+      CODE_ENGINE: ${CODE_ENGINE:-builtin}
+      CURSOR_API_KEY: ${CURSOR_API_KEY:-}
+      CURSOR_MODEL: ${CURSOR_MODEL:-}
+      CURSOR_MODEL_PARAMS: ${CURSOR_MODEL_PARAMS:-}
+      CURSOR_SYSTEM_PROMPT: ${CURSOR_SYSTEM_PROMPT:-prepend}
+      CURSOR_STATE_DIR: /data/cursor
       # 첨부의 **내용**이 놓이는 곳. DB 에는 해시만 남는다 — pg_dump 가 첨부 용량을 따라
       # 커지지 않게 하려는 것이다. 볼륨이라 앱을 다시 배포해도 파일은 그대로 있다.
       ATTACHMENT_DIR: /data/attachments
@@ -162,6 +178,8 @@ services:
       LLM_VISION_MAX_IMAGES: ${LLM_VISION_MAX_IMAGES:-4}
     volumes:
       - attachments:/data/attachments
+      # Cursor 에이전트의 대화 기록 — 턴은 여기(worker)에서 돈다. 지워도 된다(그때는 지난 대화를 글로 옮겨 새로 시작한다).
+      - cursor_state:/data/cursor
     networks: [default, sandbox-net, workspace-net]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -257,6 +275,8 @@ volumes:
   workspace_repos:
   workspace_meta:
   workspace_home:
+  # Cursor 실행기(`CODE_ENGINE=cursor`)의 대화 기록. 꺼져 있으면 비어 있다.
+  cursor_state:
 
 networks:
   # DB 는 별도 스택이다(`docker-compose.db.yml`). 두 스택이 서로를 부르려면
