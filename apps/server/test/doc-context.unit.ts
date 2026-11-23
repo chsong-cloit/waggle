@@ -23,6 +23,8 @@ import {
   stripParticle,
   wordsOf,
   type DocCandidate,
+  MAX_TITLE_ONLY,
+  pickNotes,
 } from '../src/modules/llm/doc-context.ts'
 import { DOC_SUMMARY_KIND, docScopeWhere, docSummarySection, toGrounds } from '../src/modules/llm/grounding.ts'
 
@@ -119,15 +121,77 @@ test('고정한 문서는 요청과 안 맞아도 절이 전부 실린다', () =
   assert.deepEqual(plan.load[0]?.anchors, ['s0', 's1'])
 })
 
-test('**문서가 늘어도 예산을 넘지 않는다** — 넘치는 것은 뺀 수로 센다', () => {
+test('**문서가 늘어도 넘치는 것은 제목만큼이다** — 요약 줄은 예산 안, 제목만은 60건까지, 그 너머만 뺀다', () => {
   const docs = Array.from({ length: 300 }, (_, i) =>
     doc(`d${i}`, `문서 ${i}`, [['본문', '가'.repeat(1000)]], { summary: '나'.repeat(150), keywords: ['하나', '둘', '셋'] }),
   )
   const plan = planDocContext({ docs, query: '아무 상관 없는 요청', epicId: 'e1', pinned: new Set(), budgetTokens: 4_000, withCatalog: true })
-  assert.ok(plan.usedTokens <= 4_000, `쓴 것 ${plan.usedTokens}`)
   assert.equal(plan.load.length, 0)
-  assert.ok(plan.catalog.length > 0 && plan.catalog.length < 300)
+  assert.equal(plan.brief.length, MAX_TITLE_ONLY)
+  // 제목만 실린 것은 목록의 뒤쪽이다 — 자리 번호(D 이름)가 그대로 이어진다
+  assert.deepEqual(plan.catalog.slice(-MAX_TITLE_ONLY), plan.brief)
+  const full = plan.catalog.length - plan.brief.length
+  assert.ok(full > 0, '요약이 든 줄도 있다')
+  // 넘친 만큼은 제목 줄뿐이다(제목 + 이름표 여덟 자, 글자당 1.4)
+  const titles = plan.brief.reduce((sum, id) => sum + Math.ceil((docs.find((d) => d.docId === id)!.title.length + 8) * 1.4), 0)
+  assert.ok(plan.usedTokens - titles <= 4_000, `요약 줄까지 쓴 것 ${plan.usedTokens - titles}`)
   assert.equal(plan.catalog.length + plan.omitted.length, 300, '빠진 문서 없이 셈이 맞는다')
+  assert.ok(plan.omitted.length > 0)
+})
+
+test('창이 작아도 범위 안 문서는 전부 제목으로 보인다 — 있는 줄을 알아야 읽으러 간다', () => {
+  // 2026-11-20: 32k 창의 코딩 세션에서 스물네 건 가운데 스무 건이 목록에서도 빠졌고, 모델은 문서를 한 번도 읽지 않았다
+  const docs = Array.from({ length: 24 }, (_, i) =>
+    doc(`d${i}`, `AXION 문서 ${i}`, [['본문', '가'.repeat(3000)]], { summary: '나'.repeat(200), keywords: ['하나', '둘', '셋', '넷'] }),
+  )
+  const plan = planDocContext({ docs, query: '디스플레이 동기화 단추', epicId: 'e1', pinned: new Set(), budgetTokens: 2_621, withCatalog: true })
+  assert.equal(plan.omitted.length, 0)
+  assert.equal(plan.catalog.length, 24)
+  assert.ok(plan.brief.length > 0)
+})
+
+test('고정한 문서가 예산을 넘으면 요청과 맞는 절부터 싣고, 못 실은 절은 제목으로 남긴다', () => {
+  const sections: Array<[string, string]> = [
+    ['이 문서에 대해', '가'.repeat(1200)],
+    ['1. 상위 구성', '나'.repeat(1200)],
+    ['2. 페이지 라우트 전체', '초기 설정 화면의 디스플레이 동기화 단추는 setup 아래에 있다. ' + '다'.repeat(1100)],
+    ['3. API 라우트', '라'.repeat(1200)],
+  ]
+  const fe = doc('fe', 'AXION 프론트 — 소스코드 분류', sections)
+  const plan = planDocContext({
+    docs: [fe], query: '초기 설정에서 디스플레이 동기화 단추가 안 보임', epicId: 'e1',
+    pinned: new Set(['fe']), budgetTokens: 3_000, withCatalog: true,
+  })
+  const loaded = plan.load[0]!
+  assert.equal(loaded.reason, 'pinned')
+  assert.ok(loaded.anchors.includes('s2'), '맞는 절이 먼저 실린다(문서의 첫 절이 아니라)')
+  assert.equal(loaded.cut, true)
+  assert.ok(loaded.rest && loaded.rest.includes('3. API 라우트'), '못 실은 절은 제목으로 남는다')
+  assert.ok(!loaded.rest!.includes('2. 페이지 라우트 전체'))
+})
+
+test('고정한 문서가 여럿이면 자리를 나눠 쓴다 — 첫 문서가 다 먹지 않는다', () => {
+  const big = (id: string, title: string) => doc(id, title, Array.from({ length: 10 }, (_, i) => [`절 ${i}`, '가'.repeat(1200)] as [string, string]))
+  const plan = planDocContext({
+    docs: [big('a', '가 문서'), big('b', '나 문서')], query: '아무 요청', epicId: 'e1',
+    pinned: new Set(['a', 'b']), budgetTokens: 10_000, withCatalog: true,
+  })
+  assert.deepEqual(plan.load.map((l) => l.docId), ['a', 'b'])
+  assert.ok(plan.load.every((l) => l.anchors.length >= 1 && l.cut))
+  assert.ok(Math.abs(plan.load[0]!.anchors.length - plan.load[1]!.anchors.length) <= 1)
+})
+
+test('개인 문서는 이번 요청과 맞는 것만 본문으로 고른다 — 흔한 낱말 하나로는 싣지 않는다', () => {
+  const notes = [
+    { title: 'Christie IMB-S4 재생 상태 조회 실측', body: '영사기 상태를 조회했다. 설정 값은 그대로다.' },
+    { title: '디스플레이 동기화 단추 메모', body: '초기 설정 화면에서 디스플레이가 없으면 동기화 단추가 사라진다.' },
+    { title: '장비 관리 기획 초안', body: '장비 목록과 상태.' },
+  ]
+  assert.deepEqual(pickNotes(notes, '초기 설정에서 디스플레이 동기화 단추가 안 보임'), [1])
+  assert.deepEqual(pickNotes(notes, '로그인이 안 됨'), [])
+  // 맞는 것이 많아도 두 장까지다
+  const many = Array.from({ length: 5 }, (_, i) => ({ title: `디스플레이 동기화 ${i}`, body: '디스플레이 동기화 단추' }))
+  assert.equal(pickNotes(many, '디스플레이 동기화 단추').length, 2)
 })
 
 test('목록을 안 받는 자리면 고르지 않은 것은 전부 «뺌»', () => {

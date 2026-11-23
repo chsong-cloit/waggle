@@ -310,6 +310,8 @@ export class RunService {
         kind: a.kind,
         payload: a.payload,
         accepted: a.accepted,
+        // 화면이 단계와 카드를 **일어난 순서대로** 섞어 그린다 — 카드만 따로 아래에 모으면 무엇 다음에 무엇을 했는지가 안 보인다
+        createdAt: a.createdAt.toISOString(),
         grounds: a.grounds.map((g) => ({ id: g.id, kind: g.kind, refId: g.refId, quote: g.quote })),
       })),
       skillVersion,

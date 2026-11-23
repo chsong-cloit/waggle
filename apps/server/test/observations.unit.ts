@@ -85,3 +85,20 @@ test('기록은 «처음이 아니다»를 분명히 말한다', () => {
   assert.match(text, /12개/)
   assert.match(text, /이미 읽은 파일/)
 })
+
+test('접힌 자리의 글은 지금 받은 요청으로 시작한다 — 요청이 접혀도 무엇을 하는 턴인지 남는다', () => {
+  // 2026-11-20: 「서버에 배포」 를 받은 턴이 도구를 스무 번 넘게 부르자 요청이 접혔고, 모델은 앞 턴의 버그로 돌아갔다
+  const o = observe([
+    { role: 'assistant', tool_calls: [{ function: { name: 'read_file', arguments: JSON.stringify({ path: 'src/view.tsx' }) } }] },
+    { role: 'user', content: '[진행 중에 사람이 덧붙였습니다] 스테이징 말고 운영 서버야' },
+  ])
+  const text = render(o, 30, { request: '172.15.80.237 서버에 배포', earlierSteers: ['왜 자꾸 install wizard 를 보는 거야'] })
+  const at = (needle: string) => text.indexOf(needle)
+  assert.ok(at('지금 받은 요청') > 0)
+  assert.ok(at('172.15.80.237 서버에 배포') > at('지금 받은 요청'))
+  assert.ok(at('172.15.80.237 서버에 배포') < at('이미 읽은 파일'), '요청이 기록보다 앞선다')
+  // 이 턴에 덧붙인 말만 «최신 방향» 이다. 지난 턴의 말은 그때의 방향이라고 적는다
+  assert.match(text, /이 요청을 하는 동안 사람이 덧붙인 말[^\n]*최신 방향[^\n]*\n- 스테이징 말고 운영 서버야/)
+  assert.match(text, /지난 요청 때 사람이 덧붙인 말[^\n]*\n- 왜 자꾸 install wizard 를 보는 거야/)
+  assert.doesNotMatch(text, /다시 필요하면 도구로 확인하세요/, '되풀이해 읽으라는 말로 끝나지 않는다')
+})

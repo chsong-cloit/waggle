@@ -20,7 +20,7 @@ import { TransitionService } from '../work/transition.service.js'
 import { WorkAutoService } from './work-auto.service.js'
 import { CommentService } from '../work/comment.service.js'
 import { assertLeadOrAdmin } from '../work/guards.js'
-import { docsInScope, pinnedDocIds, setPinnedDocs } from '../llm/doc-selector.js'
+import { codeDocBudget, docsInScope, pinnedDocIds, setPinnedDocs } from '../llm/doc-selector.js'
 import { JobsService, type SweepContext } from '../jobs/jobs.service.js'
 import { ConventionService } from '../convention/convention.service.js'
 import { currentProjectId } from '../../current-project.js'
@@ -2001,7 +2001,7 @@ export class CodeSessionService implements OnModuleInit {
     // 손잡이는 **이 턴이 속한 세션의 폴더**로 묶는다 — 화면이 다른 세션을 보고 있어도 상관없다.
     const broker = await this.brokerFor(turn.sessionId, userId)
 
-    const p = artifact.payload as { command: string; args?: string[]; safetyBlock?: string }
+    const p = artifact.payload as { command: string; args?: string[]; shell?: string; safetyBlock?: string }
     await this.claim(cmdId)
     let result: Awaited<ReturnType<typeof broker.exec>>
     try {
@@ -2018,8 +2018,16 @@ export class CodeSessionService implements OnModuleInit {
         ...base, action: 'coding.command_approved',
         detail: commandDetail(turn.sessionId, p.command, p.args),
       })
-      const [head, ...rest] = p.command.split(/\s+/)
-      result = await broker.exec(head, p.args?.length ? p.args : rest)
+      /*
+        연산자가 든 한 줄은 이 컴퓨터의 셸로 돈다(`command.ts` 머리말) — 카드에 보인 줄 그대로다.
+        바로 돈 길(`agent.service.ts` 의 `propose_command`)과 같은 모양으로 띄운다.
+      */
+      if (typeof p.shell === 'string' && p.shell.trim()) {
+        result = await broker.exec('bash', ['-c', p.shell])
+      } else {
+        const [head, ...rest] = p.command.split(/\s+/)
+        result = await broker.exec(head, p.args?.length ? p.args : rest)
+      }
     } catch (e) {
       await this.release(cmdId)
       throw this.localFailure(e, '명령을 돌리지 못했습니다')
@@ -2380,15 +2388,29 @@ export class CodeSessionService implements OnModuleInit {
       ? await this.prisma.docSnapshot.findMany({ where: { id: { in: snapIds } }, select: { body: true } })
       : []
     const docChars = snapshots.reduce((sum, s) => sum + s.body.length, 0)
-    // 고정하지 않은 문서는 목록 한 줄(어림 60토큰)로 실린다. 요청에 맞는 절은 그 위에 몇 개 더 — 예산 안에서.
+    /*
+      **실제로 실리는 만큼만 센다.** 전에는 고정 문서의 본문 전체와 이슈 전부를 통째로 셌다 — 문서 둘을 고정하면
+      「111k / 33k, 거의 찼습니다」 가 떴는데, 실제로 실린 것은 문서 예산 안의 절 몇 개였다(2026-11-20).
+      팀 문서는 예산(`codeDocBudget`)을 넘지 못하고, 이슈는 «지금 이 이슈» 하나만 전문이고 나머지는 제목 한 줄이며,
+      개인 문서는 요청과 맞는 두 장까지만 본문이다(`AgentService.buildContext`).
+    */
+    const docBudgetTokens = codeDocBudget(limit, docIds.length)
+    // 고정 문서의 절(예산의 70%) + 나머지 문서의 목록 줄(요약이 든 줄은 어림 60, 자리가 없으면 제목만 20)
     const listed = Math.max(0, scopeDocs - docIds.length)
+    const docTokens = Math.min(Math.ceil(docChars * 1.4), Math.floor(docBudgetTokens * 0.7))
+      + Math.min(listed * 60, Math.floor(docBudgetTokens * 0.3)) + listed * 20
 
-    // 이슈·코멘트·컨벤션은 건당 어림. 본문을 다 읽어 재면 이 조회 하나가 무거워진다.
     const issueCount = items.filter((i) => i.kind === 'issue').length
-    const otherCount = items.filter((i) => i.kind !== 'doc' && i.kind !== 'issue').length
+    const noteCount = items.filter((i) => i.kind === 'personal_doc').length
+    const otherCount = items.filter((i) => i.kind !== 'doc' && i.kind !== 'issue' && i.kind !== 'personal_doc').length
 
     // 한글은 글자당 토큰이 영어보다 크다. 1.4 는 그 쪽에 넉넉히 잡은 값이다.
-    const used = Math.ceil(docChars * 1.4 + listed * 60 + issueCount * 400 + otherCount * 250)
+    const used = Math.ceil(
+      docTokens
+      + (issueCount > 0 ? 1_500 : 0) + Math.max(0, issueCount - 1) * 40
+      + Math.min(noteCount, 2) * 1_700 + Math.max(0, noteCount - 2) * 30
+      + otherCount * 250,
+    )
 
     return {
       used,

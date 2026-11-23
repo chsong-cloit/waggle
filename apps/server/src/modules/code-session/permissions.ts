@@ -255,7 +255,46 @@ export function subjectsOf(tool: string, args: Record<string, unknown>): string[
     ].map((x) => normalizePath(String(x ?? ''))).filter(Boolean)
     return list.length > 0 ? [...new Set(list)] : ['']
   }
+  /*
+    **연산자로 이은 줄은 조각마다 잰다.** 그런 줄은 이 컴퓨터의 셸로 돈다(`command.ts` 머리말) — 줄 전체로만 재면
+    `deny: Bash(rm *)` 가 `ls && rm -rf x` 를 놓친다(무늬는 줄의 처음부터 맞춘다). 조각 하나라도 막히면 막히고,
+    하나라도 물어야 하면 묻고, 지나가는 것은 전부가 지나갈 때뿐이다.
+  */
+  if (tool === 'propose_command' || tool === 'run_verify') {
+    const whole = subjectOf(tool, args)
+    const parts = commandSegments(whole)
+    return parts.length > 1 ? [whole, ...parts] : [whole]
+  }
   return [subjectOf(tool, args)]
+}
+
+/**
+ * 한 줄을 셸 연산자(`&&` · `||` · `;` · `|`)에서 가른 조각 — 따옴표 안의 것은 가르지 않는다.
+ *
+ * `ssh 호스트 "a && b"` 는 조각 하나다(따옴표 안은 장비에서 풀린다 — 여기서 재는 것은 이 컴퓨터에서 도는 명령이다).
+ * 이 파일은 잎 모듈이라(위 `subjectOf` 의 주석) `command.ts` 의 것을 들여오지 않고 여기 둔다.
+ */
+export function commandSegments(line: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let quote: '"' | "'" | null = null
+  const push = () => { const t = cur.trim(); if (t) out.push(t); cur = '' }
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (quote) {
+      cur += c
+      if (c === '\\' && quote === '"' && i + 1 < line.length) { cur += line[++i]; continue }
+      if (c === quote) quote = null
+      continue
+    }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue }
+    if (c === '\\' && i + 1 < line.length) { cur += c + line[++i]; continue }
+    if ((c === '&' && line[i + 1] === '&') || (c === '|' && line[i + 1] === '|')) { push(); i++; continue }
+    if (c === ';' || c === '|') { push(); continue }
+    cur += c
+  }
+  push()
+  return out
 }
 
 /**

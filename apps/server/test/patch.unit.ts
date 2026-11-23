@@ -126,3 +126,64 @@ test('완전히 다른 파일도 견딘다', () => {
   assert.equal(d.filter((l) => l.kind === 'del').length, 2)
   assert.equal(d.filter((l) => l.kind === 'add').length, 3)
 })
+
+test('**못 찾은 원문에는 파일의 가장 비슷한 실제 줄을 돌려준다** — 지어낸 줄 · 다른 파일의 줄', async () => {
+  const { applyEdits, nearestLines } = await import('../src/modules/code-session/patch.ts')
+  const file = [
+    'login.title=로그인',
+    'login.networkError=서버에 연결할 수 없습니다. 네트워크 상태를 확인해 주세요.',
+    'errorScreen.retry=다시 시도',
+    'errorScreen.home=홈으로',
+    '',
+  ].join('\n')
+  // 없는 말을 덧붙여 지어낸 줄
+  assert.deepEqual(nearestLines(file, 'errorScreen.home=홈으로 이동')[0], '4: errorScreen.home=홈으로')
+  // 다른 언어 파일에서 읽은 줄 — 같은 키의 이 파일 줄을 가리킨다
+  assert.ok(nearestLines(file, 'login.networkError=No se puede acceder al servidor.')[0]!.startsWith('2: login.networkError=서버에'))
+  // 닮은 줄이 없으면 권하지 않는다
+  assert.deepEqual(nearestLines(file, 'completely.unrelated=zzz'), [])
+  const r = applyEdits(file, [{ search: 'errorScreen.home=홈으로 이동', replace: 'x' }])
+  assert.equal(r.ok, false)
+  assert.equal(r.failures[0]!.reason, 'not_found')
+  assert.deepEqual(r.failures[0]!.nearest?.[0], '4: errorScreen.home=홈으로')
+  assert.ok(r.failures[0]!.message.includes('nearest'))
+})
+
+test('**원문을 비운 편집은 바꿀 내용의 첫 줄로 자리를 정한다** — 그 줄이 파일에 딱 한 번 있을 때만', async () => {
+  const { applyEdits, inferSearch } = await import('../src/modules/code-session/patch.ts')
+  const file = [
+    'export function safe(v: string) {',
+    '  if (!v.startsWith("/")) return "/";',
+    '  if (v === "/api" || v.startsWith("/api/")) return "/";',
+    '',
+    '  return v;',
+    '}',
+    '',
+  ].join('\n')
+  const replace = 'if (v === "/api" || v.startsWith("/api/")) return "/";\n  if (v === "/login" || v.startsWith("/login?")) return "/";'
+  assert.equal(inferSearch(file, replace), '  if (v === "/api" || v.startsWith("/api/")) return "/";')
+  const r = applyEdits(file, [{ search: '', replace: `  ${replace}` }])
+  assert.equal(r.ok, true)
+  assert.ok(r.content.includes('v.startsWith("/login?")'))
+  assert.equal(r.content.split('v.startsWith("/api/")').length, 2, '원래 줄이 두 번 들어가지 않는다')
+  assert.equal(r.inferred?.length, 1)
+  // 첫 줄이 파일에 없거나, 여러 번 나오거나, 바꿀 내용이 그 한 줄뿐이면 짐작하지 않는다
+  assert.equal(inferSearch(file, 'const brandNew = 1\nconst other = 2'), null)
+  assert.equal(inferSearch('a = 1234567\na = 1234567\n', 'a = 1234567\nb = 2'), null)
+  assert.equal(inferSearch(file, '  return v;'), null)
+  assert.equal(applyEdits(file, [{ search: '', replace: 'const brandNew = 1\nconst other = 2' }]).failures[0]!.reason, 'empty_search')
+})
+
+test('**원래 있던 줄을 많이 지우는 전체 쓰기를 알아본다** — 테스트를 더하라는데 파일을 갈아엎는 것', async () => {
+  const { destructiveRewrite, rewriteLoss } = await import('../src/modules/code-session/patch.ts')
+  const before = Array.from({ length: 6 }, (_, i) => `it("시험 ${i}", () => {\n  assert.equal(f(${i}), ${i});\n});`).join('\n\n')
+  const added = `${before}\n\nit("새 시험", () => {\n  assert.equal(f(9), 9);\n});`
+  assert.equal(destructiveRewrite(before, added), null)
+  assert.deepEqual(rewriteLoss(before, added), { removed: 0, total: 18 })
+  const wiped = 'it("새 시험", () => {\n  assert.equal(f(9), 9);\n});'
+  const loss = destructiveRewrite(before, wiped)
+  assert.ok(loss && loss.removed >= 11)
+  // 작은 파일 · 몇 줄만 바뀐 것은 막지 않는다
+  assert.equal(destructiveRewrite('a\nb\nc', 'x'), null)
+  assert.equal(destructiveRewrite(before, before.replace('시험 0', '시험 영').replace('f(1), 1', 'f(1), 2')), null)
+})

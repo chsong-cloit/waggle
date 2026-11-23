@@ -2,7 +2,8 @@ import { ulid } from 'ulid'
 import type { PrismaService } from '../../prisma.service.js'
 import { clipSection, docScopeWhere, docSummarySection, type Section } from './grounding.js'
 import {
-  SECTION_CHARS,
+  OUTLINE_HEADINGS,
+  sectionCap,
   STALE_MARK,
   catalogAbout,
   catalogLine,
@@ -34,6 +35,22 @@ export const DOC_SHARE_CODE = 0.08
 
 /** 아무리 좁아도 이만큼은 둔다 — 절 한두 개는 실을 수 있어야 고르는 뜻이 있다. */
 const MIN_DOC_BUDGET = 1_500
+
+/**
+ * 코딩 세션의 문서 예산(토큰 어림) — 창이 작아도 절 몇 개와 목록은 실리게 바닥을 둔다.
+ *
+ * 창의 8% 는 큰 창(327k)을 보고 정한 몫이다. 32k 창에서는 2,621 이 되어 **절 하나**가 들어가면 끝났고,
+ * 스물네 건 가운데 스무 건이 목록에서도 빠졌다. 바닥은 6,000(절 서넛 + 목록 열 줄쯤), 다만 창의 4분의 1 은 넘지 않는다.
+ *
+ * 사람이 문서를 **고정**했으면 창의 5분의 1 을 더 준다 — 「꼭 볼 것」으로 고른 문서가 한 절로 끝나지 않게.
+ * 고정 문서가 예산을 넘으면 요청과 맞는 절부터 실리고, 나머지 절은 제목으로 알려 준다(`read_doc` 의 section).
+ */
+export const CODE_DOC_FLOOR = 6_000
+export const CODE_PINNED_SHARE = 0.2
+export function codeDocBudget(windowTokens: number, pinnedCount: number): number {
+  const base = Math.min(Math.max(docBudget(windowTokens, DOC_SHARE_CODE), CODE_DOC_FLOOR), Math.max(MIN_DOC_BUDGET, Math.floor(windowTokens * 0.25)))
+  return base + (pinnedCount > 0 ? Math.floor(windowTokens * CODE_PINNED_SHARE) : 0)
+}
 
 /** 입력 자리 → 문서 예산(토큰 어림). */
 export function docBudget(inputRoom: number, share = DOC_SHARE_TEXT): number {
@@ -88,6 +105,10 @@ export interface DocContext {
   catalog: Section[]
   /** 목록 문서 — 자리 번호가 곧 `D1·D2…` 다. 펼치기 해석에 그대로 쓴다. */
   catalogDocs: DocCandidate[]
+  /** 목록 가운데 제목만 실리는 문서 — `catalogDocs` 의 뒤쪽이다(자리 번호는 그대로 `D` 이름이다). */
+  briefIds: ReadonlySet<string>
+  /** 고정 문서에서 싣지 못한 절의 제목 — 문서 id → 제목들. 코딩 세션이 「이 문서의 다른 절」 로 알려 준다. */
+  outlines: ReadonlyMap<string, string[]>
   /** 펼치기 규칙. 목록이 없거나 펼치기를 받지 않는 자리면 빈 문자열. */
   rule: string
   report: DocContextReport
@@ -147,15 +168,23 @@ export async function selectDocContext(
   }
 
   const catalogDocs = plan.catalog.map((id) => byId.get(id)).filter((d): d is DocCandidate => !!d)
+  const briefIds = new Set(plan.brief)
   const catalog = catalogDocs.map((d, i) =>
     // 제목과 `D3` 은 절 머리(`[n] 제목 §D3 요약`)에 이미 실린다 — 본문에는 요약·핵심어만.
-    docSummarySection({ docId: d.docId, title: d.title, snapshotId: d.snapshotId, label: docLabel(i), line: catalogAbout(d) }),
+    // 제목만 싣는 문서는 본문 자리에 그렇다고만 적는다(요약을 실을 자리가 없었다).
+    docSummarySection({
+      docId: d.docId, title: d.title, snapshotId: d.snapshotId, label: docLabel(i),
+      line: briefIds.has(d.docId) ? '(제목만 — 요약을 실을 자리가 없었습니다)' : catalogAbout(d),
+    }),
   )
+  const outlines = new Map(plan.load.filter((l) => l.rest && l.rest.length > 0).map((l) => [l.docId, l.rest!]))
 
   return {
     sections,
     catalog,
     catalogDocs,
+    briefIds,
+    outlines,
     // 상한이 0 이면 펼치기를 받지 않는 자리다 — 규칙을 실으면 모델은 펼쳐 달라고 하고, 우리는 펼치지 않는다.
     rule: opts.expandable && catalogDocs.length > 0 && (opts.expandMax ?? 2) > 0 ? docExpandRule(opts.expandMax ?? 2) : '',
     report: {
@@ -174,6 +203,7 @@ export async function selectDocContext(
         }
       }),
       listed: catalogDocs.length,
+      brief: plan.brief.length,
       omitted: plan.omitted.length,
       usedTokens: plan.usedTokens,
       budgetTokens: plan.budgetTokens,
@@ -284,16 +314,33 @@ export function renderDocBlock(ctx: DocContext): string {
   const lines: string[] = [
     `## 팀 문서 — 이 에픽과 전체 공통 ${r.scope}건`,
     '요청·지금 이슈와 맞는 절만 실었습니다. 나머지는 아래 목록 한 줄뿐입니다 — 본문이 필요하면 `read_doc`(목록 이름 D3 · 제목 · id)으로, 목록에 없는 말은 `search_docs` 로 찾으세요.',
+    '**코드의 자리 · 화면 구조 · API · 조작 방법을 찾을 때는 저장소를 뒤지기 전에 여기서 맞는 문서를 먼저 `read_doc` 으로 읽으세요.** 팀이 이미 적어 둔 것을 다시 찾느라 시간을 쓰지 않습니다. `read_doc` 의 section 에 절 제목 일부를 주면 그 절만 옵니다.',
   ]
   let at = ''
   for (const s of ctx.sections) {
-    if (s.docId !== at) { lines.push('', `### ${s.docTitle}`); at = s.docId }
+    if (s.docId !== at) {
+      lines.push('', `### ${s.docTitle}`)
+      at = s.docId
+      // 고정 문서인데 다 못 실었으면 — 무엇이 더 있는지 제목으로 알린다(본문은 `read_doc` 의 section 으로)
+      const more = ctx.outlines.get(s.docId)
+      if (more && more.length > 0) {
+        const shown = more.slice(0, OUTLINE_HEADINGS)
+        lines.push(`(이 문서는 일부만 실렸습니다. 실리지 않은 절 ${more.length}개: ${shown.join(' / ')}${more.length > shown.length ? ' …' : ''})`)
+      }
+    }
     // 긴 절은 앞부분만 — 잘랐다고 적는다(본문 전부는 `read_doc` 으로).
-    lines.push(`#### ${s.heading}`, clipSection(s.body, SECTION_CHARS))
+    lines.push(`#### ${s.heading}`, clipSection(s.body, sectionCap(s.body)))
+    /*
+      잘린 절은 **어떻게 마저 읽는지**를 붙인다. 「앞 1,200자만 실었습니다」 만 있을 때 모델은 절차의 앞 단계만 보고
+      나머지를 지어내거나 다른 문서에서 찾았다(2026-11-20 — 배포 절차 여섯 단계 가운데 첫 단계만 실렸다).
+    */
+    if (s.body.trim().length > sectionCap(s.body)) {
+      lines.push(`(나머지는 read_doc 에 doc: "${s.docId}", section: "${s.heading}" 을 주면 옵니다. 절차라면 끝까지 읽고 시작하세요.)`)
+    }
   }
   if (ctx.catalogDocs.length > 0) {
     lines.push('', '### 목록 (요약만 — 본문은 실려 있지 않습니다)')
-    ctx.catalogDocs.forEach((d, i) => lines.push(`- ${catalogLine(docLabel(i), d)}`))
+    ctx.catalogDocs.forEach((d, i) => lines.push(ctx.briefIds.has(d.docId) ? `- [${docLabel(i)}] ${d.title}` : `- ${catalogLine(docLabel(i), d)}`))
   }
   if (r.omitted > 0) lines.push('', `(자리가 모자라 목록에서도 뺀 문서 ${r.omitted}건 — \`search_docs\` 로 찾을 수 있습니다.)`)
   return lines.join('\n')

@@ -6,7 +6,7 @@
  */
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { EMPTY_RULES, decide, parseRules, subjectOf } from '../src/modules/code-session/permissions.ts'
+import { EMPTY_RULES, commandSegments, decide, parseRules, subjectOf } from '../src/modules/code-session/permissions.ts'
 
 const R = (o: Partial<{ deny: string[]; ask: string[]; allow: string[] }>) => ({ ...EMPTY_RULES, ...o })
 
@@ -226,4 +226,20 @@ test('경로 규칙으로 읽는 것은 Edit · Read 뿐이다 — 브라우저�
   const pats = deniedPathPatterns(R({ deny: ['Edit(gen/**)', 'Browser(navigate *admin*)', 'Mcp(github *)', 'Read(.env)'] }))
   assert.deepEqual(pats, ['gen/**', '.env'])
   assert.doesNotMatch(deniedPathsNote(R({ deny: ['Browser(eval *)'] })), /eval/)
+})
+
+test('연산자로 이은 줄은 조각마다 잰다 — 뒤쪽 명령이 막는 규칙을 비켜 가지 못한다', () => {
+  assert.deepEqual(commandSegments('ls a && rm -rf x; echo "b | c" | head'), ['ls a', 'rm -rf x', 'echo "b | c"', 'head'])
+  assert.deepEqual(commandSegments('ssh host "a && b"'), ['ssh host "a && b"'])
+  assert.deepEqual(commandSegments('npm run test'), ['npm run test'])
+
+  const rules = R({ deny: ['Bash(rm *)'], ask: ['Bash(git push*)'], allow: ['Bash(ls *)'] })
+  assert.equal(decide('propose_command', { command: 'ls a && rm -rf x' }, rules).decision, 'deny')
+  assert.equal(decide('propose_command', { command: 'ls a | rm x' }, rules).decision, 'deny')
+  assert.equal(decide('propose_command', { command: 'ls a; git push origin main' }, rules).decision, 'ask')
+  // 지나가는 것은 조각 전부가 지나갈 때뿐이다
+  assert.equal(decide('propose_command', { command: 'ls a && cat b' }, rules).decision, 'default')
+  assert.equal(decide('propose_command', { command: 'ls a' }, rules).decision, 'allow')
+  // 따옴표 안은 이 컴퓨터에서 도는 명령이 아니다
+  assert.equal(decide('propose_command', { command: 'ssh host "ls && rm x"' }, R({ deny: ['Bash(rm *)'] })).decision, 'default')
 })

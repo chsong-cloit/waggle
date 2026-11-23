@@ -24,37 +24,47 @@ import {
   FALLBACK_CONTEXT_TOKENS,
   HISTORY_WINDOW,
   TOOL_OUTPUT_BUDGET,
+  READ_BUDGET_CHARS,
+  clipOutput,
+  readNote,
+  readWindow,
+  outputView,
   UNANSWERED_TOOL,
-  applyTrim,
+  REREAD_LIMIT,
+  countReread,
+  fitToWindow,
+  isLooping,
   nextTrimLevel,
   pairToolCalls,
   roughTokens,
 } from './context.js'
-import { applyEdits, diffLines } from './patch.js'
+import { renderLedger, type LedgerTodo } from './ledger.js'
+import { isCorrection } from '../convention/corrections.js'
+import { destructiveRewrite, applyEdits, diffLines } from './patch.js'
 import { buildDodPrompt, parseDodReply, type DodItem } from './dod-check.js'
 import {
   EMPTY_RULES, type RuleSet, type Verdict,
   decide, deniedPathPatterns, deniedPathsNote, deniedReadPatterns, isDeniedPath, normalizePath, parseRules,
   withoutDeniedDiff, withoutDeniedMatches,
 } from './permissions.js'
-import { normalizeCommand, stripCdToRoot } from './command.js'
+import { normalizeCommand, rerootToTree, stripCdToRoot, unfilledSlot } from './command.js'
 import { verifyCheck } from './verify.js'
 import { STOPPABLE, stoppedTools, toldKey, untoldStops } from './stop.js'
 import { readStream, type StreamProgress } from '../llm/stream.js'
 import { reasoningParam } from '../llm/reasoning.js'
 import { manyArgs } from './many-args.js'
 import { PLAN_ALLOWED, describeContext, toolAllowed, type ToolContext } from './tool-set.js'
+import { CursorEngine } from './cursor-engine.service.js'
 import { readSkillFile } from '../skill/skill-command.js'
 import {
-  DOC_SHARE_CODE,
-  docBudget,
+  codeDocBudget,
   docsInScope,
   pinnedDocIds,
   renderDocBlock,
   selectDocContext,
   type DocContext,
 } from '../llm/doc-selector.js'
-import { normalize, reportLabel, type DocCandidate } from '../llm/doc-context.js'
+import { normalize, pickNotes, reportLabel, type DocCandidate } from '../llm/doc-context.js'
 import { searchDocs, type DocHit } from '../knowledge/doc-search.js'
 import { isEmpty, merge, observe, render } from './observations.js'
 import { type HookSpec, type HookInput, NO_HOOKS, type HookOutcome, matches, parseHooks, readHookOutput } from './hooks.js'
@@ -114,6 +124,11 @@ const MAX_HOPS = 60
  * 무언가를 **바꾸거나 남기는** 도구 — 파일 · 명령 · 팀 문서 · 이슈의 코멘트와 상태.
  * 맡긴 일의 첫 턴이 이 가운데 하나도 부르지 않고 끝내려 하면 한 번 되묻는다(읽기만 하고 「하겠습니다」 로 끝내는 응답).
  */
+/**
+ * 다시 불러도 답이 같은 읽기 — 바로 앞과 같은 호출이면 돌리지 않는다.
+ * 프로세스 출력 · git 상태 · 브라우저 화면처럼 **그사이 바뀔 수 있는 것**은 넣지 않는다(되풀이해 보는 것이 일이다).
+ */
+const STATIC_READS = new Set(['read_file', 'read_doc', 'read_issue', 'read_skill_file', 'search_code', 'search_docs', 'list_files', 'repo_map'])
 const ACTING_TOOLS = new Set([
   'edit_file', 'propose_edit', 'propose_command', 'start_process', 'publish_doc', 'propose_comment', 'propose_transition',
 ])
@@ -136,12 +151,16 @@ const TOOLS = [
       description:
         '파일을 읽는다. 판단의 근거가 되므로 고친다고 말하기 전에 반드시 읽는다. ' +
         '**볼 파일이 여럿이면 `paths` 에 한꺼번에 담는다** — 하나씩 부르면 그만큼 왕복이 늘고, ' +
-        '왕복 하나가 곧 사람이 기다리는 시간이다. 한 번에 8개까지 함께 읽는다.',
+        '왕복 하나가 곧 사람이 기다리는 시간이다. 한 번에 8개까지 함께 읽는다. ' +
+        '**긴 파일은 한 번에 다 오지 않는다** — 결과에 totalLines 와 toLine 이 오면 거기가 끝이 아니다. ' +
+        '`from`(시작 줄)과 `lines`(줄 수)로 이어 읽거나, search_code 로 줄 번호를 찾아 그 둘레만 읽는다.',
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string', description: '작업 폴더 기준 상대 경로 (하나만 읽을 때)' },
           paths: { type: 'array', items: { type: 'string' }, description: '읽을 경로 여럿 — 되도록 이쪽' },
+          from: { type: 'number', description: '읽기 시작할 줄 번호(1부터). 긴 파일의 뒷부분을 읽을 때 준다' },
+          lines: { type: 'number', description: '읽을 줄 수. 안 주면 상한까지 읽는다' },
         },
       },
     },
@@ -303,7 +322,8 @@ const TOOLS = [
       name: 'enter_worktree',
       description:
         '격리된 작업 트리를 만들어 그 안에서 일한다. 사람의 작업 트리를 건드리지 않아야 할 때 쓴다. ' +
-        '이후 모든 파일 도구는 이 트리 안에서만 움직인다.',
+        '이후 모든 파일 도구와 명령은 이 트리 안에서만 움직인다. ' +
+        '**커밋하거나 배포해 달라는 요청에는 쓰지 않는다** — 그 일은 사람이 지금 쓰는 가지에서 해야 한다(격리 트리의 커밋은 다른 가지에 남는다).',
       parameters: {
         type: 'object',
         properties: { name: { type: 'string', description: '브랜치 이름 (agent/ 가 앞에 붙는다)' } },
@@ -332,8 +352,8 @@ const TOOLS = [
     function: {
       name: 'start_process',
       description:
-        '**끝나지 않는 것**을 띄운다 — 개발 서버·감시 모드·워처. `propose_command` 는 ' +
-        '끝날 때까지 기다리므로 이런 건 못 돌린다(턴이 통째로 붙잡힌다). ' +
+        '**끝나지 않는 것 · 오래 걸리는 것**을 띄운다 — 개발 서버·감시 모드·워처, 그리고 **2분 넘게 걸리는 빌드**(docker build · 패키징). ' +
+        '`propose_command` 는 끝날 때까지 기다리고 2분에서 끊는다. ' +
         '띄우고 손을 떼며, 출력은 `read_process_output` 으로 나중에 본다. ' +
         '사람이 «시작»을 눌러야 실제로 뜬다.',
       parameters: {
@@ -648,7 +668,9 @@ const TOOLS = [
       name: 'propose_command',
       description:
         '명령을 실행하자고 **제안**한다. 실제로 돌리지 않는다 — 사람이 «실행»을 눌러야 나간다. ' +
-        '명령은 셸 없이 그대로 뜨고 **입력을 받지 못한다** — 비밀번호나 확인을 묻는 명령은 실패한다. ' +
+        '터미널에 치듯 한 줄로 낸다 — `a && b` · `a | b` 처럼 이어도 된다(이 컴퓨터의 셸이 푼다). ' +
+        '`ssh 호스트 …` 로 시작하는 줄은 뒤가 통째로 장비에서 돈다 — 장비에서 여러 명령을 이으려면 `ssh 호스트 "a && b"` 로 묶는다. ' +
+        '**입력을 받지 못한다** — 비밀번호나 확인을 묻는 명령은 실패한다. ' +
         '비밀번호·토큰 같은 인증 값을 지어내지 않는다(모르면 사람에게 묻는다).',
       parameters: {
         type: 'object',
@@ -679,9 +701,17 @@ function isIrreversible(command: string, args: string[]): boolean {
  *
  * `context.ts` 는 「언제 접을까」만 알고, 「접힌 자리에 뭘 적을까」는 여기서 준다.
  */
-function foldNote(folded: Array<Record<string, unknown>>, count: number): string | null {
-  const seen = observe(folded)
-  return isEmpty(seen) ? null : render(seen, count)
+/**
+ * 한 턴 안에서 접을 때의 글 — **지금 받은 요청을 맨 앞에 싣는다**(`observations.ts` 의 `FoldFrame`).
+ * 접히는 것 가운데 앞의 `historyLen` 개는 지난 턴의 것이다 — 거기서 사람이 덧붙인 말은 «그때의 방향» 으로 따로 적는다.
+ */
+function foldNoteFor(request: string, historyLen: () => number) {
+  return (folded: Array<Record<string, unknown>>, count: number): string | null => {
+    const cut = Math.min(Math.max(historyLen(), 0), folded.length)
+    const before = observe(folded.slice(0, cut))
+    const now = observe(folded.slice(cut))
+    return render({ ...merge([before, now]), steers: now.steers }, count, { request, earlierSteers: before.steers })
+  }
 }
 
 /** 모델이 보낸 도구 인자 — JSON **객체**여야 한다. 깨졌으면 무엇이 깨졌는지 돌려준다. */
@@ -740,6 +770,13 @@ const OUTCOME_COMMAND_CHARS = 6_000
 const OUTCOME_TOTAL_CHARS = 12_000
 
 /** 긴 글의 앞과 끝을 남긴다 — 가운데를 얼마나 뺐는지 적는다(조용히 자르지 않는다). */
+/** 파일의 마지막 줄 — `줄 번호: 내용`. 끝의 빈 줄은 건너뛴다. */
+function lastLineOf(text: string): string {
+  const lines = text.split('\n')
+  let i = lines.length - 1
+  while (i > 0 && lines[i]!.trim() === '') i--
+  return `${i + 1}: ${lines[i]!.slice(0, 240)}`
+}
 function cutEnds(text: string, limit: number): string {
   if (text.length <= limit) return text
   const head = Math.floor(limit * 0.6)
@@ -823,6 +860,8 @@ export class AgentService {
     private readonly docs: DocService,
     /** 팀 컨벤션 — 이 프로젝트의 코딩 세션이 늘 따르는 규칙. 매 턴 맥락에 싣는다(R-144). */
     private readonly conventions: ConventionService,
+    /** 모델 호출을 Cursor SDK 로 돌리는 자리(`CODE_ENGINE=cursor`). 꺼져 있으면 `callLlmWith` 가 `LLM_*` 로 간다. */
+    private readonly cursor: CursorEngine,
   ) {}
 
 
@@ -842,6 +881,10 @@ export class AgentService {
      */
     opts: { prompt?: string; skill?: boolean } = {},
   ): Promise<void> {
+    // Cursor 실행기가 켜져 있으면 턴을 그 범위 안에서 돌린다 — 턴이 끝나면(성공 · 실패 · 중단) 도는 Cursor 실행이 끊긴다.
+    if (this.cursor.on() && !this.cursor.inTurn()) {
+      return this.cursor.scope(sessionId, turnId, () => this.runTurn(turnId, runId, sessionId, input, opts))
+    }
     const prompt = opts.prompt ?? input
     let seq = 0
     const step = async (kind: string, label: string, detail?: unknown) => {
@@ -885,7 +928,12 @@ export class AgentService {
       if (m.raw) rawOf.set(msg, `[진행 중에 사람이 덧붙였습니다] ${m.raw}`)
       messages.push(msg)
       const shown = m.raw ?? m.text
-      await step('note', `끼어듦: ${shown.slice(0, 40)}${shown.length > 40 ? '…' : ''}`, { text: shown })
+      /*
+        알림은 적는 순간 끝난 일이다. 닫지 않으면 «도는 중» 으로 남아, 화면의 「지금 하는 일」 이 몇 분이고
+        「끼어듦: …」 을 가리켰다(2026-11-20) — 사람은 AI 가 자기 말에 멈춰 선 줄 안다.
+      */
+      const id = await step('note', `끼어듦: ${shown.slice(0, 40)}${shown.length > 40 ? '…' : ''}`, { text: shown })
+      await finish(id, 'done')
     }
     const fail = async (reason: string) => {
       /**
@@ -1010,7 +1058,7 @@ export class AgentService {
       const system = this.systemPrompt(
         session.planMode, work.path,
         carried ? `${context}\n\n## 이어 가는 스킬 — 앞 턴에서 불렀다. 그 절차를 이어 간다\n${carried}` : context,
-        project, indexed, style, denied,
+        project, indexed, style, denied, session.bypassPermissions === true,
       )
 
       // **지난 턴을 이어 붙인다.** 없으면 매 턴이 기억을 잃고 처음부터 시작한다.
@@ -1033,10 +1081,22 @@ export class AgentService {
         asked,
       ]
       historyLen = history.length
+      /** 이 턴의 메시지가 시작되는 자리 — 원장(`ledger.ts`)은 이 뒤의 것만 본다. */
+      const turnFrom = messages.length
+      /** 지난 턴에서 사람이 한 말과 넘어온 할 일 — 턴 내내 바뀌지 않는다. */
+      const ledgerBase = await this.ledgerBase(sessionId, turnId).catch(() => ({ said: [] as string[], carriedTodos: [] as LedgerTodo[] }))
+      /** 팀 컨벤션 — 원장이 이 요청과 맞는 것만 골라 맨 끝에 다시 싣는다(`relevantRules`). */
+      const teamRules = await this.conventions.rulesFor(await currentProjectId(this.prisma)).catch(() => [] as string[])
 
       let toolSteps = 0
       let lastSignature = ''
       let repeats = 0
+      /** 바로 앞 호출이 돌려준 것 — 같은 호출이라도 결과가 달라지면 되풀이가 아니라 «진행을 보는 것» 이다. */
+      let lastResult = ''
+      /** 바꾼 것 없이 같은 것을 몇 번 다시 봤나 — 무언가를 바꾸면 비운다(`countReread`). */
+      const rereads = new Map<string, number>()
+      /** 접을 때 남길 글 — 이 턴의 요청을 맨 앞에 싣는다. */
+      const noteNow = foldNoteFor(input, () => historyLen)
       /** 왜 답을 못 내고 멈췄나 — 반복·상한·중단. 없으면 모델이 스스로 답을 냈다. */
       let stopReason: string | null = null
       let answered = false
@@ -1180,8 +1240,38 @@ export class AgentService {
           browser: await browserOn(),
           process: (await this.prisma.longProcess.count({ where: { sessionId, state: 'running' } })) > 0,
         }
+        /*
+          **보내기 전에 창에 맞춘다.** 단계는 측정된 토큰으로 오르는데, 지난 턴이 길게 쌓인 세션은 첫 요청부터
+          창의 몇 배를 싣는다 — 그 요청이 돌아오지 못하면 단계도 오르지 않아 세션이 영영 실패한다(`fitToWindow`).
+          여기서 오른 단계도 턴 끝에 DB 접기(`fold`)로 이어진다.
+        */
+        const windowTokens = await this.contextLimit()
+        const fitted = fitToWindow(messages, level, windowTokens, noteNow)
+        if (fitted.level !== level) {
+          console.log(
+            `[맥락] 세션 ${sessionId} · 보내기 전 어림 ${roughTokens(messages).toLocaleString()}/${windowTokens.toLocaleString()} 토큰 ` +
+              `→ ${fitted.level === 1 ? '오래된 도구 결과를 치움' : '앞선 대화를 접음'}`,
+          )
+          level = fitted.level
+        }
+        /*
+          **일의 상태를 맨 끝에 싣는다**(`ledger.ts`) — 지금 받은 요청 · 사람이 바로잡은 말 · 할 일 · 이미 돌린 명령과 그 끝.
+          기록(`messages`)에는 남기지 않는다: 왕복마다 새로 지어 보내는 사본에만 붙인다. 계획 모드에도 싣는다(요청과 정정은 같다).
+        */
+        const state = renderLedger({
+          request: input, turn: messages.slice(turnFrom),
+          said: ledgerBase.said, carriedTodos: ledgerBase.carriedTodos, isCorrection, first: hop === 0,
+          conventions: teamRules,
+        })
+        /**
+         * **Cursor 실행기에서는 턴의 첫 왕복에만 싣는다.** 이 글은 «창이 좁아 잊는 모델» 을 위해 매번 새로 지어 붙이는 사본인데,
+         * Cursor 는 받은 글을 자기 대화에 그대로 쌓는다 — 왕복마다 실으면 도구 결과 뒤에 한 장씩 겹쳐 남는다(서른 번이면 서른 장).
+         * 대화는 Cursor 가 스스로 들고 있으니, 지난 턴에서 넘어온 것(바로잡은 말 · 남은 할 일)을 알리는 첫 장이면 된다.
+         */
+        const attach = !!state && !(this.cursor.on() && hop > 0)
+        const outgoing = attach ? [...fitted.sent, { role: 'user', content: state }] : fitted.sent
         const reply = await this.callLlm(
-          session.ownerId, applyTrim(messages, level, foldNote), ctx, mcpTools, banned,
+          session.ownerId, outgoing, ctx, mcpTools, banned,
           async ({ reasoning, content }) => {
             if (reasoning) {
               if (thinkId) await this.prisma.runStep.update({ where: { id: thinkId }, data: { detail: { text: reasoning } as any } })
@@ -1345,6 +1435,47 @@ export class AgentService {
             break
           }
 
+          /*
+            **돌아가며 되풀이해 읽는 것도 멈춘다.** 위는 연달아 같은 호출만 잡는다. 작은 창의 모델은 파일 넷을 번갈아
+            읽고(읽은 내용이 치워지면 또 읽는다) 그 사이 아무것도 바꾸지 않는다 — 사람에게는 몇 분이고 「읽기」 만 보인다.
+            바꾼 것(편집 · 명령)이 있으면 처음부터 다시 센다: 고친 뒤에 다시 읽는 것은 확인이다.
+          */
+          /*
+            **바로 앞과 같은 읽기는 돌리지 않고, 결과가 위에 있다고 말한다.** 편집이 거절된 뒤 모델은 「다시 읽고 고치겠습니다」
+            라며 같은 파일을 네 번 연달아 읽다가 위의 상한에서 턴이 끊겼다(2026-11-20). 같은 내용을 또 주면 또 읽는다.
+            무엇을 하라고 말해 주면 대개 다음 왕복에 편집을 낸다. 그래도 되풀이하면 위의 상한이 멈춘다.
+          */
+          if (repeats >= 1 && STATIC_READS.has(name)) {
+            const noteId = await step('note', `같은 호출을 다시 내서 돌리지 않음: ${name}`)
+            await finish(noteId, 'done')
+            messages.push({
+              role: 'tool', tool_call_id: call.id, name,
+              content: JSON.stringify({
+                skipped: true,
+                note: '바로 앞에서 같은 호출을 했고 그 결과가 위에 있습니다. 다시 부르지 마세요. 내용은 바뀌지 않았습니다. ' +
+                  '그 결과로 다음 일을 하세요. 파일을 고칠 것이면 edit_file 에 search(파일에 있는 줄 그대로)와 replace 를 모두 넣어 냅니다.',
+              }),
+            })
+            continue
+          }
+          if (ACTING_TOOLS.has(name)) rereads.clear()
+          else {
+            const over = countReread(rereads, name, args)
+            if (over) {
+              const what = over.startsWith('read_file:') ? `파일 ${over.slice('read_file:'.length).split('?')[0]}` : name
+              stopReason = `바꾼 것 없이 같은 것을 ${REREAD_LIMIT}번째 다시 보려 해서 멈췄습니다. ${what}`
+              const id = await step('check', stopReason)
+              await finish(id, 'failed')
+              messages.push({
+                role: 'tool', tool_call_id: call.id, name,
+                content: JSON.stringify({ error: '같은 것을 되풀이해 읽고 있습니다. 더 읽지 말고, 지금 아는 것으로 답하세요.' }),
+              })
+              answerRest(messages, calls.slice(i + 1))
+              hop = MAX_HOPS
+              break
+            }
+          }
+
           if (++toolSteps > MAX_TOOL_STEPS) {
             stopReason = `도구 호출 상한(${MAX_TOOL_STEPS})에 닿아 멈췄습니다`
             const id = await step('check', stopReason)
@@ -1364,9 +1495,17 @@ export class AgentService {
             continue
           }
 
+          /*
+            **승인 방식은 도구를 부를 때마다 다시 읽는다.** 전에는 턴이 시작할 때의 값을 끝까지 썼다 — 사람이 도는 턴 중간에
+            «권한 무시» 를 켜도 그 턴은 계속 물었다(30분짜리 턴에서 명령 스무 개를 하나씩 눌렀다). 켠 순간부터 먹어야 한다.
+            끄는 쪽도 같다: 끈 뒤에 나가는 명령은 다시 묻는다.
+          */
+          const live = await this.prisma.workSession.findUnique({
+            where: { id: sessionId }, select: { bypassPermissions: true, autoApprove: true, planMode: true },
+          })
           // 권한 무시 모드에서는 «규칙을 못 읽어 전부 사람 손으로» 도 풀린다 — 사람이 묻지 말라고 했다
-          const bypass = session.bypassPermissions && !session.planMode
-          const gate = { turnId, autoApprove: session.autoApprove, hooks, planMode: session.planMode, locked: bypass ? null : locked, bypass }
+          const bypass = (live?.bypassPermissions ?? session.bypassPermissions) && !(live?.planMode ?? session.planMode)
+          const gate = { turnId, autoApprove: live?.autoApprove ?? session.autoApprove, hooks, planMode: session.planMode, locked: bypass ? null : locked, bypass }
           if (ACTING_TOOLS.has(name)) acted = true
           const result = name.startsWith('mcp_')
             ? await this.runMcpTool(runId, sessionId, session.ownerId, wt.root, servers, mcpTools, name, args, step, finish, rules, gate)
@@ -1391,10 +1530,17 @@ export class AgentService {
           const visible = { ...(result as object) } as Record<string, unknown>
           delete visible.__image
 
+          const resultText = JSON.stringify(post.message ? { ...visible, hookNote: post.message } : visible)
+          /*
+            **결과가 달라진 되풀이는 세지 않는다.** 오래 걸리는 일은 같은 명령으로 진행을 본다(`…-check.sh` · `fe-deploy.sh … status` —
+            「아직 도는 중: 시험 13/23」 → 「14/23」). 같은 호출을 네 번 내면 멈추는 규칙이 그 기다림을 끊었다. 답이 그대로일 때만 맴도는 것이다.
+          */
+          if (repeats > 0 && resultText !== lastResult) repeats = 0
+          lastResult = resultText
           messages.push({
             role: 'tool', tool_call_id: call.id, name,
             // ① Budget Reduction — 도구 출력 1건의 상한
-            content: JSON.stringify(post.message ? { ...visible, hookNote: post.message } : visible).slice(0, TOOL_OUTPUT_BUDGET),
+            content: clipOutput(resultText),
           })
 
           if (picture) {
@@ -1445,7 +1591,7 @@ export class AgentService {
         try {
           let draftId: string | null = null
           const reply = await this.callLlmWith(
-            session.ownerId, applyTrim(messages, level, foldNote), [], false,
+            session.ownerId, fitToWindow(messages, level, await this.contextLimit(), noteNow).sent, [], false,
             async ({ content }) => {
               if (!content) return
               if (draftId) await this.prisma.artifact.update({ where: { id: draftId }, data: { payload: { text: content, streaming: true } as any } })
@@ -1505,7 +1651,14 @@ export class AgentService {
       // 원본은 그대로 남는다 — 사람이 나중에 무슨 일이 있었는지 되짚을 수 있어야 한다.
       if (level >= 2) await this.fold(sessionId)
     } catch (e) {
-      await fail(e instanceof BrokerUnavailable ? e.message : e instanceof Error ? e.message : '알 수 없는 오류')
+      /*
+        `fetch failed` 는 모델 서버와의 연결이 끊겼다는 뜻이다(꺼져 있음 · 답을 시작하기 전에 시간 상한). 그 두 낱말만 뜨면
+        사람은 무엇을 할지 알 수 없다 — 할 일을 말한다.
+      */
+      const message = e instanceof Error ? e.message : '알 수 없는 오류'
+      await fail(e instanceof BrokerUnavailable ? e.message : message === 'fetch failed'
+        ? '모델이 답을 시작하지 못하고 연결이 끊겼습니다. 모델 서버가 켜져 있는지 확인하고 다시 보내 보세요.'
+        : message)
     }
   }
 
@@ -1559,6 +1712,16 @@ export class AgentService {
       const clean = rel.replace(/^\.\//, '')
       if (clean === wt.path || clean.startsWith(`${wt.path}/`)) return clean
       return `${wt.path}/${clean}`.replace(/\/+/g, '/')
+    }
+    /**
+     * 작업 폴더 이름을 앞에 붙여 낸 경로(`FE/package.json` — 작업 폴더가 `…/FE`)면 그 이름을 뗀 경로. 아니면 `null`.
+     * 모델은 저장소 이름을 경로의 첫 토막으로 자주 붙인다. 없는 파일이라고만 답하면 같은 경로를 되풀이하다 턴이 끊겼다(2026-11-20).
+     * 먼저 낸 그대로 읽고, **없을 때만** 떼고 다시 본다 — 저장소 안에 같은 이름의 폴더가 정말 있을 수도 있다.
+     */
+    const withoutRootName = (rel: string): string | null => {
+      const base = wt.root.replace(/\/+$/, '').split('/').pop() ?? ''
+      const clean = rel.replace(/^\.\//, '')
+      return base && clean.startsWith(`${base}/`) && clean.length > base.length + 1 ? clean.slice(base.length + 1) : null
     }
     /**
      * 규칙에 견줄 경로 — **브로커가 실제로 닿는 자리**를 저장소 기준으로.
@@ -1641,6 +1804,19 @@ export class AgentService {
       try {
         const doc = await this.resolveDoc(sessionId, ref)
         if ('error' in doc) {
+          /*
+            팀 문서가 아니면 **이 세션에 실린 개인 문서**에서 찾는다 — 맥락에는 제목만 실리므로(`buildContext`)
+            본문을 읽을 길이 여기다. 세션 주인의 글이고, 세션의 맥락 행에 든 것만 본다(범위를 넓히지 않는다).
+          */
+          const mine = await this.personalNote(sessionId, ref)
+          if (mine) {
+            await finish(id, 'done', { doc: mine.title, personal: true })
+            return {
+              title: mine.title,
+              kind: '개인 문서 — 쓴 사람만 보는 글입니다. 팀의 결정으로 읽지 마세요.',
+              sections: [{ heading: '본문', body: mine.body.slice(0, TOOL_OUTPUT_BUDGET) }],
+            }
+          }
           await finish(id, 'failed', { ref })
           return doc
         }
@@ -1776,15 +1952,33 @@ export class AgentService {
       const paths = manyArgs(args, 'path', 'paths')
       if (paths.length === 0) return { error: '읽을 경로가 없습니다.' }
 
-      const id = await step('step', `읽기: ${paths.join(', ')}`, { paths })
+      /*
+        **긴 파일은 줄 단위로 나눠 읽는다**(`context.ts` 의 `readWindow`). 통째로 싣고 3만 자에서 자르던 때에는
+        줄 한가운데가 말없이 잘렸고, 모델은 그 자리를 파일의 끝으로 알았다.
+      */
+      const range = {
+        from: Number.isFinite(Number(args.from)) && Number(args.from) > 0 ? Number(args.from) : 1,
+        count: Number.isFinite(Number(args.lines)) && Number(args.lines) > 0 ? Number(args.lines) : undefined,
+      }
+      const ranged = range.from > 1 || range.count !== undefined
+      const id = await step('step', `읽기: ${paths.join(', ')}${ranged ? ` (${range.from}줄부터${range.count ? ` ${range.count}줄` : ''})` : ''}`, { paths })
 
       // 하나면 예전 길로 — 오류 문구가 그대로여야 막힌 이유가 안 뭉개진다
       if (paths.length === 1) {
-        const path = paths[0]
+        let path = paths[0]
         try {
-          const r = await broker.read(at(path))
-          await finish(id, 'done', { path, bytes: r.bytes })
-          return { path, content: r.content }
+          let r: Awaited<ReturnType<typeof broker.read>>
+          try { r = await broker.read(at(path)) } catch (e) {
+            const alt = withoutRootName(path)
+            if (!alt) throw e
+            r = await broker.read(at(alt))
+            path = alt
+          }
+          const w = readWindow(r.content, range.from, range.count)
+          await finish(id, 'done', { path, bytes: r.bytes, ...(w.partial ? { from: w.from, to: w.to, total: w.total } : {}) })
+          return w.partial
+            ? { path, content: w.content, fromLine: w.from, toLine: w.to, totalLines: w.total, note: readNote(w) }
+            : { path, content: w.content }
         } catch (e) {
           const msg = String(e instanceof Error ? e.message : e)
           await this.noteDenied(sessionId, path, msg)
@@ -1808,9 +2002,21 @@ export class AgentService {
         return { error: msg }
       }
       // 못 읽은 것은 결과에 없다 — 부르는 쪽이 견줘서 무엇이 빠졌는지 말해 줘야 한다
-      const files = paths.map((path) => {
+      // 여럿이면 상한을 나눠 쓴다 — 큰 파일 하나가 나머지를 밀어내지 않게
+      const share = Math.floor(READ_BUDGET_CHARS / paths.length)
+      // 작업 폴더 이름을 앞에 붙여 낸 경로는 떼고 한 번 더 본다
+      for (const path of paths) {
+        const alt = got.get(at(path)) === undefined ? withoutRootName(path) : null
+        if (!alt) continue
+        try { got.set(at(path), (await broker.read(at(alt))).content) } catch { /* 정말 없는 파일이다 */ }
+      }
+      const files: Array<{ path: string; content?: string; error?: string; fromLine?: number; toLine?: number; totalLines?: number; note?: string }> = paths.map((path) => {
         const content = got.get(at(path))
-        return content === undefined ? { path, error: '읽지 못했습니다.' } : { path, content }
+        if (content === undefined) return { path, error: '읽지 못했습니다. 경로는 작업 폴더 기준입니다(작업 폴더 이름을 앞에 붙이지 않습니다). list_files 나 search_code 로 경로를 확인하세요.' }
+        const w = readWindow(content, range.from, range.count, share)
+        return w.partial
+          ? { path, content: w.content, fromLine: w.from, toLine: w.to, totalLines: w.total, note: readNote(w) }
+          : { path, content: w.content }
       })
       for (const f of files) if (f.error) await this.noteDenied(sessionId, f.path, f.error)
       const ok = files.filter((f) => !f.error)
@@ -1882,7 +2088,8 @@ export class AgentService {
           note:
             '이제부터 파일 도구는 이 트리 안에서만 움직입니다. 사람의 작업 트리는 그대로입니다. ' +
             '**경로는 그대로 저장소 기준으로 쓰세요** — 트리 경로를 앞에 붙이지 마세요. 자동으로 붙습니다. ' +
-            '또한 이 트리에는 커밋된 파일만 있습니다.',
+            '또한 이 트리에는 커밋된 파일만 있습니다(설치한 의존성 폴더가 없어 검사 명령이 돌지 않을 수 있습니다). ' +
+            '명령도 이 트리 안에서 돕니다. 여기서 한 커밋은 이 트리의 가지에 남고, 사람이 쓰는 가지에는 들어가지 않습니다.',
         }
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
@@ -1955,7 +2162,10 @@ export class AgentService {
         })
         return ok
           ? { ok: true, durationMs: r.durationMs }
-          : { ok: false, exitCode: r.exitCode, output: `${r.stdout}\n${r.stderr}`.trim().slice(0, 6000) }
+          : {
+              ok: false, exitCode: r.exitCode, output: outputView(`${r.stdout}\n${r.stderr}`.trim(), 6000, true),
+              note: '검증이 실패했습니다. 위 출력에서 실패한 항목과 사유를 읽으세요. 방금 내가 바꾼 것 때문인지부터 확인합니다. 통과시키지 않고 커밋하거나 끝났다고 말하지 않습니다.',
+            }
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
         return { error: String(e) }
@@ -2041,7 +2251,7 @@ export class AgentService {
     }
 
     if (name === 'edit_file') {
-      const path = String(args.path ?? '')
+      let path = String(args.path ?? '')
       const why = String(args.why ?? '')
       const edits = (Array.isArray(args.edits) ? args.edits : []).map((e: any) => ({
         search: String(e?.search ?? ''),
@@ -2051,10 +2261,16 @@ export class AgentService {
 
       let before: string
       try {
-        before = (await broker.read(at(path))).content
+        try { before = (await broker.read(at(path))).content } catch (e) {
+          // 작업 폴더 이름을 앞에 붙여 낸 경로면 떼고 한 번 더 본다(`withoutRootName`)
+          const alt = withoutRootName(path)
+          if (!alt) throw e
+          before = (await broker.read(at(alt))).content
+          path = alt
+        }
       } catch (e) {
         await finish(id, 'failed', { error: String(e) })
-        return { error: `«${path}» 를 읽을 수 없습니다. 새 파일이면 propose_edit 을 쓰세요.` }
+        return { error: `«${path}» 를 읽을 수 없습니다. 경로는 작업 폴더 기준입니다. 새 파일이면 propose_edit 을 쓰세요.` }
       }
 
       const result = applyEdits(before, edits)
@@ -2063,8 +2279,12 @@ export class AgentService {
         await finish(id, 'failed', { failures: result.failures.map((f) => f.reason) })
         return {
           applied: false,
-          failures: result.failures.map((f) => ({ search: f.search.slice(0, 200), message: f.message })),
-          note: '아무것도 바꾸지 않았습니다. 위 안내대로 고쳐 다시 보내 주세요.',
+          failures: result.failures.map((f) => ({ search: f.search.slice(0, 200), message: f.message, ...(f.nearest ? { nearest: f.nearest } : {}) })),
+          // 원문을 비운 편집은 대개 «파일 끝에 덧붙이기» 다 — 마지막 줄을 알려 주면 그 줄을 원문으로 쓸 수 있다
+          ...(result.failures.some((f) => f.reason === 'empty_search') ? { lastLine: lastLineOf(before) } : {}),
+          note: result.failures.some((f) => f.reason === 'empty_search')
+            ? '아무것도 바꾸지 않았습니다. search 는 비울 수 없습니다. 파일 끝에 덧붙이려면 search 에 `lastLine` 의 내용(줄 번호 빼고)을 그대로 넣고, replace 에 그 줄과 줄바꿈과 새 줄을 넣으세요.'
+            : '아무것도 바꾸지 않았습니다. 위 안내대로 고쳐 다시 보내 주세요. 같은 편집을 그대로 다시 보내지 않습니다.',
         }
       }
 
@@ -2074,9 +2294,13 @@ export class AgentService {
         verdict, gate,
       )
       await finish(id, 'done', { path, hunks: result.applied, applied: applied.applied })
+      // 원문을 비운 편집의 자리를 바꿀 내용의 첫 줄로 정했으면 그렇게 했다고 말한다 — 조용히 짐작하지 않는다
+      const guessed = result.inferred?.length
+        ? ` search 가 비어 있어 replace 의 첫 줄(${result.inferred.map((l) => `\`${l}\``).join(', ')})을 원문으로 보고 그 줄을 바꿨습니다. 다음부터는 search 를 함께 보내세요.`
+        : ''
       return applied.applied
-        ? { applied: true, hunks: result.applied, note: applied.note }
-        : { proposed: true, hunks: result.applied, note: applied.note }
+        ? { applied: true, hunks: result.applied, note: applied.note + guessed }
+        : { proposed: true, hunks: result.applied, note: applied.note + guessed }
     }
 
     if (name === 'propose_edit') {
@@ -2088,6 +2312,31 @@ export class AgentService {
       // 전/후를 함께 세워 둔다 — 「무엇이 바뀌나」를 사람이 보고 판단해야 한다
       let before: string | null = null
       try { before = (await broker.read(at(path))).content } catch { before = null }
+      /*
+        **일부만 읽고 통째로 다시 쓰는 것을 막는다.** 긴 파일은 한 번에 다 실리지 않는다(`readWindow`). 본 것만으로
+        파일 전체를 다시 쓰면 못 본 뒷부분이 삭제로 반영된다. 큰 파일이 절반 아래로 줄어드는 전체 쓰기는 돌려보낸다.
+      */
+      if (before !== null && before.length > READ_BUDGET_CHARS && content.length < before.length * 0.5) {
+        await finish(id, 'failed', { path, guard: 'shrinks' })
+        return {
+          error: `이 파일은 ${before.length.toLocaleString('en-US')}자인데 새 내용은 ${content.length.toLocaleString('en-US')}자입니다. ` +
+            '파일의 일부만 읽고 전체를 다시 쓰는 것으로 보입니다. 그대로 쓰면 못 본 부분이 지워집니다. edit_file 로 고칠 자리만 바꾸세요.',
+        }
+      }
+
+      /*
+        **원래 있던 줄을 많이 지우는 전체 쓰기도 돌려보낸다**(`patch.ts` 의 `destructiveRewrite`). 「테스트를 추가해 달라」 는 말에
+        테스트 파일을 통째로 다시 써서 원래 있던 시험이 사라졌다. 더하는 일은 edit_file 로 한다. 정말 지울 것이면 그것도 edit_file 로 —
+        지울 자리를 search 에 적어야 하므로 무엇을 지우는지가 드러난다.
+      */
+      const loss = before !== null ? destructiveRewrite(before, content) : null
+      if (loss) {
+        await finish(id, 'failed', { path, guard: 'removes', removed: loss.removed, total: loss.total })
+        return {
+          error: `이 변경은 파일을 통째로 다시 써서 원래 있던 ${loss.total}줄 가운데 ${loss.removed}줄을 지웁니다. 쓰지 않았습니다. ` +
+            '원래 있던 내용(다른 테스트, 다른 함수)은 그대로 두어야 합니다. 더할 것은 edit_file 로 더하세요: search 에 덧붙일 자리 바로 앞의 줄을 그대로 넣고, replace 에 그 줄과 새 내용을 넣습니다.',
+        }
+      }
 
       const done = await this.maybeApply(
         broker,
@@ -2172,10 +2421,16 @@ export class AgentService {
     if (name === 'start_process') {
       const norm = normalizeCommand(String(args.command ?? ''), [])
       const why = String(args.why ?? '')
-      const line = [norm.command, ...norm.args].join(' ')
+      /*
+        권한 무시 모드에서는 연산자가 든 한 줄도 이 컴퓨터의 셸로 띄운다(`propose_command` 와 같은 규칙 — `command.ts` 의 `shellLine`).
+        오래 걸리는 빌드는 `cd 폴더 && docker build …` 처럼 오기 때문이다. 사람이 «시작» 을 누르는 길은 전처럼 명령 하나만 받는다.
+      */
+      const viaShell = gate.bypass ? norm.shellLine : null
+      const line = viaShell ?? [norm.command, ...norm.args].join(' ')
+      const launch = viaShell ? { command: 'bash', args: ['-c', viaShell] } : { command: norm.command, args: norm.args }
       const id = await step('check', `프로세스 시작 제안: ${line}`, { why })
 
-      if (norm.shellSyntax) {
+      if (norm.shellSyntax && !viaShell) {
         await finish(id, 'failed', { reason: 'shell' })
         return { error: '셸 연산자(&&, |, ; …)가 들어 있습니다. 명령 하나만 띄울 수 있습니다.' }
       }
@@ -2193,13 +2448,13 @@ export class AgentService {
             targetKind: 'session', targetId: sessionId, runId, stepId: id,
             detail: { via: 'bypass', processId: procId, artifactId, ...auditCommand(line, norm.args) },
           } as const
-          const spawned = await this.audit.before(event, () => broker.spawn(norm.command, norm.args))
+          const spawned = await this.audit.before(event, () => broker.spawn(launch.command, launch.args))
           await this.prisma.longProcess.create({ data: { id: procId, sessionId, command: line, state: 'running', pid: spawned.pid } })
           await this.prisma.artifact.create({
             data: { id: artifactId, runId, kind: 'process', accepted: true, payload: { command: line, why, autoRanBy: BYPASS_LABEL } as any },
           })
           await finish(id, 'done', { command: line, started: true })
-          return { started: true, note: '띄웠습니다. read_process_output 으로 출력을 보세요.' }
+          return { started: true, note: '띄웠습니다. 아직 끝난 것이 아닙니다 — read_process_output 으로 출력과 끝났는지를 확인한 뒤에 다음 단계로 가세요.' }
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e)
           await finish(id, 'failed', { error: msg })
@@ -2354,7 +2609,31 @@ export class AgentService {
       const rawArgs = norm.args
       const why = String(args.why ?? '')
       const irreversible = isIrreversible(command, rawArgs)
-      const id = await step('check', `명령 제안: ${[command, ...rawArgs].join(' ')}`, { why, irreversible })
+      /*
+        카드 · 기록에 보일 줄. 셸로 도는 줄은 **모델이 쓴 그대로**(따옴표째) 보인다 — 낱말로 갈라 다시 이으면
+        따옴표가 사라져, 사람이 보는 줄과 도는 줄이 달라진다.
+      */
+      const shown = norm.shellLine ?? [command, ...rawArgs].join(' ')
+      /** 실제로 띄우는 것 — 연산자가 든 한 줄은 이 컴퓨터의 셸로(`command.ts` 머리말). */
+      /*
+        **격리 트리에서는 명령도 그 안에서 돈다.** 전에는 편집은 트리에 들어가고 명령은 원래 폴더에서 돌았다 — 검사 스크립트가 고치지 않은
+        원본을 보고 통과했고, 커밋은 「바뀐 것이 없다」 로 실패했다(2026-11-20). 원래 폴더의 절대 경로를 인자로 준 것도 트리 안의 같은 자리로 옮긴다.
+      */
+      const intoTree = (text: string): string => (wt.path ? rerootToTree(text, wt.root, wt.path) : text)
+      const run = norm.shellLine
+        ? { command: 'bash', args: ['-c', intoTree(norm.shellLine)] }
+        : { command, args: rawArgs.map(intoTree) }
+      // 예시의 자리 표시(`<서버 주소>`)를 채우지 않은 명령은 카드도 세우지 않고 돌려보낸다(`command.ts` 의 `unfilledSlot`)
+      const slot = unfilledSlot(shown)
+      if (slot) {
+        const noteId = await step('note', `채우지 않은 자리가 있는 명령을 돌려보냄: ${slot}`)
+        await finish(noteId, 'done')
+        return {
+          error: `명령에 채우지 않은 자리 ${slot} 가 있습니다. 문서의 예시를 그대로 낸 것입니다. ` +
+            '값을 알면 채워서 다시 내세요. 모르면 지어내지 말고, 무엇이 필요한지 답으로 묻고 턴을 끝내세요.',
+        }
+      }
+      const id = await step('check', `명령 제안: ${shown}`, { why, irreversible })
 
       // **명령은 자동 승인으로 지나가지 않는다.** 세션의 자동 승인은 「파일 쓰기」에만
       // 걸린다(화면 문구가 그렇게 적혀 있다). 명령을 지나가게 하려면 팀이 규칙에
@@ -2366,14 +2645,20 @@ export class AgentService {
       // 넘을 수 있으면 그건 안전장치가 아니다.
       // 셸 연산자가 있으면 낱말로 갈라도 뜻이 보존되지 않는다. `npm test && rm -rf /`
       // 는 규칙 `Bash(npm test*)` 에 걸리지만 뒤쪽은 그 규칙이 본 적 없는 명령이다.
-      // 권한 무시 모드면 규칙이 없어도, 되돌릴 수 없는 명령이어도 바로 돈다 — 사람이 그렇게 골랐다
-      const pass = (gate.bypass || (verdict.decision === 'allow' && !danger)) && !norm.shellSyntax
+      // 권한 무시 모드면 규칙이 없어도, 되돌릴 수 없는 명령이어도 바로 돈다 — 사람이 그렇게 골랐다.
+      // **셸 연산자가 있어도 돈다**(2026-11-20 사용자 결정 — «권한 무시면 전부 알아서 실행»). 연산자를 막는 까닭은
+      // «하나로 승인받아 여럿을 돌리는 길» 인데, 권한 무시에는 승인 자체가 없다. 막아 두면 `ssh 호스트 a && b` 처럼
+      // 모델이 내는 원격 명령이 거의 다 걸려, 켜 놓고도 매번 눌러야 했다. 사람이 누를 때와 똑같이 뜬다
+      // (연산자가 든 한 줄은 셸로, `ssh` 줄과 나머지는 낱말로 — 위 `run`).
+      const pass = gate.bypass || (verdict.decision === 'allow' && !danger && !norm.shellSyntax)
       const artifactId = ulid()
       await this.prisma.artifact.create({
         data: {
           id: artifactId, runId, kind: 'command', accepted: pass,
           payload: {
-            command: [command, ...rawArgs].join(' '), args: rawArgs, why,
+            command: shown, args: rawArgs, why,
+            // 셸로 도는 줄이면 그 줄 — 사람이 «실행» 을 누를 때도 같은 길로 뜬다(`approveCommand`)
+            ...(norm.shellLine ? { shell: norm.shellLine } : {}),
             // 분류표로 본 비가역성 · 권한 규칙으로 본 위험 — 둘 중 하나만 걸려도 사람이 누른다
             irreversible: irreversible || !!danger,
             ...(danger ? { safetyBlock: danger } : {}),
@@ -2407,10 +2692,10 @@ export class AgentService {
           */
           const event = autoCommandRan({
             ownerId: userId, sessionId, runId, stepId: id,
-            artifactId, command: [command, ...rawArgs].join(' '), args: rawArgs,
+            artifactId, command: shown, args: rawArgs,
             via: gate.bypass ? 'bypass' : 'allow_rule', rule: verdict.rule,
           })
-          const out = await this.audit.before(event, () => broker.exec(command, rawArgs))
+          const out = await this.audit.before(event, () => broker.exec(run.command, run.args, wt.path ?? undefined))
           const violated = await this.restoreDenied(broker, guarded)
           if (violated.length > 0) {
             await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
@@ -2429,8 +2714,9 @@ export class AgentService {
           await this.prisma.artifact.update({
             where: { id: artifactId },
             data: { payload: {
-              command: [command, ...rawArgs].join(' '), args: rawArgs, why,
-              irreversible, autoRanBy: verdict.rule,
+              command: shown, args: rawArgs, why,
+              ...(norm.shellLine ? { shell: norm.shellLine } : {}),
+              irreversible, autoRanBy: gate.bypass ? BYPASS_LABEL : verdict.rule,
               exitCode: out.exitCode, stdout: String(out.stdout ?? '').slice(0, 8000), stderr: String(out.stderr ?? '').slice(0, 4000),
             } as any },
           })
@@ -2438,13 +2724,23 @@ export class AgentService {
           await finish(id, ok ? 'done' : 'failed', { irreversible, ran: true, exitCode: out.exitCode })
           return {
             ran: true, ok, exitCode: out.exitCode,
-            stdout: String(out.stdout ?? '').slice(0, 8000),
-            stderr: String(out.stderr ?? '').slice(0, 4000),
+            stdout: outputView(String(out.stdout ?? ''), 8000, !ok),
+            stderr: outputView(String(out.stderr ?? ''), 4000, !ok),
             // **실패는 소리를 내야 한다.** 빈 출력에 조용한 결과를 돌려주면 모델은
             // 「돌았고 아무 문제 없었다」로 읽고 지어낸 결과를 말한다.
             note: ok
-              ? `프로젝트 규칙 \`${verdict.rule}\` 로 바로 실행했습니다.`
-              : `**실행은 됐지만 종료 코드가 ${out.exitCode} 입니다.** 출력만 보고 성공했다고 말하지 마세요.`,
+              ? (gate.bypass
+                ? '권한 무시 모드라 바로 실행했습니다. 위 출력이 결과입니다 — 승인을 기다리지 말고 이 결과로 이어서 진행하세요.'
+                : `프로젝트 규칙 \`${verdict.rule}\` 로 바로 실행했습니다.`)
+              : out.timedOut
+                /*
+                  **끊긴 것과 실패한 것은 다르다.** 명령 하나는 2분까지만 기다린다(`BROKER_EXEC_TIMEOUT_MS`). 이미지 빌드처럼
+                  오래 걸리는 명령은 여기서 늘 끊기고, 모델은 그것을 «빌드가 깨졌다» 나 «서버에 도구가 없다» 로 읽었다(2026-11-20).
+                  끝까지 돌리는 길(`start_process`)을 말해 준다.
+                */
+                ? '**이 명령은 2분 상한에 걸려 끊겼습니다. 실패한 것이 아니라 끝나지 않은 것입니다.** 같은 명령을 propose_command 로 다시 내지 마세요. '
+                  + '빌드처럼 오래 걸리는 명령은 start_process 로 띄우고, read_process_output 으로 끝났는지와 종료 코드를 확인한 뒤 다음 단계로 가세요.'
+                : `**실행은 됐지만 종료 코드가 ${out.exitCode} 입니다.** 출력만 보고 성공했다고 말하지 마세요. 같은 명령을 그대로 다시 내지 말고, 오류 출력을 읽고 고쳐서 내세요.`,
           }
         } catch (e) {
           await this.prisma.artifact.update({ where: { id: artifactId }, data: { accepted: false } })
@@ -2459,7 +2755,14 @@ export class AgentService {
         irreversible,
         note: danger ?? (irreversible
           ? '되돌릴 수 없는 명령으로 분류했습니다. 자동 승인이 켜져 있어도 사람이 눌러야 합니다.'
-          : '사람이 «실행»을 눌러야 나갑니다.'),
+          : '사람이 «실행»을 눌러야 나갑니다.')
+          /*
+            **여기서 턴을 끝내게 한다.** 로컬 모델은 이 답을 받고 «사용자가 돌리라고 했는데 못 돌렸다» 며
+            run_verify 같은 다른 도구로 대신 돌릴 길을 찾느라 생각만 수천 토큰을 썼다(출력 상한에서 잘려 턴이 실패했다).
+            제안은 끝난 일이다 — 사람이 누르면 결과가 다음 턴에 온다.
+          */
+          + ' 제안은 카드로 섰고 **이것으로 할 일은 끝났습니다.** 다른 도구로 대신 돌리려 하지 말고, 같은 명령을 다시 내지 마세요.'
+          + ' 무엇을 왜 제안했는지 한두 문장으로 답하고 턴을 끝내세요. 사람이 누르면 종료 코드와 출력이 다음 턴에 자동으로 옵니다.',
       }
     }
 
@@ -2474,10 +2777,20 @@ export class AgentService {
     index?: { state: string; symbolCount: number; fileCount: number } | null,
     style = '',
     denied = '',
+    bypass = false,
   ): string {
+    /**
+     * 어떤 모델로 도는지를 **설정에서 읽어** 알려 준다 — 「너의 모델은 뭐야」 에 「특정 모델 이름을 따르지 않습니다」 로 답했다.
+     * 이름은 배포가 정한 것 그대로다(A-3 — 여기 박지 않는다). 기본 실행기의 이름은 배포가 붙인 별칭일 수 있다.
+     */
+    const config = loadConfig()
+    const runsOn = config.CODE_ENGINE === 'cursor' ? `Cursor 의 ${config.CURSOR_MODEL || '(정해지지 않음)'}` : config.LLM_MODEL_CODE
     return `당신은 팀의 코딩 세션에서 일하는 조수입니다. 작업 폴더는 ${workdir} 입니다.
+이 세션을 돌리는 모델은 ${runsOn} 입니다(서버 설정의 이름). 사람이 어떤 모델이냐고 물으면 이 이름을 그대로 답합니다.
 
 규칙:
+- **묻는 말에는 묻는 것에만 답합니다.** 사람이 무엇을 묻기만 했으면(「모델이 뭐야」 「이게 왜 이래」) 답하고 멈춥니다.
+  앞서 하던 일을 이어서 하거나, 시키지 않은 명령을 돌리거나, 파일을 고치지 않습니다. 앞 턴의 요청은 지나간 일입니다.
 - 고치겠다고 말하기 전에 **반드시 관련 파일을 읽으세요.** 읽지 않고 짐작하지 않습니다.
 ${index?.state === 'ready' && index.symbolCount > 0
   ? `- **이 저장소는 이미 색인되어 있습니다** (파일 ${index.fileCount}개 · 심볼 ${index.symbolCount}개).\n` +
@@ -2485,10 +2798,22 @@ ${index?.state === 'ready' && index.symbolCount > 0
     '  그 안의 주요 심볼이 한 번에 옵니다. 파일을 하나씩 열어 보는 것보다 훨씬 빠릅니다.\n' +
     '  특정 이름을 찾는 거라면 search_code 가 낫습니다.'
   : '- 어디를 봐야 할지 모르면 search_code 로 먼저 찾으세요. (색인이 아직 없습니다.)'}
-- 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. **제안**만 하고, 사람이 승인합니다.
+${bypass && !planMode
+  /*
+    권한 무시 모드에서는 제안이 곧 실행이다. 그런데 아래의 «사람이 승인합니다» 만 들은 모델은 이미 돌아 결과까지 받은
+    명령을 두고 「명령을 제안했습니다. 실행 결과를 기다리고 있습니다」 라고 하고 턴을 끝냈다 — 사람은 끝난 턴 앞에서 기다렸다.
+  */
+  ? `- **이 세션은 사람이 «묻지 말고 실행» 을 켜 두었습니다.** propose_command · edit_file · propose_edit 은 부르는 즉시 실행되고,
+  그 결과(종료 코드 · 출력)가 **도구 결과로 바로 돌아옵니다.** 승인을 기다리지 않습니다. 「실행 결과를 기다리고 있습니다」 라고 말하고 멈추지 마세요 —
+  받은 결과를 읽고 다음 일을 이어서 하고, 다 했으면 무엇을 확인했는지 결론을 답으로 쓰세요. 같은 명령을 다시 내지 않습니다.
+- **돌려야 할 명령은 본문에 적지 말고 propose_command 로 내세요.** 시험·빌드·git 뿐 아니라 원격 서버를 보는 \`ssh 호스트 명령\` 도 같습니다.
+`
+  : `- 파일을 직접 쓰거나 명령을 직접 돌릴 수 없습니다. **제안**만 하고, 사람이 승인합니다.
 ${planMode ? '' : `- **돌려야 할 명령은 본문에 적지 말고 propose_command 로 내세요.** 시험·빌드·git 뿐 아니라 원격 서버를 보는 \`ssh 호스트 명령\` 도 같습니다.
   사람에게 터미널에서 대신 돌려 달라고 하지 않습니다. 승인되면 사람 컴퓨터에서 돌고, 종료 코드와 출력이 돌아옵니다.
-`}- 파일을 고칠 때는 **edit_file 을 먼저 생각하세요.** 고칠 자리의 원문과 바꿀 내용만 보내면 됩니다.
+- **명령을 제안했으면 거기서 멈춥니다.** 결과가 필요한 일이면 더 진행하지 말고, 무엇을 제안했는지 짧게 말하고 턴을 끝내세요.
+  사람이 «실행» 을 누르면 결과와 함께 다음 턴이 저절로 열립니다. run_verify 나 다른 도구로 같은 명령을 대신 돌리려 하지 않습니다.
+`}`}- 파일을 고칠 때는 **edit_file 을 먼저 생각하세요.** 고칠 자리의 원문과 바꿀 내용만 보내면 됩니다.
   파일 전체를 다시 쓰는 propose_edit 은 새 파일을 만들거나 거의 전부를 바꿀 때만 쓰세요 —
   긴 파일을 통째로 옮겨 적으면 도중에 빠뜨리기 쉽고, 그렇게 빠뜨린 줄은 삭제로 반영됩니다.
 - edit_file 의 search 는 **읽은 그대로** 옮기고, 파일에 한 번만 나오도록 앞뒤 줄을 충분히 붙이세요.
@@ -2497,6 +2822,11 @@ ${planMode ? '' : `- **돌려야 할 명령은 본문에 적지 말고 propose_c
   바깥 주소만 사람이 넘깁니다 — «사람이 눌러야 합니다»(needs)가 오면 실패가 아니라 **대기**이니,
   무엇을 눌러야 하는지 한 줄로 말하고 다음 할 일로 넘어가세요.
   만지기 전에 browser_snapshot 을 먼저 뜹니다(ref 는 거기서 나옵니다). 클릭을 browser_eval 로 흉내내지 마세요.
+${planMode ? '' : `- **단계가 여럿인 일(고치고, 검사하고, 커밋하고, 올리기처럼)은 먼저 write_todos 로 단계를 적으세요.** 한 단계를 끝내면 다시 불러 완료로 바꿉니다.
+  한 단계가 실패하면 다음 단계로 넘어가지 않습니다. 오류를 읽고 원인을 고치거나, 고칠 수 없으면 나온 글을 그대로 알립니다.
+- **명령 예시의 \`<서버 주소>\` 같은 자리는 값을 채워서 냅니다.** 값을 모르면(주소 · 키 · 비밀번호 · 커밋) 지어내지 말고, 무엇이 필요한지 답으로 묻고 턴을 끝내세요.
+`}- 대화 맨 끝에 «Waggle 이 들고 있는 이 일의 상태» 가 붙어 올 때가 있습니다. 지금 받은 요청 · 사람이 바로잡은 말 · 할 일 · 이미 돌린 명령과 그 끝이 거기 있습니다.
+  그것은 사람이 새로 보낸 말이 아닙니다. 그것과 어긋나게 움직이지 말고, 성공한 명령을 다시 돌리지 마세요.
 ${denied}
 - 일이 끝났다고 느끼면 **세션 안에서 끝내지 마세요.** 세션에서 한 말은 세션 밖에서 안 보입니다.
   다음 사람이 알아야 할 것은 propose_comment 로 이슈에 옮기고, 검증이 통과했고 완료 조건이
@@ -2788,7 +3118,7 @@ ${context || '(없음)'}`
         }
         messages.push({
           role: 'tool', tool_call_id: call.id, name: call.function?.name,
-          content: JSON.stringify(out).slice(0, TOOL_OUTPUT_BUDGET),
+          content: clipOutput(JSON.stringify(out)),
         })
       }
     }
@@ -3199,6 +3529,23 @@ ${context || '(없음)'}`
    * `read_doc` 의 `doc` → 문서. 목록 이름(`D3`) → id → 제목(같음 → 포함) 순으로 찾는다.
    * 제목이 여럿과 맞으면 고르지 않고 후보를 돌려준다 — 엉뚱한 문서를 읽고 확신하는 것보다 낫다.
    */
+  /** 이 세션의 맥락에 든 개인 문서 가운데 제목이 맞는 것 — 정확히 같은 것이 먼저, 없으면 제목에 그 말이 든 것 하나. */
+  private async personalNote(sessionId: string, ref: string): Promise<{ title: string; body: string } | null> {
+    const want = normalize(ref)
+    if (!want) return null
+    const rows = await this.prisma.contextItem.findMany({
+      where: { sessionId, kind: 'personal_doc', excluded: false }, select: { refId: true },
+    })
+    if (rows.length === 0) return null
+    const notes = await this.prisma.doc.findMany({
+      where: { id: { in: rows.map((r) => r.refId) } }, select: { title: true, body: true },
+    })
+    const exact = notes.find((n) => normalize(n.title) === want)
+    if (exact) return exact
+    const loose = notes.filter((n) => normalize(n.title).includes(want))
+    return loose.length === 1 ? loose[0]! : null
+  }
+
   private async resolveDoc(sessionId: string, ref: string): Promise<{ docId: string; title: string; snapshotId: string } | { error: string; candidates?: string[] }> {
     const label = ref.match(/^[Dd]\s*(\d+)$/)
     if (label) {
@@ -3303,6 +3650,40 @@ ${context || '(없음)'}`
   }
 
   /** 이 세션의 최근 턴들이 돈 실행 — 사람이 그 뒤에 처리한 제안을 찾을 범위다. */
+  /**
+   * 원장의 재료 — **지난 턴들에서 사람이 한 말**(요청과 덧붙인 말, 오래된 것부터)과 **넘어온 할 일**.
+   * 대화 기록은 창이 차면 접히지만 이것은 DB 에서 바로 읽는다: 사람이 다섯 턴 전에 「그 파일이 아니다」 라고 한 말이
+   * 접혀 사라지지 않는다. 할 일은 바로 앞 턴이 남긴 목록에 끝나지 않은 것이 있을 때만 넘긴다.
+   */
+  private async ledgerBase(sessionId: string, exceptTurnId: string): Promise<{ said: string[]; carriedTodos: LedgerTodo[] }> {
+    const turns = await this.prisma.sessionTurn.findMany({
+      where: { sessionId, id: { not: exceptTurnId }, cleared: false },
+      orderBy: { seq: 'desc' },
+      take: 60,
+      select: { input: true, steer: true, runId: true },
+    })
+    turns.reverse()
+    const said: string[] = []
+    for (const t of turns) {
+      if (typeof t.input === 'string' && t.input.trim()) said.push(t.input)
+      for (const m of (Array.isArray(t.steer) ? t.steer : []) as Array<{ text?: unknown; raw?: unknown }>) {
+        const text = typeof m?.raw === 'string' && m.raw ? m.raw : typeof m?.text === 'string' ? m.text : ''
+        if (text.trim()) said.push(text)
+      }
+    }
+    const lastRun = [...turns].reverse().find((t) => t.runId)?.runId
+    let carriedTodos: LedgerTodo[] = []
+    if (lastRun) {
+      const a = await this.prisma.artifact.findFirst({ where: { runId: lastRun, kind: 'todos' }, orderBy: { createdAt: 'desc' }, select: { payload: true } })
+      const items = ((a?.payload ?? {}) as { todos?: unknown }).todos
+      const list = (Array.isArray(items) ? items : [])
+        .map((t: any) => ({ text: String(t?.text ?? '').trim(), state: String(t?.state ?? 'todo') }))
+        .filter((t) => t.text)
+      if (list.some((t) => t.state !== 'done')) carriedTodos = list
+    }
+    return { said, carriedTodos }
+  }
+
   private async recentRunIds(sessionId: string, exceptTurnId: string): Promise<string[]> {
     const turns = await this.prisma.sessionTurn.findMany({
       where: { sessionId, id: { not: exceptTurnId }, runId: { not: null } },
@@ -3476,7 +3857,7 @@ ${context || '(없음)'}`
       epicId: session?.epicId ?? null,
       query: [input, cur?.title ?? '', cur?.descript ?? ''].join('\n'),
       pinned,
-      budgetTokens: docBudget(windowTokens, DOC_SHARE_CODE),
+      budgetTokens: codeDocBudget(windowTokens, pinned.length),
     })
     const docText = renderDocBlock(docs)
     if (docText) out.push(docText)
@@ -3533,16 +3914,26 @@ ${context || '(없음)'}`
       }
     }
 
-    // ── 개인 문서 ── 최근에 고친 것부터 열 장. 순서 없이 자르면 어제 쓴 메모가 빠진다.
+    /*
+      ── 개인 문서 ── **이번 요청과 맞는 것만 본문으로, 나머지는 제목만.**
+      전에는 최근 열 장을 1,200자씩 무조건 실었다 — 작은 창에서는 그것만 8천 토큰이고 대부분 이번 일과 상관없었다
+      (`pickNotes`). 제목만 실린 글은 모델이 `read_doc` 에 제목을 주면 읽는다.
+    */
     const noteIds = byKind('personal_doc')
     if (noteIds.length > 0) {
       const notes = await this.prisma.doc.findMany({
         where: { id: { in: noteIds } },
         select: { title: true, body: true },
+        // 최근에 고친 것부터 — 순서 없이 자르면 어제 쓴 메모가 빠진다
         orderBy: { updatedAt: 'desc' },
-        take: 10,
+        take: 30,
       })
-      for (const n of notes) out.push(`## 개인 문서 — ${n.title}\n${n.body.slice(0, 1200)}`)
+      const picked = new Set(pickNotes(notes, [input, cur?.title ?? '', cur?.descript ?? ''].join('\n')))
+      notes.forEach((n, i) => { if (picked.has(i)) out.push(`## 개인 문서 — ${n.title}\n${n.body.slice(0, 1200)}`) })
+      const titles = notes.filter((_n, i) => !picked.has(i)).map((n) => `- ${n.title}`)
+      if (titles.length > 0) {
+        out.push(`## 개인 문서 (제목만 — 본문이 필요하면 read_doc 에 제목을 주세요)\n${titles.join('\n')}`)
+      }
     }
 
     /*
@@ -3806,10 +4197,33 @@ ${context || '(없음)'}`
     onProgress?: (p: StreamProgress) => void | Promise<void>,
     /** 어떤 형편에서 부른 것인가 — 「왜 그 도구가 없었나」를 로그에서 되짚는 자리. */
     ctxNote = '',
+    /**
+     * **생각을 끄고 부른다.** 직전 응답이 생각만 하다 잘렸거나 같은 생각을 되풀이했을 때의 다시 부름이다 —
+     * 「짧게 하라」 는 말은 작은 모델에게 통하지 않았다(같은 고리에 다시 빠져 5분을 더 썼다).
+     * `'plain'` 은 서버가 그 칸을 거절해서 칸 없이 다시 부르는 것이다.
+     */
+    thinking: 'default' | 'off' | 'plain' = 'default',
   ): Promise<LlmReply> {
+    /**
+     * **Cursor 실행기** — 모델과 «다음에 무엇을 할지» 는 Cursor 가, 도구의 실행은 이 루프가 한다.
+     * 받는 것(메시지 · 도구 목록)과 돌려주는 것(글 또는 도구 호출)이 아래와 같아 루프는 다른 것을 모른다.
+     */
+    if (this.cursor.on()) return this.cursor.reply(messages, tools, onProgress)
     const config = loadConfig()
     const apiKey = await this.keys.keyFor(userId)
     const startedAt = Date.now()
+    /** 생각이 같은 말을 되풀이하면 우리가 끊는다(`isLooping`). */
+    const stop = new AbortController()
+    let looped = false
+    const watch = async (p: StreamProgress) => {
+      if (looped) return
+      if (isLooping(p.reasoning)) {
+        looped = true
+        stop.abort()
+        return
+      }
+      await onProgress?.(p)
+    }
 
     /**
      * **스트리밍으로 받는다.**
@@ -3834,20 +4248,49 @@ ${context || '(없음)'}`
         ...(tools.length ? { tools } : {}),
         temperature: 0.2,
         max_tokens: config.LLM_MAX_TOKENS,
-        ...reasoningParam('code'),
+        ...(thinking === 'off' ? { reasoning_effort: 'none' } : thinking === 'plain' ? {} : reasoningParam('code')),
         stream: true,
         // 사용량은 스트리밍에서 **달라고 해야** 온다. 안 받으면 창이 얼마나 찼는지를
         // 글자 수로 어림하게 되고, 한국어·코드·JSON 이 섞이면 몇 배씩 틀린다.
         stream_options: { include_usage: true },
       }),
-      signal: AbortSignal.timeout(config.LLM_TIMEOUT_MS),
+      signal: AbortSignal.any([AbortSignal.timeout(config.LLM_TIMEOUT_MS), stop.signal]),
     })
 
     if (!res.ok) {
       const body = await res.text().catch(() => '')
+      // 생각을 끄는 칸을 모르는 서버 — 칸 없이 한 번 더 부른다
+      if (thinking === 'off' && res.status === 400) {
+        return this.callLlmWith(userId, messages, tools, retry, onProgress, ctxNote, 'plain')
+      }
       throw new Error(`LLM 호출 실패 ${res.status} (model=${config.LLM_MODEL_CODE}) ${body.slice(0, 200)}`)
     }
-    const data = await readStream(res, onProgress)
+    let data: Awaited<ReturnType<typeof readStream>>
+    try {
+      data = await readStream(res, watch)
+    } catch (e) {
+      if (!looped) throw e
+      /*
+        **같은 생각을 되풀이해서 우리가 끊었다.** 상한까지 두면 몇 분을 더 쓰고 답 없이 잘린다.
+        생각을 끄고 한 번 다시 부른다 — 생각이 꺼지면 고리에 빠질 자리가 없고, 모델은 도구를 부르거나 답을 쓴다.
+      */
+      this.log.warn({ ms: Date.now() - startedAt, ctx: ctxNote || null }, '생각이 같은 말을 되풀이해 끊었습니다')
+      if (retry) throw new Error('AI 가 같은 생각을 되풀이하다가 답을 끝맺지 못했습니다. 무엇을 할지 더 짧게 짚어서 다시 보내 보세요.')
+      return this.callLlmWith(
+        userId,
+        [...messages, {
+          role: 'user',
+          content:
+            '[직전 응답은 같은 생각을 되풀이해서 끊었습니다] 생각을 늘어놓지 말고, ' +
+            '지금 당장 필요한 **도구 호출 하나만** 하거나 결론만 한 문단으로 말하세요.',
+        }],
+        tools,
+        true,
+        onProgress,
+        ctxNote,
+        'off',
+      )
+    }
 
     /**
      * **한 왕복이 얼마였는지 남긴다.**
@@ -3883,7 +4326,8 @@ ${context || '(없음)'}`
     //
     // 한 번은 짧게 하라고 이르고 다시 물어본다. 그래도 잘리면 그때 말한다.
     if (!choice?.message?.content && !choice?.message?.tool_calls?.length && choice?.finish_reason === 'length') {
-      if (retry) throw new Error(`LLM 응답이 출력 상한(${config.LLM_MAX_TOKENS})에서 두 번 잘렸습니다. 요청을 더 작게 나눠 주세요.`)
+      // 사람에게 가는 말이다 — 설정 이름이나 «요청을 나눠라» 는 사람이 할 수 있는 일이 아니다(요청은 한 줄이었다).
+      if (retry) throw new Error('AI 가 생각만 길게 하다가 답을 끝맺지 못했습니다. 같은 말을 다시 보내거나, 무엇을 확인할지 더 짧게 짚어서 보내 보세요.')
       return this.callLlmWith(
         userId,
         [...messages, {
@@ -3896,6 +4340,8 @@ ${context || '(없음)'}`
         true,
         onProgress,
         ctxNote,
+        // 「짧게 하라」 는 말만으로는 같은 길이로 다시 생각했다 — 생각을 끄고 부른다
+        'off',
       )
     }
     // **창이 얼마나 찼는지는 모델만 정확히 안다.** 글자 수로 추정하면 한국어·코드·JSON

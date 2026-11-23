@@ -27,6 +27,16 @@
 
 /** 프롬프트에 싣는 절 본문 길이 — `grounding.ts` 의 `SECTION_BUDGET` 과 같은 값이다. */
 export const SECTION_CHARS = 1200
+/** 명령 줄이 든 절(절차)에 싣는 길이 — 차례의 앞부분만 실리면 모델은 나머지를 지어내거나 다른 문서에서 찾는다. */
+export const PROCEDURE_CHARS = 3000
+
+/**
+ * 이 절에 실을 본문 길이. **코드 울타리가 든 절은 절차다** — 길게 싣는다.
+ * 절차의 여섯 단계 가운데 첫 단계만 실렸을 때 모델은 둘째 단계부터를 다른 문서의 다른 절차로 메웠다(2026-11-20).
+ */
+export function sectionCap(body: string): number {
+  return /^\s{0,3}(```|~~~)/m.test(body) ? PROCEDURE_CHARS : SECTION_CHARS
+}
 
 /** 한글은 글자당 토큰이 영어보다 크다. 코딩 세션의 맥락 어림(`contextBudget`)과 같은 값. */
 const TOKENS_PER_CHAR = 1.4
@@ -45,6 +55,18 @@ const CATALOG_KEYWORDS = 6
 
 /** 절을 싣는 데 쓰는 몫 — 나머지는 목록 줄 자리다. 목록이 없으면 절이 전부 쓴다. */
 const SECTION_SHARE = 0.7
+
+/**
+ * 요약 줄을 실을 자리가 없어도 **제목만은** 싣는 문서 수.
+ *
+ * 전에는 예산을 넘는 문서를 목록에서도 뺐다. 창이 작은 모델(32k)에서는 스물네 건 가운데 스무 건이 그렇게 빠졌고,
+ * 모델은 그 문서가 **있는 줄도 몰라** `read_doc` 을 부르지 않았다(2026-11-20 — 화면 구조가 적힌 문서를 두고
+ * 저장소를 45분 뒤졌다). 제목 한 줄은 싸다(스무 자 남짓). 있다는 것은 알아야 읽으러 간다.
+ */
+export const MAX_TITLE_ONLY = 60
+
+/** 고정 문서에서 못 실은 절의 제목을 몇 개까지 알려 주나 — 모델이 `read_doc` 의 section 으로 골라 읽는다. */
+export const OUTLINE_HEADINGS = 40
 
 export function estimateTokens(chars: number): number {
   return Math.ceil(chars * TOKENS_PER_CHAR)
@@ -239,6 +261,8 @@ export interface PlannedDoc {
   matched: string[]
   /** 예산 때문에 절을 다 못 실었다. */
   cut: boolean
+  /** 고정 문서에서 **싣지 못한 절의 제목** — 문서 안 차례대로. 다 실었으면 빈다. */
+  rest?: string[]
   /**
    * 실은 절 가운데 **앞부분만 실린 것**의 수 — 절이 `SECTION_CHARS` 보다 길면 렌더할 때 잘린다.
    *
@@ -250,14 +274,16 @@ export interface PlannedDoc {
 
 /** 절이 프롬프트에서 잘리는가 — `grounding.ts` 의 `sectionClipped` 와 같은 판정(같은 상한)이다. */
 function clipped(body: string): boolean {
-  return body.trim().length > SECTION_CHARS
+  return body.trim().length > sectionCap(body)
 }
 
 export interface DocPlan {
   load: PlannedDoc[]
-  /** 한 줄 목록으로만 싣는 문서 — 이 순서가 곧 `D1·D2…` 다. */
+  /** 한 줄 목록으로만 싣는 문서 — 이 순서가 곧 `D1·D2…` 다. 뒤쪽의 `brief` 는 제목만 실린다. */
   catalog: string[]
-  /** 예산 때문에 목록에서도 뺀 문서. */
+  /** 목록 가운데 **제목만** 실리는 문서(요약 줄을 실을 자리가 없었다). `catalog` 의 뒤쪽에 있다. */
+  brief: string[]
+  /** 제목조차 못 실은 문서 — `MAX_TITLE_ONLY` 를 넘을 때만 생긴다. */
   omitted: string[]
   usedTokens: number
   budgetTokens: number
@@ -266,9 +292,12 @@ export interface DocPlan {
 /**
  * 무엇을 어떻게 실을지 정한다.
  *
- * 순서: 고정 → 관련(점수 순, 같으면 이 에픽 것 → 최근 것) → 목록 → 뺌.
- * 절은 예산의 70% 안에서 싣고, 남은 자리를 목록 줄이 쓴다. 목록 줄마저 넘치면
- * 거기서 멈추고 나머지는 «뺌» 이 된다 — 몇 건 뺐는지는 기록에 남는다.
+ * 순서: 고정 → 관련(점수 순, 같으면 이 에픽 것 → 최근 것) → 목록 → 제목만.
+ * 절은 예산의 70% 안에서 싣고, 남은 자리를 목록 줄이 쓴다. 목록 줄이 넘치면 그 뒤의 문서는
+ * **제목만** 싣는다(`MAX_TITLE_ONLY` 건까지 — 그 너머만 «뺌» 이다).
+ *
+ * 고정 문서가 예산에 다 못 들어가면 **요청과 맞는 절부터** 싣는다(전에는 문서의 첫 절부터 실어서, 긴 문서는
+ * 머리말만 실렸다). 고정 문서가 여럿이면 자리를 나눠 쓴다 — 첫 문서가 다 먹지 않게.
  */
 export function planDocContext(input: {
   docs: DocCandidate[]
@@ -292,25 +321,43 @@ export function planDocContext(input: {
   const load: PlannedDoc[] = []
   const costOf = (doc: DocCandidate, anchor: string) => {
     const s = doc.sections.find((x) => x.anchor === anchor)
-    return s ? estimateTokens(Math.min(s.body.length, SECTION_CHARS) + doc.title.length + s.heading.length + 12) : 0
+    return s ? estimateTokens(Math.min(s.body.length, sectionCap(s.body)) + doc.title.length + s.heading.length + 12) : 0
   }
 
-  // ① 고정 — 절을 순서대로 전부. 예산이 모자라면 들어가는 만큼만 싣고 «잘림» 표시.
+  // ① 고정 — 다 들어가면 절을 순서대로 전부. 모자라면 **요청과 맞는 절부터** 들어가는 만큼 싣고 «잘림» 표시.
   // 한 절도 못 실은 고정 문서는 목록 맨 앞에 선다 — 고정했는데 아무 데도 없으면 안 된다.
   const pinnedLeft: typeof pinned = []
-  for (const p of pinned) {
+  pinned.forEach((p, at) => {
+    const sections = p.doc.sections.filter((x) => x.body.trim())
+    const whole = sections.reduce((sum, x) => sum + costOf(p.doc, x.anchor), 0)
+    // 남은 고정 문서와 자리를 나눈다. 이 문서가 덜 쓰면 남는 자리는 다음 문서로 넘어간다.
+    const room = Math.floor((sectionBudget - used) / (pinned.length - at))
+    const fits = whole <= room
+    const order = fits
+      ? sections
+      : sections
+          .map((x, i) => ({ x, i, score: scoreSection(x, q, p.matched) }))
+          .sort((a, b) => b.score - a.score || a.i - b.i)
+          .map((r) => r.x)
     const anchors: string[] = []
-    let cut = false
-    for (const s of p.doc.sections) {
-      if (!s.body.trim()) continue
-      const c = costOf(p.doc, s.anchor)
-      if (used + c > sectionBudget) { cut = true; break }
-      used += c
-      anchors.push(s.anchor)
+    let spent = 0
+    for (const x of order) {
+      const c = costOf(p.doc, x.anchor)
+      if (spent + c > room) continue
+      spent += c
+      anchors.push(x.anchor)
     }
-    if (anchors.length > 0) load.push({ docId: p.doc.docId, reason: 'pinned', anchors, matched: p.matched, cut, trimmed: trimmedOf(p.doc, anchors) })
-    else pinnedLeft.push(p)
-  }
+    used += spent
+    if (anchors.length === 0) { pinnedLeft.push(p); return }
+    // 사람이 읽는 순서(문서 안 차례)로 되돌린다
+    anchors.sort((a, b) => sections.findIndex((x) => x.anchor === a) - sections.findIndex((x) => x.anchor === b))
+    const rest = sections.filter((x) => !anchors.includes(x.anchor)).map((x) => x.heading)
+    load.push({
+      docId: p.doc.docId, reason: 'pinned', anchors, matched: p.matched,
+      cut: rest.length > 0, trimmed: trimmedOf(p.doc, anchors),
+      ...(rest.length > 0 ? { rest } : {}),
+    })
+  })
 
   // ② 관련 — 맞는 절만. 맞는 절이 없으면(핵심어로만 맞았으면) 첫 절.
   const loadedIds = new Set(load.map((l) => l.docId))
@@ -344,16 +391,49 @@ export function planDocContext(input: {
   // ③ 목록 — 남은 자리에 한 줄씩. 관련인데 절을 못 실은 문서가 맨 앞에 선다(이미 점수 순).
   const catalog: string[] = []
   const omitted: string[] = []
+  /** 요약 줄을 실을 자리가 없던 문서 — 아래에서 제목만 싣는다. */
+  const late: string[] = []
   const rest = [...pinnedLeft, ...others.filter((s) => !loadedIds.has(s.doc.docId))]
   for (const s of rest) {
     if (!input.withCatalog) { omitted.push(s.doc.docId); continue }
     const c = estimateTokens(catalogLine(`D${catalog.length + 1}`, s.doc).length)
-    if (used + c > input.budgetTokens) { omitted.push(s.doc.docId); continue }
+    if (used + c > input.budgetTokens) { late.push(s.doc.docId); continue }
     used += c
     catalog.push(s.doc.docId)
   }
+  // 제목만 — 예산을 넘겨서라도 싣는다(한 줄이 스무 자 남짓이다). 있는 줄을 알아야 읽으러 간다.
+  const brief: string[] = []
+  for (const id of late) {
+    if (brief.length >= MAX_TITLE_ONLY) { omitted.push(id); continue }
+    const doc = input.docs.find((d) => d.docId === id)
+    used += estimateTokens((doc?.title.length ?? 0) + 8)
+    catalog.push(id)
+    brief.push(id)
+  }
 
-  return { load, catalog, omitted, usedTokens: used, budgetTokens: input.budgetTokens }
+  return { load, catalog, brief, omitted, usedTokens: used, budgetTokens: input.budgetTokens }
+}
+
+/** 코딩 세션이 본문까지 싣는 개인 문서 수 — 나머지는 제목만. */
+export const MAX_NOTES_LOADED = 2
+
+/**
+ * 개인 문서 가운데 **이번 요청과 맞는 것**을 고른다 → 본문을 실을 것의 자리 번호(점수 순).
+ *
+ * 전에는 최근 열 장을 1,200자씩 무조건 실었다. 32k 창에서 그것만 8천 토큰이었고 대부분 이번 일과 상관없는 글이었다
+ * (2026-11-20 — 화면 수정 요청에 영사기 실측 메모와 매뉴얼 가이드가 매 턴 실렸다). 그 자리가 도구 결과의 자리다.
+ *
+ * 제목에 요청 낱말이 있으면 2, 본문에 있으면 1(`scoreSection` 과 같은 셈). 흔한 낱말 하나가 본문에 스친 것으로는
+ * 싣지 않는다 — 3점은 넘어야 한다(제목 한 번 + 본문 한 번, 또는 본문 세 번).
+ */
+export function pickNotes(notes: ReadonlyArray<{ title: string; body: string }>, query: string, max = MAX_NOTES_LOADED): number[] {
+  const q = makeQuery(query)
+  return notes
+    .map((n, i) => ({ i, score: scoreSection({ anchor: '', heading: n.title, body: n.body }, q) }))
+    .filter((r) => r.score >= 3)
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, max)
+    .map((r) => r.i)
 }
 
 /** 실은 절 가운데 앞부분만 실린 것의 수. */
@@ -443,7 +523,10 @@ export interface DocContextReport {
    * 화면은 이것을 「일부」로 적는다. `trimmed` 는 앞부분만 간 절의 수다.
    */
   loaded: Array<{ docId: string; title: string; reason: 'pinned' | 'match' | 'expand'; sections: string[]; matched: string[]; cut: boolean; trimmed?: number }>
+  /** 목록으로만 실린 문서 수 — 제목만 실린 것(`brief`)도 여기 든다. */
   listed: number
+  /** 그 가운데 제목만 실린 문서 수. */
+  brief?: number
   omitted: number
   usedTokens: number
   budgetTokens: number
@@ -453,7 +536,7 @@ export interface DocContextReport {
 export function reportLabel(r: DocContextReport): string {
   if (r.scope === 0) return '팀 문서 — 범위 안에 팀 문서가 없습니다'
   const parts = [`실린 ${r.loaded.length}건`]
-  if (r.listed > 0) parts.push(`목록만 ${r.listed}건`)
+  if (r.listed > 0) parts.push(`목록만 ${r.listed}건${r.brief ? `(제목만 ${r.brief}건)` : ''}`)
   if (r.omitted > 0) parts.push(`뺀 ${r.omitted}건`)
   return `팀 문서 ${r.scope}건 중 ${parts.join(' · ')}`
 }
