@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RUN_STATE_LABEL, STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
+import { GROUND_KIND_LABEL, RUN_STATE_LABEL, STEP_STATE_LABEL, runReasonLabel } from '@waggle/contracts'
 import { api, ApiError, errorText, renameDocSession } from '@/lib/api'
 import { cn } from '@/lib/cn'
 import { useStream } from '@/lib/use-stream'
@@ -722,6 +722,52 @@ function runCode(run: RunDetail): string | undefined {
  * 산출물. 답은 **머리 글자 없이 본문으로** 둔다(전에는 «답»·«sandbox_result» 머리가 붙었다).
  * 블랙박스 금지 — 표·그래프를 줬으면 그것을 만든 코드도 함께 준다.
  */
+/** 근거 한 줄에 보일 글 — 줄바꿈과 마크다운 머리 기호를 걷어 한 줄로. */
+function groundLine(quote: string): string {
+  return quote.replace(/\s+/g, ' ').replace(/^(#+|[-*>|])\s*/, '').trim()
+}
+
+/**
+ * 답 아래의 근거 — **접어 둔다.**
+ *
+ * 문서 세션의 근거는 «실은 것 전부» 다(문서 절 · 이슈 · 첨부 · 물음). 스무 개쯤 되는 것이 보통인데,
+ * 전에는 그 하나하나를 인용문 통째로 한 줄씩 펼쳐 놓아서 답이 화면 밖으로 밀려났다(2026-11-20 실제 앱).
+ * 접힌 줄은 «몇 개, 어떤 종류» 만 말하고, 펴면 종류와 인용문 첫머리를 한 줄씩 보여 준다. 원문은 실행 이력에 있다.
+ */
+function Grounds({ grounds }: { grounds: Array<{ id: string; kind: string; quote?: string | null }> }) {
+  const [open, setOpen] = useState(false)
+  if (grounds.length === 0) return null
+  const counts = new Map<string, number>()
+  for (const g of grounds) {
+    const label = GROUND_KIND_LABEL[g.kind] ?? g.kind
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  const kinds = [...counts].map(([label, n]) => `${label} ${n}`).join(', ')
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-ink-secondary hover:bg-inset"
+      >
+        <Icon paths={icons.chevronRight} size={10} className={cn('flex-none transition-transform', open && 'rotate-90')} />
+        <span className="truncate">근거 {grounds.length}개: {kinds}</span>
+      </button>
+      {open && (
+        <ul className="m-0 mt-1.5 max-h-56 list-none overflow-auto rounded-md border border-line p-0">
+          {grounds.map((g) => (
+            <li key={g.id} className="flex items-center gap-2 border-b border-line px-2 py-1 text-label last:border-b-0">
+              <span className="w-16 flex-none text-ink-secondary">{GROUND_KIND_LABEL[g.kind] ?? g.kind}</span>
+              <span className="min-w-0 flex-1 truncate text-foreground">{groundLine(g.quote ?? '') || '-'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function ArtifactBlock({
   artifact, run, sessionTitle, savedDocId, onSaved, onChanged, onError,
 }: {
@@ -797,16 +843,7 @@ function ArtifactBlock({
       {table && <DataTable rows={table} />}
       {showCode && typeof p.code === 'string' && <WrittenCode code={p.code} />}
 
-      {artifact.grounds.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {artifact.grounds.map((g) => (
-            <span key={g.id} className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-line bg-canvas px-2 py-0.5 text-label text-ink-secondary">
-              <Icon paths={icons.link} size={10} className="flex-none" />
-              근거: {g.quote || g.kind}
-            </span>
-          ))}
-        </div>
-      )}
+      <Grounds grounds={artifact.grounds} />
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button

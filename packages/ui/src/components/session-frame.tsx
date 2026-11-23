@@ -27,6 +27,8 @@ export interface RunStep {
 }
 export interface RunArtifact {
   id: string; kind: string; payload: Record<string, unknown>; accepted: boolean
+  /** 생긴 때 — 단계와 섞어 일어난 순서대로 그릴 때 쓴다. 옛 서버는 주지 않는다. */
+  createdAt?: string
   grounds: Array<{ id: string; kind: string; refId: string; quote: string }>
 }
 export interface RunDetail {

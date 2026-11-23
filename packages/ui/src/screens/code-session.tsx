@@ -622,7 +622,10 @@ function CodeStart({
                     {busy ? '전송 중' : '보내기'}
                   </ComposerButton>
                 )}
-                hint={folder ? '엔터로 보냅니다. 줄바꿈은 Shift+Enter' : 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'}
+                hint={busy
+                  // 첫 말을 보내면 서버가 어느 이슈와 에픽의 일인지부터 정한다(모델을 한 번 부른다) — 그 십여 초 동안 단추 글자만 바뀌어 있었다
+                  ? '세션을 여는 중입니다. 이 요청이 어느 이슈의 일인지 먼저 정합니다. 십여 초 걸릴 수 있습니다.'
+                  : folder ? '엔터로 보냅니다. 줄바꿈은 Shift+Enter' : 'AI가 읽고 고칠 작업 폴더를 먼저 선택하세요.'}
               />
             </>
           )}
@@ -1249,6 +1252,12 @@ function TurnBlock({
 
   const done = run != null && run.state !== 'running' && run.state !== 'queued'
   /*
+    **도는 동안은 단계를 펴 둔다.** 접혀 있으면 AI 가 지금 무엇을 하는지가 한 번 눌러야 보인다 — 사람은 그동안
+    «돌고는 있나» 를 알 길이 없었다. 끝나면 접는다. 사람이 한 번이라도 손댄 뒤에는 그 선택을 따른다.
+  */
+  const [stepsPicked, setStepsPicked] = useState<boolean | null>(null)
+  const stepsOpen = stepsPicked ?? !done
+  /*
     **턴이 끝난 직후 한 번 더 읽는다.** 이슈에 남길 것(완료 조건 · 코멘트 · 상태 이동)은 서버가 턴이 끝난 «뒤» 에
     반영한다 — 끝났다는 소식과 반영 사이에 틈이 있어, 그대로 두면 이미 반영된 카드에 단추가 남아 보인다.
   */
@@ -1307,57 +1316,175 @@ function TurnBlock({
           )}
         </div>
 
-        {/* 무엇을 알아보고 있었는지 — 접어 두고, 펴면 한 줄씩 */}
-        {run && run.steps.length > 0 && <Steps steps={run.steps} />}
-
-        {run?.artifacts.map((a) => (
-          <Fragment key={a.id}>
-            <ArtifactBlock
-              turnId={turn.id} artifact={a} live={!done}
-              onChanged={() => { setCardErr((cur) => (cur?.id === a.id ? null : cur)); onChanged() }}
-              onError={(m) => setCardErr({ id: a.id, text: m })}
-              onShowEdit={onShowEdit}
-            />
-            {cardErr?.id === a.id && <p role="alert" className="m-0 text-body-sm text-danger">{cardErr.text}</p>}
-          </Fragment>
+        {/*
+          무엇을 알아보고 있었는지와 카드를 **일어난 순서대로** 그린다. 전에는 단계를 한 상자에 모으고 카드를 전부 그 아래에
+          두어서, 생각하고 명령을 내고 그 결과를 보고 또 생각한 흐름이 화면에서는 «생각 전부, 그다음 명령 전부» 로 보였다
+          (2026-11-20 — 「왜 실행한 명령이 밑에 뜨고 그 위에서 작업을 해」). 단계를 접으면 카드만 순서대로 남는다.
+        */}
+        {run && run.steps.length > 0 && (
+          <StepsToggle count={run.steps.length} open={stepsOpen} onToggle={() => setStepsPicked(!stepsOpen)} />
+        )}
+        {run && timelineOf(run, stepsOpen).map((part) => (
+          part.kind === 'steps'
+            ? <StepRows key={`s-${part.steps[0]!.id}`} steps={part.steps} />
+            : (
+              <Fragment key={part.artifact.id}>
+                <ArtifactBlock
+                  turnId={turn.id} artifact={part.artifact} live={!done}
+                  onChanged={() => { setCardErr((cur) => (cur?.id === part.artifact.id ? null : cur)); onChanged() }}
+                  onError={(m) => setCardErr({ id: part.artifact.id, text: m })}
+                  onShowEdit={onShowEdit}
+                />
+                {cardErr?.id === part.artifact.id && <p role="alert" className="m-0 text-body-sm text-danger">{cardErr.text}</p>}
+              </Fragment>
+            )
         ))}
+
+        <TurnFoot state={state} reason={reason} run={run} done={done} />
       </div>
     </li>
   )
 }
 
-/** 살펴본 것 — 접혀 있고, 펴면 단계가 한 줄씩. 편 것은 폴링이 다시 접지 않는다. */
-function Steps({ steps }: { steps: RunDetail['steps'] }) {
-  const [open, setOpen] = useState(false)
+/** 이 턴에서 실제로 한 일 — 카드에서 센다. 서버가 따로 주는 값이 아니다. */
+function workDone(artifacts: RunDetail['artifacts']) {
+  const w = { commands: 0, failed: 0, edits: 0, waiting: 0 }
+  for (const a of artifacts) {
+    const p = (a.payload ?? {}) as Record<string, unknown>
+    const card = a.kind === 'command' || a.kind === 'edit' || a.kind === 'mcp_call' || a.kind === 'process'
+    if (card && !a.accepted && !p.declined) w.waiting += 1
+    if (!a.accepted) continue
+    if (a.kind === 'edit') w.edits += 1
+    if (a.kind === 'command') {
+      w.commands += 1
+      const code = ((p.result ?? p) as { exitCode?: unknown }).exitCode
+      if (typeof code === 'number' && code !== 0) w.failed += 1
+    }
+  }
+  return w
+}
+
+/**
+ * **턴의 끝 줄** — 이 턴이 지금 도는지, 끝났는지, 실패했는지를 턴 «맨 아래» 에서 말한다.
+ *
+ * 상태 줄은 턴 맨 위에 있다. 카드가 서너 장만 서도 화면 밖이라, 사람은 마지막 카드 아래의 빈자리를 보며
+ * «아직 도는 건가» 를 묻게 된다(실제로 끝난 턴에 「아직?」 이라고 물었다). 눈이 있는 자리에 한 번 더 말한다.
+ */
+function TurnFoot({ state, reason, run, done }: { state: string; reason: string | null; run: RunDetail | undefined; done: boolean }) {
+  if (!run) return null
+  if (!done) {
+    const now = [...run.steps].reverse().find((st) => st.state === 'running')
+    // 답이 흘러나오기 시작했으면 «생각하는 중» 이 아니라 «쓰는 중» 이다(단계는 답이 끝날 때까지 진행 중으로 남는다)
+    const writing = run.artifacts.some((a) => a.kind === 'answer')
+    return (
+      <p className="m-0 flex items-center gap-2 rounded-md border border-running/30 bg-running-surface px-2.5 py-1.5 text-body-sm text-running" aria-live="polite">
+        <span className="inline-block size-2 flex-none animate-pulse rounded-full bg-current" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{writing ? '답을 쓰고 있습니다.' : now ? `지금 하는 일: ${now.label}` : 'AI 가 다음에 할 일을 정하고 있습니다.'}</span>
+        {now?.startedAt && <Elapsed from={now.startedAt} to={null} live inline />}
+      </p>
+    )
+  }
+  const w = workDone(run.artifacts)
+  const did = [
+    w.commands > 0 ? `명령 ${w.commands}개 실행${w.failed > 0 ? `, 그중 ${w.failed}개 실패` : ''}` : '',
+    w.edits > 0 ? `파일 변경 ${w.edits}건 반영` : '',
+  ].filter(Boolean).join(', ')
+  if (state === 'failed') {
+    return (
+      <div role="alert" className="rounded-md border border-danger bg-danger-surface px-2.5 py-2 text-body-sm text-danger">
+        <p className="m-0 font-semibold">이 턴은 실패로 끝났습니다. 답을 내지 못했습니다.</p>
+        {reason && <p className="m-0 mt-0.5">{reason}</p>}
+        {did && <p className="m-0 mt-0.5 text-ink-secondary">끝나기 전에 한 일: {did}</p>}
+      </div>
+    )
+  }
+  if (state === 'cancelled') {
+    return <p className="m-0 rounded-md border border-line bg-inset px-2.5 py-1.5 text-body-sm text-ink-secondary">이 턴은 멈췄습니다.{did && ` 멈추기 전에 한 일: ${did}`}</p>
+  }
+  return (
+    <p className="m-0 rounded-md border border-line bg-inset px-2.5 py-1.5 text-body-sm text-ink-secondary">
+      {w.waiting > 0
+        ? `이 턴은 끝났습니다. 카드 ${w.waiting}장이 승인을 기다립니다.`
+        : '이 턴은 끝났습니다. 지금 도는 일이 없습니다.'}
+      {did && ` 한 일: ${did}`}
+    </p>
+  )
+}
+
+/** 단계와 카드를 일어난 순서로 엮은 한 토막 — 이어진 단계들은 한 상자로 묶는다. */
+type TimelinePart =
+  | { kind: 'steps'; steps: RunDetail['steps'] }
+  | { kind: 'artifact'; artifact: RunArtifact }
+
+/** 카드가 그대로 보여 주는 단계 — 바로 뒤에 그 카드가 서면 줄을 또 그리지 않는다. */
+const CARD_STEP = /^(명령 제안|프로세스 시작 제안|파일 편집 제안|부분 수정 제안|파일 쓰기 제안): /
+
+/**
+ * 단계와 카드를 **일어난 순서대로** 엮는다.
+ *
+ * 단계는 시작한 때, 카드는 생긴 때로 줄 세운다(같은 때면 단계가 먼저 — 「명령 제안」 단계가 선 뒤에 그 카드가 선다).
+ * 단계를 접었으면 카드만 남는다. 서버가 카드의 때를 주지 않으면(옛 서버) 전처럼 단계 전부 뒤에 카드를 둔다.
+ */
+function timelineOf(run: RunDetail, withSteps: boolean): TimelinePart[] {
+  const timed = run.artifacts.every((a) => !!a.createdAt)
+  type Item = { at: number; order: number; step?: RunDetail['steps'][number]; artifact?: RunArtifact }
+  const items: Item[] = []
+  if (withSteps) {
+    run.steps.forEach((st, i) => items.push({ at: timed && st.startedAt ? Date.parse(st.startedAt) : 0, order: i, step: st }))
+  }
+  run.artifacts.forEach((a, i) => items.push({
+    at: timed ? Date.parse(a.createdAt!) : Number.MAX_SAFE_INTEGER, order: run.steps.length + i, artifact: a,
+  }))
+  items.sort((x, y) => x.at - y.at || Number(!!x.artifact) - Number(!!y.artifact) || x.order - y.order)
+
+  const parts: TimelinePart[] = []
+  items.forEach((item, i) => {
+    if (item.artifact) { parts.push({ kind: 'artifact', artifact: item.artifact }); return }
+    const st = item.step!
+    // 바로 뒤에 그 카드가 서는 제안 단계는 건너뛴다 — 카드가 같은 것을 더 자세히 보여 준다
+    if (timed && CARD_STEP.test(st.label) && items[i + 1]?.artifact) return
+    const last = parts[parts.length - 1]
+    if (last?.kind === 'steps') last.steps.push(st)
+    else parts.push({ kind: 'steps', steps: [st] })
+  })
+  return parts
+}
+
+/** 살펴본 것 — 접고 펴는 단추. 편 것은 폴링이 다시 접지 않는다(상태는 턴이 들고 있다). */
+function StepsToggle({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
   return (
     <div>
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={onToggle}
         aria-expanded={open}
         className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-label text-ink-secondary hover:bg-inset hover:text-foreground"
       >
         <Icon paths={icons.chevronRight} size={11} className={cn('flex-none', open && 'rotate-90')} />
-        살펴본 것 {steps.length}단계
+        살펴본 것 {count}단계
       </button>
-      {open && (
-        <ol className="m-0 mt-1 list-none rounded-lg border border-line p-0">
-          {steps.map((s) => (
-            <li key={s.id} className="border-b border-line px-2.5 py-1.5 text-body-sm last:border-b-0">
-              <div className="flex items-start gap-2">
-                <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
-                <span className="flex-1 text-foreground">{s.label}</span>
-                {/* 어느 단계가 오래 걸렸는지 — 「몇 분이나 물고 있나」에 답하는 자리 */}
-                {s.startedAt && <Elapsed from={s.startedAt} to={s.endedAt ?? null} live={s.state === 'running'} />}
-                <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
-              </div>
-              {s.kind === 'think' && <Think detail={s.detail} running={s.state === 'running'} />}
-              {s.kind === 'note' && <DocReport detail={s.detail} />}
-            </li>
-          ))}
-        </ol>
-      )}
     </div>
+  )
+}
+
+/** 이어진 단계들 한 상자 — 단계가 한 줄씩. */
+function StepRows({ steps }: { steps: RunDetail['steps'] }) {
+  return (
+    <ol className="m-0 list-none rounded-lg border border-line p-0">
+      {steps.map((s) => (
+        <li key={s.id} className="border-b border-line px-2.5 py-1.5 text-body-sm last:border-b-0">
+          <div className="flex items-start gap-2">
+            <span className="w-4 flex-none font-mono text-mono-sm text-ink-secondary">{s.seq}</span>
+            <span className="flex-1 text-foreground">{s.label}</span>
+            {/* 어느 단계가 오래 걸렸는지 — 「몇 분이나 물고 있나」에 답하는 자리 */}
+            {s.startedAt && <Elapsed from={s.startedAt} to={s.endedAt ?? null} live={s.state === 'running'} />}
+            <span className="flex-none text-label text-ink-secondary">{STEP_STATE_LABEL[s.state] ?? s.state}</span>
+          </div>
+          {s.kind === 'think' && <Think detail={s.detail} running={s.state === 'running'} />}
+          {s.kind === 'note' && <DocReport detail={s.detail} />}
+        </li>
+      ))}
+    </ol>
   )
 }
 
@@ -1736,20 +1863,34 @@ function ArtifactBlock({
       exitCode: typeof res.exitCode === 'number' ? res.exitCode : null,
       output: [res.stdout, res.stderr].map((v) => String(v ?? '').trim()).filter(Boolean).join('\n'),
     }
+    /*
+      **돌린 뒤에는 결과가 머리다.** 전에는 이미 돈 명령도 «되돌릴 수 없는 명령 · 언제나 직접 승인해야 합니다» 라는
+      빨강 카드로 남아, 승인을 기다리는 카드와 끝난 카드가 똑같이 보였다. 빨강은 «아직 누르지 않은 위험» 에만 쓴다.
+    */
+    const ranOk = artifact.accepted && (ran.exitCode == null || ran.exitCode === 0)
+    const ranBad = artifact.accepted && !ranOk
+    const waitingDanger = irreversible && !artifact.accepted && !p.declined
     return (
-      <section className={cn('rounded-lg border p-3', irreversible ? 'border-danger bg-danger-surface' : 'border-line bg-panel')}>
-        <div className="flex items-center gap-2">
-          <span className={cn('text-body-sm font-semibold', irreversible ? 'text-danger' : 'text-foreground')}>
-            {irreversible ? '되돌릴 수 없는 명령' : '명령 실행 요청'}
+      <section className={cn('rounded-lg border p-3', waitingDanger ? 'border-danger bg-danger-surface' : ranBad ? 'border-warning bg-panel' : 'border-line bg-panel')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={cn('text-body-sm font-semibold', waitingDanger ? 'text-danger' : 'text-foreground')}>
+            {artifact.accepted ? '실행한 명령' : irreversible ? '되돌릴 수 없는 명령' : '명령 실행 요청'}
           </span>
+          {ranOk && <span className="rounded-sm border border-success/30 bg-success-surface px-1.5 py-0.5 text-label text-success">성공{ran.exitCode != null && `, 종료 코드 ${ran.exitCode}`}</span>}
+          {ranBad && <span className="rounded-sm border border-danger/30 bg-danger-surface px-1.5 py-0.5 text-label text-danger">실패, 종료 코드 {ran.exitCode}</span>}
+          {artifact.accepted && typeof p.autoRanBy === 'string' && p.autoRanBy && (
+            <span className="text-label text-ink-secondary">묻지 않고 실행: {p.autoRanBy}</span>
+          )}
         </div>
         <pre className="m-0 mt-2 overflow-x-auto rounded-md border border-line bg-code-surface px-2 py-1.5 font-mono text-mono-sm text-foreground">
           {String(p.command ?? '')}
         </pre>
-        <p className="m-0 mt-1.5 text-label text-ink-secondary">
-          돌아간 곳: <span className="font-mono">{String(p.cwd ?? '-')}</span>
-          {p.effect ? `, 예상 영향: ${String(p.effect)}` : ''}
-        </p>
+        {(p.cwd || p.effect) && (
+          <p className="m-0 mt-1.5 text-label text-ink-secondary">
+            {p.cwd ? <>돌아간 곳: <span className="font-mono">{String(p.cwd)}</span></> : null}
+            {p.effect ? `${p.cwd ? ', ' : ''}예상 영향: ${String(p.effect)}` : ''}
+          </p>
+        )}
         {p.safetyBlock
           ? (
             <p className="m-0 mt-1 flex items-start gap-1.5 text-body-sm text-danger">
@@ -1757,15 +1898,12 @@ function ArtifactBlock({
               {String(p.safetyBlock)}
             </p>
           )
-          : irreversible && (
+          : waitingDanger && (
             <p className="m-0 mt-1 text-body-sm text-danger">되돌릴 수 없는 명령은 언제나 직접 승인해야 합니다.</p>
           )}
         {artifact.accepted
           ? (
             <>
-              <p className={cn('m-0 mt-2 text-label', ran.exitCode == null || ran.exitCode === 0 ? 'text-success' : 'text-warning')}>
-                실행했습니다.{ran.exitCode != null && ` 종료 코드 ${ran.exitCode}`}
-              </p>
               {/* 돌린 결과를 사람도 본다 — 전에는 모델만 받았고, 사람은 «실행했습니다» 한 줄뿐이었다 */}
               {ran.output && (
                 <pre className="m-0 mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-inset px-2 py-1.5 font-mono text-mono-sm text-foreground">{ran.output}</pre>
