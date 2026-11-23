@@ -49,6 +49,7 @@ import {
 import { buildIndex, findSymbols, impact, indexStatus, repoMap } from './code-index/index.js'
 import { mcpCall, mcpStopAll } from './mcp-stdio.js'
 import { browserOp } from './browser-view.js'
+import { shellEnv } from './shell-env.js'
 
 /* ── 예산 사다리 ────────────────────────────────────────
  *
@@ -353,29 +354,60 @@ async function execute(command: BrokerCommand, workdir: string, deadline: number
         // 보고된 명령이 사람 컴퓨터에서 계속 무언가를 바꾼다. 서버가 넉넉히 기다리면
         // 예전처럼 `EXEC_TIMEOUT_MS` 다.
         const limit = Math.max(1_000, Math.min(EXEC_TIMEOUT_MS, deadline - started))
+        // 사람이 터미널에서 쓰는 PATH 로 띄운다 — 앱을 Finder 로 열면 node · pnpm · brew 도구가 PATH 에 없다(`shell-env.ts`)
+        const env = await shellEnv()
         const result = await new Promise<{ exitCode: number; stdout: string; stderr: string; durationMs: number; timedOut: boolean }>((done) => {
+          /*
+            **상한은 프로세스 묶음째 끊는다.** 전에는 `spawn` 의 `timeout` 에 맡겼는데, 그것은 직접 띄운 프로세스만 끊는다.
+            `npm test` 는 npm 아래에서 셸과 node 가 돌고, 그것들이 출력 통로를 쥐고 있어 `close` 가 오지 않았다 — 2분 상한을 넘긴
+            명령이 몇 분씩 「실행 중」 으로 남았고, 끊겼다고 보고한 뒤에도 사람 컴퓨터에서 계속 돌았다(2026-11-21).
+            자기 묶음으로 띄우고(`detached`), 상한이 오면 묶음에 신호를 보낸 뒤 3초 안에 돌아온다.
+          */
+          const posix = process.platform !== 'win32'
           const child = spawn(a.command as string, Array.isArray(a.args) ? a.args.map(String) : [], {
-            cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], timeout: limit,
+            cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], env, detached: posix,
           })
           let stdout = ''
           let stderr = ''
-          child.stdout.on('data', (c) => (stdout += c))
-          child.stderr.on('data', (c) => (stderr += c))
-          child.on('close', (exitCode, signal) => {
-            // **끊긴 것과 실패한 것은 다른 이야기다.** 예전에는 상한에 걸려 죽은
-            // 명령도 그냥 `exitCode: -1` 로 갔다 — 모델은 그걸 「테스트가 깨졌다」로
-            // 읽고 멀쩡한 코드를 고치기 시작한다.
-            const timedOut = signal !== null && Date.now() - started >= limit
-            const note = timedOut ? `\n[waggle] ${Math.round(limit / 1000)}초를 넘겨 중단했습니다(${signal}). 끝난 것이 아닙니다.` : ''
+          let settled = false
+          let cut = false
+          let hard: NodeJS.Timeout | null = null
+          const killTree = (signal: NodeJS.Signals) => {
+            try {
+              if (posix && child.pid) process.kill(-child.pid, signal)
+              else child.kill(signal)
+            } catch { /* 이미 끝났다 */ }
+          }
+          const finish = (exitCode: number, signal: NodeJS.Signals | null) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            if (hard) clearTimeout(hard)
+            // **끊긴 것과 실패한 것은 다른 이야기다.** 모델은 `exitCode: -1` 만 보면 「테스트가 깨졌다」 로 읽고 멀쩡한 코드를 고친다.
+            const note = cut ? `\n[waggle] ${Math.round(limit / 1000)}초를 넘겨 중단했습니다(${signal ?? 'SIGTERM'}). 끝난 것이 아닙니다.` : ''
             done({
-              exitCode: exitCode ?? -1,
+              exitCode: cut ? -1 : exitCode,
               stdout: stdout.slice(0, 64 * 1024),
               stderr: stderr.slice(0, 64 * 1024) + note,
               durationMs: Date.now() - started,
-              timedOut,
+              timedOut: cut,
             })
+          }
+          const timer = setTimeout(() => {
+            cut = true
+            killTree('SIGTERM')
+            // 신호를 무시하거나 통로를 쥔 프로세스가 남아도 기다리지 않는다
+            hard = setTimeout(() => { killTree('SIGKILL'); finish(-1, 'SIGKILL') }, 3_000)
+          }, limit)
+          child.stdout.on('data', (c) => (stdout += c))
+          child.stderr.on('data', (c) => (stderr += c))
+          child.on('close', (exitCode, signal) => finish(exitCode ?? -1, signal))
+          child.on('error', (e) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            done({ exitCode: -1, stdout: '', stderr: String(e), durationMs: Date.now() - started, timedOut: false })
           })
-          child.on('error', (e) => done({ exitCode: -1, stdout: '', stderr: String(e), durationMs: Date.now() - started, timedOut: false }))
         })
         return ok(command, result)
       }
@@ -390,7 +422,7 @@ async function execute(command: BrokerCommand, workdir: string, deadline: number
         if (!runDir) return bad(command, '작업공간 밖의 폴더입니다')
         if (typeof a.command !== 'string' || !a.command) return bad(command, '실행할 명령이 없습니다')
         const child = spawn(a.command, Array.isArray(a.args) ? a.args.map(String) : [], {
-          cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], detached: false,
+          cwd: runDir, stdio: ['ignore', 'pipe', 'pipe'], detached: false, env: await shellEnv(),
         })
         if (!child.pid) return bad(command, '프로세스를 띄우지 못했습니다')
         const rec: LiveProcess = { child, lines: [], exitCode: null, startedAt: Date.now(), root: workdir }
@@ -521,18 +553,30 @@ async function execute(command: BrokerCommand, workdir: string, deadline: number
  *   돌아와, 모델은 «없다» 로 읽고 같은 검색을 되풀이했다.
  */
 async function searchLines(workdir: string, query: string): Promise<{ matches: string[]; truncated: boolean }> {
-  const viaGit = await collectMatches('git', ['grep', '-n', '-I', '--no-color', '--untracked', '--exclude-standard', '-e', query], workdir, query)
+  // git · rg 도 사람의 PATH 에서 찾는다 — Homebrew 로 깐 것은 앱이 물려받은 PATH 에 없다
+  const env = await shellEnv()
+  const viaGit = await collectMatches('git', ['grep', '-n', '-I', '--no-color', '--untracked', '--exclude-standard', '-e', query], workdir, query, env)
   if (viaGit) return viaGit
+  /*
+    저장소가 아닌 폴더(저장소 여럿을 품은 위 폴더 등)는 **ripgrep 이 있으면 그것으로** 찾는다. grep 은 그런 폴더에서
+    한 번에 30초~1분이 걸렸고(2026-11-20), 모델은 그 검색을 턴마다 여러 번 한다. rg 는 `.gitignore` 를 따르고 훨씬 빠르다.
+    없으면(`null`) 전처럼 grep 으로 간다.
+  */
+  const viaRg = await collectMatches('rg', [
+    '--line-number', '--with-filename', '--no-heading', '--color', 'never', '--fixed-strings',
+    ...SEARCH_SKIP_DIRS.map((d) => `--glob=!${d}`), '-e', query, '.',
+  ], workdir, query, env)
+  if (viaRg) return viaRg
   const skip = SEARCH_SKIP_DIRS.map((d) => `--exclude-dir=${d}`)
-  return (await collectMatches('grep', ['-rnI', ...skip, '-e', query, '.'], workdir, query)) ?? { matches: [], truncated: false }
+  return (await collectMatches('grep', ['-rnI', ...skip, '-e', query, '.'], workdir, query, env)) ?? { matches: [], truncated: false }
 }
 
 /** 명령의 출력을 줄 단위로 받아 상한까지 모은다. 명령 자체가 못 돌면(`git` 이 저장소 밖 등) `null`. */
 function collectMatches(
-  cmd: string, args: string[], cwd: string, query: string,
+  cmd: string, args: string[], cwd: string, query: string, env: NodeJS.ProcessEnv,
 ): Promise<{ matches: string[]; truncated: boolean } | null> {
   return new Promise((done) => {
-    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], timeout: SEARCH_TIMEOUT_MS })
+    const child = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], timeout: SEARCH_TIMEOUT_MS, env })
     const matches: string[] = []
     const perFile = new Map<string, number>()
     let rest = ''

@@ -18,6 +18,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { confirmLaunch } from './mcp-consent.js'
+import { shellPath } from './shell-env.js'
 
 /** 한 번 부르고 이만큼 기다린다. 서버 쪽 총 예산(150초)보다 **작아야** 한다. */
 const CALL_TIMEOUT_MS = 60_000
@@ -60,8 +61,10 @@ export async function mcpCall(a: McpStdioCall): Promise<unknown> {
   if (!slot) {
     // 거절하면 여기서 던진다 — 프로세스는 생기지 않고 그 호출은 실패로 회신된다.
     await confirmLaunch(a.command, a.args)
+    // 사람이 터미널에서 쓰는 PATH — 앱을 Finder 로 열면 `npx` · `uvx` 가 PATH 에 없어 등록한 서버가 뜨지 않는다(`shell-env.ts`)
+    const path = await shellPath()
     // 묻는 사이 같은 등록의 다른 호출이 먼저 띄웠을 수 있다 — 두 벌 띄우지 않는다.
-    slot = current(a.key, signature) ?? start(a.key, a, signature)
+    slot = current(a.key, signature) ?? start(a.key, a, signature, path)
   }
 
   slot.lastUsed = Date.now()
@@ -100,11 +103,11 @@ export function mcpStopAll(): void {
   for (const key of [...live.keys()]) stop(key)
 }
 
-function start(key: string, a: McpStdioCall, signature: string): Live {
+function start(key: string, a: McpStdioCall, signature: string, path: string): Live {
   const child = spawn(a.command, a.args, {
     // **작업 폴더 밖의 것을 상속하지 않는다.** 등록에 적힌 환경값과 PATH 만 준다 —
     // 앱이 들고 있는 다른 비밀이 남의 프로세스로 흘러가지 않게.
-    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...a.env },
+    env: { PATH: path, HOME: process.env.HOME ?? '', ...a.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   }) as ChildProcessWithoutNullStreams
 
