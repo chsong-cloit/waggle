@@ -23,11 +23,16 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-COMPOSE_DIR="$ROOT/infra/compose"
+# 설치 묶음(`pack-local.sh`)은 저장소 없이 이 스크립트를 쓴다 — 구성 파일이 `<설치 폴더>/compose` 에 있고,
+# 앱은 `docker-compose.deploy.yml` 을 낀 채로 뜬다. 그 둘만 바깥에서 받는다(기본값은 저장소의 자리).
+COMPOSE_DIR="${WAGGLE_COMPOSE_DIR:-$ROOT/infra/compose}"
 APP_FILE="$COMPOSE_DIR/docker-compose.yml"
 LOCAL_FILE="$COMPOSE_DIR/docker-compose.local.yml"
 ENV_FILE="$COMPOSE_DIR/.env"
-COMPOSE=(docker compose -f "$APP_FILE" -f "$LOCAL_FILE")
+COMPOSE=(docker compose -f "$APP_FILE")
+# 사이에 낄 오버레이의 파일 이름(공백으로 여럿). 로컬 오버레이는 늘 맨 뒤다 — `LLM_*` 를 마지막에 덮어야 한다.
+for extra in ${WAGGLE_COMPOSE_OVERLAYS:-}; do COMPOSE+=(-f "$COMPOSE_DIR/$extra"); done
+COMPOSE+=(-f "$LOCAL_FILE")
 
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die() { printf '\n\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
@@ -168,6 +173,8 @@ up() {
   verify
 
   say "떴습니다. AI 는 이 컴퓨터의 Ollama 가 답합니다."
+  # 설치 묶음에서 불렀으면 뒤의 안내(pnpm · 저장소 경로)는 맞지 않는다 — 부른 쪽이 제 안내를 한다.
+  [ -n "${WAGGLE_COMPOSE_DIR:-}" ] && return 0
   cat <<MSG
   화면(개발)  pnpm dev  →  http://localhost:5273
   데스크탑    pnpm dev:desktop

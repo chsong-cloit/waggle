@@ -127,6 +127,9 @@ echo 'LOCAL_LLM_MODEL=<모델 태그>' >> infra/compose/.env
 pnpm local:up                           # 망이 없으면: pnpm local:up --no-build
 ```
 
+데스크탑 앱으로 쓸 때는 `scripts/local-desktop.sh` 하나로 Docker · Ollama · 서버 · 앱까지 켜고, `scripts/local-desktop.sh status` 로
+무엇이 안 되는지 봅니다. 상황별 대처는 [`docs-v3/LOCAL-DESKTOP.md`](docs-v3/LOCAL-DESKTOP.md).
+
 같은 스택 · 같은 DB 에서 api · worker 의 AI 주소만 바뀝니다(`docker-compose.local.yml`). 되돌릴 때는 오버레이 없이
 다시 띄웁니다: `docker compose -f infra/compose/docker-compose.yml up -d`. `scripts/up.sh` 로 띄우는 형상이면 `--local` 을 붙입니다.
 

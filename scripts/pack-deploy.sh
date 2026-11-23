@@ -245,7 +245,10 @@ else
   echo "▸ 설정을 만듭니다 — 비밀번호는 여기서 임의로 생성합니다"
   PG_PW=$(rand 16); APP_PW=$(rand 16); SECRET=$(rand 32)
   {
-    grep -vE '^(POSTGRES_PASSWORD|WAGGLE_APP_PASSWORD|DATABASE_URL_OWNER|DATABASE_URL_APP|SESSION_SECRET)=' compose/.env.example
+    grep -vE '^(POSTGRES_PASSWORD|WAGGLE_APP_PASSWORD|DATABASE_URL_OWNER|DATABASE_URL_APP|SESSION_SECRET|API_PORT)=' compose/.env.example
+    # 호스트에 나가는 포트는 처음 설치할 때 고를 수 있다:  API_PORT=3200 bash waggle-install.sh
+    # (3000번은 개발하는 사람의 컴퓨터에서 흔히 다른 서버가 쓴다. 쓰던 설치는 `.env` 의 값을 그대로 쓴다.)
+    echo "API_PORT=${API_PORT:-3000}"
     echo "POSTGRES_PASSWORD=${PG_PW}"
     echo "WAGGLE_APP_PASSWORD=${APP_PW}"
     echo "DATABASE_URL_OWNER=postgresql://waggle:${PG_PW}@postgres:5432/waggle?schema=public"
